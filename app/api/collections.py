@@ -2295,7 +2295,7 @@ def _move_conflict(actual_corpus_id: str, user) -> HTTPException:
         "error": "move_conflict",
         "message": "The file was moved by someone else while this move was in progress.",
     }
-    if can_user_access_collection(user, actual_corpus_id):
+    if isinstance(user, dict) and can_user_access_collection(user, actual_corpus_id):
         detail["collection_id"] = actual_corpus_id
     return HTTPException(status_code=409, detail=detail)
 

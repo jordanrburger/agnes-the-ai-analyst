@@ -1550,11 +1550,11 @@ async def _during_held_step(c, entered, released, held_request, overlapping_requ
         try:
             assert await asyncio.to_thread(entered.wait, 30)
             overlapping = asyncio.create_task(overlapping_request(client))
-            await settled(overlapping)
+            assert await settled(overlapping)
             health = await asyncio.wait_for(client.get("/api/health"), timeout=10)
         finally:
             released.set()
-        return await held, await overlapping, health
+        return await asyncio.wait_for(held, 60), await asyncio.wait_for(overlapping, 60), health
 
 
 def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(seeded_app, monkeypatch):
@@ -1577,7 +1577,7 @@ def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(se
 
     def _held_rebuild(self, source_name):
         entered.set()
-        released.wait(30)
+        released.wait(60)
 
     monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
     reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
@@ -1645,7 +1645,7 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     def _held_upsert(*args, **kwargs):
         entered.set()
-        released.wait(30)
+        released.wait(60)
         return real_upsert(*args, **kwargs)
 
     monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
@@ -1672,13 +1672,15 @@ def test_upload_past_its_check_is_refused_once_the_source_is_retired(seeded_app,
 
     async def _held_store(*args, **kwargs):
         entered.set()
-        await asyncio.to_thread(released.wait, 30)
+        await asyncio.to_thread(released.wait, 60)
         return await real_store(*args, **kwargs)
 
     monkeypatch.setattr(collections_api, "store_corpus_file", _held_store)
 
     uploaded, moved, health = asyncio.run(
-        _during_held_step(c, entered, released, upload, move, lambda move_task: asyncio.wait({move_task}, timeout=30))
+        _during_held_step(
+            c, entered, released, upload, move, lambda move_task: asyncio.wait_for(asyncio.shield(move_task), 30)
+        )
     )
 
     assert moved.status_code == 200, moved.text
