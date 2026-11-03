@@ -498,9 +498,11 @@ memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
 
-A query over a built-in table such as `agnes_audit` runs on its own copy of the
-rows it may read, so a few parallel reads of a large table could otherwise run
-the server out of memory. Four settings under **Query limits** in
+On a Postgres-backed instance a query over a built-in table such as
+`agnes_audit` runs on its own copy of the rows it may read, so a few parallel
+reads of a large table could otherwise run the server out of memory. On the
+DuckDB backend this covers non-admin queries; an admin's query reads the shared
+connection and these limits do not apply to it. Four settings under **Query limits** in
 [Instance settings](/admin/server-config) bound them, all applied without a
 restart. **Built-in table queries at once** (`query.internal_max_concurrent`,
 default 2) limits how many copies exist. **Built-in table query memory**
