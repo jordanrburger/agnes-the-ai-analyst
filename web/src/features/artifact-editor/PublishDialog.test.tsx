@@ -53,14 +53,14 @@ function mount(
 }
 
 describe('the publish dialog', () => {
-  it('for a page has no summary, keywords or cover, and never reads the home comments', async () => {
+  it('for a page offers a summary and keywords but no cover, and never reads the home comments', async () => {
     const { api, captureCover } = mount('p1')
-    expect(screen.queryByLabelText(/What changed/)).toBeNull()
-    expect(screen.queryByLabelText(/Keywords/)).toBeNull()
+    await screen.findByLabelText(/What changed/)
+    expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
+    await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, 'p1'))
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await screen.findByText(/Version 4/)
     expect(api.publish).toHaveBeenCalledWith('wc1', { revision: 5 })
-    expect(api.baseVersion).not.toHaveBeenCalled()
     expect(api.openComments).not.toHaveBeenCalled()
     expect(captureCover).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Open the page' })).toBeTruthy()
@@ -79,7 +79,7 @@ describe('the publish dialog', () => {
     await screen.findByLabelText(/What changed/)
     expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
-    await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3))
+    await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, null))
   })
 })
 

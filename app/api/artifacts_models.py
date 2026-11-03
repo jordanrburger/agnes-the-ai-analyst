@@ -1265,6 +1265,8 @@ class ArtifactKnowledgePage(_Out):
     kind: Literal["home", "page"] | None = None
     title: str
     head_version: int | None = None
+    summary: str | None = None
+    keywords: list[str] = Field(default_factory=list)
     mcp: str
     cli: str
 

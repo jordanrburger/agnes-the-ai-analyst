@@ -864,8 +864,6 @@ class WorkingCopies:
                 extra={"root_working_copy_id": row["parent_working_copy_id"]},
             )
         row = self.operable(user, row)
-        if row.get("page_id") is not None and (summary not in (OMITTED, None) or keywords not in (OMITTED, None)):
-            raise InvalidContent("a page has no summary or keywords", hint="leave them out when publishing a page")
         if row.get("page_id") is not None:
             if initiating_page is not None:
                 raise InvalidContent("only a document is published together with pages")
@@ -1263,7 +1261,7 @@ class WorkingCopies:
         markdown = row["markdown"]
         actor = {"id": user_id, "agent_id": None}
         if row.get("page_id") is not None:
-            return self._publish_page(user, user_id, row, token)
+            return self._publish_page(user, user_id, row, token, summary, keywords)
         if row["artifact_id"] is None:
             cfg = self.config
             self.artifacts.create(
@@ -1331,7 +1329,7 @@ class WorkingCopies:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
 
-    def _publish_page(self, user: Any, user_id: str, row: dict, token: str) -> dict:
+    def _publish_page(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
         from src.artifacts.pages import ArtifactPagesService
 
         artifact, level = self._editable_artifact(user, row["artifact_id"])
@@ -1357,6 +1355,9 @@ class WorkingCopies:
                 title=subpage_title(row["markdown"], row["title"], page["title"]),
                 publish_token=token,
                 editor_gate=True,
+                summary=base.get("summary") if summary is OMITTED else summary,
+                keywords=None if keywords is OMITTED else keywords,
+                summary_source=base.get("summary_source") if summary is OMITTED else None,
             )
         except BaseNotHead:
             if self.pages_repo.has_reserved(page_id):

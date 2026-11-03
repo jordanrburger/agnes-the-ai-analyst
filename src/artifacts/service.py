@@ -875,6 +875,7 @@ class ArtifactsService:
         import_ctx: ImportContext | None = None,
         imported: Any = None,
         editor_gate: bool = False,
+        summary_source: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -911,6 +912,10 @@ class ArtifactsService:
                 editor_gate=editor_gate,
                 import_ctx=import_ctx,
                 imported=imported,
+                summary=summary,
+                keywords=keywords,
+                inherit_keywords=inherit_keywords,
+                summary_source=summary_source,
             )
         if import_ctx is not None:
             return self._replay_version(

@@ -14006,10 +14006,13 @@ def register_foundation_tools(
         markdown: str | None = None,
         html: str | None = None,
         markdown_source: str | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
+        summary (one or two sentences) and keywords describe the page's first revision.
         Pages inherit the parent's permissions and have no separate grants.
         Mirrors POST /api/artifacts/{id}/pages.
         """
@@ -14020,6 +14023,8 @@ def register_foundation_tools(
                 "title": title,
                 **_artifact_content_payload(html, markdown, markdown_source),
                 **({"markdown_source": markdown_source} if markdown_source is not None else {}),
+                **({"summary": summary} if summary is not None else {}),
+                **({"keywords": keywords} if keywords is not None else {}),
             },
         )
         return _artifact_page_data(body)
@@ -14034,10 +14039,14 @@ def register_foundation_tools(
         markdown_source: str | None = None,
         title: str | None = None,
         note: str | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """Publish a page revision as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
+        summary and keywords describe this revision; keywords left out keep the
+        current ones and [] clears them.
         Supply the page's current base_version. A stale base is refused: re-read
         and reapply the change. The grant supplies no settings or sharing rights.
         Mirrors POST /api/artifacts/{id}/pages/{page_id}/versions.
@@ -14051,6 +14060,8 @@ def register_foundation_tools(
                 "base_version": base_version,
                 "title": title,
                 "note": note,
+                **({"summary": summary} if summary is not None else {}),
+                **({"keywords": keywords} if keywords is not None else {}),
             },
         )
         return _artifact_page_data(body)

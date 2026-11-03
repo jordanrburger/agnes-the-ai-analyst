@@ -402,6 +402,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
             )
         _guard(where, Svc._check_title, revision.title)
         _guard(where, Svc._check_note, revision.note)
+        _guard(where, normalize_summary, revision.summary)
+        _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":
@@ -976,6 +978,8 @@ class _Replay:
                     state="live",
                     page_id=page_id,
                     create_page=create,
+                    summary=normalize_summary(pv.summary),
+                    keywords=normalize_keywords(pv.keywords, allow_generic=True),
                     import_ctx=self.ctx,
                     imported=ImportedPageVersion(
                         original_page_id=page.id,
@@ -989,6 +993,7 @@ class _Replay:
                         html_sha256=pv.files.html.sha256,
                         author_name=_claim_name(pv.author_name, pv.provenance),
                         created_at=_claim_time(pv.finalized_at or pv.reserved_at, pv.provenance),
+                        summary_source=pv.summary_source if pv.summary_source in SUMMARY_SOURCES else None,
                     ),
                 )
                 self.pmap[page.id] = page_id
