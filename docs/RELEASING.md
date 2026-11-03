@@ -1415,7 +1415,7 @@ The list only shrinks: the fix PR removes its entry.
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
 predicts but no run has reproduced yet. Until a run confirms it, it carries
-`@pytest.mark.sadpath` and stays out of the nightly lane: `_config.py` reads
+`@pytest.mark.sadpath` and stays out of the acceptance run: `_config.py` reads
 `AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
 skips every `sadpath` test without it. A `disposable` test also needs
 `AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
@@ -1425,13 +1425,16 @@ only. No test module reads either variable itself.
    `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
    Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
    throwaway instance.
-2. A test that fails reproduces the hypothesis: file the issue, add the
-   `known_issues.yaml` entry for its node id, and remove its `sadpath`
-   marker in the same change. It then runs nightly as a known issue.
+2. A test that fails reproduces the hypothesis: file the issue, move the test
+   to an ordinary module of its area without its `sadpath` marker, and add the
+   `known_issues.yaml` entry for its new node id, all in the same change. It then
+   runs in the acceptance run as a known issue, unless another marker such as
+   `disposable` still gates it. Every test left in a `test_sadpath_*.py` module
+   must carry `sadpath` (`tests/test_rc_sadpath.py`).
    `known_issues.yaml` holds confirmed bugs only; an entry for a test that
    still carries `sadpath` fails `tests/test_rc_sadpath.py`.
-3. A test that passes disproves it: remove its `sadpath` marker, and it
-   becomes an ordinary regression test.
+3. A test that passes disproves it: move it to an ordinary module the same way,
+   and it becomes an ordinary regression test.
 4. A test that skips (the race window was not entered, the delete won)
    proves nothing either way: it keeps `sadpath` until a run reaches it.
 
