@@ -525,6 +525,26 @@ This does not cap the number of queries executing at once. Aggregate query
 admission is a separate follow-up. Artifact live-data queries retain their
 own deadline.
 
+
+### Queries over built-in tables
+
+On Postgres a statement over a built-in table (`agnes_audit`, `agnes_telemetry`
+and the like) runs on a per-request DuckDB copy of the caller's rows. Each copy
+may use up to 768 MB of memory and spills the rest to disk, so the number of
+copies alive at once is limited: without that, a few parallel reads of a large
+table exceed the app container's memory limit and the kernel kills the process.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `query.internal_max_concurrent` | `2` | Copies alive at once. Raise it only together with the app's memory limit. |
+| `query.internal_max_queued` | `8` | Statements that may wait for a free slot; one more is refused at once. |
+| `query.internal_queue_timeout_s` | `60` | Seconds a statement waits before it is refused. |
+
+A refused statement answers `429` with a `Retry-After` header and audit refusal
+`internal_busy`. A dry run takes a slot only when it has to copy rows. Admins
+change these in `/admin/server-config`; each request reads the current value
+without a restart, and invalid or non-positive values use the default.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail

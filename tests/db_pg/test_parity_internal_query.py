@@ -246,3 +246,60 @@ def test_schema_drift_between_model_and_physical_table_degrades_not_breaks(_env)
     proj = _select_list_with_json_as_text("audit_log", ["id", "user_id", "action", "params"])
     assert "params_before" not in proj
     assert 'CAST("params" AS VARCHAR) AS "params"' in proj
+
+
+def test_batched_copy_keeps_the_types_one_frame_would_infer_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the batched copy is the Postgres path")
+    import connectors.internal.access as access
+    from src.repositories import audit_repo
+
+    repo = audit_repo()
+    for index in range(4):
+        repo.log(user_id="ua", action="early", duration_ms=index, params=None, resource="r")
+    for _ in range(2):
+        repo.log(user_id="ua", action="late", params={"k": 1})
+
+    def run(batch_rows):
+        monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
+        return access.execute_internal_query(
+            system_db_path="unused",
+            user={"id": "admin"},
+            is_admin=True,
+            sql=(
+                "SELECT typeof(duration_ms), typeof(client_ip), typeof(params), count(*), count(duration_ms) "
+                "FROM agnes_audit GROUP BY ALL"
+            ),
+            limit=10,
+        )
+
+    batched = run(2)
+    assert batched == run(1000)
+    assert batched[1] == [("DOUBLE", "INTEGER", "VARCHAR", 6, 4)]
+
+
+def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy slots guard the Postgres path")
+    import connectors.internal.access as access
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    settings = {"internal_max_concurrent": 1, "internal_queue_timeout_s": 0.05}
+    monkeypatch.setattr(access, "_positive_query_setting", lambda key, default, kind: settings.get(key, default))
+    query = {
+        "system_db_path": "unused",
+        "user": {"id": "admin"},
+        "is_admin": True,
+        "sql": "SELECT count(*) FROM agnes_audit",
+        "limit": 1,
+    }
+
+    slots.acquire()
+    with pytest.raises(access.InternalQueryBusy):
+        access.execute_internal_query(**query)
+    slots.release()
+
+    assert access.execute_internal_query(**query)[1] == [(0,)]
+    slots.acquire()
+    slots.release()

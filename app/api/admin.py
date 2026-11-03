@@ -5492,6 +5492,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a restart. Remote engine limits can be shorter."
             ),
         },
+        "internal_max_concurrent": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Queries over built-in tables (agnes_audit and the like) that may hold a copy of "
+                "their rows at once. Each may use up to 768 MB plus disk spill, so raise it only "
+                "together with the app's memory limit. Default 2; a non-positive or invalid value "
+                "uses the default. Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_max_queued": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "Queries over built-in tables that may wait for a free slot. One more is refused "
+                "at once with 429. Default 8; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_queue_timeout_s": {
+            "kind": "float",
+            "default": 60,
+            "hint": (
+                "Seconds a query over built-in tables waits for a free slot before it is refused "
+                "with 429. Default 60; a non-positive or invalid value uses the default. Read on "
+                "every request; a save applies without a restart."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,

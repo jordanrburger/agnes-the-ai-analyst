@@ -25,15 +25,21 @@ SQL-injection considerations:
 from __future__ import annotations
 
 import logging
+import math
 import re
+import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+import duckdb
 
 from src.duckdb_sql_lexer import duckdb_lex
 from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
+from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -1544,6 +1550,79 @@ def find_internal_refs(sql: str) -> list[str]:
 # raises rather than risking an OOM — the one accepted behavioural divergence
 # from DuckDB, and only at extreme scale.
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
+_PG_COPY_BATCH_ROWS = 20_000
+_INTERNAL_COPY_MAX_CONCURRENT_DEFAULT = 2
+_INTERNAL_COPY_MAX_QUEUED_DEFAULT = 8
+_INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT = 60.0
+_INTERNAL_COPY_WAIT_POLL_S = 1.0
+
+
+class InternalQueryBusy(Exception):
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__("too many queries over built-in tables are running; retry shortly")
+        self.retry_after_s = retry_after_s
+
+
+def _positive_query_setting(key: str, default, kind):
+    from app.instance_config import get_value
+
+    try:
+        value = kind(get_value("query", key, default=default))
+    except (TypeError, ValueError):
+        return default
+    return value if math.isfinite(value) and value > 0 else default
+
+
+def _raise_if_query_cancelled() -> None:
+    if query_cancelled():
+        raise duckdb.InterruptException(interrupted_reason())
+
+
+class _InternalCopySlots:
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._active = 0
+        self._waiting = 0
+
+    def acquire(self) -> None:
+        limit = _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
+        timeout_s = _positive_query_setting("internal_queue_timeout_s", _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT, float)
+        retry_after_s = math.ceil(timeout_s)
+        with self._changed:
+            if self._active < limit:
+                self._active += 1
+                return
+            if self._waiting >= _positive_query_setting("internal_max_queued", _INTERNAL_COPY_MAX_QUEUED_DEFAULT, int):
+                raise InternalQueryBusy(retry_after_s)
+            self._waiting += 1
+            give_up_at = time.monotonic() + timeout_s
+            try:
+                while self._active >= limit:
+                    _raise_if_query_cancelled()
+                    remaining = give_up_at - time.monotonic()
+                    if remaining <= 0:
+                        raise InternalQueryBusy(retry_after_s)
+                    self._changed.wait(min(remaining, _INTERNAL_COPY_WAIT_POLL_S))
+                self._active += 1
+            finally:
+                self._waiting -= 1
+
+    def release(self) -> None:
+        with self._changed:
+            self._active -= 1
+            self._changed.notify()
+
+
+_internal_copy_slots = _InternalCopySlots()
+
+
+def _open_internal_copy_duckdb():
+    from src.db import _INTERNAL_QUERY_MEMORY_LIMIT, _apply_memory_caps, _open_duckdb
+
+    conn = _open_duckdb(":memory:")
+    _apply_memory_caps(conn, _INTERNAL_QUERY_MEMORY_LIMIT, label="internal-query")
+    conn.execute("SET preserve_insertion_order=true")
+    return conn
 
 
 def _select_list_with_json_as_text(
@@ -1675,6 +1754,49 @@ def _create_empty_copy_from_pg(
     return True
 
 
+def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
+    import pandas as pd
+
+    target = quote_ident(_local_table(table))
+    batches: list[tuple[str, set[str]]] = []
+    copied = 0
+    with pg.exec_driver_sql(
+        query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_BATCH_ROWS}
+    ) as result:
+        col_names = list(result.keys())
+        integer_cols = {column[0] for column in result.cursor.description if column[1] in _PG_INTEGER_OIDS}
+        for rows in result.mappings().partitions(_PG_COPY_BATCH_ROWS):
+            copied += len(rows)
+            if copied > _PG_MATERIALIZE_ROW_CAP:
+                raise _pg_materialisation_cap_error(table)
+            _raise_if_query_cancelled()
+            frame = pd.DataFrame(list(rows))
+            batch = quote_ident(f"_pg_batch_{len(batches)}")
+            conn.register("_pg_src_df", frame)
+            conn.execute(f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df")
+            conn.unregister("_pg_src_df")
+            batches.append((batch, {name for name in col_names if frame[name].isna().all()}))
+    if not batches:
+        conn.register("_pg_src_df", pd.DataFrame(columns=col_names))
+        conn.execute(f"CREATE TABLE {target} AS SELECT * FROM _pg_src_df")
+        conn.unregister("_pg_src_df")
+        return
+    always_null = set.intersection(*(nulls for _, nulls in batches))
+
+    def projected(name: str, nulls: set[str]) -> str:
+        if name not in nulls:
+            return quote_ident(name)
+        null_type = "DOUBLE" if name in integer_cols and name not in always_null else '"NULL"'
+        return f"CAST(NULL AS {null_type}) AS {quote_ident(name)}"
+
+    selects = [
+        f"SELECT {', '.join(projected(name, nulls) for name in col_names)} FROM {batch}" for batch, nulls in batches
+    ]
+    conn.execute(f"CREATE TABLE {target} AS {' UNION ALL '.join(selects)}")
+    for batch, _ in batches:
+        conn.execute(f"DROP TABLE {batch}")
+
+
 def _materialized_internal_duckdb(
     refs,
     where_clauses: Mapping[str, str],
@@ -1694,13 +1816,14 @@ def _materialized_internal_duckdb(
     because the filter is applied during materialisation, a user CTE that
     shadows an ``agnes_*`` alias still reads only the caller's rows.
     """
-    import pandas as pd
-
-    from src.db import _open_duckdb
     from src.db_pg import get_engine
 
-    conn = _open_duckdb(":memory:")
+    holds_slot = not empty_copy
+    if holds_slot:
+        _internal_copy_slots.acquire()
+    conn = None
     try:
+        conn = _open_internal_copy_duckdb()
         engine = get_engine()
         with engine.connect() as pg:
             for table_id in refs:
@@ -1724,25 +1847,33 @@ def _materialized_internal_duckdb(
                     pg, conn, table, columns, masks or {}, select_list, where_clause
                 ):
                     continue
-                q = (
+                if not holds_slot:
+                    _internal_copy_slots.acquire()
+                    holds_slot = True
+                _copy_rows_from_pg(
+                    pg,
+                    conn,
+                    table,
                     f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
-                    f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
+                    f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
                 )
-                result = pg.exec_driver_sql(q)
-                col_names = list(result.keys())
-                fetched = result.mappings().all()
-                if len(fetched) > _PG_MATERIALIZE_ROW_CAP:
-                    raise _pg_materialisation_cap_error(table)
-                # Empty result → keep the column names so the user SQL's column
-                # references still resolve (COUNT/GROUP BY return empty).
-                src_df = pd.DataFrame(list(fetched)) if fetched else pd.DataFrame(columns=col_names)
-                conn.register("_pg_src_df", src_df)
-                conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _pg_src_df")
-                conn.unregister("_pg_src_df")
-        return conn, conn.close
-    except Exception:
-        conn.close()
+    except BaseException:
+        try:
+            if conn is not None:
+                conn.close()
+        finally:
+            if holds_slot:
+                _internal_copy_slots.release()
         raise
+
+    def close() -> None:
+        try:
+            conn.close()
+        finally:
+            if holds_slot:
+                _internal_copy_slots.release()
+
+    return conn, close
 
 
 def _materialized_internal_duckdb_from_duckdb(
@@ -1769,11 +1900,14 @@ def _materialized_internal_duckdb_from_duckdb(
     ``execute_internal_query``'s docstring). Copying rows via the existing shared
     connection into an independent ``:memory:`` db sidesteps that entirely.
     """
-    from src.db import _open_duckdb, get_system_db
+    from src.db import get_system_db
 
-    src = get_system_db()
-    mem = _open_duckdb(":memory:")
+    _internal_copy_slots.acquire()
+    src = None
+    mem = None
     try:
+        src = get_system_db()
+        mem = _open_internal_copy_duckdb()
         for table_id in refs:
             table = INTERNAL_TABLES_BY_ID[table_id]
             where_clause = where_clauses[table_id]
@@ -1797,15 +1931,27 @@ def _materialized_internal_duckdb_from_duckdb(
             mem.register("_src_df", src_df)
             mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
             mem.unregister("_src_df")
-        return mem, mem.close
-    except Exception:
-        mem.close()
+    except BaseException:
+        try:
+            if mem is not None:
+                mem.close()
+        finally:
+            _internal_copy_slots.release()
         raise
     finally:
         # The shared-singleton cursor is only needed for the copy above; close
         # it so a non-admin internal query doesn't leak one handle per call
         # (the returned :memory: connection stays open for the caller).
-        src.close()
+        if src is not None:
+            src.close()
+
+    def close() -> None:
+        try:
+            mem.close()
+        finally:
+            _internal_copy_slots.release()
+
+    return mem, close
 
 
 def execute_internal_query(
@@ -1969,7 +2115,12 @@ def execute_internal_query(
         # _close stays None so _cleanup never closes the shared connection.
         conn = get_system_db()
         _close = None
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+    except BaseException:
+        if _close is not None:
+            _close()
+        raise
 
     def _cleanup() -> None:
         try:
@@ -1978,13 +2129,11 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
-    import duckdb
-
-    from src.query_deadline import arm_query_deadline
     from src.sql_error_context import error_without_prefix, explain
 
-    deadline = arm_query_deadline(cursor, timeout_s)
+    deadline = None
     try:
+        deadline = arm_query_deadline(cursor, timeout_s)
         if plan_only:
             explain(cursor, wrapped)
             return [], [], False
