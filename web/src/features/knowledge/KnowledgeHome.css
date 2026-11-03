@@ -6,7 +6,7 @@
 
 .knowledge-home h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ds-text-primary);
 }
@@ -47,8 +47,25 @@
   color: var(--ds-text-muted);
 }
 
+.knowledge-home__more,
+.topic-links a {
+  color: var(--ds-text-primary);
+  text-decoration: none;
+}
+
 .knowledge-home__more {
   margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.knowledge-home__more:hover,
+.topic-links a:hover {
+  text-decoration: underline;
+}
+
+.knowledge-home__topic-mark,
+.topic-row__mark {
   font-size: 13px;
 }
 
@@ -166,14 +183,23 @@
 .knowledge-home__topic-foot {
   margin-top: auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 4px 10px;
   font-size: 12px;
   color: var(--ds-text-muted);
 }
 
+.knowledge-home__topic-foot > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .knowledge-home__chip {
+  flex-shrink: 0;
   padding: 1px 7px;
   border-radius: var(--ds-radius-sm);
   background: var(--ds-surface-sunken);
@@ -379,15 +405,20 @@
   }
 }
 
+@media (max-width: 1100px) {
+  .knowledge-home__sources {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 640px) {
   .knowledge-home__sources,
   .topic-conflict__pair {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .knowledge-home__more {
-    margin-left: 0;
-    flex-basis: 100%;
+  .knowledge-home__head > span {
+    display: none;
   }
 }
 
@@ -420,12 +451,42 @@
   color: var(--ds-text-muted);
 }
 
-@media (max-width: 1100px) {
-  .knowledge-home__sources {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 .knowledge-home__found {
   margin-top: 24px;
+}
+
+.knowledge-help__list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  font-size: 14px;
+}
+
+.knowledge-help__list li {
+  display: contents;
+}
+
+.topic-uses__rules {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--ds-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ds-text-primary);
+}
+
+.topic-uses__rules li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.topic-uses__rules .topic-uses__from {
+  margin: 0;
 }

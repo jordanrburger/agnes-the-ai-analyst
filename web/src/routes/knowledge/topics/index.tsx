@@ -69,7 +69,7 @@ const COLUMNS: Column<Topic>[] = [
   },
   textColumn('area', 'Area', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
   statusColumn((t: Topic) => topicMark(t), null),
-  textColumn('items', 'Gathers', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
+  textColumn('items', 'Items', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
 ]
 
 const FACETS: Facet<Topic>[] = [

@@ -109,8 +109,8 @@ describe('assembleTopics', () => {
     expect(topic!.definitions).toEqual([arr])
     expect(topic!.memory.map((m) => m.item.id)).toEqual(['m1'])
     expect(topic!.agentsUse).toMatchObject({
-      kind: 'decision',
-      text: 'ARR excludes one-off services.',
+      kind: 'definition',
+      rules: [{ text: 'ARR excludes one-off services.' }],
     })
     expect(topic!.state).toBe('agreed')
     expect(topic!.area).toBe('Finance')

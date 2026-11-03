@@ -242,7 +242,7 @@ export function DefinitionBody({
           {ctx.usagePending ? (
             <StateView state="loading" message="Finding the data packages that use it" />
           ) : ctx.usedIn.length === 0 ? (
-            <StateView state="empty" message="No data package you can read uses it yet." />
+            <StateView state="empty" message="No data you can open uses it yet." />
           ) : (
             <ResourceGroup label="Data packages">
               {ctx.usedIn.map((p) => (

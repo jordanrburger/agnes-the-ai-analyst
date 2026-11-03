@@ -27,6 +27,7 @@ import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
 
 const FEATURED = 8
+const FEATURED_NARROW = 4
 
 const SOURCE_SECTIONS = new Set(['data_package', 'recipe', 'files'])
 
@@ -56,6 +57,10 @@ function countLine(t: Topic): string {
 }
 
 function lead(t: Topic): string {
+  return leadText(t).replace(/\.\s*$/, '')
+}
+
+function leadText(t: Topic): string {
   if (t.family) return familyLine(t)
   if (t.agentsUse) return t.agentsUse.text
   const def = t.definitions[0]
@@ -135,11 +140,23 @@ export function KnowledgeHome({
     [topics],
   )
   const terms = q.trim()
-  const shown = useMemo(
-    () => (terms ? topics.filter((t) => matchesAllTerms(searchText(t), terms)) : topics),
-    [topics, terms],
-  )
-  const featured = terms ? shown : shown.filter((t) => t.state !== 'conflict').slice(0, FEATURED)
+  const shown = useMemo(() => {
+    if (!terms) return topics
+    const needle = foldText(terms)
+    const rank = (t: Topic) => {
+      const name = foldText(t.name)
+      if (name === needle || name.startsWith(needle)) return 0
+      if (name.includes(needle)) return 1
+      if (t.aliases.some((a) => foldText(a).includes(needle))) return 2
+      return 3
+    }
+    return topics
+      .filter((t) => matchesAllTerms(searchText(t), terms))
+      .sort((a, b) => rank(a) - rank(b))
+  }, [topics, terms])
+  const featured = terms
+    ? shown
+    : shown.filter((t) => t.state !== 'conflict').slice(0, narrow ? FEATURED_NARROW : FEATURED)
 
   if (failed)
     return (
@@ -231,10 +248,12 @@ export function KnowledgeHome({
           <h2 id="kh-topics">{terms ? `Topics matching “${terms}”` : 'Topics'}</h2>
           <span>
             {terms
-              ? `${shown.length} found`
+              ? pending
+                ? 'Searching…'
+                : `${shown.length} found`
               : 'Everything Agnes knows about one concept, in one place'}
           </span>
-          {terms ? null : (
+          {terms || pending ? null : (
             <AppLink href={knowledgePath('topics')} className="knowledge-home__more">
               See all {topics.length} topics
             </AppLink>

@@ -26,6 +26,7 @@ export interface AgentsUse {
   text: string
   from: string
   kind: 'decision' | 'definition'
+  rules: { text: string; from: string }[]
 }
 
 export interface TopicShape {
@@ -150,20 +151,21 @@ function agentsUseOf(
   defs: readonly DefinitionRow[],
 ): AgentsUse | null {
   if (family) return null
-  const decision = decs.find((d) => d.decision?.binding)
-  if (decision)
-    return {
-      text: decision.decision!.statement || decision.title,
-      from: `the decision “${decision.title}”`,
-      kind: 'decision',
-    }
+  const agreed = decs.filter((d) => d.decision?.binding)
   const definition = defs.find((d) => d.review === 'agreed')
+  const rule = (d: KnowledgeDecisionRow) => ({
+    text: d.decision!.statement || d.title,
+    from: `the decision “${d.title}”`,
+  })
   if (definition)
     return {
       text: definition.glossary?.text || definition.summary,
       from: `the agreed ${definition.kind === 'metric' ? 'metric' : 'term'} “${definition.name}”`,
       kind: 'definition',
+      rules: agreed.map(rule),
     }
+  const [first, ...rest] = agreed
+  if (first) return { ...rule(first), kind: 'decision', rules: rest.map(rule) }
   return null
 }
 

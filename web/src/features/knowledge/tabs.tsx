@@ -1,4 +1,5 @@
 import { useRouter, useSearch } from '@tanstack/react-router'
+import { KnowledgeHelp } from './KnowledgeHelp'
 import type { IndexViewsModel } from '../../patterns'
 import type { Bootstrap } from '../../bootstrap'
 import { useKnowledgeMatches, useKnowledgeNeeds } from './needsYou'
@@ -13,7 +14,8 @@ export const KNOWLEDGE_HEADER = {
   title: 'Everything',
   subtitle: 'Every topic, definition, decision and memory item, by kind.',
   back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
-} as const
+  help: <KnowledgeHelp />,
+}
 
 const TABS: readonly { id: KnowledgeTabId; label: string }[] = [
   { id: 'all', label: 'All' },

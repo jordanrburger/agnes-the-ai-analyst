@@ -11,7 +11,6 @@ import {
 } from '../../patterns'
 import { itemPath } from '../../features/improvement/paths'
 import { MEMORY_QUERY_KEY, knowledgeMemoryApi } from '../../features/knowledge/memory'
-import { taughtIn } from '../../features/received-memory/columns'
 import {
   HIDE_BELOW,
   StackedStatus,
@@ -99,13 +98,6 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
     HIDE_BELOW.kind,
   ),
   statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not reviewed' }),
-  textColumn(
-    'source',
-    'Source',
-    (row: KnowledgeMemoryRow) => taughtIn(row.item.evidence_count),
-    WIDTH.person,
-    HIDE_BELOW.person,
-  ),
   updatedColumn((row: KnowledgeMemoryRow) => row.item.updated_at),
 ]
 

@@ -160,8 +160,11 @@ function DisagreementCard({
           return (
             <div key={side.id} className="topic-conflict__side">
               <span className="topic-conflict__head">
-                <span className="topic-conflict__kind">{side.label}</span>
-                {markOf(mark)}
+                <span className="topic-conflict__kind">
+                  {settled && side.kind === 'memory'
+                    ? `${side.label} · ${mark?.label ?? ''}`
+                    : side.label}
+                </span>
               </span>
               <AppLink href={sideHref(base, side)} className="topic-conflict__title">
                 {side.title}
@@ -312,6 +315,16 @@ export function topicSections(
       <div className="topic-uses">
         <p className="topic-uses__text">{t.agentsUse.text}</p>
         <p className="topic-uses__from">From {t.agentsUse.from}.</p>
+        {t.agentsUse.rules.length > 0 ? (
+          <ul className="topic-uses__rules">
+            {t.agentsUse.rules.map((r) => (
+              <li key={r.from}>
+                <span>{r.text}</span>
+                <span className="topic-uses__from">From {r.from}.</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     ) : (
       <div className="topic-uses topic-uses--none">
@@ -348,23 +361,36 @@ export function topicSections(
   if (t.definitions.length)
     sections.push({
       id: 'definitions',
+      frame: false,
       title: t.family ? 'Measures' : t.definitions.length === 1 ? 'Definition' : 'Definitions',
       body: definitionRows(base, t.definitions),
     })
   if (t.decisions.length)
-    sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(base, t.decisions) })
+    sections.push({
+      id: 'decisions',
+      frame: false,
+      title: 'Decisions',
+      body: decisionRows(base, t.decisions),
+    })
   if (t.memory.length)
     sections.push({
       id: 'learned',
+      frame: false,
       title: 'What Agnes learned',
       body: memoryRows(base, t.memory, t.duplicates),
     })
   if (t.answers.length)
-    sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(base, t.answers) })
+    sections.push({
+      id: 'answers',
+      frame: false,
+      title: 'Ready answers',
+      body: answerRows(base, t.answers),
+    })
   const packages = [...new Map(t.definitions.flatMap(ctx.usedFor).map((p) => [p.slug, p])).values()]
   if (packages.length)
     sections.push({
       id: 'data',
+      frame: false,
       title: 'Data',
       body: (
         <ul className="topic-rows">

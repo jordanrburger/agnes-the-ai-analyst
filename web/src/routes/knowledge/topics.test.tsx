@@ -219,7 +219,7 @@ describe('Topic page', () => {
     expect(
       screen.getByText('From the decision “Fiscal year starts 1 February”.'),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('Out of date').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Out of date/).length).toBeGreaterThan(0)
     expect(screen.getByText(/the agreed decision has replaced/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retire/ })).toBeNull()
   })

@@ -1,7 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import {
-  AppLink,
   IndexPage,
   ResourceName,
   foldText,
@@ -12,6 +11,7 @@ import {
 import {
   HIDE_BELOW,
   StackedStatus,
+  kindColumn,
   WIDTH,
   statusColumn,
   textColumn,
@@ -22,7 +22,7 @@ import { useMemoryActions } from '../../features/knowledge/memoryActions'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
 import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
-import { topicHref, type Topic } from '../../features/knowledge/topics'
+import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
 
 interface AllSearch {
@@ -58,7 +58,8 @@ function useRows() {
   const rows = useMemo<AllRow[]>(() => {
     const topicOf = new Map<string, Topic>()
     for (const t of data.topics) {
-      for (const d of [...t.definitions, ...t.answers]) topicOf.set(topicItemKey.definition(d.key), t)
+      for (const d of [...t.definitions, ...t.answers])
+        topicOf.set(topicItemKey.definition(d.key), t)
       for (const d of t.decisions) topicOf.set(topicItemKey.decision(d.decision!.id), t)
       for (const m of t.memory) topicOf.set(topicItemKey.memory(m.item.id), t)
     }
@@ -128,27 +129,21 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
       />
     ),
   },
-  textColumn('kind', 'Kind', (row: AllRow) => row.kindLabel, WIDTH.kind, HIDE_BELOW.kind),
-  {
-    id: 'topic',
-    header: 'Topic',
-    hideBelow: HIDE_BELOW.person,
-    col: { width: WIDTH.person },
-    cell: (row) =>
-      row.topic ? (
-        <AppLink href={topicHref(row.topic.id)} className="tw:block tw:truncate tw:text-sm">
-          {row.topic.name}
-        </AppLink>
-      ) : (
-        <span className="tw:text-sm tw:text-muted-foreground">—</span>
-      ),
-  },
+  kindColumn((row: AllRow) => row.kindLabel, HIDE_BELOW.kind),
+  textColumn(
+    'topic',
+    'Topic',
+    (row: AllRow) => row.topic?.name ?? null,
+    WIDTH.person,
+    HIDE_BELOW.person,
+  ),
   statusColumn((row: AllRow) => row.mark, null),
 ]
 
 const FACETS: Facet<AllRow>[] = [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
   { key: 'area', label: 'Area', values: (row) => [row.area ?? 'No area yet'] },
+  { key: 'status', label: 'Status', values: (row) => [row.mark?.label ?? 'Not reviewed'] },
 ]
 
 function AllRoute() {
@@ -192,7 +187,9 @@ function AllRoute() {
             resetScroll: false,
           }),
         searchText: (row: AllRow) =>
-          [row.title, row.summary, row.kindLabel, row.area ?? '', row.topic?.name ?? ''].map(foldText),
+          [row.title, row.summary, row.kindLabel, row.area ?? '', row.topic?.name ?? ''].map(
+            foldText,
+          ),
       }}
       facets={{
         label: 'Filter everything',
