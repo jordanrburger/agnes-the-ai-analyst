@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 _LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
@@ -471,6 +472,7 @@ class TestFlagClearedOnReset:
                 "password": "new-pass-after-reset",
                 "confirm_password": "new-pass-after-reset",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         user = _get_user("rc@test.com")
@@ -492,6 +494,7 @@ class TestFlagClearedOnReset:
                 "password": "new-setup-pass-123",
                 "confirm_password": "new-setup-pass-123",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         user = _get_user("sc@test.com")
@@ -514,6 +517,7 @@ class TestFlagClearedOnReset:
                 "password": "rotated-pass-456",
                 "confirm_password": "rotated-pass-456",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         resp = app_client.post(
             "/auth/password/login",
@@ -550,6 +554,7 @@ class TestForcedRotationSurvivesFormErrors:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",  # typo — does not match
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert resp.json()["reason"] == "must_change"
@@ -583,6 +588,7 @@ class TestForcedRotationSurvivesFormErrors:
                 "password": "short",
                 "confirm_password": "short",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert resp.json()["reason"] == "must_change"
@@ -619,6 +625,7 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",  # also mismatched — the oracle vector
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert resp.json()["reason"] != "must_change"
@@ -636,6 +643,7 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert resp.json()["reason"] != "must_change"
@@ -662,6 +670,7 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert resp.json()["reason"] != "must_change"

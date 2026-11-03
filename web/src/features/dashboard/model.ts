@@ -1,6 +1,6 @@
 import { clock, daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
 import type { ChatAbout } from '../../patterns/askHandoff'
-import { needsAttention } from '../agent-schedules/attention'
+import { needsAttention, scheduleFails } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
@@ -81,6 +81,19 @@ export function humanRunMessage(code: string | null | undefined, message: string
   return rest ? rest[0]!.toUpperCase() + rest.slice(1) : text
 }
 
+const runReason = (s: ScheduleRow) => {
+  const summary = s.attention_summary
+  if (!summary?.last_message) return ''
+  return humanRunMessage(summary.last_error_code, summary.last_message).trim().replace(/\.$/, '')
+}
+
+function severalSchedules(own: ScheduleRow[]): string {
+  const head = `${own.length} schedules ${own.every(scheduleFails) ? 'failed' : 'need you'}`
+  const reasons = new Set(own.map(runReason))
+  const [reason] = reasons
+  return reasons.size === 1 && reason ? `${head} · ${reason}` : head
+}
+
 function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRow {
   const own = schedules.filter((s) => s.agent_id === agent.id && needsAttention(s))
   const withFix = own.find((s) => s.attention_summary?.fix?.href)
@@ -99,7 +112,7 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
     at: latest([...own.map((s) => s.attention_summary?.last_at), agent.updated_at]),
     agent,
     title: agent.name,
-    sub: message?.trim() || agentStatusLabel(agent),
+    sub: own.length > 1 ? severalSchedules(own) : message?.trim() || agentStatusLabel(agent),
     action: reconnect
       ? { label: 'Reconnect', href: reconnect.href }
       : {
@@ -704,7 +717,7 @@ export interface NewItem {
   key: string
   item: InboxItem
   title: string
-  sub: string
+  sub?: string
   at: string
   href: string
 }
@@ -721,7 +734,7 @@ export function newForYou(
       key: item.id,
       item,
       title: keepAcronyms(item.title),
-      sub: item.body?.trim() || item.reason,
+      sub: item.body?.trim() || undefined,
       at: item.created_at,
       href: `/inbox?tab=updates&item=${encodeURIComponent(item.id)}`,
     })),

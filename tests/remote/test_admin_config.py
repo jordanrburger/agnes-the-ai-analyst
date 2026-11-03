@@ -159,6 +159,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
     ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
+    "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -364,6 +365,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
+    "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
@@ -374,6 +376,7 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
+    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
     "issue_duplicates": SweptFlag(
         ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
     ),
@@ -469,6 +472,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
+    "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
 }
 
 

@@ -31,6 +31,7 @@ import {
 } from '../../../features/improvement/listState'
 import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -118,7 +119,7 @@ function QuestionsRoute() {
       toast('Sent to review as a proposal after the next improvement run.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not send the answer: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not send the answer: ' + humanError(e), 'error'),
   })
   const dismiss = useMutation({
     mutationFn: ({ id, text }: { id: string; text: string }) =>
@@ -129,7 +130,7 @@ function QuestionsRoute() {
       toast('Dismissed.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not dismiss it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
   const merge = useMutation({
     mutationFn: (ids: string[]) => client.mergeQuestions(ids),
@@ -139,7 +140,7 @@ function QuestionsRoute() {
       openQuestion(merged.question_id)
       return refresh()
     },
-    onError: (e: Error) => toast('Could not merge them: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not merge them: ' + humanError(e), 'error'),
   })
   const split = useMutation({
     mutationFn: (wording: OpenQuestionWording) => client.splitQuestion(wording.question_id),
@@ -147,7 +148,7 @@ function QuestionsRoute() {
       toast('Split out. It is now a question of its own.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not split it out: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not split it out: ' + humanError(e), 'error'),
   })
   const unsplit = useMutation({
     mutationFn: (wording: OpenQuestionWording) => client.unsplitQuestion(wording.question_id),
@@ -155,7 +156,7 @@ function QuestionsRoute() {
       toast('It can be grouped with its other wordings again.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not group it again: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not group it again: ' + humanError(e), 'error'),
   })
   const setDomain = useMutation({
     mutationFn: ({ id, domainId }: { id: string; domainId: string | null }) =>
@@ -164,7 +165,7 @@ function QuestionsRoute() {
       toast('Domain saved.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not set the domain: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not set the domain: ' + humanError(e), 'error'),
   })
   const reopen = useMutation({
     mutationFn: (id: string) => client.reopenQuestion(id),
@@ -172,7 +173,7 @@ function QuestionsRoute() {
       toast('Reopened.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast('Could not reopen it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not reopen it: ' + humanError(e), 'error'),
   })
 
   const all = questions.data

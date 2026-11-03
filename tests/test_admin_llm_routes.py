@@ -29,7 +29,12 @@ def _seed(*calls):
 
     rows = []
     for workload, purpose, model, tokens, status, error_type, *response in calls:
-        usage = {"input_tokens": tokens, "output_tokens": 10 if tokens else 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        usage = {
+            "input_tokens": tokens,
+            "output_tokens": 10 if tokens else 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+        }
         record = build_record(
             kind="generation",
             context=LlmCallContext(workload=workload, purpose=purpose),
@@ -267,14 +272,164 @@ def test_routes_view_shows_the_auto_title_default_tier(seeded_app_both):
     assert (row["model"], row["source"]) == (MODEL_TIERS["haiku"], "default_tier:light")
 
 
+PREVIEW = "/api/admin/telemetry/llm-routes/preview"
+
+
+def _seed_mix(workload, purpose, model, batch=False, **usage):
+    from src.repositories import llm_calls_repo
+
+    tokens = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0, **usage}
+    record = build_record(
+        kind="generation",
+        context=LlmCallContext(workload=workload, purpose=purpose),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested=model,
+        model_response=model,
+        usage=tokens,
+        latency_ms=5,
+        status="ok",
+        error_type=None,
+        batch=batch,
+    )
+    llm_calls_repo().insert_batch([record.to_row()])
+
+
+def _configure(app, **sections):
+    resp = app["client"].post("/api/admin/server-config", json={"sections": sections}, headers=_h(app))
+    assert resp.status_code == 200, resp.text
+
+
+def _preview(app, key, target):
+    resp = app["client"].get(PREVIEW, params={"key": key, "target": target}, headers=_h(app))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_preview_prices_the_real_mix_at_the_target_tier(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(
+        seeded_app_both, features={"llm_model_routing_enabled": True}, ai={"tiers": {"light": "claude-haiku-4-5"}}
+    )
+    _seed(*[("session_analysis", "session_facets", "claude-sonnet-5", 50_000, "ok", None)] * 20)
+    _seed(*[("session_analysis", "session_taxonomy", "claude-sonnet-5", 50_000, "ok", None)] * 5)
+    _seed_mix("session_analysis", "session_facets", "claude-sonnet-5", batch=True, input_tokens=1_000_000)
+    body = _preview(seeded_app_both, "session_analysis/session_facets", "light")
+    assert (body["calls"], body["ok_calls"], body["target_model"]) == (21, 21, "claude-haiku-4-5")
+    assert body["recorded_cost_usd"] == pytest.approx(20 * (50_000 * 2.0 + 10 * 10.0) / 1e6 + 1.0)
+    assert body["estimated_cost_usd"] == pytest.approx((1_000_000 * 1.0 + 200 * 5.0) / 1e6 + 0.5)
+    assert (body["no_prompt_cache"], body["unpriced"]) == (False, False)
+
+
+def test_preview_prices_cached_tokens_as_input_on_a_model_without_prompt_cache(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(
+        seeded_app_both,
+        features={"llm_model_routing_enabled": True},
+        ai={"prices": {"x-model": "input=1.00 output=1.00"}},
+    )
+    _seed_mix("knowledge", None, "claude-sonnet-5", input_tokens=100_000, cache_read_tokens=900_000)
+    body = _preview(seeded_app_both, "knowledge", "x-model")
+    assert (body["no_prompt_cache"], body["unpriced"]) == (True, False)
+    assert body["cached_input_share"] == pytest.approx(0.9)
+    assert body["estimated_cost_usd"] == pytest.approx(1.00, abs=1e-6)
+    assert body["notes"][0].startswith("An estimate")
+
+    from src.llm_pricing import resolve_price_key
+
+    assert resolve_price_key("x-model") == "admin:x-model"
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": False})
+    assert resolve_price_key("x-model") is None
+
+
+def test_a_hand_edited_price_never_reprices_a_known_model(seeded_app_both):
+    import yaml
+
+    from app.secrets import _state_dir
+
+    _pg_only(seeded_app_both)
+    overlay = _state_dir() / "instance.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "features": {"llm_model_routing_enabled": True},
+                "ai": {"prices": {"claude-haiku-5-5": "input=9 output=9", "broken-model": "input=?"}},
+            }
+        )
+    )
+    _seed_mix("knowledge", None, "claude-sonnet-5", input_tokens=150_000, output_tokens=1_000)
+    haiku = _preview(seeded_app_both, "knowledge", "claude-haiku-5-5")
+    assert haiku["estimated_cost_usd"] == pytest.approx((150_000 * 0.50 + 1_000 * 2.50) / 1e6)
+    assert _preview(seeded_app_both, "knowledge", "broken-model")["unpriced"] is True
+
+
+def test_preview_prices_only_the_calls_the_route_would_move(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True}, ai={"routes": {"builder/draft": "heavy"}})
+    _seed_mix("builder", None, "claude-sonnet-5", input_tokens=1_000)
+    _seed_mix("builder", "agent_avatar_role", "claude-sonnet-5", input_tokens=1_000_000)
+    _seed_mix("builder", "draft", "claude-sonnet-5", input_tokens=1_000_000)
+    _seed_mix("ocr", "scan_ocr", "claude-sonnet-5", input_tokens=1_000)
+    _seed_mix("ocr", "scan_ocr_retry", "claude-sonnet-5", input_tokens=1_000)
+    builder = _preview(seeded_app_both, "builder", "light")
+    assert (builder["calls"], builder["tokens"]["input_tokens"]) == (1, 1_000)
+    assert "Leaves out the calls of builder/agent_avatar_role, builder/draft" in " ".join(builder["notes"])
+    ocr = _preview(seeded_app_both, "ocr/scan_ocr", "light")
+    assert (ocr["calls"], ocr["tokens"]["input_tokens"]) == (2, 2_000)
+
+
+@pytest.mark.parametrize(
+    ("features", "key", "status", "code"),
+    [
+        pytest.param(None, "knowledge", 404, "llm_model_routing_disabled", id="routing-off"),
+        pytest.param({"llm_model_routing_enabled": True}, "bilder", 422, "unknown_workload", id="unknown-workload"),
+        pytest.param({"llm_model_routing_enabled": True}, "readiness", 422, "route_not_followed", id="unrouted"),
+        pytest.param(
+            {"llm_model_routing_enabled": True}, "chat/completion", 422, "route_not_followed", id="chat-turns"
+        ),
+        pytest.param(
+            {"llm_model_routing_enabled": True},
+            "chat/standing_instruction_capture",
+            422,
+            "owner_only_purpose",
+            id="folded-capture",
+        ),
+    ],
+)
+def test_preview_refuses(seeded_app_both, features, key, status, code):
+    _pg_only(seeded_app_both)
+    if features:
+        _configure(seeded_app_both, features=features)
+    resp = seeded_app_both["client"].get(PREVIEW, params={"key": key, "target": "light"}, headers=_h(seeded_app_both))
+    assert resp.status_code == status, resp.text
+    assert resp.json()["detail"]["code"] == code
+
+
 def test_routes_count_escalations_when_the_provider_reports_a_dated_model(seeded_app_both):
     _pg_only(seeded_app_both)
     ai = {
         "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
         "cascades": {"session_analysis/session_facets": "claude-sonnet-5-5"},
     }
-    primary = ("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "ok", None, "claude-haiku-5-5-20260101")
-    cascade = ("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "ok", None, "claude-sonnet-5-5-20260101")
+    primary = (
+        "session_analysis",
+        "session_facets",
+        "claude-haiku-5-5",
+        10_000,
+        "ok",
+        None,
+        "claude-haiku-5-5-20260101",
+    )
+    cascade = (
+        "session_analysis",
+        "session_facets",
+        "claude-sonnet-5-5",
+        10_000,
+        "ok",
+        None,
+        "claude-sonnet-5-5-20260101",
+    )
     _seed(*[primary] * 10, *[cascade] * 2)
     row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
     assert (row["ok_calls"], row["escalations"]) == (12, 2)

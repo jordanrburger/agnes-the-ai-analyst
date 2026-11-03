@@ -700,8 +700,8 @@ lives, how a figure is computed), is not an instruction, is not about a
 specific person and touches no sensitive topic; any other answer, or a check
 that fails or cannot answer, leaves the note waiting for you. One item in your
 [Inbox](/inbox) per agent says how many lessons it learned in the last week
-and how many wait, with the `agnes agent memory list` command that shows
-them, and a note saved this way is listed as saved automatically. You see the note itself, never who said it. A note meant for the whole
+and how many wait; review them with `agnes agent memory list <slug>`, and a
+note saved this way is listed as saved automatically. You see the note itself, never who said it. A note meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it came from, so a note nobody approves here is
 not lost. Delete a note and it is not proposed again. When someone's data is

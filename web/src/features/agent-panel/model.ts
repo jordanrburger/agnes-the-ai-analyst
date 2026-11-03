@@ -1,4 +1,5 @@
 import type { AgentPanel, PanelTab } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const TAB_LABEL: Record<PanelTab, string> = {
   about: 'About',
@@ -15,7 +16,7 @@ export function relationLine(panel: AgentPanel): string {
 
 export function otherChannelsLine(count: number): string | null {
   if (count <= 0) return null
-  return count === 1 ? '1 other team channel' : `${count} other team channels`
+  return pluralize(count, 'other team channel')
 }
 
 export function openEndedLine(panel: AgentPanel): string {

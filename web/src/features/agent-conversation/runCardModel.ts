@@ -2,6 +2,7 @@ import { dayAndClock, sinceWord } from '../../patterns'
 import type { ResourceChipProps } from '../../patterns'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { STUCK_AFTER_MS } from '../agent-schedules/attention'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface RunCardFile {
   name: string
@@ -109,7 +110,7 @@ export function quietText(items: RunCardItem[], now: number): string {
   }
   const on = days.every((d) => d === 'today' || d === 'yesterday') ? '' : 'on '
   const count = items.length
-  return `${STATUS_WORDS['nothing-new']} · ${count} ${count === 1 ? 'check' : 'checks'} ${on}${joinNatural(days)}`
+  return `${STATUS_WORDS['nothing-new']} · ${pluralize(count, 'check')} ${on}${joinNatural(days)}`
 }
 
 export function failedWord(items: RunCardItem[], now: number): string {

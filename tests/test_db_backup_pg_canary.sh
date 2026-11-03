@@ -79,7 +79,19 @@ case "$cmd" in
                 if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -f "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -L "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -s "$FAKE_RESTORE_WATCH_FILE" ]; then
                     echo "restore saw the empty log file" >> "$TRANSCRIPT"
                 fi
+                case " $* " in
+                    *" --list "*)
+                        printf '%s\n' \
+                            '3465; 0 16385 TABLE DATA public users agnes' \
+                            '3467; 0 16399 TABLE DATA public corpus_chunks agnes' \
+                            '3468; 0 16407 INDEX public idx_corpus_chunks_text_fts agnes'
+                        ;;
+                esac
                 exit "${FAKE_PG_RESTORE_RC:-0}"
+                ;;
+            sh)
+                cat >> "$TRANSCRIPT.list"
+                exit 0
                 ;;
             dropdb)
                 exit 0
@@ -133,6 +145,22 @@ exit 0
 FAKE
     chmod +x "$dir/chown"
 
+    cat > "$dir/systemctl" <<'FAKE'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$TRANSCRIPT"
+case "$*" in
+    *NeedDaemonReload*) echo "${FAKE_NEED_RELOAD:-no}" ;;
+    is-failed*) exit "${FAKE_UNIT_NOT_FAILED_RC:-1}" ;;
+esac
+FAKE
+    chmod +x "$dir/systemctl"
+
+    cat > "$dir/systemd-analyze" <<'FAKE'
+#!/usr/bin/env bash
+[ "$2" != "not a calendar" ]
+FAKE
+    chmod +x "$dir/systemd-analyze"
+
     cat > "$dir/setpriv" <<'FAKE'
 #!/usr/bin/env bash
 while [ "$1" != "--" ]; do shift; done
@@ -180,6 +208,8 @@ make_sandboxed_script() {
         -e "s|/opt/agnes/config/instance.yaml|$tmp/static-instance.yaml|g" \
         -e "s|/opt/agnes/.env|$tmp/nonexistent-opt-agnes.env|g" \
         -e "s|/var/log/agnes-watchdog.log|$tmp/agnes-watchdog.log|g" \
+        -e "s|/etc/systemd/system|$tmp/systemd|g" \
+        -e "s|/var/lib/agnes-db-backup|$tmp/host-state|g" \
         "$script" > "$sandboxed"
     chmod +x "$sandboxed"
     echo "$sandboxed"
@@ -243,13 +273,18 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
 
 grep -qF "docker exec agnes-postgres-1 pg_dump -U agnes -F c agnes" "$transcript" \
     || fail "B: expected pg_dump invocation with -U agnes -F c agnes against agnes-postgres-1"
-grep -qF "docker exec agnes-postgres-1 createdb -U agnes agnes_backup_canary" "$transcript" \
+grep -qF "docker exec agnes-postgres-1 createdb -U agnes agnes_backup_canary_quick" "$transcript" \
     || fail "B: expected createdb of the scratch canary DB"
-grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary --no-owner" "$transcript" \
-    || fail "B: expected pg_restore into the scratch canary DB via stdin"
-grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary -tAc SELECT count(*) FROM users;" "$transcript" \
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_quick --no-owner -L /tmp/agnes-quick-check.list" "$transcript" \
+    || fail "B: expected a partial pg_restore into the scratch quick-check DB"
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -f /dev/null" "$transcript" \
+    || fail "B: expected the whole dump to be read"
+grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows must stay in the restore list"
+grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
+grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
+grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"
-grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --if-exists agnes_backup_canary" "$transcript" \
+grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --if-exists agnes_backup_canary_quick" "$transcript" \
     || fail "B: expected the scratch canary DB to be dropped"
 
 dated_dest="$tmp/data/backups/system-duckdb/$(date -u +%Y%m%d)"
@@ -502,5 +537,96 @@ grep -q "sweep=FAILED" "$tmp/agnes-watchdog.log" || fail "O: log line must inclu
 [ -d "$tmp/data/backups/system-duckdb/20000101" ] || fail "O: nothing may be deleted when the listing fails"
 echo "OK: O — an unreadable backup root fails the sweep and alerts"
 rm -rf "$tmp"
+
+full_restore_run() {
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        FAKE_PG_CONTAINER_UP=1 \
+        WEBHOOK_URL="https://example.invalid/webhook" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed" "$@"
+}
+
+run_scenario P
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+root=$tmp/data/backups/system-duckdb
+mkdir -p "$root/20000101" "$root/20000102"
+echo dump > "$root/20000101/agnes-postgres.dump"; echo "OK 2000-01-01T00:00:00Z" > "$root/20000101/PG_STATUS"
+echo dump > "$root/20000102/agnes-postgres.dump"; echo "FAILED 2000-01-02T00:00:00Z" > "$root/20000102/PG_STATUS"
+full_restore_run --full-restore || fail "P: a healthy full restore must exit 0"
+grep -qF "pg_restore -U agnes -d agnes_backup_canary --no-owner" "$transcript" || fail "P: expected a complete restore"
+grep -qF -- "-L " "$transcript" && fail "P: a full restore must not use a filtered list"
+grep -q '^OK .*20000101$' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "P: expected the newest verified dump to be restored"
+echo "OK: P — a full restore uses the newest verified dump completely"
+
+run_scenario Q
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+root=$tmp/data/backups/system-duckdb
+mkdir -p "$root/20000101"
+echo dump > "$root/20000101/agnes-postgres.dump"; echo "OK 2000-01-01T00:00:00Z" > "$root/20000101/PG_STATUS"
+if FAKE_PG_RESTORE_RC=1 full_restore_run --full-restore; then fail "Q: a failed full restore must exit non-zero"; fi
+grep -q "curl-called" "$curl_called_file" || fail "Q: a failed full restore must alert"
+: > "$curl_called_file"
+if full_restore_run; then fail "Q: the daily job must fail while the last full restore is failed"; fi
+grep -q "curl-called" "$curl_called_file" || fail "Q: the daily job must keep alerting"
+[ -f "$root/$(date -u +%Y%m%d)/STATUS" ] || fail "Q: the daily backup must still complete"
+echo "OK: Q — a failed full restore alerts and fails the daily job until a later one passes"
+
+run_scenario R
+printf 'backup:\n  full_restore_schedule: "Sat 22:00:00"\n' > "$instance_yaml"
+FAKE_NEED_RELOAD=yes full_restore_run --apply-schedule || fail "R: applying the schedule must exit 0"
+grep -qxF "OnCalendar=Sat 22:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: expected the configured schedule"
+grep -qxF "OnCalendar=*-*-* 03:17:00" "$tmp/systemd/agnes-db-backup.timer.d/schedule.conf" || fail "R: expected the default daily schedule"
+grep -qF "systemctl daemon-reload" "$transcript" || fail "R: a pending change must reload systemd"
+: > "$transcript"
+full_restore_run --apply-schedule || fail "R: a second apply must exit 0"
+grep -qF "systemctl daemon-reload" "$transcript" && fail "R: nothing pending must not reload systemd"
+printf 'backup:\n  full_restore_schedule: "not a calendar"\n' > "$instance_yaml"
+full_restore_run --apply-schedule && fail "R: an invalid schedule must fail the unit so monitoring sees it"
+grep -qxF "OnCalendar=Sun 19:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: an invalid schedule must fall back to the default"
+echo "OK: R — schedules reach the timers, and an invalid one falls back to the default"
+
+run_scenario S
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+mkdir -p "$tmp/host-state"
+echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+if full_restore_run; then fail "S: an interrupted full restore must fail the daily job"; fi
+: > "$transcript"
+flock -o "$tmp/host-state/full-restore.lock" sleep 10 &
+lock_holder=$!
+sleep 1
+full_restore_run || fail "S: a running full restore must not fail the daily job"
+grep -qxF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary" "$transcript" && fail "S: a running full restore keeps its scratch database"
+echo "RUNNING 2000-01-01T00:00:00Z x prior=FAILED" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+if full_restore_run; then fail "S: a retry in progress must keep an unresolved failure"; fi
+echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+kill "$lock_holder" 2>/dev/null || true
+wait "$lock_holder" 2>/dev/null || true
+: > "$transcript"
+if full_restore_run; then fail "S: an abandoned run must fail the daily job"; fi
+grep -qxF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary" "$transcript" || fail "S: an abandoned run's scratch database must be dropped"
+echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+printf 'database:\n  backend: duckdb\n' > "$instance_yaml"
+FAKE_PG_CONTAINER_UP=0 full_restore_run || fail "S: a failure from before a backend change must not fail the daily job"
+run_scenario T
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+mkdir -p "$tmp/host-state"
+echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+full_restore_run --full-restore || fail "T: no verified dump must skip without failing"
+grep -q '^FAILED ' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "T: a skip must not clear an earlier failure"
+run_scenario U
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+if FAKE_UNIT_NOT_FAILED_RC=0 full_restore_run; then fail "U: a failed full-restore unit must fail the daily job"; fi
+printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: "none,,none"\n' > "$instance_yaml"
+rm -f "$transcript.list"
+full_restore_run || fail "U: a repeated separator must not fail the run"
+grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" || fail "U: a repeated separator must not fall back to the default"
+echo "OK: U — a failed unit fails the gate, and table lists parse like the API"
+
+echo "OK: T — a skip keeps an unresolved failure"
+
+echo "OK: S — an interrupted restore fails the gate, a running one or an old backend does not"
+
 
 echo "OK"

@@ -498,6 +498,7 @@ def facts_prune_excluded(
         resp = api_post(
             f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
             json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+            timeout=600.0,
         )
         if resp.status_code != 200:
             _fail(resp)

@@ -15,6 +15,7 @@ import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
+import { pluralize } from '../../patterns/pluralize'
 
 function kindBadge(row: DataAppRow) {
   return row.kind === 'linked' ? (
@@ -118,7 +119,7 @@ export function dataAppCard(
     ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
-    ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
+    ...(opens ? [pluralize(opens.total, 'open')] : []),
   ]
   return (
     <IndexCardLink

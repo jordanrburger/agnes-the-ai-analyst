@@ -13,6 +13,7 @@ import {
   DEFAULT_SOURCE,
   type AdminFields,
 } from './steps'
+import { pluralize } from '../../patterns/pluralize'
 
 const STEPS = ['Admin account', 'Data source', 'Tables', 'First sync'] as const
 const ADMIN = 0
@@ -112,7 +113,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     setRegisterBusy(false)
     const count = (registered?.count ?? 0) + outcome.registered.length
     const failure = outcome.failed[0]
-    const tablesWord = count === 1 ? '1 table' : `${count} tables`
+    const tablesWord = pluralize(count, 'table')
     setRegistered({
       count,
       failed: failure !== undefined,

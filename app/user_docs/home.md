@@ -27,7 +27,8 @@ Click a meeting or an issue to open it in a panel beside Home (the whole screen 
 - **Ask in chat** on a meeting, or **Help me** on an issue, opens a chat about it, with the brief included. **Open in Calendar** or **Open in Linear** goes to the original, and **Join** appears shortly before a meeting with a call link.
 - **From your agents**: the latest report of each of your schedules from the last seven days, as one headline sentence.
 - **Your numbers**: the numbers you pinned, each with its value, change, trend and how fresh it is.
-- **Recent chats and artifacts** to pick up where you left off.
+- **Recent chats** to pick up where you left off.
+- **Your artifacts**: the artifacts you made, last edited first. Artifacts others shared with you are on [Artifacts](/artifacts).
 
 ## Arranging Home
 

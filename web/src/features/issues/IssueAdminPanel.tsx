@@ -13,6 +13,8 @@ export interface IssueAdminPanelProps {
   resolving: boolean
   onUnlink: (reason: string) => void
   unlinking: boolean
+  onAwaitingReporter: (waiting: boolean) => void
+  awaitingReporterPending: boolean
 }
 
 function unlinkEffect(resolved: boolean): string {
@@ -82,7 +84,12 @@ export function ResolveBox({
   resolving,
   trackedNotice = true,
   keyReleased = false,
-}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving'> & {
+  onAwaitingReporter,
+  awaitingReporterPending,
+}: Pick<
+  IssueAdminPanelProps,
+  'detail' | 'onResolve' | 'resolving' | 'onAwaitingReporter' | 'awaitingReporterPending'
+> & {
   trackedNotice?: boolean
   keyReleased?: boolean
 }) {
@@ -123,7 +130,7 @@ export function ResolveBox({
         placeholder="What fixed it, or why it's closed."
         maxLength={RESOLVE_NOTE_MAX_LENGTH}
       />
-      <div>
+      <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           type="button"
           variant="primary"
@@ -132,6 +139,16 @@ export function ResolveBox({
         >
           Resolve
         </Button>
+        {detail.awaiting_reporter ? (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={awaitingReporterPending}
+            onClick={() => onAwaitingReporter(detail.awaiting_reporter === 'mark')}
+          >
+            {detail.awaiting_reporter === 'mark' ? 'Mark waiting on reporter' : 'Back to open'}
+          </Button>
+        ) : null}
       </div>
     </section>
   )
@@ -143,6 +160,8 @@ export function IssueAdminPanel({
   resolving,
   onUnlink,
   unlinking,
+  onAwaitingReporter,
+  awaitingReporterPending,
 }: IssueAdminPanelProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
@@ -152,6 +171,8 @@ export function IssueAdminPanel({
         onResolve={onResolve}
         resolving={resolving}
         keyReleased={detail.triage?.withdrawal != null}
+        onAwaitingReporter={onAwaitingReporter}
+        awaitingReporterPending={awaitingReporterPending}
       />
     </div>
   )

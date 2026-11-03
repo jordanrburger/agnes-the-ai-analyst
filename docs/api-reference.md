@@ -1640,6 +1640,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
 - /api/admin/telemetry/llm-routes
+- /api/admin/telemetry/llm-routes/preview
 - /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
@@ -1677,6 +1678,25 @@ window, use `GET /export`.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
   the `llm_model_routing` switch is off, mirrored by
   `agnes admin telemetry llm-routes`.
+
+  `GET /api/admin/telemetry/llm-routes/preview?key=<workload[/purpose]>&target=<tier or model id>&window=7d|30d`
+  (default `30d`) is a cost preview, an estimate: the recorded tokens of the
+  calls a route on that key would move in the window, priced at the target
+  model's rates per token kind.
+  Body: `key`, `window`, `target`, `target_model` (the target resolved through
+  `ai.tiers`), `calls`, `ok_calls`, `recorded_cost_usd`,
+  `recorded_cost_per_call_usd`, `estimated_cost_usd`,
+  `estimated_cost_per_call_usd` (both per call `null` without a completed
+  call), `tokens` (the four token sums), `cached_input_share`,
+  `no_prompt_cache` (the target does not cache prompts, so cached tokens are
+  priced as uncached input), `unpriced` (the target has no price, so the
+  default price was used) and `notes`, which always open with the estimate's
+  assumption. `422` with `code` `bad_key`, `unknown_workload`,
+  `route_not_followed` (no call follows a route on that key),
+  `owner_only_purpose` (a purpose every aggregate folds into `completion`) or
+  `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
+  `404 llm_model_routing_disabled` while the switch is off, mirrored by
+  `agnes admin telemetry llm-route-preview`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,
@@ -4974,6 +4994,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/mine
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
+- /api/issues/{issue_id}/awaiting-reporter
 - /api/issues/{issue_id}/reassign
 - /api/issues/{issue_id}/duplicate
 - /api/issues/shared
@@ -4982,6 +5003,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}/participant-search
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
+- /api/admin/issues/{issue_id}/awaiting-reporter
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
 - /api/admin/issue-triage/health
@@ -5180,6 +5202,16 @@ one: `404` when it does not exist, `409 already_resolved` when somebody
 already closed it — the transition is guarded, so a second admin never
 overwrites who actually fixed it.
 
+`POST /api/admin/issues/{issue_id}/awaiting-reporter` (admin, `{waiting}`,
+default `true`) moves an open report to `awaiting_customer` and notifies its
+reporter and participants, or with `false` moves it back to `open`. `409
+externally_managed` for a report the support tracker holds, `409
+report_resolved`, `409 already_awaiting`, `409 not_awaiting`; `404 not_found`
+while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
+a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
+`agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
+`docs/issue-reporting.md` → *Waiting on the reporter*.
+
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
 releases a report from the external support tracker that owns its status —
 the recovery for `409 externally_managed` (see the section below). Setting
@@ -5250,7 +5282,8 @@ assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
-`version`), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+`version`), `POST /api/issues/{issue_id}/awaiting-reporter` marks it waiting on its
+reporter or takes that back (`{waiting, version}`; see below), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
 responder with `{to, reason, version}`, answering `{number, version,
 responder, withdrawn_key, relinked_key}` or `409 changed_meanwhile` for a stale
 `version`. With the `issue_withdraw` switch on, moving a report the support
@@ -7021,7 +7054,7 @@ field ever being non-empty.
   timestamp that another transcript could be cut at. (`after_id`, the
   route's own parameter, is likewise resolved only within this conversation
   in both repository backends.)
-  Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` calls read — content reads only; a metadata read (`artifact_get`, `artifact_data`) is not a source; the document claim (`query: null`, with the version read) only when the document text was read, a query-only turn carrying query claims alone — resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation". The live `assistant_message` frame carries the same two fields.
+  Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` calls read — content reads only; a metadata read (`artifact_get`, `artifact_data`) is not a source; the document claim (`query: null`, with the version read) only when the document text was read, a query-only turn carrying query claims alone — resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation" (in the new look, the Artifacts section of its "Artifacts and files" popover). The live `assistant_message` frame carries the same two fields.
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409
@@ -10883,7 +10916,7 @@ With super admin mode on, an admin who is not a super admin cannot act on a prot
 This is also the Agent builder's own CRUD surface (`/agents`, client-rendered
 against this API) — `knowledge`/`plugins`/`connections`/`surfaces`/`role`/`tone`/`greeting`/
 `status`/`template_entity_id` are the builder's wire fields, accepted here
-directly, and `slug` is optional on create (auto-derived from `name` when
+directly (so is `created_via`, `"builder"` when the Agent builder created the agent, recorded in the `agent.create` audit record), and `slug` is optional on create (auto-derived from `name` when
 omitted, at most 64 characters including any uniqueness suffix, the same limit
 as an explicit slug). Existing longer slugs remain valid addresses. An
 unchanged draft name keeps its address; a renamed draft whose address still

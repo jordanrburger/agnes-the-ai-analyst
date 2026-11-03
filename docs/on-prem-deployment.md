@@ -644,9 +644,7 @@ than a stray local DuckDB file:
 docker compose exec app agnes admin break-glass grant-admin someone@example.com --yes
 ```
 
-`email` magic-link is excluded from the default set on purpose — the verify
-link is single-use and corporate mail scanners burn it before the human clicks.
-If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
+`email` magic-link is excluded from the default set. If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
 SMTP is the only transport, so an internal Exchange or Postfix works and no
 external mail API is involved.
 

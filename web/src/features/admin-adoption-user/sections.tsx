@@ -20,6 +20,7 @@ import {
   type AdoptionUserDetail,
   type AdoptionUserKpis,
 } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 const TOP = 10
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -28,7 +29,7 @@ const TOOLS = { one: 'tool', other: 'tools' }
 function costFootnote(kpis: AdoptionUserKpis): string {
   const unpriced = kpis.cost_unpriced_sessions
   if (!unpriced) return 'those tokens, priced'
-  const sessions = `${formatCount(unpriced)} legacy session${unpriced === 1 ? '' : 's'}`
+  const sessions = `${formatCount(unpriced)} legacy ${pluralWord(unpriced, 'session')}`
   const tokens = kpis.cost_unpriced_tokens
     ? ` (${formatCount(kpis.cost_unpriced_tokens)} tokens)`
     : ''

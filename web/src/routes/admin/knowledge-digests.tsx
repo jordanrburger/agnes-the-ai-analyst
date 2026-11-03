@@ -15,6 +15,7 @@ import type {
   DigestFormValues,
   DigestPreview,
 } from '../../features/knowledge-digests/types'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
@@ -71,10 +72,10 @@ function KnowledgeDigestsRoute() {
 
   useEffect(() => {
     if (collections.error)
-      toast('Failed to load collections: ' + collections.error.message, 'error')
+      toast('Failed to load collections: ' + humanError(collections.error), 'error')
   }, [collections.error])
   useEffect(() => {
-    if (digests.error) toast('Failed to load digests: ' + digests.error.message, 'error')
+    if (digests.error) toast('Failed to load digests: ' + humanError(digests.error), 'error')
   }, [digests.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -108,7 +109,14 @@ function KnowledgeDigestsRoute() {
     },
     meta: { errorShownInline: true },
     onError: (e: Error, { claim }: SaveRequest) => {
-      if (claim !== openRequest.current) toast('Save failed: ' + e.message, 'error')
+      if (claim !== openRequest.current)
+        toast(
+          'Save failed: ' +
+            (apiErrorCode(e) === 'slug_exists'
+              ? 'A digest with this slug already exists. Pick another slug.'
+              : humanError(e)),
+          'error',
+        )
     },
   })
 
@@ -125,7 +133,7 @@ function KnowledgeDigestsRoute() {
       setDeleting((current) => (current?.id === id ? null : current))
       void invalidate()
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const onSave = (values: DigestFormValues) =>
@@ -148,7 +156,7 @@ function KnowledgeDigestsRoute() {
       },
       (e: Error) => {
         if (claim !== openRequest.current) return
-        toast('Failed to load digest: ' + e.message, 'error')
+        toast('Failed to load digest: ' + humanError(e), 'error')
       },
     )
   }

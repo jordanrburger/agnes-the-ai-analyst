@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
+import { pluralize } from '../../patterns/pluralize'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -258,9 +259,7 @@ export function waitsForApproval(code: string | undefined): boolean {
 }
 
 export function waitingTitle(count: number): string {
-  return count === 1
-    ? '1 number is waiting for approval'
-    : `${count} numbers are waiting for approval`
+  return pluralize(count, 'number is waiting for approval', 'numbers are waiting for approval')
 }
 
 export function reviewHref(artifactIds: string[]): string {
@@ -271,7 +270,7 @@ export function reviewHref(artifactIds: string[]): string {
 const NOT_A_NUMBER =
   /conversion error|could not convert|invalid input syntax|cannot cast|could not cast|type mismatch/i
 const NO_ANSWER =
-  /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not connect|bad gateway|gateway/i
+  /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not (connect|reach)|failed to fetch|network ?error|bad gateway|gateway/i
 const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not authori[sz]ed/i
 
 export type FailureCause = 'not_a_number' | 'no_access' | 'no_answer' | 'unknown'
@@ -286,7 +285,11 @@ export function failureCause({ code, status, text }: FailureInput): FailureCause
   const said = `${code ?? ''} ${text ?? ''}`
   if (NOT_A_NUMBER.test(said)) return 'not_a_number'
   if (status === 403 || status === 404 || NO_ACCESS.test(said)) return 'no_access'
-  if ((status !== undefined && status >= 502 && status <= 504) || NO_ANSWER.test(said))
+  if (
+    status === 0 ||
+    (status !== undefined && status >= 502 && status <= 504) ||
+    NO_ANSWER.test(said)
+  )
     return 'no_answer'
   return 'unknown'
 }

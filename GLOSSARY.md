@@ -1610,6 +1610,14 @@ _Avoid_: model policy, model mapping, tier policy
 The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
 _Avoid_: model policy, model mapping, tier policy
 
+**Admin-set Price**:
+The per-token price an admin gives a model the built-in price table does not know, so its calls are costed at that price instead of at the most expensive general model's. It never replaces a price the table already has.
+_Avoid_: custom price, price override, price mapping
+
+**Cost Preview**:
+An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
+_Avoid_: cost forecast, cost simulation, projection
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
@@ -1699,7 +1707,7 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, each resolve and reopen, here or in the support tracker, and each move to waiting on reporter and back, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
 **Participant**:
@@ -1709,6 +1717,10 @@ _Avoid_: Watcher, follower (a participant also replies), collaborator, CC, membe
 **Duplicate**:
 An issue report a responder of it, or an admin, marked as the same problem as another report, its original. The duplicate is resolved and reads "Tracked in #N" to its reporter, takes no more replies, and its reporter and participants join the original as participants; one the support tracker holds is withdrawn from it. Shown in both reports' responder history.
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
+
+**Waiting on Reporter**:
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+_Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.
