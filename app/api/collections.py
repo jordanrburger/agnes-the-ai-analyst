@@ -2137,7 +2137,7 @@ async def upload_files(
     # purge rather than racing it.
     if collection_gone:
         _to_ingest = [
-            fid for fid in _to_ingest if (cf_repo.get(fid) or {}).get("corpus_id") not in (None, collection_id)
+            fid for fid in _to_ingest if (moved := cf_repo.get(fid)) and file_corpora_repo().get(moved["corpus_id"])
         ]
 
     if _defer_purge_to_ordered_job:
