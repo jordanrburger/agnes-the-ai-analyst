@@ -30,6 +30,7 @@ RERANK_SECTION_CHARS = 2500
 SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
+FALLBACK_FLOOR_MS = 500
 
 SEMANTIC = "semantic"
 DEGRADED = "degraded"
@@ -223,7 +224,17 @@ def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs:
             outcome.partial = True
     except Exception:
         log.exception("artifacts: semantic search failed")
-    rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
+    try:
+        with bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
+            rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
+    except sa.exc.TimeoutError:
+        log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
+        rows, total, outcome.partial = [], 0, True
+    except sa.exc.DBAPIError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        log.info("artifacts: search fallback cut: the search deadline cancelled the query")
+        rows, total, outcome.partial = [], 0, True
     return SearchOutcome(
         rows=rows, total=total, mode=DEGRADED, partial=outcome.partial, refresh_index=outcome.refresh_index
     )
