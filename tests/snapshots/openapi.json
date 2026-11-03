@@ -166879,7 +166879,7 @@
     },
     "/api/artifacts/{artifact_id}/archive": {
       "get": {
-        "description": "Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),\nall comments, replies and form responses, decisions, related links, the cover and the settings.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "description": "Export the whole artifact as one ZIP (schema 2): a vault to read in Obsidian (a `README.md`, `Home.md`\nand one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.\nScope `history` (default) carries every retained revision, every page (trashed ones too), all comments,\nreplies and form responses, decisions, related links, the cover and the settings; scope `current` only the\nrevision each page displays, with all comments and decisions.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "export_artifact_api_artifacts__artifact_id__archive_get",
         "parameters": [
           {
@@ -166888,6 +166888,22 @@
             "required": true,
             "schema": {
               "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`history` carries every retained revision and the trashed pages; `current` only each page's displayed revision.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "history",
+              "description": "`history` carries every retained revision and the trashed pages; `current` only each page's displayed revision.",
+              "enum": [
+                "history",
+                "current"
+              ],
+              "title": "Scope",
               "type": "string"
             }
           },

@@ -2229,14 +2229,21 @@ def export_cmd(
         None, "--output", "-o", help="File to write (default: <artifact id>.zip in the current directory)"
     ),
     force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
+    scope: str = typer.Option(
+        "history",
+        "--scope",
+        help="history: every retained revision and the trashed Pages; current: only each Page's displayed revision",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Download a whole artifact and its history as one ZIP file.
+    """Download a whole artifact as one ZIP file that reads like an Obsidian vault.
 
-    The archive holds all versions, Pages, comments, decisions and settings. Needs
-    Editor access (or admin). People appear by display name only; sharing, links,
-    passwords, webhooks and live-data settings are never included. The archive is
-    checked before it is written, and the command prints its path, size and counts.
+    The archive holds a README, Home.md and one Markdown file per Page, plus the
+    byte-exact history under .agnes/ that an artifact import restores. Comments,
+    decisions and settings are included. Needs Editor access (or admin). People appear
+    by display name only; sharing, links, passwords, webhooks and live-data settings
+    are never included. The archive is checked before it is written, and the command
+    prints its path, size and counts.
 
     Server-only: the archive is built on the server and never assembled locally.
     """
@@ -2245,6 +2252,9 @@ def export_cmd(
 
     from src.artifacts import transfer
 
+    if scope not in ("history", "current"):
+        typer.echo("Error: --scope must be history or current", err=True)
+        raise typer.Exit(2)
     target = output or Path(f"{artifact_id}.zip")
     if target.exists() and not force:
         typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
@@ -2254,7 +2264,9 @@ def export_cmd(
     try:
         with (
             os.fdopen(fd, "wb") as handle,
-            api_get_stream(f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S) as resp,
+            api_get_stream(
+                f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S, params={"scope": scope}
+            ) as resp,
         ):
             if resp.status_code != 200:
                 resp.read()
@@ -2281,6 +2293,7 @@ def export_cmd(
         "path": str(target),
         "bytes": target.stat().st_size,
         "export_id": manifest.export_id,
+        "scope": manifest.scope,
         **manifest.counts(),
     }
     if as_json:
