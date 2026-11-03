@@ -137,8 +137,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
     unwrap(api.GET('/api/artifacts/{artifact_id}/space-curation', path(id))),
   saveSpaceCuration: (id: string, body: components['schemas']['SpaceCurationInput']) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/space-curation', { ...path(id), body })),
-  spaces: (id: string) =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
+  spaces: (id: string) => unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
   setSpace: (id: string, enabled: boolean) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/space', { ...path(id), body: { enabled } })),
   addSpaceMember: (id: string, memberId: string) =>

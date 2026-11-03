@@ -113,15 +113,9 @@ describe('artifact detail model', () => {
     expect(spaceReaderHref('https://reader.example/p/child-share', undefined, undefined)).toBe(
       'https://reader.example/p/child-share',
     )
-    expect(spaceManageHref('child-internal-id', undefined)).toBe(
-      '/artifacts/child-internal-id',
-    )
+    expect(spaceManageHref('child-internal-id', undefined)).toBe('/artifacts/child-internal-id')
     expect(
-      spaceReaderHref(
-        '/p/child-share?v=7',
-        'https://reader.example/p/parent-share',
-        space,
-      ),
+      spaceReaderHref('/p/child-share?v=7', 'https://reader.example/p/parent-share', space),
     ).toBe('https://reader.example/p/child-share?v=7&space=parent-share-not-internal-id')
   })
 

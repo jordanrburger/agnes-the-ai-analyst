@@ -139,8 +139,7 @@ export const spaceReaderHref = (
     if (ids.length) {
       query.set('space', ids.at(-1)!)
       if (path?.length) query.set('space_path', ids.join(','))
-      for (const [key, value] of Object.entries(spaceViewHints(hints ?? {})))
-        query.set(key, value)
+      for (const [key, value] of Object.entries(spaceViewHints(hints ?? {}))) query.set(key, value)
     }
     member.search = query.toString()
     member.hash = ''
@@ -177,8 +176,7 @@ export const spaceViewHints = (raw: Record<string, unknown>): Record<string, str
     )
       result[key] = String(Number(value))
   }
-  if (typeof raw.space_q === 'string' && raw.space_q.length <= 200)
-    result.space_q = raw.space_q
+  if (typeof raw.space_q === 'string' && raw.space_q.length <= 200) result.space_q = raw.space_q
   return result
 }
 

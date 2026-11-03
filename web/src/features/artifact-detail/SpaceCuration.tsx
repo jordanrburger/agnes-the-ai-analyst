@@ -50,8 +50,8 @@ export function SpaceCuration({
           details={{ summary: 'Technical details', body: curation.error.message }}
           actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
         >
-          Could not load space settings. You can still open, manage or remove accessible
-          members below, then retry.
+          Could not load space settings. You can still open, manage or remove accessible members
+          below, then retry.
         </Note>
         {errorFallback}
       </>
@@ -180,8 +180,7 @@ function CurationDraft({
       {readerUrl && (
         <AppLink
           href={
-            spaceReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ??
-            readerUrl
+            spaceReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ?? readerUrl
           }
           target="_blank"
           rel="noopener noreferrer"
@@ -268,10 +267,10 @@ function CurationDraft({
           <p className="tw:m-0 tw:text-muted-foreground">
             Readers can always open or close the map, including on a custom Home Page. Anyone who
             can open this space can see its direct member titles in the map, including locked
-            members. This includes visitors to a public space. Content access is unchanged;
-            children of locked members stay hidden. Scripts in authored HTML can also read the
-            navigation names, roles and structure, even if their author cannot open the space.
-            Document contents and live data retain their own access rules.
+            members. This includes visitors to a public space. Content access is unchanged; children
+            of locked members stay hidden. Scripts in authored HTML can also read the navigation
+            names, roles and structure, even if their author cannot open the space. Document
+            contents and live data retain their own access rules.
           </p>
         </>
       )}
