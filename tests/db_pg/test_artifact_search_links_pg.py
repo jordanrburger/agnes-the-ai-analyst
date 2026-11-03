@@ -899,6 +899,7 @@ def array_sections(monkeypatch):
         def cancel(self):
             pass
 
+    monkeypatch.setattr(section_vectors, "signal", lambda *args: None)
     monkeypatch.setattr(links, "embeddings_config", lambda: config)
     monkeypatch.setattr(links, "embed", embed)
     monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
@@ -917,7 +918,10 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
 
+    from src.artifacts import section_vectors
     from src.repositories import artifacts_repo
+
+    sections, config = array_sections
 
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     near = _create(c, me, "Wetlands", "The capybara habitat report.")["id"]
@@ -935,6 +939,7 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
             sa.text("SELECT count(*) FROM artifact_search_sections WHERE cardinality(embedding) = 4")
         ).scalar()
     assert kind == "real[]" and stored >= 2
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
 
     body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).json()
     assert body["search_mode"] == "semantic"
@@ -944,12 +949,16 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
 
 def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+
+    sections, config = array_sections
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other = _auth(_other_user(state_backend))
     secret = _create(c, me, "Private", "The capybara salary list.")["id"]
     shared = _create(c, me, "Shared", "The capybara roadmap.", instance_audience="everyone")["id"]
     assert run_index_job({"artifact_id": secret}) == {"status": "indexed"}
     assert run_index_job({"artifact_id": shared}) == {"status": "indexed"}
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
 
     body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=other).json()
     assert body["search_mode"] == "semantic"
@@ -958,8 +967,6 @@ def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_b
 
 def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
-    import time
-
     from src.artifacts import section_vectors
     from src.repositories import artifacts_repo
     from src.repositories.artifact_search_sections_pg import SectionRow
@@ -976,7 +983,7 @@ def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backe
         return [s for a, s in zip(found["v_artifact"], found["v_sim"]) if a == artifact_id]
 
     def refreshed():
-        return section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+        return section_vectors.load(sections, config.fingerprint, config.dimensions)
 
     snapshot = refreshed()
     assert {one, two} <= set(snapshot.generations)
@@ -1001,12 +1008,10 @@ def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backe
 
 
 def _memory_hits(user_id: str, sections, config, **kw) -> list[dict]:
-    import time
-
     from src.artifacts import section_vectors
     from src.repositories import artifacts_repo
 
-    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+    snapshot = section_vectors.load(sections, config.fingerprint, config.dimensions)
     scorer = snapshot.scorer([1.0, 0.0, 0.0, 0.0])
     memory = kw.pop("memory", None) or scorer.sections_for([])
     return artifacts_repo().semantic_candidates(
@@ -1048,24 +1053,56 @@ def test_a_stale_generation_never_gets_a_similarity(state_backend, seeded_app_bo
 
 
 def _memory_scorer_sections(sections, config, pool):
-    import time
-
     from src.artifacts import section_vectors
 
-    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+    snapshot = section_vectors.load(sections, config.fingerprint, config.dimensions)
     return snapshot.scorer([1.0, 0.0, 0.0, 0.0]).sections_for([])(pool)
 
 
-def test_a_section_index_above_the_memory_ceiling_degrades_to_words(
+def test_a_lowered_ceiling_evicts_a_warm_cache_and_a_cold_cache_degrades(
     state_backend, seeded_app_both, array_sections, monkeypatch
 ):
     _skip_unless_pg(state_backend)
     from src.artifacts import section_vectors
 
+    sections, config = array_sections
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = _create(c, me, "Wetlands", "The capybara habitat report.")["id"]
     assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    cold = c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()
+    assert cold["search_mode"] == "degraded" and [r["id"] for r in cold["data"]] == [aid]
+
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
+    assert c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()["search_mode"] == "semantic"
+
     monkeypatch.setattr(section_vectors, "memory_max_sections", lambda: 0)
-    body = c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()
-    assert body["search_mode"] == "degraded"
-    assert [r["id"] for r in body["data"]] == [aid]
+    assert c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()["search_mode"] == "degraded"
+    assert section_vectors._SNAPSHOT is None
+
+
+def test_the_pool_widens_past_a_stale_high_score_to_a_better_artifact(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    sections, config = array_sections
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    stale = _create(c, me, "Stale", "The capybara old text.")["id"]
+    better = _create(c, me, "Better", "The capybara new text.")["id"]
+    assert run_index_job({"artifact_id": stale}) == {"status": "indexed"}
+    assert run_index_job({"artifact_id": better}) == {"status": "indexed"}
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_search_sections SET embedding = CAST('{0.6,0.8,0,0}' AS real[]) WHERE artifact_id = :id"
+            ),
+            {"id": better},
+        )
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET version_number = 99 WHERE artifact_id = :id"), {"id": stale}
+        )
+    owner = artifacts_repo().get(better)["owner_user_id"]
+    found = _memory_hits(owner, sections, config, limit=1, ann_sections=1)
+    assert [e["id"] for e in found] == [better]

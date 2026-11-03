@@ -206,7 +206,7 @@ def _semantic(
             from src.artifacts import section_vectors
 
             try:
-                snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, deadline)
+                snapshot = section_vectors.current(sections, config.fingerprint, config.dimensions)
             except section_vectors.Timeout as exc:
                 raise _Cut(str(exc)) from exc
             except section_vectors.Unavailable as exc:

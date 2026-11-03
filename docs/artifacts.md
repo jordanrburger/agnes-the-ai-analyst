@@ -1742,11 +1742,15 @@ restoring an artifact enqueue its index job (with `better_search` on).
 index job writes the embeddings as arrays and a search ranks them in the app process:
 `src/artifacts/section_vectors.py` keeps every section vector of the current model
 fingerprint in memory (float32, normalised once, about 41 MB per 10,000 sections at 1,024
-dimensions) and scores the query by exact cosine. Each search first reads
-`artifact_id, max(generation)` per artifact (a delete writes a tombstone row with a new
-generation), reloads only the artifacts whose generation changed, drops the ones that
-disappeared and reloads everything when the model fingerprint changes. The best sections
-become the candidate pool, and the same access-filtered SQL as the `vector` path ranks
+dimensions) and scores the query by exact cosine. A background thread per process loads
+and refreshes the vectors, outside any search: it reads `artifact_id, max(generation)` per
+artifact (a delete writes a tombstone row with a new generation), reloads only the
+artifacts whose generation changed, drops the ones that disappeared and reloads everything
+when the model fingerprint changes. A search only signals that thread and uses the
+published snapshot; until the first load finishes, or when the index is above
+`search.memory_max_sections`, it answers with word matching. The best artifacts become the
+candidate pool, widened until enough accessible ones are found, and the same
+access-filtered SQL as the `vector` path ranks
 them with the similarities passed in, so access control stays in the database.
 
 **The `vector` extension added later.** To move the index into the database, install

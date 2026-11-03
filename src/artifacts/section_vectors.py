@@ -8,14 +8,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-import sqlalchemy as sa
 
 from src.artifacts.search_models import memory_max_sections
-from src.db_pg import exceeded_statement_bound
 
 log = logging.getLogger(__name__)
 
-LOAD_CHUNK = 50
+LOAD_CHUNK = 200
+STATEMENT_TIMEOUT_MS = 60000
+WARM_INTERVAL_SECONDS = 1.0
+WARM_BACKOFF_SECONDS = 30.0
 SIM_KEYS = ("v_artifact", "v_page", "v_ordinal", "v_version", "v_generation", "v_sim", "v_near")
 
 
@@ -152,31 +153,78 @@ def _too_large(ceiling: int) -> None:
     raise TooLarge("the section vectors exceed the memory ceiling")
 
 
-def refresh(sections: Any, fingerprint: str, dimensions: int, deadline: float) -> Snapshot:
+def _published(key: tuple) -> Snapshot | None:
+    with _STATE:
+        found = _SNAPSHOT
+    return found if found is not None and found.key == key else None
+
+
+def current(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
     key = (sections.cache_key(), fingerprint, int(dimensions))
+    signal(sections, fingerprint, int(dimensions))
+    found = _published(key)
+    if found is None:
+        raise Timeout("the section vectors are still loading")
     ceiling = memory_max_sections()
-    old = _current(key)
-    if len(old.ids) > ceiling:
+    if len(found.ids) > ceiling:
         _too_large(ceiling)
-    changed, gone = _diff(old, sections.generations())
-    if not changed and not gone:
-        return old
-    if old.generations:
-        if not _BUILD.acquire(blocking=False):
-            return old
-    elif not _BUILD.acquire(timeout=max(deadline - time.monotonic(), 0)):
-        raise Timeout("the section vectors are being loaded")
-    try:
-        old = _current(key)
+    return found
+
+
+def load(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
+    key = (sections.cache_key(), fingerprint, int(dimensions))
+    with _BUILD:
+        ceiling = memory_max_sections()
+        published = _published(key)
+        old = published if published is not None else Snapshot(key=key)
         if len(old.ids) > ceiling:
             _too_large(ceiling)
         generations = sections.generations()
         changed, gone = _diff(old, generations)
         if not changed and not gone:
+            if published is None:
+                _publish(old)
             return old
-        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), deadline, ceiling)
-    finally:
-        _BUILD.release()
+        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), ceiling)
+
+
+_WAKE = threading.Event()
+_TARGET: tuple[Any, str, int] | None = None
+_THREAD: threading.Thread | None = None
+
+
+def signal(sections: Any, fingerprint: str, dimensions: int) -> None:
+    global _TARGET, _THREAD
+    with _STATE:
+        _TARGET = (sections, fingerprint, dimensions)
+        if _THREAD is None or not _THREAD.is_alive():
+            _THREAD = threading.Thread(target=_warm, name="artifact-section-vectors", daemon=True)
+            _THREAD.start()
+    _WAKE.set()
+
+
+def _warm() -> None:
+    last_error = ""
+    while True:
+        _WAKE.wait()
+        _WAKE.clear()
+        with _STATE:
+            target = _TARGET
+        if target is None:
+            continue
+        try:
+            load(*target)
+            last_error = ""
+            time.sleep(WARM_INTERVAL_SECONDS)
+        except TooLarge:
+            time.sleep(WARM_INTERVAL_SECONDS)
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            if message != last_error:
+                last_error = message
+                log.exception("artifacts: loading the section vectors failed")
+            time.sleep(WARM_BACKOFF_SECONDS)
+            _WAKE.set()
 
 
 def _build(
@@ -187,7 +235,6 @@ def _build(
     gone: list[str],
     fingerprint: str,
     dims: int,
-    deadline: float,
     ceiling: int,
 ) -> Snapshot:
     global _warned
@@ -210,49 +257,29 @@ def _build(
     new_versions: list[int] = []
     new_generations: list[int] = []
     filled = kept
-    loaded: list[str] = []
-    timed_out = False
     for start in range(0, len(changed), LOAD_CHUNK):
-        if time.monotonic() >= deadline:
-            timed_out = True
-            break
-        chunk = changed[start : start + LOAD_CHUNK]
-        mark = (filled, len(new_ids))
-        try:
-            for batch in sections.vectors(
-                chunk, fingerprint, dims, timeout_ms=max(1, int((deadline - time.monotonic()) * 1000))
-            ):
-                if filled + len(batch) > capacity:
-                    raise Unavailable("the section index changed while it was loading")
-                block = np.array([r[5] for r in batch], dtype=np.float32)
-                matrix[filled : filled + len(batch)] = _normalise(block)
-                new_ids.extend(r[0] for r in batch)
-                new_pages.extend(r[1] for r in batch)
-                new_ordinals.extend(r[2] for r in batch)
-                new_versions.extend(r[3] for r in batch)
-                new_generations.extend(r[4] for r in batch)
-                filled += len(batch)
-                if time.monotonic() >= deadline:
-                    raise Timeout("the search deadline passed while loading")
-        except (Timeout, sa.exc.DBAPIError) as exc:
-            if isinstance(exc, sa.exc.DBAPIError) and not exceeded_statement_bound(exc):
-                raise
-            filled = mark[0]
-            for rows in (new_ids, new_pages, new_ordinals, new_versions, new_generations):
-                del rows[mark[1] :]
-            timed_out = True
-            break
-        loaded.extend(chunk)
+        for batch in sections.vectors(
+            changed[start : start + LOAD_CHUNK], fingerprint, dims, timeout_ms=STATEMENT_TIMEOUT_MS
+        ):
+            if filled + len(batch) > capacity:
+                raise Unavailable("the section index changed while it was loading")
+            block = np.array([r[5] for r in batch], dtype=np.float32)
+            matrix[filled : filled + len(batch)] = _normalise(block)
+            new_ids.extend(r[0] for r in batch)
+            new_pages.extend(r[1] for r in batch)
+            new_ordinals.extend(r[2] for r in batch)
+            new_versions.extend(r[3] for r in batch)
+            new_generations.extend(r[4] for r in batch)
+            filled += len(batch)
     if filled > memory_max_sections():
         _too_large(memory_max_sections())
     matrix = matrix[:filled].copy() if filled < capacity else matrix
     ids = np.concatenate([old.ids[keep], np.array(new_ids, dtype=object)])
     names, codes = np.unique(ids, return_inverse=True) if len(ids) else (_empty_ids(), _empty_ints())
-    dropped = set(changed) | set(gone)
-    kept_generations = {a: g for a, g in old.generations.items() if a not in dropped}
     snapshot = Snapshot(
         key=old.key,
-        generations=kept_generations | {a: generations[a] for a in loaded},
+        generations={a: g for a, g in old.generations.items() if a not in set(changed) | set(gone)}
+        | {a: generations[a] for a in changed},
         ids=ids,
         pages=np.concatenate([old.pages[keep], np.array(new_pages, dtype=object)]),
         ordinals=np.concatenate([old.ordinals[keep], np.array(new_ordinals, dtype=np.int64)]),
@@ -263,9 +290,5 @@ def _build(
         matrix=matrix,
     )
     _publish(snapshot)
-    if timed_out:
-        if old.generations:
-            return old
-        raise Timeout("the section vectors are still loading")
     _warned = False
     return snapshot
