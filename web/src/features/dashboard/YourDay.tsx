@@ -420,14 +420,14 @@ export function NeedsYouCard({
   now = new Date(),
   onRetry,
 }: {
-  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean }
+  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean; inboxTotal?: number }
   total?: number
   now?: Date
   onRetry?: () => void
 }) {
   const count = group.state === 'ready' ? (total ?? group.items.length) : 0
   const shown = group.state === 'ready' ? group.items : []
-  const more = group.counts ? needsYouMore(group.counts, shown, count) : []
+  const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
   const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard

@@ -357,14 +357,12 @@ const byNeed = (a: DayItem, b: DayItem) => urgency(a) - urgency(b) || timeOf(b) 
 
 export const NEEDS_SHOWN = 5
 
-const loadedCount = (counts: NeedCounts) => counts.agent + counts.inbox + counts.signal
-
 export function needsYouMore(
   counts: NeedCounts,
   shown: DayItem[],
-  total = loadedCount(counts),
+  inboxTotal = counts.inbox,
 ): { label: string; href: string }[] {
-  const unloaded = Math.max(0, total - loadedCount(counts))
+  const unloaded = Math.max(0, inboxTotal - counts.inbox)
   const left = (kind: NeedKind) =>
     counts[kind] -
     shown.filter((item) => item.kind === kind).length +
