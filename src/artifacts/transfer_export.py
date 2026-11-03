@@ -19,6 +19,7 @@ import sqlalchemy as sa
 
 from src.artifacts import transfer
 from src.artifacts.errors import InvalidContent, NotFound
+from src.artifacts.pages import home_page_id
 from src.artifacts.transfer import (
     HISTORY_ROOT,
     HOME_PAGE_ID,
@@ -73,12 +74,12 @@ _PAGE_VERSION_COLUMNS = (
     "pv.imported_author_name, pv.imported_created_at, pv.imported_original_id"
 )
 _THREAD_COLUMNS = (
-    "id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
+    "id, page_id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
     "status_at, author_user_id, created_at, imported_author_name, imported_created_at, imported_original_id, "
     "imported_status_by_name"
 )
 _DECISION_COLUMNS = (
-    "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, version_number, "
+    "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, page_id, version_number, "
     "source_thread_ids, supersedes_id, recorded_by, created_at, imported_author_name, imported_created_at, "
     "imported_original_id, imported_recorder_name"
 )
@@ -585,7 +586,6 @@ def _build_manifest(
     page_numbers: dict[str, set[int]] = {}
     for revision in revisions:
         page_numbers.setdefault(revision.page_id, set()).add(revision.number)
-    home_numbers = page_numbers.get(HOME_PAGE_ID, set())
     replies: dict[str, list[ReplyEntry]] = {}
     for reply in snap["replies"]:
         replies.setdefault(reply["thread_id"], []).append(
@@ -597,31 +597,46 @@ def _build_manifest(
                 provenance=_provenance(reply),
             )
         )
-    comments = [
-        CommentEntry(
-            id=t["id"],
-            target=CommentTarget(
-                page_id=HOME_PAGE_ID,
-                revision=res.keep("comment_version", t["id"], t["version_number"], home_numbers),
-                selector=t.get("selector"),
-            ),
-            title=t.get("title"),
-            body=t["body"],
-            origin=t.get("origin") or "comment",
-            status=t["status"],
-            addressed_in_revision=res.keep(
-                "comment_addressed_in", t["id"], t.get("addressed_in_version"), home_numbers
-            ),
-            status_note=t.get("status_note"),
-            status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
-            status_at=_iso(t.get("status_at")),
-            author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
-            created_at=_claimed_time(t, "created_at"),
-            provenance=_provenance(t),
-            replies=replies.get(t["id"], []),
+    own_home = home_page_id(art["id"])
+    page_ids = {p["id"] for p in snap["pages"]}
+
+    def archive_page(stored: str | None) -> str | None:
+        if stored is None or stored == own_home:
+            return HOME_PAGE_ID
+        return stored if stored in page_ids else None
+
+    comments: list[CommentEntry] = []
+    for t in snap["threads"]:
+        target_page = archive_page(t.get("page_id"))
+        if target_page is None:
+            res.omissions.append(f"unavailable_reference:comment_page:{t['id']}:{t.get('page_id')}")
+            thread_ids.discard(t["id"])
+            continue
+        valid_numbers = page_numbers.get(target_page, set())
+        comments.append(
+            CommentEntry(
+                id=t["id"],
+                target=CommentTarget(
+                    page_id=target_page,
+                    revision=res.keep("comment_version", t["id"], t["version_number"], valid_numbers),
+                    selector=t.get("selector"),
+                ),
+                title=t.get("title"),
+                body=t["body"],
+                origin=t.get("origin") or "comment",
+                status=t["status"],
+                addressed_in_revision=res.keep(
+                    "comment_addressed_in", t["id"], t.get("addressed_in_version"), valid_numbers
+                ),
+                status_note=t.get("status_note"),
+                status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
+                status_at=_iso(t.get("status_at")),
+                author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
+                created_at=_claimed_time(t, "created_at"),
+                provenance=_provenance(t),
+                replies=replies.get(t["id"], []),
+            )
         )
-        for t in snap["threads"]
-    ]
     decision_ids = {d["id"] for d in snap["decisions"]}
     decisions: list[DecisionEntry] = []
     for d in snap["decisions"]:
@@ -632,7 +647,21 @@ def _build_manifest(
         if supersedes is not None and supersedes not in decision_ids:
             res.omissions.append(f"unavailable_reference:decision_supersedes:{d['id']}:{supersedes}")
             supersedes = None
-        number = res.keep("decision_version", d["id"], d.get("version_number"), home_numbers)
+        decision_target: RevisionTarget | None = None
+        stored_page = d.get("page_id")
+        if stored_page is None and d.get("version_number") is not None:
+            stored_page = own_home
+        if stored_page is not None:
+            decision_page = archive_page(stored_page)
+            if decision_page is None:
+                res.omissions.append(f"unavailable_reference:decision_page:{d['id']}:{stored_page}")
+            else:
+                decision_target = RevisionTarget(
+                    page_id=decision_page,
+                    revision=res.keep(
+                        "decision_version", d["id"], d.get("version_number"), page_numbers.get(decision_page, set())
+                    ),
+                )
         decisions.append(
             DecisionEntry(
                 id=d["id"],
@@ -642,7 +671,7 @@ def _build_manifest(
                 outcome=d["outcome"],
                 decided_by_name=clean_name(d.get("decided_by_name")) or res.user(d.get("decided_by_user_id")),
                 decided_at=_iso(d["decided_at"]) or exported_at,
-                target=RevisionTarget(page_id=HOME_PAGE_ID, revision=number) if number is not None else None,
+                target=decision_target,
                 source_thread_ids=[x for x in sources if x in thread_ids],
                 supersedes=supersedes,
                 recorded_by_name=_attributed(d, "imported_recorder_name", res.user(d.get("recorded_by"))),

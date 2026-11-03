@@ -218,7 +218,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         is_space = artifact_spaces_repo().get(pub["id"]) is not None
         has_pages = bool(artifact_pages_repo().list(pub["id"]))
     actor = _actor(user, level=level)
-    comments = svc.list_comments(actor=actor, artifact_id=pub["id"])
+    comments = svc.list_comments(actor=actor, artifact_id=pub["id"], all_pages=True)
     entry = edit_entry(request.app, user, pub, level)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,

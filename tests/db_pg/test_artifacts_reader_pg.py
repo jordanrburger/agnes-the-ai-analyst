@@ -850,6 +850,34 @@ def test_space_root_navigation_and_document_menu_are_independent(
     assert bool(contextual.select('script[src="/_static/reader-menu.js"]')) == menu
 
 
+def test_a_reader_passage_comment_with_a_page_and_no_version_anchors_on_that_pages_head(
+    client, published, reader_space, pg_engine_at_head, monkeypatch
+):
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    member = published["artifact"]
+    pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
+    page = ArtifactPagesService(published["service"], pages_repo).create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Appendix", markdown=f"# Appendix\n\n{QUOTE}"
+    )
+    assert member["head_version"] is not None
+    created = client.post(
+        f"/p/{member['share_id']}/comments",
+        headers=published["commenter"],
+        json={"page_id": page["id"], "exact": QUOTE, "body": "which segment?"},
+    )
+    assert created.status_code == 201, created.text
+    with pg_engine_at_head.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT page_id, version_number FROM artifact_comment_threads WHERE artifact_id = :id"),
+            {"id": member["id"]},
+        ).one()
+    assert tuple(row) == (page["id"], 1)
+
+
 def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     client, published, reader_space, pg_engine_at_head, monkeypatch
 ):
@@ -951,8 +979,13 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     canonical_home = client.get(
         f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/v/1", follow_redirects=False
     )
-    assert canonical_home.status_code == home.status_code and canonical_home.headers["location"] == home.headers["location"]
-    canonical_raw = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/raw", follow_redirects=False)
+    assert (
+        canonical_home.status_code == home.status_code
+        and canonical_home.headers["location"] == home.headers["location"]
+    )
+    canonical_raw = client.get(
+        f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/raw", follow_redirects=False
+    )
     assert canonical_raw.headers["location"] == f"/p/{member['share_id']}/raw"
     alias = "ap_" + "c" * 32
     with repo.engine.begin() as conn:

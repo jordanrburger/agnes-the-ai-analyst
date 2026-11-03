@@ -2194,7 +2194,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start"))
+        hidden.update(
+            ("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start")
+        )
     from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
     from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
@@ -2369,6 +2371,7 @@ def _artifact_comment_payload(
     prefix: str,
     suffix: str,
     mentions: list[str] | None = None,
+    page_id: str | None = None,
 ) -> dict:
     """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
     a passage comment (``selector`` = exact + context); without one the
@@ -2384,6 +2387,8 @@ def _artifact_comment_payload(
         payload["title"] = title
     if mentions:
         payload["mentions"] = mentions
+    if page_id is not None:
+        payload["page_id"] = page_id
     return payload
 
 
@@ -13073,6 +13078,8 @@ def register_foundation_tools(
         kind: Literal["passage", "document"] | None = None,
         origin: Literal["comment", "form"] | None = None,
         version: int | None = None,
+        page_id: str | None = None,
+        all_pages: bool = False,
     ) -> dict:
         """List an artifact's comments — both kinds — read them before writing one.
 
@@ -13092,6 +13099,10 @@ def register_foundation_tools(
                              (an answer sent through the document's own form);
                              omit for both.
             version:        Only threads about this version number.
+            page_id:        ``"home"`` or a page id; omit for the home page.
+                             Page comments need the knowledge-spaces switch.
+            all_pages:      ``true`` lists every page the caller may open
+                             (each thread carries its ``page_id``) instead of one.
 
         Returns ``{"data": [{"id", "kind", "version_number", "selector",
         "title", "body", "status", "addressed_in_version", "status_note",
@@ -13113,6 +13124,10 @@ def register_foundation_tools(
             params["origin"] = origin
         if version is not None:
             params["version"] = version
+        if page_id is not None:
+            params["page_id"] = page_id
+        if all_pages:
+            params["all_pages"] = "true"
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
@@ -13164,6 +13179,7 @@ def register_foundation_tools(
         prefix: str = "",
         suffix: str = "",
         mentions: list[str] | None = None,
+        page_id: str | None = None,
     ) -> dict:
         """Comment on an artifact — ONE document comment, or a comment on one quoted passage.
 
@@ -13197,6 +13213,9 @@ def register_foundation_tools(
                              call fails with ``mention_not_allowed`` naming
                              them; you are never notified of your own.
                              Write ``@Name`` in the body too.
+            page_id:        The page it is about: ``"home"`` or a page id;
+                             omit for the home page. ``version`` then means
+                             that page's revision.
 
         Returns the created thread — ``{"id", "kind", "version_number",
         "status": "open", "artifact_title", "url", ...}``. Confirm it to
@@ -13207,7 +13226,14 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         payload = _artifact_comment_payload(
-            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix, mentions=mentions
+            body=body,
+            quote=quote,
+            version=version,
+            title=title,
+            prefix=prefix,
+            suffix=suffix,
+            mentions=mentions,
+            page_id=page_id,
         )
         async with _self_call_client() as c:
             r = await c.post(
@@ -16411,6 +16437,7 @@ def register_foundation_tools(
         version_number: int | None = None,
         source_thread_ids: list[str] | None = None,
         supersedes_id: str | None = None,
+        page_id: str | None = None,
     ) -> dict:
         """Record a decision as an Editor or explicitly granted agent with current independent read access, also while final.
 
@@ -16427,6 +16454,10 @@ def register_foundation_tools(
             decided_by_user_id: The deciding account, when there is one.
             decided_at:         ISO 8601 date or timestamp; now when omitted.
             version_number:     The version it belongs to.
+            page_id:            The page it is about: ``"home"`` or a page id.
+                                 With ``version_number`` and no page it is the
+                                 home page; with neither it stays about the
+                                 whole artifact.
             source_thread_ids:  Comment threads it came from (``artifact_comments``).
             supersedes_id:      The accepted decision this one replaces.
 
@@ -16440,6 +16471,7 @@ def register_foundation_tools(
             "decided_by_user_id": decided_by_user_id,
             "decided_at": decided_at,
             "version_number": version_number,
+            "page_id": page_id,
             "source_thread_ids": source_thread_ids,
             "supersedes_id": supersedes_id,
         }
@@ -16460,6 +16492,9 @@ def register_foundation_tools(
         version_number: int | None = None,
         source_thread_ids: list[str] | None = None,
         supersedes_id: str | None = None,
+        page_id: str | None = None,
+        clear_page: bool = False,
+        clear_version: bool = False,
     ) -> dict:
         """Edit a decision as an Editor or explicitly granted agent with current independent read access.
 
@@ -16473,6 +16508,10 @@ def register_foundation_tools(
             artifact_id:  The artifact's id, share id, or reader link.
             decision_id:  The decision's ``id`` (from ``artifact_decisions``).
             Other fields: as in ``artifact_decision_add``.
+            clear_page:   Remove the page (and with it the revision unless
+                           ``version_number`` is also given): the decision is
+                           about the whole artifact again.
+            clear_version: Remove only the revision; the page stays.
 
         Returns the updated decision. Mirrors
         ``PATCH /api/artifacts/{id}/decisions/{decision_id}`` and
@@ -16488,13 +16527,19 @@ def register_foundation_tools(
             "decided_by_user_id": decided_by_user_id,
             "decided_at": decided_at,
             "version_number": version_number,
+            "page_id": page_id,
             "source_thread_ids": source_thread_ids,
             "supersedes_id": supersedes_id,
         }
+        body = {k: v for k, v in given.items() if v is not None}
+        if clear_page:
+            body["page_id"] = None
+        if clear_version:
+            body["version_number"] = None
         return await _artifact_call(
             "patch",
             f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}",
-            json={k: v for k, v in given.items() if v is not None},
+            json=body,
         )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Decision")

@@ -14507,9 +14507,10 @@ export interface paths {
         };
         /**
          * List Comments
-         * @description The threads the caller may see (all of them, or only their own while
-         *     comments are not visible to everyone — ``scope``), per-status
-         *     ``counts``, and ``may_comment``.
+         * @description The threads of one page the caller may see (all of them, or only their
+         *     own while comments are not visible to everyone — ``scope``), per-status
+         *     ``counts`` for that page, and ``may_comment``. ``page_id`` omitted means
+         *     the home page.
          */
         get: operations["list_comments_api_artifacts__artifact_id__comments_get"];
         put?: never;
@@ -39946,6 +39947,10 @@ export interface components {
             mine?: boolean | null;
             /** Origin */
             origin?: string | null;
+            /** Page Canonical Id */
+            page_canonical_id?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Replies */
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             /** Selector */
@@ -40675,6 +40680,8 @@ export interface components {
             kind?: string | null;
             /** Origin */
             origin?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Quote */
             quote?: string | null;
             /** Reply Count */
@@ -40711,6 +40718,8 @@ export interface components {
             id: string;
             /** Outcome */
             outcome?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Statement */
             statement?: string | null;
             /** Statement Truncated */
@@ -40785,12 +40794,16 @@ export interface components {
         };
         /** ArtifactKnowledgePage */
         ArtifactKnowledgePage: {
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Cli */
             cli: string;
             /** Head Version */
             head_version?: number | null;
             /** Id */
             id: string;
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Mcp */
             mcp: string;
             /** Reader Url */
@@ -49356,6 +49369,11 @@ export interface components {
              */
             outcome: "accepted" | "rejected" | "deferred";
             /**
+             * Page Id
+             * @description The page it is about: 'home' or a page id. With a version and no page it is the home page; with neither it stays about the whole artifact.
+             */
+            page_id?: string | null;
+            /**
              * Rationale
              * @description Markdown: why.
              * @default
@@ -49587,6 +49605,8 @@ export interface components {
             decided_by_user_id?: string | null;
             /** Outcome */
             outcome?: ("accepted" | "rejected" | "deferred") | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Rationale */
             rationale?: string | null;
             /** Source Thread Ids */
@@ -62844,8 +62864,12 @@ export interface components {
         PageContent: {
             /** Artifact Id */
             artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Content */
             content: string;
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
@@ -62904,10 +62928,14 @@ export interface components {
         PageItem: {
             /** Artifact Id */
             artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
             id: string;
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Latest Version */
             latest_version?: number | null;
             /**
@@ -78285,6 +78313,11 @@ export interface components {
              */
             mentions?: string[] | null;
             /**
+             * Page Id
+             * @description The page it is about: 'home' or a page id; omit for the home page. `version` then means a revision of that page.
+             */
+            page_id?: string | null;
+            /**
              * Selector
              * @description {exact, prefix?, suffix?} — a passage comment anchored to this quote; omit for a document comment.
              */
@@ -78335,6 +78368,10 @@ export interface components {
              * @enum {string}
              */
             outcome: "accepted" | "rejected" | "deferred";
+            /** Page Canonical Id */
+            page_canonical_id?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Rationale */
             rationale: string;
             /** Recorded By */
@@ -108242,6 +108279,10 @@ export interface operations {
                 status?: ("open" | "addressed" | "dismissed") | null;
                 kind?: ("passage" | "document") | null;
                 origin?: ("comment" | "form") | null;
+                /** @description The page; the home page when omitted. */
+                page_id?: string | null;
+                /** @description Every page the caller may open instead of one. */
+                all_pages?: boolean;
             };
             header?: {
                 authorization?: string | null;

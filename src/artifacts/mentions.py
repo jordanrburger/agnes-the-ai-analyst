@@ -25,7 +25,12 @@ def _is_person(row: dict | None) -> bool:
 
 
 def user_can_read_thread(
-    user_id: str, artifact: dict, *, author_user_id: str | None, own_access_only: bool = False
+    user_id: str,
+    artifact: dict,
+    *,
+    author_user_id: str | None,
+    own_access_only: bool = False,
+    thread: dict | None = None,
 ) -> bool:
     from app.artifacts.access import effective_level, may_see_all_comments
     from app.auth.access import is_user_admin
@@ -39,6 +44,11 @@ def user_can_read_thread(
     level = effective_level({**row, "is_admin": False if own_access_only else is_admin}, judged)
     if level is None:
         return False
+    if thread is not None:
+        from src.artifacts.service import service
+
+        if not service().comment_page_filter(artifact, level, [thread]):
+            return False
     return may_see_all_comments(level, artifact) or (author_user_id is not None and author_user_id == user_id)
 
 

@@ -929,7 +929,7 @@ def check_consistency(manifest: Manifest) -> None:
         if target.page_id not in pages:
             raise _inconsistent(f"comment {comment.id} points at a page the archive does not list")
         _dangling("comment_version", comment.id, target.revision, numbers[target.page_id], declared)
-        _dangling("comment_addressed_in", comment.id, comment.addressed_in_revision, numbers[HOME_PAGE_ID], declared)
+        _dangling("comment_addressed_in", comment.id, comment.addressed_in_revision, numbers[target.page_id], declared)
     decision_ids = _unique("decision id", [d.id for d in manifest.decisions])
     supersedes: dict[str, str] = {}
     for decision in manifest.decisions:

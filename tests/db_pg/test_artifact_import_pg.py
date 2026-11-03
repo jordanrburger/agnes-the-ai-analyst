@@ -1687,8 +1687,6 @@ def _page_html_only(page_id):
 
 
 UNSUPPORTED = {
-    "comment_on_a_page": (_comment_on, "comment:page-comment@"),
-    "decision_on_a_page": (_decision_on, "decision:page-decision@"),
     "page_queries": (_page_queries, "(queries)"),
     "page_system_ref": (_page_with(design_system_ref="ds_x@1"), "(system_refs)"),
     "page_html_only": (_page_html_only, "(html_only)"),
