@@ -52,6 +52,46 @@ def _pages(engine, artifact_id: str) -> list[dict]:
         ]
 
 
+_TRIGGERS = (
+    ("trg_artifacts_create_home_page", "artifacts"),
+    ("trg_artifact_pages_identity_guard", "artifact_pages"),
+    ("trg_artifact_page_versions_home_guard", "artifact_page_versions"),
+)
+_FUNCTIONS = ("artifacts_create_home_page", "artifact_pages_identity_guard", "artifact_page_versions_home_guard")
+
+
+def _trigger_definitions(engine) -> list[str]:
+    with engine.connect() as conn:
+        triggers = [
+            conn.execute(
+                sa.text("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = :n AND NOT tgisinternal"),
+                {"n": name},
+            ).scalar()
+            for name, _ in _TRIGGERS
+        ]
+        functions = [
+            conn.execute(sa.text("SELECT pg_get_functiondef(CAST(:f AS regproc))"), {"f": name}).scalar()
+            for name in _FUNCTIONS
+        ]
+    return [" ".join(text.replace("CREATE OR REPLACE", "CREATE").split()) for text in (*triggers, *functions)]
+
+
+def _run_migration_triggers(engine) -> None:
+    import importlib.util
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    spec = importlib.util.spec_from_file_location(
+        "_home_page_migration", REPO_ROOT / "migrations" / "versions" / "0471_artifact_home_page.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            module._create_triggers()
+
+
 def test_upgrade_backfills_one_home_per_artifact_and_downgrade_keeps_real_pages(pg_engine):
     from alembic import command
 
@@ -355,6 +395,15 @@ def test_a_create_all_schema_gets_the_same_triggers_and_creates_artifacts(pg_eng
                 ),
                 {"p": _home_id(row["id"])},
             )
+    created = _trigger_definitions(pg_engine)
+    assert len(created) == 6
+    with pg_engine.begin() as conn:
+        for name, table in _TRIGGERS:
+            conn.execute(sa.text(f"DROP TRIGGER {name} ON {table}"))
+        for function in _FUNCTIONS:
+            conn.execute(sa.text(f"DROP FUNCTION {function}()"))
+    _run_migration_triggers(pg_engine)
+    assert _trigger_definitions(pg_engine) == created
 
 
 def test_a_home_id_is_not_found_or_moved_by_the_planned_page_lookups(pg_engine_at_head):
