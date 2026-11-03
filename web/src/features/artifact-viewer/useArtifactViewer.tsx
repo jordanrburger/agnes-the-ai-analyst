@@ -39,6 +39,7 @@ import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from '
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
+import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 
 function storage(): Storage | null {
@@ -137,6 +138,7 @@ export function useArtifactViewer(
   const spacesOn =
     !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
   const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
+  const spaceHome = useSpaceHome(api, id, spacesOn && !!spaceContext.data?.is_space)
   const appearsIn = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
@@ -694,6 +696,20 @@ export function useArtifactViewer(
           ctx={versionsCtx}
           pair={comparing}
           onClose={closeCompare}
+        />
+      ) : !trashed && showing === head && spaceContext.data?.is_space && spaceHome.isPending ? (
+        <StateView size="page" state="loading" message="Loading the space…" />
+      ) : !trashed &&
+        showing !== null &&
+        showing === head &&
+        spaceHome.data?.home_mode === 'index' ? (
+        <SpaceHome
+          api={api}
+          id={id}
+          shareId={a.share_id}
+          url={a.url}
+          trail={trail.steps.map((s) => s.shareId)}
+          first={spaceHome.data}
         />
       ) : trashed || showing === null || !a.url ? (
         <StateView

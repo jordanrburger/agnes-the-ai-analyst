@@ -74,3 +74,8 @@
   desktop, remembers your choice for the session, and on a phone opens only from its button as a sheet. An
   artifact that sits in several spaces, opened without a path, offers the spaces to explore. "Open full map"
   opens the space map on the reader. Links inside the settings sheet's Space and Pages sections keep the path.
+  A space whose Home Page is "Automatic overview" shows that overview in the viewer instead of its authored
+  body: the documents you can open, grouped as the owner set them (ungrouped ones under "Other documents"), as
+  cards, compact cards or a list, with covers, a filter over titles, summaries and groups, "Show more documents"
+  and "Read as Markdown". Opening one keeps you in the space. An older version picked in the version menu still
+  shows that version's authored body.

@@ -1,0 +1,115 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
+import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
+import { spaceManageHref } from '../artifact-detail/model'
+
+type SpaceIndex = components['schemas']['SpaceIndex']
+
+const PAGE = 50
+
+async function fetchIndex(api: ApiClient, id: string, q: string, offset: number) {
+  const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/space-index', {
+    params: { path: { artifact_id: id }, query: { limit: PAGE, offset, q } },
+  } as never)
+  if (error || !response.ok) throw new Error('The space couldn’t be loaded.')
+  return data as unknown as SpaceIndex
+}
+
+export function useSpaceHome(api: ApiClient, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['artifact-viewer', id, 'space-home'],
+    queryFn: () => fetchIndex(api, id, '', 0),
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+function useDebounced(value: string, ms: number) {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(value), ms)
+    return () => window.clearTimeout(timer)
+  }, [value, ms])
+  return settled
+}
+
+export function SpaceHome({
+  api,
+  id,
+  shareId,
+  url,
+  trail,
+  first,
+}: {
+  api: ApiClient
+  id: string
+  shareId: string | null | undefined
+  url: string | null | undefined
+  trail: string[]
+  first: SpaceIndex
+}) {
+  const router = useRouter()
+  const [q, setQ] = useState('')
+  const settled = useDebounced(q.trim(), 250)
+  const index = useInfiniteQuery({
+    queryKey: ['artifact-viewer', id, 'space-home', settled],
+    queryFn: ({ pageParam }) => fetchIndex(api, id, settled, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next_offset ?? undefined,
+    ...(settled === '' ? { initialData: { pages: [first], pageParams: [0] } } : {}),
+    staleTime: 30_000,
+  })
+  const pages = index.data?.pages ?? []
+  const path = shareId ? [...trail, shareId] : trail
+  const merged = new Map<string, SpaceOverviewGroup>()
+  for (const page of pages)
+    for (const group of page.groups) {
+      const key = group.label ?? ''
+      const target = merged.get(key) ?? { key: key || 'other', label: group.label ?? '', items: [] }
+      for (const item of group.items)
+        target.items.push({
+          id: item.id,
+          title: item.title,
+          summary: item.summary,
+          cover: item.cover_url ? `/api/artifacts/${encodeURIComponent(item.id)}/cover` : null,
+          href: spaceManageHref(item.id, shareId, path),
+        })
+      merged.set(key, target)
+    }
+  const groups = [...merged.values()].map((g) =>
+    g.label || merged.size === 1 ? g : { ...g, label: 'Other documents' },
+  )
+  const latest = pages.at(-1) ?? first
+  const markdown = url ? `${url}?representation=markdown` : null
+  return (
+    <SpaceOverview
+      layout={first.index_layout}
+      groups={groups}
+      state={
+        index.isError
+          ? 'failed'
+          : index.isPending
+            ? 'loading'
+            : groups.every((g) => g.items.length === 0)
+              ? settled
+                ? 'nothing_found'
+                : 'empty'
+              : 'ready'
+      }
+      search={{ value: q, onChange: setQ }}
+      notice={
+        pages.some((p) => p.partial) ? 'Some connected artifacts are unavailable.' : undefined
+      }
+      more={
+        latest.next_offset != null
+          ? { onClick: () => void index.fetchNextPage(), busy: index.isFetchingNextPage }
+          : undefined
+      }
+      markdownHref={markdown}
+      onOpen={(item) => void router.navigate({ href: item.href })}
+    />
+  )
+}

@@ -6,6 +6,8 @@ export interface IndexCardLinkProps {
   description?: ReactNode
   detail?: ReactNode
   media?: ReactNode
+  /** The media band's height in px; 144 unless a denser grid asks for less. */
+  mediaHeight?: number
   actions?: ReactNode
   onActivate?: () => void
 }
@@ -16,6 +18,7 @@ export function IndexCardLink({
   description,
   detail,
   media,
+  mediaHeight = 144,
   actions,
   onActivate,
 }: IndexCardLinkProps) {
@@ -43,7 +46,7 @@ export function IndexCardLink({
           style={{
             display: 'grid',
             placeItems: 'center',
-            height: 144,
+            height: mediaHeight,
             borderRadius: 'var(--ds-radius-lg)',
             background: 'var(--ds-surface-sunken)',
             overflow: 'hidden',

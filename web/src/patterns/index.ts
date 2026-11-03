@@ -313,6 +313,12 @@ export {
   type ViewerPanel,
 } from './ViewerPage'
 export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
+export {
+  SpaceOverview,
+  type SpaceOverviewGroup,
+  type SpaceOverviewItem,
+  type SpaceOverviewProps,
+} from './SpaceOverview'
 export { RecordBar, type RecordBarPanelToggle, type RecordBarProps } from './RecordBar'
 export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
 export { PanelFilter, type PanelFilterProps } from './PanelFilter'
