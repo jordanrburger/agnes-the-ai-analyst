@@ -44,14 +44,12 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
     "artifact_space_curation": "curation settings and member metadata; untrusted notice, no document body",
     "artifact_space_index": "member titles and summaries with an untrusted notice; generated Markdown is fenced",
     "artifact_space_map": "navigation titles, roles and structure with an untrusted notice; no document text",
+    "graph_type_map": "ontology type names and counts, with an untrusted notice; no document text",
 }
 
-KNOWN_UNFENCED: dict[str, str] = {
-    name: "fact-graph quotes are verbatim document text; fencing needs a budget-aware finalize in compaction"
-    for name in ("graph_search", "graph_neighbors", "graph_edges", "graph_claims")
-} | {
-    "graph_facets": "entity values extracted from documents, with counts",
-    "graph_type_map": "fact and edge type names with counts",
+FENCED_AGAINST_POSTGRES: dict[str, str] = {
+    name: "tests/db_pg/test_graph_mcp_pg.py::test_graph_tools_fence_document_text_and_stay_in_budget"
+    for name in ("graph_search", "graph_neighbors", "graph_edges", "graph_claims", "graph_facets")
 }
 
 CLI_READS = [
@@ -61,6 +59,12 @@ CLI_READS = [
     ["knowledge-repo", "search", "q"],
     ["knowledge-repo", "read", "notes/a.md"],
     ["knowledge-repo", "links", "notes/a.md"],
+    ["graph", "search", "person"],
+    ["graph", "type-map"],
+    ["graph", "facets"],
+    ["graph", "neighbors", "f_1"],
+    ["graph", "edges", "knows"],
+    ["graph", "claims", "f_1"],
 ]
 
 _HIT = {
@@ -100,8 +104,33 @@ _LINKS = {
 }
 
 
+_GRAPH_CLAIM = {"id": "cl_1", "quote": PLANTED, "attrs": {}, "document": {"name": PLANTED}}
+
+_GRAPH_SUBJECT = {
+    "id": "f_1",
+    "type": PLANTED,
+    "aliases": [PLANTED],
+    "attrs": {"status": {"value": PLANTED}},
+    "claim_count": 1,
+    "quote_count": 1,
+}
+
+_GRAPH = {
+    "subjects": [_GRAPH_SUBJECT],
+    "nodes": [_GRAPH_SUBJECT],
+    "edges": [{"id": "e_1", "type": "knows", "src": "f_1", "dst": "f_1", "claims": [_GRAPH_CLAIM]}],
+    "claims": [_GRAPH_CLAIM],
+    "facets": {"client": [{"subject_id": "f_1", "label": PLANTED, "document_count": 1}]},
+    "types": [{"type": PLANTED, "count": 1}],
+    "edge_types": [{"type": PLANTED, "count": 1}],
+    "total": 1,
+}
+
+
 def _respond(request: httpx.Request) -> httpx.Response:
     path = request.url.path
+    if path.startswith("/api/graph/"):
+        return httpx.Response(200, json=_GRAPH, request=request)
     body = _SEARCH if path.endswith("/search") else _LINKS if path.endswith("/links") else _READ
     return httpx.Response(200, json=body, request=request)
 
@@ -155,9 +184,9 @@ def _stdio_server() -> MCPServer:
 @pytest.mark.parametrize("surface", [_foundation_server, _stdio_server], ids=["foundation", "stdio"])
 def test_every_document_read_tool_fences_document_text(planted_server, surface):
     tools = _read_tools(surface())
-    unclassified = sorted(set(tools) - set(FENCED_TOOLS) - set(NO_DOCUMENT_TEXT) - set(KNOWN_UNFENCED))
+    unclassified = sorted(set(tools) - set(FENCED_TOOLS) - set(NO_DOCUMENT_TEXT) - set(FENCED_AGAINST_POSTGRES))
     assert not unclassified, (
-        f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or KNOWN_UNFENCED: {unclassified}"
+        f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or FENCED_AGAINST_POSTGRES: {unclassified}"
     )
     called = []
     for name in sorted(set(tools) & set(FENCED_TOOLS)):
@@ -180,4 +209,4 @@ def test_every_document_read_command_fences_document_text(planted_server, argv):
     assert PLANTED in result.output
     assert not _unfenced(result.output), f"`agnes {' '.join(argv)}` printed document text outside the fence"
     as_json = CliRunner().invoke(app, [*argv, "--json"])
-    assert json.loads(as_json.output)["untrusted"] is True
+    assert json.loads(as_json.stdout)["untrusted"] is True

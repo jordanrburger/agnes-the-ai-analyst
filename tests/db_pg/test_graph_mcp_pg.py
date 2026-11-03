@@ -308,6 +308,58 @@ def test_fact_search_passes_the_candidate_cap_disclosure_through(pg_env, repo, m
     assert result["candidates_capped"] is True
 
 
+def test_graph_tools_fence_document_text_and_stay_in_budget(pg_env, repo, mcp_call, monkeypatch):
+    """A poisoned document reaches an agent's tool result as marked data on
+    every graph tool, and a budget cut never leaves a fence open."""
+    import sqlalchemy as sa
+
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+    from src.mcp_tooling import wire_size
+    from tests.test_document_read_fence_guard import _FENCED, PLANTED, _unfenced
+
+    owner_id, owner_email = _seed_two_collection_fixture()
+    token = create_access_token(user_id=owner_id, email=owner_email)
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET filename = :name WHERE id = 'cf_a1'"), {"name": PLANTED})
+
+    poisoned = {"quote": PLANTED, "attrs": {"status": PLANTED}}
+    evidence = {"corpus_file_id": "cf_a1", "corpus_id": CORPUS_A, "file_sha256": "sha1"}
+    client = repo.create_node(type="client", natural_key=PLANTED, corpus_id=CORPUS_A)
+    other = repo.create_node(type="client", natural_key="other", corpus_id=CORPUS_A)
+    edge = repo.create_edge(src=client, type="knows", dst=other)
+    repo.add_claim(fact_id=client, **evidence, **poisoned)
+    repo.add_claim(fact_id=other, **evidence, **poisoned)
+    repo.add_claim(edge_id=edge, **evidence, **poisoned)
+
+    calls = {
+        "graph_search": {"type": "client", "include_claims": 1},
+        "graph_neighbors": {"subject_id": client, "include_claims": 1},
+        "graph_edges": {"edge_type": "knows", "include_claims": 1},
+        "graph_claims": {"subject_id": client},
+        "graph_facets": {"types": ["client"]},
+        "graph_type_map": {},
+    }
+    for tool, kwargs in calls.items():
+        result = mcp_call(tool, token, **kwargs)
+        assert result["untrusted"] is True, tool
+        assert result["notice"], tool
+        assert not _unfenced(result), f"{tool} returned document text outside the untrusted fence"
+        if tool != "graph_type_map":
+            assert PLANTED in str(result), tool
+    claim = mcp_call("graph_claims", token, subject_id=client)["claims"][0]
+    assert _FENCED.fullmatch(claim["quote"]) and _FENCED.fullmatch(claim["document"]["name"])
+
+    for i in range(40):
+        repo.add_claim(fact_id=client, **evidence, quote=f"{PLANTED} {i} " + "evidence text. " * 80)
+    budget = 3_000
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", str(budget))
+    cut = mcp_call("graph_claims", token, subject_id=client, limit=40)
+    assert wire_size(cut) <= budget
+    assert cut["truncated"] is True and cut["untrusted"] is True
+    assert cut["claims"] and all(_FENCED.fullmatch(c["quote"]) for c in cut["claims"])
+
+
 def test_fact_type_map_reports_both_node_and_edge_types(pg_env, repo, mcp_call):
     """`graph_type_map` (build order step 6 discovery tool) surfaces edge
     types alongside node types -- the cheap primer a session should read
