@@ -33263,6 +33263,18 @@
             ],
             "title": "Connections"
           },
+          "created_via": {
+            "anyOf": [
+              {
+                "const": "builder",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Via"
+          },
           "description": {
             "anyOf": [
               {

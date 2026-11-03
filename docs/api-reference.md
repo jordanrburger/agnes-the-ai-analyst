@@ -10879,7 +10879,7 @@ With super admin mode on, an admin who is not a super admin cannot act on a prot
 This is also the Agent builder's own CRUD surface (`/agents`, client-rendered
 against this API) — `knowledge`/`plugins`/`connections`/`surfaces`/`role`/`tone`/`greeting`/
 `status`/`template_entity_id` are the builder's wire fields, accepted here
-directly, and `slug` is optional on create (auto-derived from `name` when
+directly (so is `created_via`, `"builder"` when the Agent builder created the agent, recorded in the `agent.create` audit record), and `slug` is optional on create (auto-derived from `name` when
 omitted, at most 64 characters including any uniqueness suffix, the same limit
 as an explicit slug). Existing longer slugs remain valid addresses. An
 unchanged draft name keeps its address; a renamed draft whose address still
