@@ -399,9 +399,16 @@ async def password_login_web(
     email: str = Form(...),
     password: str = Form(""),
     next: str = Form(""),
+    csrf_token: str = Form(""),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Web form login — sets cookie and redirects to `next` (or /dashboard)."""
+    from app.web.csrf import web_csrf_ok
+
+    if not web_csrf_ok(request, csrf_token):
+        if "text/html" in request.headers.get("accept", ""):
+            return _password_login_error(next, "session_expired")
+        raise HTTPException(status_code=403, detail="csrf_check_failed")
     email = (email or "").strip()
     if sso_forced_for_email(email):
         # Browser leg: the person already typed their address, so send them

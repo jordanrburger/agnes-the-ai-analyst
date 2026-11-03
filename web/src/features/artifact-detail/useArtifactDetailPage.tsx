@@ -14,6 +14,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import {
   artifactDetailApi,
@@ -81,10 +82,10 @@ export interface ArtifactDetailSearch {
 type Prompt = 'rename' | 'password' | null
 
 const copy = (text: string) =>
-  navigator.clipboard.writeText(text).then(
-    () => toast.success('Link copied'),
-    () => toast('Could not copy — select and copy manually', 'error'),
-  )
+  copyText(text, {
+    copied: 'Link copied',
+    failed: 'Could not copy — select and copy manually',
+  })
 
 const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
   'pd-reach': 'artifact-reach',

@@ -410,7 +410,9 @@ its app list (and, if {{ brand }} guessed the wrong columns, name which ones
 carry the app id, URL and name), turn off the apps that should stay out, pick
 the groups that get the rest, and publish them to the Library. Reading the
 list catalogs the apps but shares nothing; only the groups you grant see
-them. Reading again later keeps the apps you turned off turned off.
+them. Reading again later keeps the apps you turned off turned off. An MCP
+source's own page shows **Apps this server lists** when the server lists apps;
+**Publish its apps** opens Publish apps with that server already chosen.
 
 ## Best practices
 

@@ -60,6 +60,7 @@ write_as_app_uid() {
 run_logged_as_app_uid() {
     local log="$1"
     shift
+    write_as_app_uid "$log" < /dev/null || return 1
     "$@" 2>&1 | write_as_app_uid "$log"
     local -a statuses=("${PIPESTATUS[@]}")
     [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ]

@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 
 @pytest.fixture
 def fresh_db(monkeypatch):
@@ -759,7 +761,8 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
         self._two_variants_password_on_newer()
         r = app_client.post(
             "/auth/password/login/web",
-            data={"email": "ada@example.com", "password": "correct-horse-battery"},
+            data={"email": "ada@example.com", "password": "correct-horse-battery", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert r.status_code == 302

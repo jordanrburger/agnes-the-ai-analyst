@@ -22,6 +22,8 @@ from fastapi.testclient import TestClient
 from app.auth.token_hash import hash_token
 from src.db import get_system_db
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 
 def _audit_rows(action):
     conn = get_system_db()
@@ -87,7 +89,8 @@ class TestSignInIsRecorded:
         set a session cookie without leaving a trace."""
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": "pw@test.com", "password": "testpass123"},
+            data={"email": "pw@test.com", "password": "testpass123", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302, resp.text
@@ -119,7 +122,8 @@ class TestSignInIsRecorded:
         failure branch too."""
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": "pw@test.com", "password": "wrong"},
+            data={"email": "pw@test.com", "password": "wrong", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302

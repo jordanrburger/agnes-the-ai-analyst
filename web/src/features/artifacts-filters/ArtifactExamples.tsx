@@ -8,6 +8,7 @@ import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
 import { useLookNext } from '../../patterns/look'
+import { copyText } from '../../patterns/useCopy'
 
 export type ExampleKey = SceneKey
 
@@ -123,35 +124,6 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
   })
   const row = data?.data[0]
   return row ? { id: row.id, title: row.title || 'Walkthrough' } : null
-}
-
-function copyText(text: string): Promise<void> {
-  if (navigator.clipboard)
-    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
-  return copyWithSelection(text)
-}
-
-function copyWithSelection(text: string): Promise<void> {
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const host = active?.closest('[role="dialog"]') ?? document.body
-  return new Promise((resolve, reject) => {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    host.appendChild(area)
-    area.select()
-    try {
-      if (document.execCommand('copy')) resolve()
-      else reject(new Error('copy failed'))
-    } catch (error) {
-      reject(error)
-    } finally {
-      host.removeChild(area)
-      active?.focus()
-    }
-  })
 }
 
 function ExampleIcon({ example, size }: { example: ArtifactExample; size: 32 | 40 }) {
@@ -374,9 +346,8 @@ function TryDialog({
   }
   const copy = () => {
     if (!example) return
-    copyText(example.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(example.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
@@ -553,9 +524,8 @@ function NextArtifactExamplesButton({
     setCopyState('idle')
   }
   const copy = () => {
-    copyText(picked.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = picked.showsGuide ? guide : null
@@ -969,9 +939,8 @@ function ClassicTryDialog({
   }
   const copy = () => {
     if (!example) return
-    copyText(example.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(example.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
@@ -1111,9 +1080,8 @@ export function ClassicArtifactExamplesButton({
     setCopyState('idle')
   }
   const copy = () => {
-    copyText(picked.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = picked.showsGuide ? guide : null
