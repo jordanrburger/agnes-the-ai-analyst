@@ -519,9 +519,10 @@ and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.
 
 The execution timer starts after preparation. Catalog routing and BigQuery
-dry runs are not cancellable by this timer. Copying internal-table rows has its
-own timer of the same length, separate from the statement's; it also ends the
-copy between Postgres reads, but it cannot interrupt a Postgres read in progress.
+dry runs are not cancellable by this timer. On Postgres, copying internal-table
+rows has its own timer of the same length, separate from the statement's; it
+ends the copy after the row in hand, but it cannot interrupt a Postgres read in
+progress. The DuckDB-backend copy has no timer.
 
 This does not cap the number of queries executing at once. Aggregate query
 admission is a separate follow-up. Artifact live-data queries retain their

@@ -1589,13 +1589,15 @@ class _InternalCopySlots:
         self._waiting = 0
 
     def acquire(self, query_timeout_s: float | None = None) -> None:
-        limit = _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
+        def limit() -> int:
+            return _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
+
         timeout_s = _positive_query_setting("internal_queue_timeout_s", _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT, float)
         retry_after_s = math.ceil(timeout_s)
         if query_timeout_s and query_timeout_s > 0:
             timeout_s = min(timeout_s, query_timeout_s)
         with self._changed:
-            if self._active < limit:
+            if self._active < limit():
                 self._active += 1
                 return
             if self._waiting >= _positive_query_setting("internal_max_queued", _INTERNAL_COPY_MAX_QUEUED_DEFAULT, int):
@@ -1603,13 +1605,15 @@ class _InternalCopySlots:
             self._waiting += 1
             give_up_at = time.monotonic() + timeout_s
             try:
-                while self._active >= limit:
+                while True:
                     _raise_if_query_cancelled()
                     remaining = give_up_at - time.monotonic()
                     if remaining <= 0:
                         raise InternalQueryBusy(retry_after_s)
+                    if self._active < limit():
+                        self._active += 1
+                        return
                     self._changed.wait(min(remaining, _INTERNAL_COPY_WAIT_POLL_S))
-                self._active += 1
             finally:
                 self._waiting -= 1
 
@@ -1771,12 +1775,15 @@ def _copy_give_up_at(timeout_s: float | None) -> float | None:
     return time.monotonic() + timeout_s if timeout_s and timeout_s > 0 else None
 
 
-def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
+def _raise_if_copy_stopped(give_up_at: float | None) -> None:
     _raise_if_query_cancelled()
-    remaining = None if give_up_at is None else give_up_at - time.monotonic()
-    if remaining is not None and remaining <= 0:
+    if give_up_at is not None and give_up_at <= time.monotonic():
         raise duckdb.InterruptException(interrupted_reason())
-    deadline = arm_query_deadline(conn, remaining)
+
+
+def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
+    _raise_if_copy_stopped(give_up_at)
+    deadline = arm_query_deadline(conn, None if give_up_at is None else give_up_at - time.monotonic())
     try:
         conn.execute(statement)
     finally:
@@ -1792,7 +1799,6 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
     copied = 0
 
     def stage(rows: list) -> None:
-        _raise_if_query_cancelled()
         frame = pd.DataFrame(rows)
         batch = quote_ident(f"_pg_batch_{len(batches)}")
         conn.register("_pg_src_df", frame)
@@ -1808,6 +1814,7 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         pending: list = []
         pending_bytes = 0
         for row in result.mappings():
+            _raise_if_copy_stopped(give_up_at)
             copied += 1
             if copied > _PG_MATERIALIZE_ROW_CAP:
                 raise _pg_materialisation_cap_error(table)
@@ -1819,6 +1826,7 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
                 pending_bytes = 0
         if pending:
             stage(pending)
+    _raise_if_copy_stopped(give_up_at)
     if not batches:
         conn.register("_pg_src_df", pd.DataFrame(columns=col_names))
         conn.execute(f"CREATE TABLE {target} AS SELECT * FROM _pg_src_df")
