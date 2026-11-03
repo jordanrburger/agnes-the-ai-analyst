@@ -168,7 +168,7 @@ def render_readme(
     return "\n".join(lines).encode("utf-8")
 
 
-_ESCAPE = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~$&:])")
+_ESCAPE = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~$&:=])")
 _PAGE_REF = re.compile(r"agnes-page:(home|ap_[0-9a-f]{32})(?![0-9A-Za-z_])")
 
 
@@ -182,6 +182,10 @@ def escape_markdown(text: str) -> str:
     return _ESCAPE.sub(r"\\\1", _clean(text))
 
 
+def _line(text: str | None) -> str:
+    return escape_markdown(" ".join(_clean(text or "").split()))
+
+
 def _inline(text: str, link: Callable[[str], tuple[str, str] | None] | None) -> str:
     if link is None:
         return escape_markdown(text)
@@ -192,7 +196,7 @@ def _inline(text: str, link: Callable[[str], tuple[str, str] | None] | None) -> 
         if found is None:
             continue
         out.append(escape_markdown(_clean(text)[cursor : match.start()]))
-        out.append(f"[{escape_markdown(found[0])}]({quote(found[1], safe='/')})")
+        out.append(f"[{_line(found[0])}]({quote(found[1], safe='/')})")
         cursor = match.end()
     out.append(escape_markdown(_clean(text)[cursor:]))
     return "".join(out)
@@ -200,6 +204,9 @@ def _inline(text: str, link: Callable[[str], tuple[str, str] | None] | None) -> 
 
 def _quote_block(text: str, link: Callable[[str], tuple[str, str] | None] | None, prefix: str = "") -> list[str]:
     return [f"{prefix}> {_inline(line, link)}".rstrip() for line in (_clean(text).split("\n") or [""])]
+
+
+_EPOCH = datetime.min.replace(tzinfo=UTC)
 
 
 def _when(value: datetime | None) -> str:
@@ -219,22 +226,22 @@ def render_comments(
         mine = [c for c in comments if c.target.page_id == page_id]
         if not mine:
             continue
-        lines += [f"## {escape_markdown(title) or 'Untitled'}{' (trashed)' if trashed else ''}", ""]
+        lines += [f"## {_line(title) or 'Untitled'}{' (trashed)' if trashed else ''}", ""]
         revisions = sorted({c.target.revision for c in mine}, key=lambda r: (r is None, r or 0))
         for revision in revisions:
             lines += [f"### {'Whole page' if revision is None else f'Revision {revision}'}", ""]
-            for c in sorted((c for c in mine if c.target.revision == revision), key=lambda c: (c.created_at or datetime.min.replace(tzinfo=UTC), c.id)):
-                who = escape_markdown(c.author_name or "unknown")
+            for c in sorted((c for c in mine if c.target.revision == revision), key=lambda c: (c.created_at or _EPOCH, c.author_name or "", c.body)):
+                who = _line(c.author_name or "unknown")
                 status = c.status + (f" in revision {c.addressed_in_revision}" if c.addressed_in_revision else "")
                 lines += [f"- **{who}**, {_when(c.created_at)}, {status}"]
                 exact = (c.target.selector or {}).get("exact") if isinstance(c.target.selector, dict) else None
                 if exact:
                     lines += ["", "  Quote:", ""] + _quote_block(str(exact)[:500], None, "  ")
                 if c.title:
-                    lines += ["", f"  {escape_markdown(c.title)}"]
+                    lines += ["", f"  {_line(c.title)}"]
                 lines += [""] + _quote_block(c.body, link, "  ")
-                for reply in c.replies:
-                    lines += ["", f"  - **{escape_markdown(reply.author_name or 'unknown')}**, {_when(reply.created_at)}", ""]
+                for reply in sorted(c.replies, key=lambda r: (r.created_at or _EPOCH, r.author_name or "", r.body)):
+                    lines += ["", f"  - **{_line(reply.author_name or 'unknown')}**, {_when(reply.created_at)}", ""]
                     lines += _quote_block(reply.body, link, "    ")
                 lines.append("")
     return "\n".join(lines).encode("utf-8")
@@ -244,24 +251,27 @@ def render_decisions(
     *,
     pages: dict[str, str],
     decisions: list[Any],
+    comments: list[Any],
     link: Callable[[str], tuple[str, str] | None] | None,
 ) -> bytes | None:
     if not decisions:
         return None
     titles = {d.id: d.title for d in decisions}
+    threads = {c.id: f"{_line(c.author_name or 'unknown')}, {_when(c.created_at)}" for c in comments}
     lines = ["# Decisions", "", "Generated from the export. Edits here are lost; the import reads `.agnes` only.", ""]
-    for d in sorted(decisions, key=lambda d: (d.decided_at, d.id)):
-        lines += [f"## {escape_markdown(d.title) or 'Untitled'}", ""]
+    for d in sorted(decisions, key=lambda d: (d.decided_at, d.title, d.statement, d.rationale)):
+        lines += [f"## {_line(d.title) or 'Untitled'}", ""]
         lines.append(f"- Outcome: {d.outcome}")
-        lines.append(f"- Decided by: {escape_markdown(d.decided_by_name or 'unknown')}, {_when(d.decided_at)}")
+        lines.append(f"- Decided by: {_line(d.decided_by_name or 'unknown')}, {_when(d.decided_at)}")
         if d.target is not None:
-            where = escape_markdown(pages.get(d.target.page_id, d.target.page_id))
+            where = _line(pages.get(d.target.page_id, d.target.page_id))
             revision = f", revision {d.target.revision}" if d.target.revision is not None else ""
             lines.append(f"- Target: {where}{revision}")
-        if d.supersedes:
-            lines.append(f"- Supersedes: {escape_markdown(titles.get(d.supersedes, d.supersedes))}")
-        if d.source_thread_ids:
-            lines.append(f"- Source comments: {escape_markdown(', '.join(d.source_thread_ids))}")
+        if d.supersedes and titles.get(d.supersedes):
+            lines.append(f"- Supersedes: {_line(titles.get(d.supersedes, ''))}")
+        sources = sorted(threads[t] for t in d.source_thread_ids if t in threads)
+        if sources:
+            lines.append(f"- Source comments: {'; '.join(sources)}")
         if d.statement:
             lines += ["", "Statement:", ""] + _quote_block(d.statement, link)
         if d.rationale:

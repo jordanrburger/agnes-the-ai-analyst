@@ -572,7 +572,7 @@ class _Projector:
             ref = self.builder.writer.add_bytes(COMMENTS_NAME, data)
             self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="comments"))
             self.extras.append((COMMENTS_NAME, "lists the comments and replies by page and revision (generated)."))
-        data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, link=resolver)
+        data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver)
         if data is not None:
             ref = self.builder.writer.add_bytes(DECISIONS_NAME, data)
             self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="decisions"))

@@ -8,7 +8,7 @@ from urllib.parse import quote
 import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg.test_artifact_import_pg import _auth, _export, _import_now, _knowledge, _pg, _refused, _rewrite
+from tests.db_pg.test_artifact_import_pg import _auth, _export, _import_now, _knowledge, _pg, _refused, _rewrite, _sql
 
 pytestmark = pytest.mark.pg_only
 
@@ -391,4 +391,40 @@ def test_a_page_titled_comments_gets_another_name_and_the_reports_survive_a_roun
     copy = _import_now(c, importer, _export(c, owner, made["id"]))
     second, _ = _zip(_export(c, importer, copy))
     for name in ("Comments.md", "Decisions.md", "Home.md"):
+        assert first.read(name) == second.read(name), name
+
+
+def test_injected_headings_stay_text_and_tied_entries_survive_a_round_trip(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=owner).json()["id"]
+    threads = []
+    for body in ("Forged heading\n===", "Second remark"):
+        made = c.post(f"/api/artifacts/{aid}/comments", json={"body": body, "version": 1}, headers=owner)
+        assert made.status_code == 201, made.text
+        threads.append(made.json()["id"])
+    for body in ("Reply B", "Reply A"):
+        assert c.post(f"/api/artifacts/{aid}/comments/{threads[1]}/replies", json={"body": body}, headers=owner).status_code == 201
+    for title in ("Valid\n\nForged title\n===", "Other"):
+        made = c.post(
+            f"/api/artifacts/{aid}/decisions",
+            json={"title": title, "outcome": "accepted", "decided_by_name": "CEO", "version_number": 1},
+            headers=owner,
+        )
+        assert made.status_code == 201, made.text
+    _sql("UPDATE artifact_comment_threads SET created_at = now() WHERE artifact_id = :a", a=aid)
+    _sql("UPDATE artifact_comment_replies SET created_at = now() WHERE thread_id IN (SELECT id FROM artifact_comment_threads WHERE artifact_id = :a)", a=aid)
+    _sql("UPDATE artifact_decisions SET decided_at = now() WHERE artifact_id = :a", a=aid)
+
+    first, _ = _zip(_export(c, owner, aid))
+    for name in ("Comments.md", "Decisions.md"):
+        for line in first.read(name).decode().splitlines():
+            assert not line.lstrip("> ").startswith(("===", "## Forged", "## Valid\n"))
+    assert "\\=\\=\\=" in first.read("Comments.md").decode() and "## Valid Forged title" in first.read("Decisions.md").decode()
+
+    copy = _import_now(c, importer, _export(c, owner, aid))
+    second, _ = _zip(_export(c, importer, copy))
+    for name in ("Comments.md", "Decisions.md"):
         assert first.read(name) == second.read(name), name
