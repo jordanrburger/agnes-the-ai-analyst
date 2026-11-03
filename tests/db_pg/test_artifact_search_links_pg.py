@@ -462,6 +462,19 @@ def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_b
     assert "<mark>" in rows[0]["search_snippet"]
 
 
+def _serve_model(monkeypatch, handler) -> None:
+    import httpx
+
+    from src.artifacts import search_models
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        search_models,
+        "_client",
+        lambda timeout_s, headers: httpx.Client(transport=transport, headers=headers, timeout=timeout_s),
+    )
+
+
 def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     state_backend, seeded_app_both, monkeypatch
 ):
@@ -487,11 +500,11 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
     calls: list[str] = []
 
-    def refuse(method, url, **_kwargs):
-        calls.append(url)
-        raise httpx.ConnectError("down")
+    def refuse(request):
+        calls.append(str(request.url))
+        raise httpx.ConnectError("down", request=request)
 
-    monkeypatch.setattr(httpx, "stream", refuse)
+    _serve_model(monkeypatch, refuse)
 
     body = c.get("/api/artifacts", params={"q": "capybara zeppelin"}, headers=me).json()
     assert calls == ["http://models.test/v1/embeddings"]
@@ -503,7 +516,6 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
 
 def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
-    import contextlib
     import time
     import types
 
@@ -531,20 +543,20 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_bac
     monkeypatch.setattr(semantic_search, "time", fake_time)
     served: list[bytes] = []
 
-    def trickle():
-        for piece in (b'{"data": [', b'{"index": 0, ', b'"embedding": ', b"[1, 0, 0, 0]}", b"]}"):
-            clock["now"] += 0.4
-            served.append(piece)
-            yield piece
+    class Trickle(httpx.SyncByteStream):
+        def __iter__(self):
+            for piece in (b'{"data": [', b'{"index": 0, ', b'"embedding": ', b"[1, 0, 0, 0]}", b"]}"):
+                clock["now"] += 0.4
+                served.append(piece)
+                yield piece
 
-    sent_headers: list[dict] = []
+    sent_headers: list[httpx.Headers] = []
 
-    @contextlib.contextmanager
-    def slow(method, url, **kwargs):
-        sent_headers.append(kwargs.get("headers") or {})
-        yield types.SimpleNamespace(status_code=200, headers={}, iter_raw=trickle, close=lambda: None)
+    def slow(request):
+        sent_headers.append(request.headers)
+        return httpx.Response(200, stream=Trickle())
 
-    monkeypatch.setattr(httpx, "stream", slow)
+    _serve_model(monkeypatch, slow)
 
     body = c.get("/api/artifacts", params={"q": "okapi"}, headers=me).json()
     assert body["search_mode"] == "degraded"
@@ -552,14 +564,18 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_bac
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert len(served) < 5
     assert sent_headers[0]["Accept-Encoding"] == "identity"
+    held = 0
+    while search_models._SLOTS.acquire(blocking=False):
+        held += 1
+    for _ in range(held):
+        search_models._SLOTS.release()
+    assert held == search_models.MODEL_CALL_SLOTS
 
 
 def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
     import threading
     import types
-
-    import httpx
 
     from app import switches
     from src.artifacts import search_models, semantic_search
@@ -584,11 +600,11 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_ba
     monkeypatch.setattr(search_models, "_SLOTS", busy)
     calls: list[str] = []
 
-    def endpoint(method, url, **_kwargs):
-        calls.append(url)
+    def endpoint(request):
+        calls.append(str(request.url))
         raise AssertionError("no model call may start while every slot is busy")
 
-    monkeypatch.setattr(httpx, "stream", endpoint)
+    _serve_model(monkeypatch, endpoint)
 
     body = c.get("/api/artifacts", params={"q": "pangolin"}, headers=me).json()
     assert calls == []
