@@ -442,6 +442,7 @@ class FakeCommentsRepo:
         origin="comment",
         events=None,
         in_transaction=None,
+        page_id=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
