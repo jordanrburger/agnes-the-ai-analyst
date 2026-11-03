@@ -64420,6 +64420,42 @@
         "title": "MacosAppVariant",
         "type": "object"
       },
+      "MagicLinkConfirm": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "token"
+        ],
+        "title": "MagicLinkConfirm",
+        "type": "object"
+      },
+      "MagicLinkConfirmed": {
+        "properties": {
+          "redirect": {
+            "title": "Redirect",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect"
+        ],
+        "title": "MagicLinkConfirmed",
+        "type": "object"
+      },
       "MagicLinkRequest": {
         "properties": {
           "email": {
@@ -234819,7 +234855,7 @@
     },
     "/auth/email/send-link/web": {
       "post": {
-        "description": "Web form variant of ``/send-link``, posted by the ``/login/email``\npage. A ``fetch`` that accepts JSON gets ``{\"sent\": ...}`` or\n``{\"redirect\": url}``; a plain form post is redirected to\n``/login/email?sent=1``, the page's own \"check your email\" state.\n\nSame anti-enumeration behavior as ``send_magic_link``: always answers\n\"sent\", regardless of whether the account exists.\n\n``next`` round-trips into the hidden field on ``login_magic_link.html``\nbut does not yet thread through the magic-link token to the post-verify\nredirect \u2014 that redirect still lands on the operator-configured home\nroute (see ``verify_magic_link_get``).",
+        "description": "Web form variant of ``/send-link``, posted by the ``/login/email``\npage. A ``fetch`` that accepts JSON gets ``{\"sent\": ...}`` or\n``{\"redirect\": url}``; a plain form post is redirected to\n``/login/email?sent=1``, the page's own \"check your email\" state.\n\nSame anti-enumeration behavior as ``send_magic_link``: always answers\n\"sent\", regardless of whether the account exists.",
         "operationId": "send_magic_link_web_auth_email_send_link_web_post",
         "requestBody": {
           "content": {
@@ -234858,64 +234894,6 @@
       }
     },
     "/auth/email/verify": {
-      "get": {
-        "description": "Click-through variant \u2014 verifies token, sets cookie, redirects to the\npage the user originally asked for (``?next``) or the operator-configured\nhome route.\n\nThis is the URL we embed in outgoing emails (and the dev-fallback link), so\nclicking it in a mail client logs the user in without a separate API call.\n\nRate limited 10/min per IP for the same reason as the POST variant \u2014\ndon't let the click-through path bypass the brute-force throttle.",
-        "operationId": "verify_magic_link_get_auth_email_verify_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": true,
-            "schema": {
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": true,
-            "schema": {
-              "title": "Token",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "next",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Next",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Verify Magic Link Get",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Verify a magic link token and issue JWT (JSON API for programmatic clients).\n\nRate limited 10/min per IP to slow brute-forcing the 32-byte\n``reset_token`` (the same column doubles as the magic-link token).",
         "operationId": "verify_magic_link_auth_email_verify_post",
@@ -234950,6 +234928,48 @@
           }
         },
         "summary": "Verify Magic Link",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/email/verify/confirm": {
+      "post": {
+        "description": "Sign in from the page an emailed link opens, with the ``web_csrf`` pair.",
+        "operationId": "confirm_magic_link_auth_email_verify_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagicLinkConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagicLinkConfirmed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Magic Link",
         "tags": [
           "auth"
         ]

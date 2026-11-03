@@ -34647,11 +34647,6 @@ export interface paths {
          *
          *     Same anti-enumeration behavior as ``send_magic_link``: always answers
          *     "sent", regardless of whether the account exists.
-         *
-         *     ``next`` round-trips into the hidden field on ``login_magic_link.html``
-         *     but does not yet thread through the magic-link token to the post-verify
-         *     redirect — that redirect still lands on the operator-configured home
-         *     route (see ``verify_magic_link_get``).
          */
         post: operations["send_magic_link_web_auth_email_send_link_web_post"];
         delete?: never;
@@ -34667,19 +34662,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Verify Magic Link Get
-         * @description Click-through variant — verifies token, sets cookie, redirects to the
-         *     page the user originally asked for (``?next``) or the operator-configured
-         *     home route.
-         *
-         *     This is the URL we embed in outgoing emails (and the dev-fallback link), so
-         *     clicking it in a mail client logs the user in without a separate API call.
-         *
-         *     Rate limited 10/min per IP for the same reason as the POST variant —
-         *     don't let the click-through path bypass the brute-force throttle.
-         */
-        get: operations["verify_magic_link_get_auth_email_verify_get"];
+        get?: never;
         put?: never;
         /**
          * Verify Magic Link
@@ -34689,6 +34672,26 @@ export interface paths {
          *     ``reset_token`` (the same column doubles as the magic-link token).
          */
         post: operations["verify_magic_link_auth_email_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/email/verify/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Magic Link
+         * @description Sign in from the page an emailed link opens, with the ``web_csrf`` pair.
+         */
+        post: operations["confirm_magic_link_auth_email_verify_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -58134,6 +58137,23 @@ export interface components {
              * @description Size of the zip in bytes.
              */
             size: number;
+        };
+        /** MagicLinkConfirm */
+        MagicLinkConfirm: {
+            /** Email */
+            email: string;
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /** Token */
+            token: string;
+        };
+        /** MagicLinkConfirmed */
+        MagicLinkConfirmed: {
+            /** Redirect */
+            redirect: string;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -153226,18 +153246,18 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_get_auth_email_verify_get: {
+    verify_magic_link_auth_email_verify_post: {
         parameters: {
-            query: {
-                email: string;
-                token: string;
-                next?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLinkVerify"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -153259,7 +153279,7 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_auth_email_verify_post: {
+    confirm_magic_link_auth_email_verify_confirm_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -153268,7 +153288,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MagicLinkVerify"];
+                "application/json": components["schemas"]["MagicLinkConfirm"];
             };
         };
         responses: {
@@ -153278,7 +153298,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MagicLinkConfirmed"];
                 };
             };
             /** @description Validation Error */

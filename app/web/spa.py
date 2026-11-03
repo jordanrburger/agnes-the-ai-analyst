@@ -522,6 +522,21 @@ def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str
     return None
 
 
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
+    return None
+
+
 def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     email = request.query_params.get("email", "")
     if _password_provider_allowed() and email and _sso_forced(email):
@@ -630,6 +645,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -2177,6 +2193,10 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2226,6 +2246,8 @@ def render_shell(
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
         response = templates.TemplateResponse(
             request,

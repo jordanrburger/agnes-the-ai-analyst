@@ -977,9 +977,9 @@ link sent; an address outside the domain — or on an instance that leaves
 `allowed_domain` unset — gets the same generic "check your email" response
 but no account and no mail, exactly as before. Google OAuth is optional —
 if not configured, only password sign-in is available by default; the
-email magic link is opt-in only (`auth.providers: [..., email]`), since its
-single-use verify link can be silently burned by a corporate mail scanner
-before the human clicks.
+email magic link is opt-in only (`auth.providers: [..., email]`). Opening the
+emailed link shows a page and the person confirms with **Sign In**, so a mail
+scanner that opens the link does not use it up.
 
 ### Email
 
