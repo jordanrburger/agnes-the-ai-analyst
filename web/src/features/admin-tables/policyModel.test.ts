@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileBody, parseTiers, policyAuditRows, previewTable } from './policyModel'
+import { compileBody, moveTier, policyAuditRows, previewTable, tierProblem } from './policyModel'
 
 describe('policy model', () => {
   it('turns rules and masks into the compile body, dropping half-filled rows', () => {
@@ -11,15 +11,25 @@ describe('policy model', () => {
       ],
       'or',
       [
-        { column: 'email', mask: 'email_partial', groups: 'Finance', tiers: '', fallback: '' },
+        { column: 'email', mask: 'email_partial', groups: 'Finance', tiers: [], fallback: '' },
         {
           column: 'ssn',
           mask: 'tiered',
-          tiers: 'HR=Show; Support=last 4',
+          tiers: [
+            { groups: ['HR'], reveal: 'show' },
+            { groups: ['Support'], reveal: 'last4' },
+          ],
           groups: '',
           fallback: 'nullify',
         },
-        { column: 'note', mask: 'hide', groups: 'ignored', tiers: '', fallback: '' },
+        {
+          column: 'phone',
+          mask: 'tiered',
+          tiers: [{ groups: [], reveal: 'show' }],
+          groups: '',
+          fallback: 'nullify',
+        },
+        { column: 'note', mask: 'hide', groups: 'ignored', tiers: [], fallback: '' },
       ],
     )
     expect(body).toEqual({
@@ -43,9 +53,16 @@ describe('policy model', () => {
     })
   })
 
-  it('refuses a tier without a group or with an unknown reveal', () => {
-    expect(parseTiers('=Show')).toMatch(/at least one group/)
-    expect(parseTiers('HR=everything')).toMatch(/not something a tier can reveal/)
+  it('refuses a tiered mask with no tiers or a tier without a group, and reorders tiers', () => {
+    expect(tierProblem([])).toMatch(/at least one tier/)
+    expect(tierProblem([{ groups: [], reveal: 'show' }])).toMatch(/at least one group/)
+    expect(tierProblem([{ groups: ['HR'], reveal: 'show' }])).toBeNull()
+    const tiers = [
+      { groups: ['HR'], reveal: 'show' },
+      { groups: ['Support'], reveal: 'last4' },
+    ]
+    expect(moveTier(tiers, 1, -1).map((t) => t.groups[0])).toEqual(['Support', 'HR'])
+    expect(moveTier(tiers, 0, -1)).toEqual(tiers)
   })
 
   it('marks changed cells and counts sample rows the persona loses', () => {

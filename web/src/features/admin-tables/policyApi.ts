@@ -23,6 +23,8 @@ export function policyApi(api: ApiClient) {
       }),
     )
   return {
+    groups: async (): Promise<string[]> =>
+      (await unwrap(api.GET('/api/admin/groups'))).map((group) => group.name),
     columns: (table_id: string) =>
       unwrap(api.GET('/api/admin/registry/{table_id}/policy/columns', path(table_id))),
     compile: (table_id: string, body: PolicyCompileBody) =>
