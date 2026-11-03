@@ -905,6 +905,9 @@ class ArtifactsService:
                 editor_gate=editor_gate,
                 import_ctx=import_ctx,
                 imported=imported,
+                summary=summary,
+                keywords=keywords,
+                inherit_keywords=inherit_keywords,
             )
         if import_ctx is not None:
             return self._replay_version(

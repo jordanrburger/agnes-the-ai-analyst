@@ -1479,12 +1479,20 @@ def _page_content(ctx: _Ctx) -> None:
         ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
+def _page_metadata(ctx: _Ctx) -> None:
+    ctx.fact("Summary", _str(ctx.get("summary")))
+    keywords = ctx.get("keywords")
+    if isinstance(keywords, list):
+        ctx.fact("Keywords", _names(_list(keywords)) if _list(keywords) else "None")
+
+
 def _page_create(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("create a page")
     ctx.text(" in ")
     ctx.target()
     _page_content(ctx)
+    _page_metadata(ctx)
     ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
 
 
@@ -1494,6 +1502,7 @@ def _page_publish(ctx: _Ctx) -> None:
     base = _int(ctx.get("base_version"))
     ctx.fact("Based on page version", str(base) if base is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
     ctx.note("A stale base version is refused so a newer page revision is not overwritten.")
 
 

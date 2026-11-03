@@ -29,6 +29,7 @@ INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
+MAX_PAGE_META_CHARS = 20_000
 PAGE_READ_CHUNK_BYTES = 1 << 16
 
 SNIPPET_START = ""
@@ -170,6 +171,9 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
     markdown = svc._source_markdown(version) if html_text else None
     authored = (html_text, markdown) if markdown and markdown.strip() else (html_text,)
     meta = " ".join([version.get("summary") or "", *[str(k) for k in (version.get("keywords") or [])]])
+    page_meta = _pages_meta(_live_pages(artifact_id)) if artifact.get("status") != "trashed" else ""
+    if page_meta:
+        meta = f"{meta} {page_meta}".strip()
     stamp = svc.decisions.repo.index_stamp(artifact_id)
     decision_text = svc.decisions.repo.index_text(
         artifact_id, field_chars=MAX_DECISION_FIELD_CHARS, limit=MAX_DECISIONS_INDEXED
@@ -264,6 +268,23 @@ def _read_prefix(store: Any, key: str, limit: int) -> bytes | None:
     return bytes(raw)
 
 
+def _page_meta_text(row: dict) -> str:
+    return " ".join([row.get("summary") or "", *[str(k) for k in (row.get("keywords") or [])]]).strip()
+
+
+def _pages_meta(pages: Sequence[dict]) -> str:
+    from src.repositories import artifact_pages_repo
+
+    pages_repo = artifact_pages_repo()
+    parts: list[str] = []
+    for page in pages[:MAX_PAGE_SECTIONS]:
+        row = pages_repo.version(page["id"], int(page["head_version"]))
+        text = _page_meta_text(row) if row else ""
+        if text:
+            parts.append(text)
+    return " ".join(parts)[:MAX_PAGE_META_CHARS]
+
+
 def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]:
     from src.repositories import artifact_pages_repo
 
@@ -283,6 +304,9 @@ def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]
         budget -= len(text)
         page_title = (page.get("title") or row.get("title") or "").strip()
         prefix = HEADING_SEPARATOR.join(part for part in (title.strip(), page_title) if part)
+        described = _page_meta_text(row)
+        if described:
+            text = f"{described}\n\n{text}"
         out.extend(split_sections(prefix, markdown=text, page_id=page["id"], max_sections=MAX_PAGE_SECTIONS - len(out)))
     return out
 

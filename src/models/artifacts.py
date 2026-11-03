@@ -1343,6 +1343,9 @@ class ArtifactPageVersion(Base):
     imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    summary_source: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class ArtifactSpace(Base):

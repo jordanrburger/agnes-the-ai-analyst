@@ -67,7 +67,8 @@ _VERSION_COLUMNS = (
     "imported_queries_key"
 )
 _PAGE_VERSION_COLUMNS = (
-    "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.author_user_id, "
+    "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.summary, pv.keywords, "
+    "pv.summary_source, pv.author_user_id, "
     "pv.author_agent_id, pv.reserved_at, pv.finalized_at, pv.html_key, pv.html_sha256, pv.source_key, "
     "pv.imported_author_name, pv.imported_created_at, pv.imported_original_id"
 )

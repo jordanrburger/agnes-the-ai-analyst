@@ -41,6 +41,7 @@ class ImportedPageVersion:
     html_sha256: str
     author_name: str | None
     created_at: datetime | None
+    summary_source: str | None = None
 
 
 class ImportContext:
