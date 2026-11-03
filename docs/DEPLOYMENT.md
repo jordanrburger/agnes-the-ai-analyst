@@ -1775,6 +1775,8 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     sweep still runs. Run another restore with
     `sudo systemctl start --no-block agnes-db-restore-full.service`. A scratch
     database left by an interrupted run is dropped by the next daily run.
+    If the job cannot even write its state, for example on a full boot disk, only
+    the failed unit records it, and starting a retry clears that.
   - **Schedules are systemd calendar expressions** in the VM's time zone (UTC
     unless the expression names one). `agnes-db-backup-schedule.timer` re-reads
     `backup.daily_schedule` and `backup.full_restore_schedule` every 5 minutes.

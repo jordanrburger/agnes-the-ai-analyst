@@ -242,7 +242,7 @@ pg_quick_check() {
         rm -f "$list_host"
         return 1
     fi
-    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !($4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" > "$list_host.filtered" \
+    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !(NF == 8 && $4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" > "$list_host.filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$list_host.filtered"; then
         rm -f "$list_host" "$list_host.filtered"
         return 1

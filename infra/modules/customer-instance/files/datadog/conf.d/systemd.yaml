@@ -24,6 +24,8 @@ instances:
         dead: ok
         exited: ok
         running: ok
+        start: ok
+        auto-restart: warning
       agnes-db-restore-full.service:
         failed: critical
         dead: ok
