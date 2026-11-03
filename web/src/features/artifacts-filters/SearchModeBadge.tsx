@@ -13,7 +13,7 @@ export function SearchModeBadge({ mode }: { mode: 'semantic' | 'degraded' }) {
   return (
     <div className="tw:mb-3" data-search-mode="degraded">
       <Note tone="warn" role="status" heading="Ranked by words only">
-        Meaning search is unavailable right now.
+        This search didn't use meaning ranking.
       </Note>
     </div>
   )

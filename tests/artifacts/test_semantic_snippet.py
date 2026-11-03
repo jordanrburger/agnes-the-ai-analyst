@@ -92,3 +92,11 @@ def test_plain_markdown_keeps_inline_code_contents():
     assert plain_markdown("Use `*args` and `**kw`") == "Use *args and **kw"
     assert plain_markdown("Use `a_b` and `__init__`") == "Use a_b and __init__"
     assert plain_markdown("*em* and `*x*`") == "em and *x*"
+
+
+def test_plain_markdown_never_shows_comment_content():
+    late = "x" * 590 + "<!-- secret note -->visible"
+    assert "secret" not in plain_markdown(late)
+    assert "secret" not in plain_markdown("a <!-- secret note")
+    assert plain_markdown("a <!-- c --> b") == "a b"
+    assert plain_markdown("<!--" * 20000) == ""

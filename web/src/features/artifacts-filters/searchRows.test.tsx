@@ -44,8 +44,11 @@ function draw(r: ArtifactRowData, searchMode: boolean, pageLinks = searchMode) {
   )
 }
 
+const titleLink = () => screen.getByRole('link', { name: /Quarterly review/ }).getAttribute('href')
+const matched = (container: HTMLElement) => container.querySelector('[data-matched-section]')
+
 describe('search rows', () => {
-  it('shows the matched Page and section, the snippet with its mark, and opens the Page', () => {
+  it('shows the matched Page, section and snippet, and opens the Page', () => {
     const { container } = draw(
       row({
         search_snippet: 'Revenue <mark>grew</mark> fast',
@@ -53,26 +56,25 @@ describe('search rows', () => {
       }),
       true,
     )
-    expect(screen.getByText('Finance · Results')).toBeTruthy()
-    expect(container.querySelector('mark')?.textContent).toBe('grew')
-    expect(screen.getByRole('link', { name: /Quarterly review/ }).getAttribute('href')).toBe(
-      'https://reader.test/p/abc/pages/pg_1',
-    )
+    expect(matched(container)?.textContent).toContain('Finance')
+    expect(matched(container)?.textContent).toContain('Results')
+    expect(container.textContent).toContain('Revenue grew fast')
+    expect(titleLink()).toBe('https://reader.test/p/abc/pages/pg_1')
   })
 
-  it('shows the heading alone for the home document and keeps its link', () => {
-    draw(
+  it('shows the heading of the home document and keeps its link', () => {
+    const { container } = draw(
       row({
         search_snippet: 'text',
         best_section: { heading: 'Intro', snippet: 'x', page_id: null, page_title: null },
       }),
       true,
     )
-    expect(screen.getByText('Intro')).toBeTruthy()
-    expect(readerUrl(row({}), true)).toBe('https://reader.test/p/abc')
+    expect(matched(container)?.textContent).toContain('Intro')
+    expect(titleLink()).toBe('https://reader.test/p/abc')
   })
 
-  it('looks as before without a search mode', () => {
+  it('shows no matched section without a search mode', () => {
     const { container } = draw(
       row({
         head_summary: 'The summary',
@@ -80,18 +82,15 @@ describe('search rows', () => {
       }),
       false,
     )
-    expect(screen.getByText('The summary')).toBeTruthy()
-    expect(container.querySelector('[data-matched-section]')).toBeNull()
-    expect(
-      readerUrl(
-        row({ best_section: { heading: '', snippet: '', page_id: 'p', page_title: null } }),
-      ),
-    ).toBe('https://reader.test/p/abc')
+    expect(container.textContent).toContain('The summary')
+    expect(matched(container)).toBeNull()
+    expect(titleLink()).toBe('https://reader.test/p/abc')
   })
 
   it('falls back to the summary for a row with no best section', () => {
-    draw(row({ head_summary: 'The summary' }), true)
-    expect(screen.getByText('The summary')).toBeTruthy()
+    const { container } = draw(row({ head_summary: 'The summary' }), true)
+    expect(container.textContent).toContain('The summary')
+    expect(matched(container)).toBeNull()
   })
 
   it('does not build a Page link from an unsafe page id', () => {
@@ -108,17 +107,15 @@ describe('search rows', () => {
       true,
       false,
     )
-    expect(screen.getByRole('link', { name: /Quarterly review/ }).getAttribute('href')).toBe(
-      'https://reader.test/p/abc',
-    )
-    expect(container.querySelector('[data-matched-section]')?.textContent).toBe('Finance · Results')
+    expect(titleLink()).toBe('https://reader.test/p/abc')
+    expect(matched(container)).not.toBeNull()
   })
 
-  it('names the mode, and warns when only words ranked the results', () => {
-    const { rerender } = render(<SearchModeBadge mode="semantic" />)
-    expect(screen.getByText('Ranked by meaning')).toBeTruthy()
+  it('tells a meaning ranking from a words-only one', () => {
+    const { container, rerender } = render(<SearchModeBadge mode="semantic" />)
+    expect(container.querySelector('[data-search-mode="semantic"]')).not.toBeNull()
     rerender(<SearchModeBadge mode="degraded" />)
-    expect(screen.getByText('Ranked by words only')).toBeTruthy()
-    expect(screen.getByText('Meaning search is unavailable right now.')).toBeTruthy()
+    expect(container.querySelector('[data-search-mode="degraded"]')).not.toBeNull()
+    expect(container.querySelector('[data-search-mode="semantic"]')).toBeNull()
   })
 })

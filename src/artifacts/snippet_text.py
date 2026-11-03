@@ -32,7 +32,8 @@ def _without_comments(text: str) -> str:
             break
         end = text.find("-->", start + 4)
         if end < 0:
-            break
+            out.append(text[at:start])
+            return "".join(out)
         out.append(text[at:start])
         out.append(" ")
         at = end + 3
@@ -119,7 +120,7 @@ def _balanced(text: str) -> str:
 def plain_markdown(text: str | None) -> str:
     if not text:
         return ""
-    out = _without_comments(text[:MAX_INPUT_CHARS])
+    out = _without_comments(text)[:MAX_INPUT_CHARS]
     lines = [kept for kept in (_line(line) for line in out.splitlines()) if kept is not None]
     out = "\n".join(lines)
     out = _LINK.sub(r"\1", out)

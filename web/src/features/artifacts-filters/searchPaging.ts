@@ -13,3 +13,11 @@ export function moreResultsLabel(loaded: number): string | null {
 export function expandedCount(loaded: number, step: number): number {
   return Math.max(loaded, step)
 }
+
+export function collapsesSearch(
+  searchMode: boolean,
+  expanded: boolean,
+  mergedAppRows: number,
+): boolean {
+  return searchMode && !expanded && mergedAppRows === 0
+}

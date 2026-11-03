@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collapsedRows, expandedCount, moreResultsLabel } from './searchPaging'
+import { collapsedRows, collapsesSearch, expandedCount, moreResultsLabel } from './searchPaging'
 
 const RENDER_STEP = 50
 const rows = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`)
@@ -25,5 +25,12 @@ describe('search paging', () => {
     const checked = new Set(['r2', 'r7', 'r99'])
     const targets = collapsedRows(rows(100)).filter((id) => checked.has(id))
     expect(targets).toEqual(['r2'])
+  })
+
+  it('collapses only a search that has not been expanded and has no app rows mixed in', () => {
+    expect(collapsesSearch(true, false, 0)).toBe(true)
+    expect(collapsesSearch(true, true, 0)).toBe(false)
+    expect(collapsesSearch(false, false, 0)).toBe(false)
+    expect(collapsesSearch(true, false, 3)).toBe(false)
   })
 })

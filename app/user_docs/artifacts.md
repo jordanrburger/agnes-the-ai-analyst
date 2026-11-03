@@ -1506,7 +1506,7 @@ carries it as `search_mode`, `reranked` and `partial`.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
 meaning**, or, when the search fell back to matching words, **Ranked by words
-only** with a note that meaning search is unavailable right now. A result whose
+only** with a note that this search did not use meaning ranking. A result whose
 best match is inside the document names the section under the title (with the
 Page's name first when the match is on a Page), followed by the start of that
 section in plain words, up to two lines. A result without a matching section

@@ -101,7 +101,13 @@ import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './S
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { SearchModeBadge } from './SearchModeBadge'
-import { collapsedRows, expandedCount, moreResultsLabel, SEARCH_VISIBLE } from './searchPaging'
+import {
+  collapsedRows,
+  collapsesSearch,
+  expandedCount,
+  moreResultsLabel,
+  SEARCH_VISIBLE,
+} from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -926,7 +932,11 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const searchMode =
     list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
-  const searchCollapsed = searchMode !== null && expanded !== scopeKey
+  const searchCollapsed = collapsesSearch(
+    searchMode !== null,
+    expanded === scopeKey,
+    appRows.length,
+  )
   const shownCount = searchCollapsed
     ? SEARCH_VISIBLE
     : reveal.key === scopeKey
