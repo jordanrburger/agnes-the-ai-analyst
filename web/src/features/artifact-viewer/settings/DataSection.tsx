@@ -25,6 +25,7 @@ import {
   type DataSettings,
   type SettingsContext,
 } from './model'
+import { humanError } from '../../../api/errorMessages'
 
 type DataResponse = components['schemas']['ArtifactDataResponse']
 type Review = components['schemas']['ArtifactCodeReview']
@@ -133,7 +134,7 @@ export function DataSection({
         2000,
       )
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not start the refresh'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const account = ctx.backing_accounts.find((a) => a.id === draft.identity)
   const authors = ctx.viewer_authors
@@ -193,8 +194,7 @@ export function DataSection({
                 void apply({ ...draft, data_mode }).catch((e) =>
                   setProblem({
                     kind: 'failed',
-                    message:
-                      e instanceof Error ? e.message : 'The data settings couldn’t be saved.',
+                    message: humanError(e),
                   }),
                 )
               }
@@ -434,7 +434,7 @@ function SecurityCheck({
       toast.success('Check started')
       void reload()
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not re-run the check'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const decide = useMutation({
     mutationFn: async (decision: 'approve' | 'revoke') => {
@@ -450,7 +450,7 @@ function SecurityCheck({
       setReason('')
       void reload()
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not save the decision'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const state = review.state ?? ''
   const authorHeld = state === 'approved' && !review.author.approved

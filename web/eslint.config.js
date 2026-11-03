@@ -200,7 +200,27 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
   message: pageCssMessage,
 }))
 
+const clipboardMessage =
+  'Copy through `copyText` / `useCopy` / `CopyValue` from web/src/patterns: they confirm the copy and handle a blocked clipboard (docs/ux-principles/copy-confirms.md).'
+const clipboard = [
+  {
+    selector: "MemberExpression[object.name='navigator'][property.name='clipboard']",
+    message: clipboardMessage,
+  },
+  {
+    selector:
+      "ImportDeclaration[source.value='@keboola/design'] ImportSpecifier[imported.name='copyToClipboard']",
+    message: clipboardMessage,
+  },
+]
 const nativeElementFiles = Object.keys(baseline.native_elements)
+
+const rawErrorToast = {
+  selector:
+    ":matches(CallExpression[callee.name='toast'], CallExpression[callee.object.name='toast']) MemberExpression[property.name='message']:matches([object.name=/^(e|err|error)$/], [object.property.name='error'])",
+  message:
+    'A toast shows humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/mutation-feedback.md).',
+}
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -357,12 +377,32 @@ export default defineConfig([
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
     rules: {
-      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss],
+      'no-restricted-syntax': [
+        'error',
+        innerHtml,
+        ...nativeElements,
+        ...pageCss,
+        ...clipboard,
+        rawErrorToast,
+      ],
     },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml, ...pageCss, ...clipboard, rawErrorToast],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/patterns/**',
+      'src/routes/**',
+      'src/features/**',
+      '**/*.test.{ts,tsx}',
+      '**/*.stories.tsx',
+    ],
+    rules: { 'no-restricted-syntax': ['error', ...clipboard] },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

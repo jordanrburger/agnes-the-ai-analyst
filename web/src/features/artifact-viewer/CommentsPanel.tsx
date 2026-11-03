@@ -25,6 +25,7 @@ import {
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
+import { humanError } from '../../api/errorMessages'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -125,8 +126,7 @@ export function useComments(ctx: CommentsContext) {
       void refresh()
     },
     meta: { errorShownInline: true },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : 'The comment couldn’t be updated.'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)

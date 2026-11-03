@@ -29,6 +29,7 @@ import {
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import { humanError } from '../../api/errorMessages'
 
 type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
 type Draft = components['schemas']['DecisionDraft']
@@ -224,7 +225,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
     mutationFn: (n: number) => client.suggest(n),
     meta: { errorShownInline: true },
     onSuccess: (r) => setDrafts(r),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not get suggestions'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const decisions = list.data?.data ?? []
   const byId = new Map(decisions.map((d) => [d.id, d]))
@@ -544,7 +545,7 @@ function DecisionForm({
       toast.success('Decision saved')
       onSaved()
     },
-    onError: (e) => setProblem(e instanceof Error ? e.message : 'Could not save the decision'),
+    onError: (e) => setProblem(humanError(e)),
   })
   const replaceable = decisions.filter(
     (d) =>

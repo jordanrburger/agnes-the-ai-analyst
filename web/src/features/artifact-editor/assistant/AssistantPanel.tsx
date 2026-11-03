@@ -31,7 +31,7 @@ import {
   Timestamp,
   type ComposerHandle,
 } from '../../../patterns'
-import { toast } from '../../../patterns/toast'
+import { copyText } from '../../../patterns/useCopy'
 import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
 import { slideBreaksShown } from './slides'
@@ -58,14 +58,11 @@ function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length
 }
 
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success('Copied to the clipboard')
-  } catch {
-    toast.error('Could not copy. Select the text above and copy it by hand.')
-  }
-}
+const copyProposal = (text: string) =>
+  copyText(text, {
+    copied: 'Copied to the clipboard',
+    failed: 'Could not copy. Select the text above and copy it by hand.',
+  })
 
 const COST_NOTE_AFTER_S = 20
 
@@ -815,7 +812,7 @@ export function AssistantPanel({
                       variant={state.canInsertBelow ? 'secondary' : 'primary'}
                       size="small"
                       onClick={() => {
-                        void copyText(state.proposal ?? '')
+                        void copyProposal(state.proposal ?? '')
                         focusInput()
                       }}
                     >

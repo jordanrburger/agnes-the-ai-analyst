@@ -306,15 +306,15 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifacts strip and result cards
 
-- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: in the new look the strip is gone and the same rows are the Artifacts section of the header's "Artifacts and files" popover; the current look keeps the strip)
 - [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
 - [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
 - [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 
-- [x] "Files" header button with count badge (hidden at zero) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
-- [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React: a docked side pane that pushes the transcript, a sheet on a phone; Escape closes it unless a dialog or menu is open)
+- [x] "Files" header button with count badge (hidden at zero; React new look: "Artifacts and files", counting artifacts and files) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
+- [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React new look, decided: a popover from the header button instead of a drawer, since the side pane is for details only; filter past six entries; an Artifacts section above Files, each section hidden when empty and one line when both are, no Files section when the engine cannot list files; a file row keeps Download in its ⋮ menu only; Refresh becomes Retry on a failed load, since files reload after every answer; picking a file closes it and opens the preview; Escape closes it)
 - [x] "Open a conversation first" toast — files drawer open (decided: the thread header, and so the button, exists only inside a conversation, so the case cannot occur)
 - [x] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
 - [x] Save to Library with "Saving to Library…" / "Saved to Library" pill, toast "Saved to your Library" — files drawer row
@@ -371,7 +371,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
 - [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation, then shows the run once its runs load: `useTopicFirstShowRun`)
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
-- [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time)
+- [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time; decided, new look only (`useLookNext`; the current look keeps 42%): `ChatLayout` sizes the pane by kind, previews (artifact, deck, app) at half the chat area and details (citation, files, agent) at 400px, keeps a dragged width per kind for the session, lines the pane's first row up with the 56px thread header without a hairline, widens the conversation's side gutter to 24px while a pane is open, and below 1280px holds the rail in icon mode while a preview is open, the same `data-rail-hold` the agent builder uses)
 
 ## Slice 5 — co-presence and voice
 

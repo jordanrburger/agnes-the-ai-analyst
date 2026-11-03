@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote
 
 import typer
@@ -59,13 +58,13 @@ def _handle_llm_error(resp, context: str) -> None:
 @app.command(rich_help_panel=_SECTION_USAGE)
 def export(
     format: str = typer.Option("csv", "--format", help="csv|json|parquet"),
-    since: Optional[str] = typer.Option(
+    since: str | None = typer.Option(
         None, "--since", help="ISO date or datetime, e.g. '2026-01-01' or '2026-05-01T00:00:00Z'."
     ),
-    until: Optional[str] = typer.Option(None, "--until", help="ISO date or datetime (exclusive upper bound)."),
-    user: Optional[str] = typer.Option(None, "--user"),
-    source: Optional[str] = typer.Option(None, "--source"),
-    out: Optional[Path] = typer.Option(None, "--out", help="Write to file; else stdout."),
+    until: str | None = typer.Option(None, "--until", help="ISO date or datetime (exclusive upper bound)."),
+    user: str | None = typer.Option(None, "--user"),
+    source: str | None = typer.Option(None, "--source"),
+    out: Path | None = typer.Option(None, "--out", help="Write to file; else stdout."),
 ):
     """Export telemetry events filtered by since/until/user/source."""
     if format not in ("csv", "json", "parquet"):
@@ -452,6 +451,75 @@ def llm_routes(
         )
 
 
+@app.command("llm-route-preview", rich_help_panel=_SECTION_USAGE)
+def llm_route_preview(
+    key: str = typer.Argument(..., help="The work to price: a workload, or workload/purpose."),
+    target: str = typer.Argument(..., help="The tier (light, standard, heavy) or model id to price it at."),
+    window: str = typer.Option("30d", "--window", help="7d|30d"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Estimate what a model route change would cost on recent calls.
+
+    Prices the recorded tokens of one kind of work in the window (uncached
+    input, cache writes, cache reads and output) at the target model's rates,
+    next to what the calls cost as recorded. It is an estimate: it assumes
+    the same tokens on the new model, and it says when the target does not
+    cache prompts or has no price.
+
+    The calls are recorded on the server and never pulled locally, so there
+    is no --scope. Needs the llm_model_routing switch and a Postgres-backed
+    instance.
+    """
+    if window not in ("7d", "30d"):
+        typer.echo(f"[err] window must be 7d|30d, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get(
+            "/api/admin/telemetry/llm-routes/preview", params={"key": key, "target": target, "window": window}
+        )
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] llm-route-preview needs the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 422:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = None
+        if isinstance(detail, dict) and detail.get("message"):
+            typer.echo(f"[err] {detail['message']}", err=True)
+            raise typer.Exit(1)
+    _handle_llm_error(resp, "llm-route-preview")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps({**data, "source": "server"}, indent=2, default=str))
+        return
+
+    target_label = data.get("target_model", target)
+    if data.get("target") and data.get("target") != target_label:
+        target_label += f" ({data['target']})"
+    typer.echo(f"Cost preview — {data.get('key', key)} on {target_label}, last {data.get('window', window)}")
+    typer.echo(f"  calls:           {data.get('calls', 0):,} ({data.get('ok_calls', 0):,} completed)")
+    typer.echo(
+        f"  recorded cost:   {_usd_text(data.get('recorded_cost_usd'))} "
+        f"({_usd_text(data.get('recorded_cost_per_call_usd'))} per completed call)"
+    )
+    typer.echo(
+        f"  estimated cost:  {_usd_text(data.get('estimated_cost_usd'))} "
+        f"({_usd_text(data.get('estimated_cost_per_call_usd'))} per completed call)"
+    )
+    typer.echo(f"  cached input:    {_share_text(data.get('cached_input_share'))}")
+    for note in data.get("notes") or []:
+        typer.echo(f"  note: {note}")
+    typer.echo("")
+    typer.echo("source: server")
+
+
 def _pct_cell(value: object) -> str:
     return f"{value:.1%}" if isinstance(value, (int, float)) else "-"
 
@@ -597,13 +665,13 @@ def web_journeys(
 
 @app.command("llm-calls", rich_help_panel=_SECTION_USAGE)
 def llm_calls(
-    session_id: Optional[str] = typer.Option(None, "--session-id"),
-    turn_id: Optional[str] = typer.Option(None, "--turn-id"),
-    job_id: Optional[str] = typer.Option(None, "--job-id"),
-    user_id: Optional[str] = typer.Option(None, "--user-id"),
+    session_id: str | None = typer.Option(None, "--session-id"),
+    turn_id: str | None = typer.Option(None, "--turn-id"),
+    job_id: str | None = typer.Option(None, "--job-id"),
+    user_id: str | None = typer.Option(None, "--user-id"),
     limit: int = typer.Option(50, "--limit", help="Max rows to show."),
-    before: Optional[str] = typer.Option(None, "--before", help="ISO cursor — fetch rows older than this."),
-    before_id: Optional[str] = typer.Option(
+    before: str | None = typer.Option(None, "--before", help="ISO cursor — fetch rows older than this."),
+    before_id: str | None = typer.Option(
         None, "--before-id", help="Row-id tiebreaker for --before; pass the previous page's next_before_id."
     ),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
@@ -676,7 +744,7 @@ def llm_calls(
 @app.command("feedback", rich_help_panel=_SECTION_USAGE)
 def feedback(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
-    verdict: Optional[str] = typer.Option(None, "--verdict", help="up|down"),
+    verdict: str | None = typer.Option(None, "--verdict", help="up|down"),
     limit: int = typer.Option(50, "--limit", help="Max rows to show."),
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
 ):

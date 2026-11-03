@@ -20,12 +20,14 @@ DAILY = "daily"
 LIST = "list"
 
 STATUS_TABLE = "export_status"
+ROUTING_TABLE = "llm_routes"
 
 INSTANCE_TABLES = (
     "instance_version",
     "instance_health",
     "memory_impact",
     "memory_impact_nodes",
+    "llm_routes",
     "change_events_daily",
     "change_events_recent",
     STATUS_TABLE,

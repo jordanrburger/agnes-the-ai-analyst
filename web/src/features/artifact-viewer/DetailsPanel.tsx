@@ -32,6 +32,7 @@ import {
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
+import { humanError } from '../../api/errorMessages'
 
 interface LinkRow {
   id: string
@@ -104,7 +105,7 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
       setSuggested(r.summary ?? '')
       toast.success('Suggestion ready — review it, then save')
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not generate a summary'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const save = useMutation({
     mutationFn: async () => {
@@ -132,7 +133,7 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
       setEditing(false)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', a.id] })
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not save the summary'),
+    onError: (e) => toast.error(humanError(e)),
   })
   if (!a.head_summary && !(a.head_keywords?.length ?? 0) && !canEdit) return null
   return (

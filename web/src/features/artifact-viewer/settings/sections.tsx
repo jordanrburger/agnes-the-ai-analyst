@@ -17,6 +17,7 @@ import {
   type Presentation,
   type SettingsContext,
 } from './model'
+import { humanError } from '../../../api/errorMessages'
 
 interface SaveProps {
   api: ApiClient
@@ -314,9 +315,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
                     disabled={saving}
                     onClick={() =>
                       void apply(readersBody(a, ctx, { hidden: [] })).catch((e) =>
-                        toast.error(
-                          e instanceof Error ? e.message : 'The setting couldn’t be saved.',
-                        ),
+                        toast.error(humanError(e)),
                       )
                     }
                   >

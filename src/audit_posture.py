@@ -1076,6 +1076,7 @@ POSTURE: dict[str, str] = {
     "POST /auth/email/send-link": "auth.magic_link_sent",
     "POST /auth/email/send-link/web": "auth.magic_link_sent",
     "POST /auth/email/verify": "login_success",
+    "POST /auth/email/verify/confirm": "login_success",
     # -- app.auth.providers.password -------------------------------------------
     "POST /auth/password/change": "password_changed",
     "POST /auth/password/login": "login_success",
@@ -1730,6 +1731,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
     "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
     "GET /api/admin/telemetry/llm-routes": "usage.llm_routes",
+    "GET /api/admin/telemetry/llm-routes/preview": "usage.llm_routes",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
     "GET /api/admin/telemetry/shadow-runs": "usage.shadow_runs",
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user

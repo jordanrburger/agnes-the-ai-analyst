@@ -365,7 +365,9 @@ describe('MCPSourcesPage', () => {
     })
     await screen.findByText('Local tools')
     await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Disable' }))
-    await screen.findByText('Update failed: boom')
+    await screen.findByText(
+      'Update failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('deletes after confirmation and reports it', async () => {
@@ -414,7 +416,10 @@ describe('MCPSourcesPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    await toastShown('Failed to load sources: boom', 'error')
+    await toastShown(
+      'Failed to load sources: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 
   it('links Name and Detail to the source detail page', async () => {

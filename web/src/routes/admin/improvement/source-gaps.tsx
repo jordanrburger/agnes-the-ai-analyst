@@ -19,6 +19,7 @@ import {
 } from '../../../features/improvement/paths'
 import type { PromoteBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -59,7 +60,7 @@ function SourceGapsRoute() {
       toast('Promoted. It now waits in Review.', 'success')
       void queryClient.invalidateQueries({ queryKey: ['improvement'] })
     },
-    onError: (error: Error) => toast(`Could not promote it: ${error.message}`, 'error'),
+    onError: (error: Error) => toast(`Could not promote it: ${humanError(error)}`, 'error'),
   })
   const [foundFilter, setFoundFilter] = useState('')
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })

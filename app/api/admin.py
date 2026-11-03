@@ -466,6 +466,8 @@ def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
 
 
 def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    if key in patch_ai and patch_ai[key] is None:
+        return {}
     current = current_ai.get(key)
     merged = dict(current) if isinstance(current, dict) else {}
     patch = patch_ai.get(key)
@@ -483,17 +485,55 @@ _SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
 
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
-    if not isinstance(patch_ai, dict):
+    patch_ai = patch_ai if isinstance(patch_ai, dict) else {}
+    features_patch = sections.get("features")
+    features_patch = features_patch if isinstance(features_patch, dict) else {}
+    switch_patched = "llm_model_routing_enabled" in features_patch
+    touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
+    if not touched and not switch_patched:
         return
-    touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
-    if not touched:
-        return
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.routing import (
+        CLAUDE_ONLY_WORKLOADS,
+        TIER_ALIASES,
+        TIERS,
+        resolve_target,
+        route_key,
+        routing_enabled,
+        tier_of,
+    )
     from connectors.llm.runtime import runtime_enabled
+    from src.llm_pricing import ADMIN_PRICE_FORMAT, parse_admin_price, price_table_key
     from src.observability.llm_context import WORKLOADS
 
     current_ai = _load_current_instance_yaml().get("ai")
     current_ai = current_ai if isinstance(current_ai, dict) else {}
+
+    prices_patch = patch_ai.get("prices")
+    if "prices" in patch_ai and not isinstance(prices_patch, dict) and prices_patch is not None:
+        raise _ai_routing_refusal("ai_price_invalid", "ai.prices", "Admin-set prices must map a model id to its price")
+    for entry, value in (prices_patch or {}).items():
+        field = f"ai.prices.{entry}"
+        model = str(entry).strip()
+        if not model:
+            raise _ai_routing_refusal("ai_price_invalid", field, "an entry in Admin-set prices needs a model id")
+        if value is None:
+            continue
+        if price_table_key(model) is not None:
+            raise _ai_routing_refusal(
+                "ai_price_known_model",
+                field,
+                f"{model} already has a built-in price, which an admin-set price cannot replace; "
+                "remove it from Admin-set prices",
+            )
+        if not isinstance(value, str):
+            raise _ai_routing_refusal(
+                "ai_price_invalid", field, f"{model} in Admin-set prices: write the price as {ADMIN_PRICE_FORMAT}"
+            )
+        try:
+            parse_admin_price(value)
+        except ValueError as exc:
+            raise _ai_routing_refusal("ai_price_invalid", field, f"{model} in Admin-set prices: {exc}") from None
 
     tiers_patch = patch_ai.get("tiers")
     if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
@@ -602,6 +642,53 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
                         "so the tier needs a Claude model",
                     )
+
+    routing_was_on = routing_enabled()
+    if switch_patched:
+        routing_on = coerce_flag_value(features_patch["llm_model_routing_enabled"], False)
+    else:
+        routing_on = routing_was_on
+    if not routing_on:
+        return
+    priced_models: set[str] = set()
+    for entry, value in _effective_ai_map(current_ai, patch_ai, "prices").items():
+        if not isinstance(value, str):
+            continue
+        try:
+            parse_admin_price(value)
+        except ValueError:
+            continue
+        priced_models.add(str(entry).strip().lower())
+    cascades_patch = patch_ai.get("cascades")
+    patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
+    patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
+    patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
+    prices_cleared = "prices" in patch_ai and prices_patch is None
+    for key, value in effective_cascades.items():
+        if not (isinstance(value, str) and value.strip()):
+            continue
+        model = resolve_target(value, tier_config)
+        if price_table_key(model) is not None or model.lower() in priced_models:
+            continue
+        cascade_tier = tier_of(value)
+        if key in patched_cascades:
+            field = f"ai.cascades.{key}"
+        elif cascade_tier is not None and cascade_tier in patched_tiers:
+            field = f"ai.tiers.{patched_tiers[cascade_tier]}"
+        elif model.lower() in patched_prices:
+            field = f"ai.prices.{patched_prices[model.lower()]}"
+        elif prices_cleared:
+            field = "ai.prices"
+        elif not routing_was_on:
+            field = "features.llm_model_routing_enabled"
+        else:
+            continue
+        message = (
+            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
+        )
+        if field == "features.llm_model_routing_enabled":
+            message += " in the same save that turns on Route AI calls by task"
+        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1189,6 +1276,36 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"retention.daily_backups_days must be between {_DAILY_BACKUPS_DAYS_MIN} and "
                 f"{_DAILY_BACKUPS_DAYS_MAX} (got {days}) — the newest daily backup is always kept"
             ),
+        )
+
+
+_BACKUP_SCHEDULE_MAX_LENGTH = 64
+_BACKUP_SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*,:/~. _-]+$")
+_BACKUP_TABLE_LIST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[, ]+[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _validate_backup_section(sections: dict[str, dict[str, Any]]) -> None:
+    backup = sections.get("backup")
+    if not isinstance(backup, dict):
+        return
+    for key in ("daily_schedule", "full_restore_schedule"):
+        value = backup.get(key)
+        if value is None:
+            continue
+        if (
+            not isinstance(value, str)
+            or len(value) > _BACKUP_SCHEDULE_MAX_LENGTH
+            or not _BACKUP_SCHEDULE_RE.match(value)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"backup.{key} must be a systemd calendar expression such as 'Sun 19:00:00'",
+            )
+    tables = backup.get("quick_check_skip_table_data")
+    if tables is not None and not (isinstance(tables, str) and _BACKUP_TABLE_LIST_RE.match(tables)):
+        raise HTTPException(
+            status_code=422,
+            detail="backup.quick_check_skip_table_data must be a comma-separated list of table names",
         )
 
 
@@ -3530,6 +3647,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "backup",
     "telemetry",
     "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
@@ -3848,6 +3966,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge": "live",
     "certified_queries": "live",
     "telemetry": "live",
+    "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -3872,6 +3991,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "vertex_background_model"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
@@ -4216,6 +4336,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "vertex_background_model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
+                "(session titles and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
+                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
+                "session starts, so a save applies to the next session without a restart."
+            ),
+        },
         "max_message_chars": {
             "kind": "int",
             "default": 100000,
@@ -5634,6 +5766,45 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "backup": {
+        "daily_schedule": {
+            "kind": "string",
+            "default": "*-*-* 03:17:00",
+            "hint": (
+                "When the VM's daily backup and its quick restore check run, as a systemd calendar "
+                "expression in the VM's time zone (UTC unless the expression names another). Keep it at "
+                "least daily unless your backup monitoring allows a longer gap. Applied "
+                "within 5 minutes without a restart. An expression the VM's systemd rejects is saved "
+                "here, but the default runs and agnes-db-backup-schedule.service fails. Applies to "
+                "instances deployed with the Terraform customer-instance module."
+            ),
+        },
+        "full_restore_schedule": {
+            "kind": "string",
+            "default": "Sun 19:00:00",
+            "hint": (
+                "When the VM restores the newest verified Postgres dump in full into a scratch "
+                "database, as a systemd calendar expression. The expression also sets the interval: "
+                "'Sun 19:00:00' is weekly, '*-*-* 19:00:00' daily, '*-*-01 19:00:00' monthly. It "
+                "needs free disk space about the size of the database while it runs. Applied within "
+                "5 minutes without a restart. An expression the VM's systemd rejects is saved here, "
+                "but the default runs and agnes-db-backup-schedule.service fails. A failed restore "
+                "fails the daily backup job until a later restore passes."
+            ),
+        },
+        "quick_check_skip_table_data": {
+            "kind": "string",
+            "default": "corpus_chunks",
+            "hint": (
+                "Tables, comma-separated, whose rows the daily quick restore check does not load into "
+                "the scratch database. Their rows are still read and decompressed from the dump, and "
+                "their schema and indexes are still created. The weekly full restore loads everything. "
+                "Read on every run. Also list any table that references a skipped table through a "
+                "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
+                "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+            ),
+        },
+    },
     "retention": {
         "web_journeys_days": {
             "kind": "int",
@@ -5667,7 +5838,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the newest. The default of 8 matches the retention before this setting existed. "
                 "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
                 "newest earlier one), and the limit is applied to the new one only once its "
-                "restore canary passes, so lowering it frees space without ever leaving the "
+                "daily restore check passes, so lowering it frees space without ever leaving the "
                 "instance with no verified backup. At least 1. Read by the job on "
                 "every nightly run, so a save applies at the next run without a restart. Applies "
                 "to instances deployed with the Terraform customer-instance module; other "
@@ -8043,6 +8214,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "unsaved_changes_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "unsaved_changes_guard", False),
+            "hint": (
+                "A dialog or side panel with something typed into it asks before Escape, a click "
+                "outside or its close button discards the input, and before the browser tab closes. "
+                "OFF: dialogs and side panels close at once."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -8057,6 +8237,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A report that reached the support tracker no longer waits in the admins' Needs you or the "
                 "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
+        "keboola_precision_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "keboola_precision_notice", False),
+            "hint": (
+                "Tables marks a partitioned Keboola table whose NUMERIC columns are stored as floating "
+                "point. OFF by default. Takes effect on the next page load."
             ),
         },
         "native_table_definition_push": {
@@ -8191,7 +8379,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The Home page at /dashboard: what needs you, your agents' results, "
                 "recent chats and a calendar card, with a Home item in the rail. "
-                "OFF by default: /dashboard redirects to Chat (or the Library "
+                "Unset, it follows the new look: whoever sees the new look gets Home. "
+                "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
             ),
         },
@@ -8211,7 +8400,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The new look. off (default): nobody gets it. preview: a person opts in per "
                 "browser with ?look=next. on: everyone gets it; ?look=current takes one browser "
-                "back. Takes effect on the next page load."
+                "back. The new look includes the Home page unless Home page is set on its own. "
+                "Takes effect on the next page load."
             ),
         },
         "artifacts_apps_merged_enabled": {
@@ -9253,7 +9443,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": {},
             "hint": (
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
-                "check. A cascade needs a route under the same key in ai.routes."
+                "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
+                "switch is on, a model with a price."
+            ),
+        },
+        "prices": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                'Price per million tokens for a model the built-in price table does not know, as "input=0.30 '
+                'output=2.50", optionally with cache_read= and cache_write=. Without cache_read the model is '
+                "treated as not caching prompts. Used while the llm_model_routing switch is on."
             ),
         },
         "vertex": {
@@ -9943,10 +10145,12 @@ def _effective_config_for_overlay(overlay: dict) -> dict:
     try:
         from config.loader import load_instance_config as _load_static
 
-        base = _load_static() or {}
+        base = runtime_config.normalize_renamed_feature_keys(_load_static() or {})
     except Exception:  # noqa: BLE001
         base = {}
-    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(overlay))
+    effective = runtime_config._deep_merge(
+        base, runtime_config.normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
+    )
     return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
@@ -10338,6 +10542,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                     source = "preset"
                 else:
                     source = "default"
+            if flag.name == "home_dashboard" and source == "default":
+                from app.web.look import look_mode
+
+                effective = look_mode() == "on"
         out.append(
             {
                 "name": flag.name,
@@ -10810,6 +11018,9 @@ def update_server_config(
     """
     if not request.sections:
         raise HTTPException(status_code=422, detail="sections cannot be empty")
+    from app.instance_config import normalize_renamed_feature_keys
+
+    request.sections = normalize_renamed_feature_keys(request.sections)
 
     # Reject unknown sections loudly. Without this, a typo like "thmee"
     # would silently land in the YAML root and the operator wouldn't see
@@ -10879,6 +11090,7 @@ def update_server_config(
     _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
+    _validate_backup_section(request.sections)
     _validate_graph_section(request.sections)
     _validate_certified_queries_section(request.sections)
 
@@ -13316,6 +13528,21 @@ def keboola_freshness_fields(
     return out
 
 
+def keboola_precision_notice(row: dict[str, Any]) -> list[str] | None:
+    source_type = (row.get("source_type") or "").lower()
+    if (row.get("query_mode") or "local") != "local" or source_type not in ("keboola", ""):
+        return None
+    from src.identifier_validation import is_safe_identifier
+
+    if row.get("sync_strategy") != "partitioned" or not is_safe_identifier(row.get("name")):
+        return None
+    from app.utils import get_data_dir
+    from connectors.keboola.partitioned import read_precision_notice
+
+    columns = read_precision_notice(get_data_dir() / "extracts" / "keboola" / "data" / row["name"])
+    return columns or None
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -13356,6 +13583,9 @@ def _read_registry():
     # Keboola-only stamps come from one sidecar + extract read, done once for
     # the whole registry rather than once per row.
     kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    from app.switches import switch_value
+
+    precision_notice_on = bool(switch_value("keboola_precision_notice"))
 
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
@@ -13376,6 +13606,7 @@ def _read_registry():
         # string only for a materialized row with none (the hourly default).
         t["effective_sync_schedule"] = effective_sync_schedule(t)
         t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
+        t["precision_notice"] = keboola_precision_notice(t) if precision_notice_on else None
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a
@@ -18926,10 +19157,12 @@ def configure_instance(
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()
+        from app import instance_config as runtime_config_keys
+
         overlay: dict = {}
         if config_path.exists():
             try:
-                overlay = yaml.safe_load(config_path.read_text()) or {}
+                overlay = runtime_config_keys.normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
             except Exception as e:
                 logger.exception("configure: refusing to overwrite corrupt overlay at %s", config_path)
                 raise HTTPException(

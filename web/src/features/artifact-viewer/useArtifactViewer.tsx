@@ -1,4 +1,4 @@
-import { Button, copyToClipboard } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import {
   ArtifactFrame,
   AskAgnesButton,
+  copyText,
   StateView,
   useNarrow,
   type ViewerPageProps,
@@ -41,6 +42,7 @@ import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
+import { humanError } from '../../api/errorMessages'
 
 function storage(): Storage | null {
   try {
@@ -302,7 +304,7 @@ export function useArtifactViewer(
         to: '/artifacts/edit/$working_copy_id',
         params: { working_copy_id: copy.id },
       }),
-    onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not open the editor'),
+    onError: (err) => toast.error(humanError(err)),
   })
   const mutateEditor = openEditor.mutate
   const startEdit = () => {
@@ -347,7 +349,7 @@ export function useArtifactViewer(
     },
   })
   const busy = act.isPending
-  const error = act.error instanceof Error ? act.error.message : undefined
+  const error = act.error ? humanError(act.error) : undefined
 
   const confirmCalls: Record<ConfirmKind, { call: () => Promise<unknown>; done: string }> = {
     trash: { call: client.trash, done: 'Moved to trash' },
@@ -388,10 +390,7 @@ export function useArtifactViewer(
   })
 
   const copy = (text: string, what: string) => {
-    void copyToClipboard(text).then(
-      () => toast.success(`${what} copied`),
-      () => toast.error(`${what} couldn’t be copied`),
-    )
+    void copyText(text, { copied: `${what} copied` })
   }
 
   const showingRow = versions.data?.find((v) => v.number === showing)

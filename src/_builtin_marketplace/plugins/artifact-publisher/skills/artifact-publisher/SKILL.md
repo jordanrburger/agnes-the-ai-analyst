@@ -321,7 +321,8 @@ form hand an answer to the reader's confirmation window (see *Feedback form*).
 
 **Public link with a password:** make it public, then
 `artifact_password(id, password=<the user's password>)` — never invent one
-and never repeat it back. Passwords protect public links only; Editors
+and never repeat it back. It needs at least 8 characters; if the user's is
+shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
 link but cannot comment.
 

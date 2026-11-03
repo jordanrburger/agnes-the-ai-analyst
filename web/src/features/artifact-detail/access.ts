@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
 import type { ArtifactDetail } from './api'
@@ -106,6 +107,8 @@ export const RULES: readonly {
   },
 ]
 
+export const MIN_LINK_PASSWORD_LENGTH = 8
+
 export function passwordProblem(
   reach: Reach,
   requirePassword: boolean,
@@ -113,5 +116,21 @@ export function passwordProblem(
   stored: boolean,
 ): string | null {
   if (reach !== 'public' || !requirePassword) return null
-  return typed.trim() || stored ? null : 'Enter a password, or untick Require a password.'
+  const password = typed.trim()
+  if (!password) return stored ? null : 'Enter a password, or untick Require a password.'
+  return Array.from(password).length < MIN_LINK_PASSWORD_LENGTH
+    ? `The password needs at least ${MIN_LINK_PASSWORD_LENGTH} characters.`
+    : null
+}
+
+export function serverMessage(error: Error): string {
+  if (!(error instanceof ApiError)) return error.message
+  const [firstFieldError] = error.fieldErrors
+  if (firstFieldError) return firstFieldError.message
+  if (error.detail && typeof error.detail === 'object') {
+    const { message, error: code } = error.detail as { message?: unknown; error?: unknown }
+    if (typeof message === 'string' && message) return message
+    if (typeof code === 'string' && code) return code
+  }
+  return error.message
 }

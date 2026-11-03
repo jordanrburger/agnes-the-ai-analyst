@@ -22,6 +22,7 @@ import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/w
 import { artifactDetailApi } from '../../artifact-detail/api'
 import { WebhookForm } from '../../artifact-detail/WebhookForm'
 import { SwitchRow, useArtifactSave } from './autosave'
+import { humanError } from '../../../api/errorMessages'
 
 type Reads = components['schemas']['ArtifactReadsResponse']
 type Webhook = components['schemas']['ArtifactWebhook']
@@ -215,7 +216,7 @@ export function NotificationsSection({
         : toast.success(
             `Test delivered${r.status_code ? ` — HTTP ${r.status_code}` : ''}${r.elapsed_ms ? ` in ${r.elapsed_ms} ms` : ''}`,
           ),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Test failed'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const [adding, setAdding] = useState(false)
   const add = useMutation({
@@ -249,7 +250,7 @@ export function NotificationsSection({
       setRemoving(null)
       void refresh()
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not remove it'),
+    onError: (e) => toast.error(humanError(e)),
   })
   const webhooks = lists.data?.webhooks ?? []
   const watches = lists.data?.watches ?? []

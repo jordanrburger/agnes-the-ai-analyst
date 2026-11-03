@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react'
 import { humanError } from '../api/errorMessages'
+import { toast } from './toast'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
@@ -70,6 +71,7 @@ export type FormField =
         required?: boolean
         placeholder?: string
         type?: 'email' | 'date'
+        suggest?: FieldSuggest
       })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
@@ -119,6 +121,21 @@ export interface CustomFieldProps {
 export interface FieldAction {
   label: string
   run: () => Promise<string | null>
+}
+
+export interface FieldSuggestion {
+  value: string
+  label?: string
+}
+
+export interface FieldSuggest {
+  label: string
+  busyLabel: string
+  load: (values: FormValues) => Promise<FieldSuggestion[]>
+  loaded: (count: number) => string
+  empty: (values: FormValues) => string
+  unavailable?: (values: FormValues) => string | null
+  dependsOn?: string[]
 }
 
 export interface SelectOption {
@@ -279,7 +296,8 @@ function isComputed(spec: FormField): boolean {
   return (
     spec.visibleWhen !== undefined ||
     typeof spec.help === 'function' ||
-    (spec.kind === 'readonly' && typeof spec.value === 'function')
+    (spec.kind === 'readonly' && typeof spec.value === 'function') ||
+    (spec.kind === 'text' && spec.suggest !== undefined)
   )
 }
 
@@ -527,6 +545,77 @@ function FieldActionButton({
   )
 }
 
+function SuggestButton({
+  suggest,
+  values,
+  onLoaded,
+}: {
+  suggest: FieldSuggest
+  values: FormValues
+  onLoaded: (options: FieldSuggestion[]) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    const blocked = suggest.unavailable?.(values)
+    if (blocked) {
+      toast(blocked, 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      const options = await suggest.load(values)
+      onLoaded(options)
+      if (options.length === 0) toast(suggest.empty(values), 'info')
+      else toast(suggest.loaded(options.length), 'success')
+    } catch (error) {
+      toast(`${humanError(error)} Type the name instead.`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ButtonInline type="button" disabled={busy} onClick={() => void run()}>
+      {busy ? suggest.busyLabel : suggest.label}
+    </ButtonInline>
+  )
+}
+
+function SuggestingText({
+  suggest,
+  values,
+  children,
+}: {
+  suggest: FieldSuggest | undefined
+  values: FormValues
+  children: (list: string | undefined, button: ReactNode) => ReactNode
+}) {
+  const listId = useId()
+  const basis = JSON.stringify((suggest?.dependsOn ?? []).map((name) => values[name] ?? ''))
+  const [loaded, setLoaded] = useState<{ basis: string; options: FieldSuggestion[] }>({
+    basis,
+    options: [],
+  })
+  if (!suggest) return children(undefined, null)
+  const options = loaded.basis === basis ? loaded.options : []
+  return (
+    <>
+      {children(
+        listId,
+        <SuggestButton
+          suggest={suggest}
+          values={values}
+          onLoaded={(next) => setLoaded({ basis, options: next })}
+        />,
+      )}
+      <datalist id={listId}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value} label={option.label} />
+        ))}
+      </datalist>
+    </>
+  )
+}
+
 function FieldControl({
   spec,
   form,
@@ -571,18 +660,32 @@ function FieldControl({
         switch (spec.kind) {
           case 'text':
             return (
-              <field.TextField
-                label={spec.label}
-                help={help}
-                required={spec.required}
-                placeholder={spec.placeholder}
-                type={spec.type}
-                action={
-                  spec.maxLength !== undefined && (
-                    <LengthCounter value={field.state.value} max={spec.maxLength} />
-                  )
-                }
-              />
+              <SuggestingText suggest={spec.suggest} values={values}>
+                {(list, suggestButton) => (
+                  <field.TextField
+                    label={spec.label}
+                    help={help}
+                    required={spec.required}
+                    placeholder={spec.placeholder}
+                    type={spec.type}
+                    list={list}
+                    action={
+                      suggestButton ? (
+                        <span className="form-page__field-tools">
+                          {spec.maxLength !== undefined && (
+                            <LengthCounter value={field.state.value} max={spec.maxLength} />
+                          )}
+                          {suggestButton}
+                        </span>
+                      ) : (
+                        spec.maxLength !== undefined && (
+                          <LengthCounter value={field.state.value} max={spec.maxLength} />
+                        )
+                      )
+                    }
+                  />
+                )}
+              </SuggestingText>
             )
           case 'number':
             return (

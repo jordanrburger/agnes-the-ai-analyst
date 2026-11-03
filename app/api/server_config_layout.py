@@ -349,6 +349,18 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "chat.vertex_background_model": {
+        "label": "Model for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The Vertex model id the chat CLI uses for background work such as session titles, "
+        "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
+        "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
+        "the next chat session.",
+    },
     "chat.broker_admin_reads": {
         "label": "Admin reads inside chat sandbox",
         "area": "chat",
@@ -747,6 +759,29 @@ FIELDS: dict[str, _Field] = {
         "unit": "backups",
         "help": "How many nightly backups of Agnes's own settings and records are kept.",
         "control": "number",
+    },
+    "backup.daily_schedule": {
+        "label": "Daily backup time",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When the nightly backup and its quick restore check run, as a systemd calendar "
+        "expression. The time is UTC unless the expression names another time zone.",
+    },
+    "backup.full_restore_schedule": {
+        "label": "Full restore test schedule",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When and how often the newest backup is restored in full, as a systemd calendar "
+        "expression. The default runs every Sunday at 19:00 UTC.",
+    },
+    "backup.quick_check_skip_table_data": {
+        "label": "Tables skipped by the quick check",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
@@ -2151,7 +2186,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. "
+        "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2159,7 +2195,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Navigation & home",
         "tier": "advanced",
-        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it. "
+        "It includes the Home page unless Home page is set on its own.",
         "control": "seg",
         "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },
@@ -2398,6 +2435,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.unsaved_changes_guard": {
+        "label": "Ask before discarding typed input",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
+        "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -2414,6 +2460,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
+    },
+    "features.keboola_precision_notice": {
+        "label": "Mark partitioned Keboola tables whose numbers lose precision",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
+        "row in Tables naming those columns. Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3842,7 +3897,18 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "For a route key, the tier or model that reruns a call once when its "
-        "structured answer fails a check. A cascade needs a route under the same key in Model routes.",
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
+        "and a model with no built-in price needs one in Admin-set prices.",
+    },
+    "ai.prices": {
+        "label": "Admin-set prices",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "What a model with no built-in price costs, so its calls are not costed at Claude Opus "
+        "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
+        "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
+        "caching prompts.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5258,6 +5324,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

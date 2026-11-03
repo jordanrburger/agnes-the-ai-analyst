@@ -33,6 +33,19 @@ export const roleBadges = (item: ConversationArtifact): RoleBadge[] =>
       href: role === 'commented' ? httpHref(item.comment_url) : '',
     }))
 
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value)
+
+export const rowActivity = (item: ConversationArtifact): string => {
+  const on = isVersion(item.version) ? ` v${item.version}` : ''
+  if (item.roles.includes('new version'))
+    return isVersion(item.new_version) ? `Published v${item.new_version}` : 'Published'
+  if (item.roles.includes('commented')) return `Commented on${on}`
+  if (item.roles.includes('discussed')) return `Discussed${on}`
+  if (item.roles.includes('read')) return `Read${on}`
+  return on.trim()
+}
+
 export const moreLabel = (count: number, expanded: boolean): string =>
   expanded ? 'Show fewer' : `${count} artifacts`
 

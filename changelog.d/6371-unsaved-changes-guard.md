@@ -1,0 +1,2 @@
+### Added
+- **A dialog or side panel with something typed into it asks before it throws the input away.** Escape, a click outside or the close button now asks "Discard unsaved changes?" (Keep editing or Discard), and closing or reloading the browser tab asks too; Cancel, Save and a finished save close it as before. Behind the rollout switch `unsaved_changes_guard` (default off). New UX principle `unsaved-changes` (`docs/ux-principles/unsaved-changes.md`), with a guard that keeps new hand-built forms from shipping without it (#6371).

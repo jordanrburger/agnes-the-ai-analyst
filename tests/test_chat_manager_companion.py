@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -141,6 +142,7 @@ def manager(tmp_path: Path) -> ChatManager:
 def world(monkeypatch):
     """Readable artifact, switch on, chat on, live pin, a POPULATED default
     agent for the reader (B1). Tests flip one thing at a time."""
+    importlib.import_module("app.main")
     state = {
         "artifacts": _ArtifactsRepo(_pub()),
         "agents": _AgentsRepo([_agent(), DEFAULT_AGENT]),

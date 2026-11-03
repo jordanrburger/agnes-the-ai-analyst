@@ -249,6 +249,7 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
+    owner_domain_ids: frozenset[str] = frozenset(),
     within: Connection | None = None,
     expected_statement: str | None = None,
     expected_title: str | None = None,
@@ -273,7 +274,7 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
-        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
             curated = None
         if curated is not None and original.get("admin_only") is True:

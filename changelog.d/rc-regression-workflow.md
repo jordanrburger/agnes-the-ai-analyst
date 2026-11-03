@@ -1,0 +1,2 @@
+### Internal
+- `rc-regression.yml` replaces the two RC acceptance workflows: one dispatch runs readiness, alignment of rc-qa and qa-baseline, the candidate's `tests/remote` in shards on both instances, a re-run of the failures, and posts one semaphore verdict (GREEN, AMBER, RED or no verdict) to Slack. `docs/RELEASING.md` and the `agnes-rc-regression` skill describe it; `scripts/rc/junit_tools.py` lists failed test ids and merges junit files for the re-run.

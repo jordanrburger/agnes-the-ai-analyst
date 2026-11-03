@@ -80,6 +80,7 @@ from app.instance_config import (
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -522,6 +523,21 @@ def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str
     return None
 
 
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
+    return None
+
+
 def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     email = request.query_params.get("email", "")
     if _password_provider_allowed() and email and _sso_forced(email):
@@ -546,7 +562,7 @@ def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> s
     from app.instance_config import get_home_dashboard_enabled
     from app.resource_types import ResourceType
 
-    if get_home_dashboard_enabled() or not isinstance(user, dict):
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
         return None
     chat_cfg = getattr(request.app.state, "chat_config", None)
     can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
@@ -630,6 +646,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -1269,14 +1286,22 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
     from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         return "not_a_curator"
-    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
         return None
     return "not_a_curator"
 
@@ -2006,6 +2031,7 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2210,6 +2236,10 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2259,6 +2289,8 @@ def render_shell(
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
         response = templates.TemplateResponse(
             request,

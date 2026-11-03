@@ -937,7 +937,7 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     from app.api import page_data
     from app.web import page_flags
 
-    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda request=None: switch_on)
     monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
