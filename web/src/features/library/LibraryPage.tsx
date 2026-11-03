@@ -722,9 +722,7 @@ export function useLibraryPage({
     else change({ map: undefined, entity: undefined, doc: undefined })
   }
   const knowledgeCard =
-    knowledgeOn &&
-    (!slim || (slice === null && term.trim() === '')) &&
-    (overview === undefined || overview.nodes.length > 0) ? (
+    knowledgeOn && !slim && (overview === undefined || overview.nodes.length > 0) ? (
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
@@ -806,9 +804,16 @@ export function useLibraryPage({
           subtitle: destinationSubtitle(data),
           count: 'auto',
         }
-      : narrowedPage
-        ? { title, subtitle: data?.lede, count: 'auto' }
-        : { title, subtitle },
+      : slim
+        ? {
+            title: 'Data and documents',
+            subtitle: 'The tables and files Agnes reads.',
+            back: { href: '/knowledge', label: 'Knowledge' },
+            ...(narrowedPage ? { count: 'auto' as const } : {}),
+          }
+        : narrowedPage
+          ? { title, subtitle: data?.lede, count: 'auto' }
+          : { title, subtitle },
     primaryAction,
     secondaryAction: newFolderAction(
       data,

@@ -676,19 +676,21 @@ export function AppRail({ nav }: { nav: Nav }) {
                   )}
                 </>
               ) : null}
-              <Row
-                id="nav-artefacts"
-                href="/library"
-                on={is('library')}
-                icon={icon('library', is('library'))}
-                label="Library"
-              />
+              {knowledge ? null : (
+                <Row
+                  id="nav-artefacts"
+                  href="/library"
+                  on={is('library')}
+                  icon={icon('library', is('library'))}
+                  label="Library"
+                />
+              )}
               {knowledge ? (
                 <Row
                   id="nav-knowledge"
                   href="/knowledge"
                   on={is('knowledge')}
-                  icon={icon('memory', is('knowledge'))}
+                  icon={icon('library', is('knowledge'))}
                   label="Knowledge"
                 />
               ) : null}

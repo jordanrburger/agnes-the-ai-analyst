@@ -785,6 +785,9 @@ def server_path(path: str) -> str:
     return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
 
 
+_TOPIC_SLUG = re.compile(r"[\w]+(?:-[\w]+)*")
+
+
 @dataclass(frozen=True)
 class EntityLookup:
     """Server-side existence check for a parameterized SPA route: a missing id
@@ -1399,6 +1402,10 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=lambda value, user: False,
         not_found="definition_not_found",
         splat_exists=_definition_readable,
+    ),
+    "topic": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="topic_not_found",
     ),
     "company_decision": EntityLookup(
         exists=lambda value, user: False,

@@ -1,0 +1,381 @@
+.knowledge-home {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.knowledge-home h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.knowledge-home__find {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 720px;
+}
+
+.knowledge-home__find > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.knowledge-home__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.knowledge-home__map {
+  min-width: 0;
+}
+
+.knowledge-home__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 12px;
+}
+
+.knowledge-home__head > span {
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.knowledge-home__more {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.knowledge-home__calm {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ds-text-muted);
+}
+
+.knowledge-home__cards,
+.knowledge-home__topics,
+.knowledge-home__sources,
+.topic-rows,
+.topic-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.knowledge-home__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.knowledge-home__conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-warn-bg);
+  color: var(--ds-text-primary);
+  text-decoration: none;
+}
+
+.knowledge-home__conflict:hover .knowledge-home__conflict-title {
+  text-decoration: underline;
+}
+
+.knowledge-home__conflict-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.knowledge-home__versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+}
+
+.knowledge-home__vs {
+  color: var(--ds-warn-ink);
+  font-weight: 600;
+}
+
+.knowledge-home__who {
+  font-size: 12px;
+  color: var(--ds-warn-ink);
+}
+
+.knowledge-home__topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.knowledge-home__topic {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  text-decoration: none;
+  transition: border-color 120ms ease;
+}
+
+.knowledge-home__topic:hover {
+  border-color: var(--ds-border-strong);
+}
+
+.knowledge-home__topic-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.knowledge-home__topic-name {
+  flex: 1;
+  font-weight: 600;
+  font-size: 14px;
+  min-width: 0;
+}
+
+.knowledge-home__topic-mark {
+  flex-shrink: 0;
+}
+
+.knowledge-home__topic-lead {
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.knowledge-home__topic-foot {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.knowledge-home__chip {
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+}
+
+.knowledge-home__index {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--ds-text-muted);
+}
+
+.knowledge-home__index > span:first-child {
+  margin-right: 6px;
+}
+
+.knowledge-home__sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.knowledge-home__source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.knowledge-home__source:hover .knowledge-home__source-name {
+  text-decoration: underline;
+}
+
+.knowledge-home__source-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.topic-uses {
+  padding: 16px 18px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-accent-success-bg);
+}
+
+.topic-uses--none {
+  background: var(--ds-surface-dim);
+}
+
+.topic-uses__text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ds-text-primary);
+}
+
+.topic-uses__from {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+}
+
+.topic-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.topic-conflict {
+  padding: 16px 18px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-warn-bg);
+}
+
+.topic-conflict__lead {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ds-warn-ink);
+}
+
+.topic-conflict__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.topic-conflict__side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.topic-conflict__side:hover .topic-conflict__title {
+  text-decoration: underline;
+}
+
+.topic-conflict__kind {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.topic-conflict__title {
+  font-weight: 600;
+}
+
+.topic-conflict__text {
+  color: var(--ds-text-secondary);
+}
+
+.topic-conflict__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.topic-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--ds-border-light);
+}
+
+.topic-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.topic-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  color: var(--ds-text-primary);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.topic-row__main:hover .topic-row__title {
+  text-decoration: underline;
+}
+
+.topic-row__title {
+  font-weight: 500;
+}
+
+.topic-row__detail {
+  font-size: 13px;
+  color: var(--ds-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.topic-row__mark {
+  flex-shrink: 0;
+}
+
+.topic-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .knowledge-home__hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .knowledge-home__unsettled {
+    order: -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .knowledge-home__sources,
+  .topic-conflict__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .knowledge-home__more {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}

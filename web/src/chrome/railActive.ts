@@ -68,12 +68,11 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     under(path, '/metric-catalog') ||
     under(path, '/certified-queries')
   const definitions = !knowledge && definitionPaths
-  const knowledgeOn =
-    knowledge &&
-    (path.startsWith('/knowledge') ||
-      path.startsWith('/decisions') ||
-      path.startsWith('/memory') ||
-      definitionPaths)
+  const knowledgePaths =
+    path.startsWith('/knowledge') ||
+    path.startsWith('/decisions') ||
+    path.startsWith('/memory') ||
+    definitionPaths
   const marketplace = named
     ? path.startsWith('/marketplace') || path === '/skills'
     : bands && bandMarketplace
@@ -94,7 +93,14 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     nav.can.can_artifacts === true &&
     nav.can.data_apps === true &&
     nav.can.apps_in_artifacts === true
+  const libraryPaths =
+    path.startsWith('/library') ||
+    path === '/artefacts' ||
+    (!named && (path.startsWith('/catalog') || (!showPlugins && path.startsWith('/marketplace'))))
+  const knowledgeOn =
+    knowledge && (knowledgePaths || libraryPaths) && !(marketplace || dataPackages || plugins)
   const library =
+    !knowledge &&
     (path.startsWith('/library') ||
       path === '/artefacts' ||
       (!named && definitions) ||

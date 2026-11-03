@@ -10,9 +10,12 @@ export const KNOWLEDGE_PATH = '/knowledge'
 export const knowledgePath = (tab: KnowledgeTabId) => `${KNOWLEDGE_PATH}/${tab}`
 
 export const KNOWLEDGE_HEADER = {
-  title: 'Knowledge',
-  subtitle: 'What your company agreed and what Agnes has learned.',
+  title: 'Everything in Knowledge',
+  subtitle: 'Every definition, decision and memory item, by kind.',
+  back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
 } as const
+
+const SOURCES_TAB = { id: 'sources', label: 'Data and documents', href: '/library' } as const
 
 const TABS: readonly { id: KnowledgeTabId; label: string }[] = [
   { id: 'definitions', label: 'Definitions' },
@@ -51,14 +54,28 @@ export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {
   const matches = useKnowledgeMatches(q ?? '')
   const counts = matches ?? needs
   return {
-    tabs: TABS.filter((tab) => shown.includes(tab.id)).map((tab) => ({
-      id: tab.id,
-      label: tab.label,
-      href: knowledgeTabHref(tab.id, q),
-      count: (counts[tab.id] ?? 0) > 0 ? counts[tab.id] : undefined,
-    })),
+    tabs: TABS.filter((tab) => shown.includes(tab.id))
+      .map(
+        (
+          tab,
+        ): {
+          id: string
+          label: string
+          href: string
+          count: number | undefined
+        } => ({
+          id: tab.id,
+          label: tab.label,
+          href: knowledgeTabHref(tab.id, q),
+          count: (counts[tab.id] ?? 0) > 0 ? counts[tab.id] : undefined,
+        }),
+      )
+      .concat([{ ...SOURCES_TAB, count: undefined }]),
     activeId: active,
-    onSelect: (id) => void router.navigate({ href: knowledgeTabHref(id as KnowledgeTabId, q) }),
+    onSelect: (id) =>
+      void router.navigate({
+        href: id === SOURCES_TAB.id ? SOURCES_TAB.href : knowledgeTabHref(id as KnowledgeTabId, q),
+      }),
   }
 }
 
