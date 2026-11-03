@@ -876,6 +876,7 @@ export function FilesSection({
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
   const [destPath, setDestPath] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   const { query: list, unavailableReason } = useFilesQuery(api, app.slug)
   const unavailable = unavailableReason !== null
@@ -897,6 +898,7 @@ export function FilesSection({
   const remove = useMutation({
     mutationFn: (path: string) => client.deleteFile(app.slug, path),
     onSuccess: () => {
+      setDeleting(null)
       toast('File deleted', 'success')
       return invalidate()
     },
@@ -917,7 +919,7 @@ export function FilesSection({
           size="small"
           disabled={remove.isPending}
           label={`Delete file ${f.path}`}
-          onClick={() => remove.mutate(f.path)}
+          onClick={() => setDeleting(f.path)}
         >
           <Trash2 aria-hidden size={14} />
         </IconButton>
@@ -1054,6 +1056,18 @@ export function FilesSection({
           </Button>
         </form>
       )}
+      <ConfirmAction
+        open={deleting !== null}
+        title={`Delete ${deleting ?? ''}?`}
+        body="The app can no longer read it, and its link stops working. This cannot be undone."
+        confirmLabel="Delete file"
+        busyLabel="Deleting…"
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting)
+        }}
+      />
     </div>
   )
 }
