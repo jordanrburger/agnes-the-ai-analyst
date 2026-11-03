@@ -1013,8 +1013,7 @@ def _execute_internal_statement(
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        shown = _query_error_for_caller(str(exc), _allowed_tables_for_gates(user, conn))
-        raise _refused("duckdb_error", f"DuckDB error: {shown}")
+        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}")
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
