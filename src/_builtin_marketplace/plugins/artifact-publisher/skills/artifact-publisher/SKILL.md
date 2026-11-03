@@ -80,8 +80,9 @@ the match is in the home document: the last part of `heading` after the final
 heading in the `outline` of `artifact_knowledge` when the tool is available
 and read from its offset with `artifact_read(offset=...)`. Without the tool,
 or when the path is only the title (text before the first heading), read the
-home document from offset 0 and follow `next_offset`; a `Decisions` section is
-read with `artifact_decisions`. `search_mode:
+home document from offset 0 and follow `next_offset`. A `Decisions` heading can
+be recorded decisions or an authored section: check `artifact_decisions` as
+well as the text. `search_mode:
 "degraded"` means the meaning ranking was unavailable and the rows match
 words only: rephrase with the document's likely words or narrow with
 filters. `partial: true` means a stage was cut for time; the rows are still
