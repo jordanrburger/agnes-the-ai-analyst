@@ -3295,10 +3295,10 @@ def _materialized_hint_for_query_error(
         allowed_ids = set(allowed)
         rows = [r for r in rows if r.get("id") in allowed_ids]
     try:
-        views = {name.lower() for name in local_view_names(analytics)}
+        queryable = _relations_in_query_scope(analytics)
     except Exception:
         return None
-    rows = [r for r in rows if (view_name_for_registry_row(r) or "").lower() not in views]
+    rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
     sql_l = sql.lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
@@ -3321,6 +3321,14 @@ def _materialized_hint_for_query_error(
     return None
 
 
+def _relations_in_query_scope(analytics: duckdb.DuckDBPyConnection) -> set[str]:
+    listed = analytics.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_catalog = current_database() AND table_schema = current_schema()"
+    ).fetchall()
+    return {name.lower() for (name,) in listed}
+
+
 def _registry_row_names(row: dict) -> set[str]:
     names = {row.get("id"), row.get("name")}
     if row.get("name"):
@@ -3330,8 +3338,8 @@ def _registry_row_names(row: dict) -> set[str]:
 
 def _table_not_ready_message(row: dict) -> str:
     return (
-        f"Table {row.get('id')!r} is registered but not ready to query yet: its data is still being prepared. "
-        "Try again shortly."
+        f"Table {row.get('id')!r} is registered but not ready to query yet: its data has not reached the query views. "
+        "Try again shortly; if this persists, an admin can check its sync."
     )
 
 

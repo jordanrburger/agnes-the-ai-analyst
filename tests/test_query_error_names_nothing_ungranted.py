@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import duckdb
 import pytest
 
 from app.api.query import _materialized_hint_for_query_error, _query_error_for_caller
@@ -85,6 +86,22 @@ def test_a_view_that_exists_is_not_called_not_ready(catalog):
         analytics.close()
     assert hint is None
     assert "not ready to query yet" in literal_hint
+
+
+def test_a_view_in_an_attached_extract_does_not_count_as_ready(catalog):
+    analytics = duckdb.connect()
+    try:
+        analytics.execute("ATTACH ':memory:' AS other_extract")
+        analytics.execute(f"CREATE VIEW other_extract.main.{NOT_READY_TABLE} AS SELECT 1 AS id")
+        hint = _materialized_hint_for_query_error(
+            analytics,
+            f"SELECT * FROM {NOT_READY_TABLE}",
+            f"Catalog Error: Table with name {NOT_READY_TABLE} does not exist!",
+            [NOT_READY_TABLE],
+        )
+    finally:
+        analytics.close()
+    assert "not ready to query yet" in hint
 
 
 def test_an_admin_keeps_the_full_suggestion():
