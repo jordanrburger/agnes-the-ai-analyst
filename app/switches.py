@@ -81,7 +81,7 @@ class Switch:
     description: str
     editable: bool
     purpose: Literal["rollout", "kill", "config"]
-    issue: int | None = None
+    issue: int | str | None = None
     introduced: str | None = None
     default_on_since: str | None = None
     options: tuple[str, ...] = ()
@@ -603,6 +603,26 @@ SWITCHES: tuple[Switch, ...] = (
             "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
             "and moves Wallet into the account menu. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="home_usage_numbers",
+        purpose="rollout",
+        introduced="2026-11-03",
+        issue="TEAG-1267",
+        config_keys=("features", "home_usage_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
+            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
+            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
+            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
+            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(

@@ -17,6 +17,7 @@ dashboard doesn't flood audit_log).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -383,6 +384,27 @@ def _build_series(
 # ===========================================================================
 
 
+@dataclass(frozen=True)
+class _Active:
+    kpis: dict
+    connector_by_user: dict[str, int]
+    session_rows: list[dict]
+    people: int
+
+
+def _active(cutoff: datetime) -> _Active:
+    k = usage_repo().adoption_kpis(cutoff)
+    by_user = _connector_by_user(_connector_calls(cutoff))
+    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(session_rows, by_user)
+    connector_only = [uid for uid in by_user if uid not in consumed]
+    return _Active(k, by_user, session_rows, k["active_users"] + len(connector_only))
+
+
+def active_people(cutoff: datetime) -> int:
+    return _active(cutoff).people
+
+
 @router.get("/kpis", response_model=AdoptionKpisResponse)
 def adoption_kpis(
     window: str = Query("7d"),
@@ -396,12 +418,8 @@ def adoption_kpis(
     """
     window = _norm_window(window)
     cutoff = _cutoff(window)
-    k = usage_repo().adoption_kpis(cutoff)
-    connector_rows = _connector_calls(cutoff)
-    by_user = _connector_by_user(connector_rows)
-    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
-    consumed = _attribute_connector_calls(session_rows, by_user)
-    connector_only = [uid for uid in by_user if uid not in consumed]
+    active = _active(cutoff)
+    k, by_user, session_rows = active.kpis, active.connector_by_user, active.session_rows
     usage = _usage(None, cutoff)
     unattributed = [r for r in session_rows if not r.get("user_id")]
     unattributed_tokens = sum(r["tokens"] for r in unattributed)
@@ -409,7 +427,7 @@ def adoption_kpis(
     return {
         "window": window,
         "cost_usd": None if usage is None else usage_stats.summed_cost(usage.values()),
-        "active_users": k["active_users"] + len(connector_only),
+        "active_users": active.people,
         "connector_calls": sum(by_user.values()),
         "connector_users": len(by_user),
         "active_seconds": k["active_seconds"],
