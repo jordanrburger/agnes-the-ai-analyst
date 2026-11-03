@@ -1060,7 +1060,10 @@ def delete_collection(
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo
 
-    file_corpora_repo().soft_delete(collection_id)
+    with _corpus_file_write_lock:
+        if file_corpora_repo().get(collection_id) is None:
+            raise HTTPException(status_code=404, detail="collection_not_found")
+        file_corpora_repo().soft_delete(collection_id)
     try:
         _schedule_derived_purge(collection_id)
     except Exception:
@@ -2539,7 +2542,7 @@ def reingest_file(
 
     with _corpus_file_write_lock:
         row = cf_repo.get(file_id)
-        if not row or row.get("corpus_id") != collection_id:
+        if not row or row.get("corpus_id") != collection_id or file_corpora_repo().get(collection_id) is None:
             raise HTTPException(status_code=404, detail="file_not_found")
         if role_enabled(Role.WORKER):
             _purge_derived_tabular_row_for_file(collection_id, file_id)
