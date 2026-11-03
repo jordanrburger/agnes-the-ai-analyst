@@ -61,9 +61,7 @@ const topicTarget = (t: Topic): ReportTarget => {
 
 export function topicHeader(t: Topic, report?: ReportOpener): DetailHeader {
   const mark = topicMark(t)
-  const meta = ['Topic', t.area, t.aliases.length ? `also called ${t.aliases.slice(0, 4).join(', ')}` : null]
-    .filter(Boolean)
-    .join(' · ')
+  const meta = ['Topic', t.area].filter(Boolean).join(' · ')
   return {
     title: t.name,
     subtitle: meta,
@@ -88,44 +86,54 @@ function DisagreementCard({
   d,
   memory,
   actions,
-  report,
-  target,
+  shown,
 }: {
   d: Disagreement
   memory: readonly KnowledgeMemoryRow[]
   actions: MemoryActions
-  report?: ReportOpener
-  target: ReportTarget
+  shown: string | null
 }) {
   const rowOf = (side: TopicSide) =>
     side.kind === 'memory' ? memory.find((m) => m.item.id === side.id) : undefined
   const a = rowOf(d.a)
   const b = rowOf(d.b)
-  const retireB = b?.item.can_retire ? b : undefined
   let buttons: ReactNode = null
-  if (d.why === 'settled' && retireB)
+  let note: string | null = null
+  if (d.why === 'settled' && b?.item.can_retire) {
     buttons = (
-      <Button type="button" onClick={() => actions.retire(retireB)} disabled={actions.busy}>
-        Retire the learned item
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => actions.retire(b)}
+        disabled={actions.busy}
+      >
+        Retire “{d.b.title}”
       </Button>
     )
-  else if (d.why === 'conflict' && a?.item.can_retire && b?.item.can_retire)
+    note = 'You can settle this. Retiring it stops agents from seeing it.'
+  } else if (d.why === 'conflict' && a?.item.can_retire && b?.item.can_retire) {
     buttons = (
       <>
-        <Button type="button" onClick={() => actions.retire(b)} disabled={actions.busy}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => actions.retire(b)}
+          disabled={actions.busy}
+        >
           Keep “{d.a.title}”
         </Button>
-        <Button type="button" variant="secondary" onClick={() => actions.retire(a)} disabled={actions.busy}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => actions.retire(a)}
+          disabled={actions.busy}
+        >
           Keep “{d.b.title}”
         </Button>
       </>
     )
-  else if (report)
-    buttons = (
-      <Button type="button" variant="secondary" onClick={() => report(target)}>
-        Report or ask
-      </Button>
-    )
+    note = 'You can settle this. Keeping one retires the other, so agents stop using it.'
+  }
   return (
     <div className="topic-conflict">
       <p className="topic-conflict__lead">
@@ -136,20 +144,38 @@ function DisagreementCard({
       <div className="topic-conflict__pair">
         {[d.a, d.b].map((side) => (
           <AppLink key={side.id} href={sideHref(side)} className="topic-conflict__side">
-            <span className="topic-conflict__kind">{side.label}</span>
+            <span className="topic-conflict__head">
+              <span className="topic-conflict__kind">{side.label}</span>
+              {markOf(side.mark)}
+            </span>
             <span className="topic-conflict__title">{side.title}</span>
-            {side.statement && side.statement !== side.title ? (
+            {side.statement && side.statement !== side.title && side.statement !== shown ? (
               <span className="topic-conflict__text">{side.statement}</span>
             ) : null}
           </AppLink>
         ))}
       </div>
-      {buttons ? <div className="topic-conflict__acts">{buttons}</div> : null}
+      {buttons ? (
+        <div className="topic-conflict__acts">
+          {buttons}
+          {note ? <span className="topic-conflict__note">{note}</span> : null}
+        </div>
+      ) : null}
     </div>
   )
 }
 
-function Row({ href, title, detail, mark }: { href: string; title: string; detail?: string; mark?: ReactNode }) {
+function Row({
+  href,
+  title,
+  detail,
+  mark,
+}: {
+  href: string
+  title: string
+  detail?: string
+  mark?: ReactNode
+}) {
   return (
     <li className="topic-row">
       <AppLink href={href} className="topic-row__main">
@@ -161,8 +187,9 @@ function Row({ href, title, detail, mark }: { href: string; title: string; detai
   )
 }
 
-const markOf = (m: { tone: Parameters<typeof StatusMark>[0]['tone']; label: string } | null | undefined) =>
-  m ? <StatusMark {...knowledgeStatus(m)} /> : null
+const markOf = (
+  m: { tone: Parameters<typeof StatusMark>[0]['tone']; label: string } | null | undefined,
+) => (m ? <StatusMark {...knowledgeStatus(m)} /> : null)
 
 function definitionRows(defs: readonly DefinitionRow[]) {
   return (
@@ -172,7 +199,9 @@ function definitionRows(defs: readonly DefinitionRow[]) {
           key={d.key}
           href={d.href}
           title={d.name}
-          detail={[d.kind === 'metric' ? 'Metric' : 'Term', d.glossary?.text || d.summary].filter(Boolean).join(' · ')}
+          detail={[d.kind === 'metric' ? 'Metric' : 'Term', d.glossary?.text || d.summary]
+            .filter(Boolean)
+            .join(' · ')}
           mark={markOf(d.status)}
         />
       ))}
@@ -183,7 +212,13 @@ function definitionRows(defs: readonly DefinitionRow[]) {
 const decisionRows = (rows: readonly KnowledgeDecisionRow[]) => (
   <ul className="topic-rows">
     {rows.map((r) => (
-      <Row key={r.key} href={r.href} title={r.title} detail={[r.area ?? 'Organization-wide', r.summary].join(' · ')} mark={markOf(r.mark)} />
+      <Row
+        key={r.key}
+        href={r.href}
+        title={r.title}
+        detail={[r.area ?? 'Organization-wide', r.summary].join(' · ')}
+        mark={markOf(r.mark)}
+      />
     ))}
   </ul>
 )
@@ -211,7 +246,12 @@ const answerRows = (rows: readonly DefinitionRow[]) => (
           {r.summary ? <span className="topic-row__detail">{r.summary}</span> : null}
         </AppLink>
         <span className="topic-row__mark">
-          <Button type="button" variant="secondary" size="small" onClick={() => askAgnes(r.summary || r.name)}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() => askAgnes(r.summary || r.name)}
+          >
             Ask
           </Button>
         </span>
@@ -222,7 +262,11 @@ const answerRows = (rows: readonly DefinitionRow[]) => (
 
 export function topicSections(
   t: Topic,
-  ctx: { actions: MemoryActions; report?: ReportOpener },
+  ctx: {
+    actions: MemoryActions
+    report?: ReportOpener
+    usedFor: (row: DefinitionRow) => PackageRef[]
+  },
 ): DetailSection[] {
   const target = topicTarget(t)
   const sections: DetailSection[] = []
@@ -238,61 +282,88 @@ export function topicSections(
     ) : (
       <div className="topic-uses topic-uses--none">
         <p className="topic-uses__text">Nothing is agreed yet.</p>
-        <p className="topic-uses__from">Agents use what they find and say which meaning they used.</p>
+        <p className="topic-uses__from">
+          Agents use what they find and say which meaning they used.
+        </p>
       </div>
     ),
   })
   if (t.disagreements.length > 0)
     sections.push({
       id: 'disagrees',
-      title: t.disagreements.length === 1 ? 'Something disagrees' : `${t.disagreements.length} things disagree`,
+      title:
+        t.disagreements.length === 1
+          ? 'Something disagrees'
+          : `${t.disagreements.length} things disagree`,
       frame: false,
       body: (
         <div className="topic-conflicts">
           {t.disagreements.map((d) => (
-            <DisagreementCard key={d.key} d={d} memory={t.memory} actions={ctx.actions} report={ctx.report} target={target} />
+            <DisagreementCard
+              key={d.key}
+              d={d}
+              memory={t.memory}
+              actions={ctx.actions}
+              shown={t.agentsUse?.text ?? null}
+            />
           ))}
         </div>
       ),
     })
   if (t.definitions.length)
-    sections.push({ id: 'definitions', title: t.definitions.length === 1 ? 'Definition' : 'Definitions', body: definitionRows(t.definitions) })
-  if (t.decisions.length) sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(t.decisions) })
-  if (t.memory.length) sections.push({ id: 'learned', title: 'What Agnes learned', body: memoryRows(t.memory) })
-  if (t.answers.length) sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(t.answers) })
-  const last = sections[sections.length - 1]!
-  sections[sections.length - 1] = { ...last, footer: <ReportFooter report={ctx.report} target={target} /> }
-  return sections
-}
-
-export function topicAside(t: Topic, usedFor: (row: DefinitionRow) => PackageRef[]): DetailSection[] {
-  const packages = [...new Map(t.definitions.flatMap(usedFor).map((p) => [p.slug, p])).values()]
-  const owners = [...new Set(t.definitions.map((d) => d.owner).filter(Boolean))] as string[]
-  const facts = [
-    { label: 'Area', value: t.area ?? 'Organization-wide' },
-    ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),
-  ]
-  const sections: DetailSection[] = [
-    { id: 'details', title: 'Details', body: <FactList facts={facts} layout="properties" /> },
-  ]
+    sections.push({
+      id: 'definitions',
+      title: t.definitions.length === 1 ? 'Definition' : 'Definitions',
+      body: definitionRows(t.definitions),
+    })
+  if (t.decisions.length)
+    sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(t.decisions) })
+  if (t.memory.length)
+    sections.push({ id: 'learned', title: 'What Agnes learned', body: memoryRows(t.memory) })
+  if (t.answers.length)
+    sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(t.answers) })
+  const packages = [...new Map(t.definitions.flatMap(ctx.usedFor).map((p) => [p.slug, p])).values()]
   if (packages.length)
     sections.push({
       id: 'data',
       title: 'Data',
       body: (
-        <ul className="topic-links">
+        <ul className="topic-rows">
           {packages.map((p) => (
-            <li key={p.slug}>
-              <AppLink href={p.href}>{p.name}</AppLink>
-            </li>
+            <Row
+              key={p.slug}
+              href={p.href}
+              title={p.name}
+              detail="Data package that uses this definition"
+            />
           ))}
         </ul>
       ),
     })
+  const last = sections[sections.length - 1]!
+  sections[sections.length - 1] = {
+    ...last,
+    footer: <ReportFooter report={ctx.report} target={target} />,
+  }
   return sections
 }
 
+export function topicAside(t: Topic): DetailSection[] {
+  const owners = [...new Set(t.definitions.map((d) => d.owner).filter(Boolean))] as string[]
+  const facts = [
+    { label: 'Area', value: t.area ?? 'Organization-wide' },
+    ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),
+    ...(t.aliases.length
+      ? [{ label: 'Also called', value: t.aliases.slice(0, 6).join(', ') }]
+      : []),
+  ]
+  return [{ id: 'details', title: 'Details', body: <FactList facts={facts} layout="properties" /> }]
+}
+
 export const TOPIC_NOT_FOUND = (
-  <StateView state="not_found" message="This topic doesn’t exist anymore, or you can’t see what it gathers." />
+  <StateView
+    state="not_found"
+    message="This topic doesn’t exist anymore, or you can’t see what it gathers."
+  />
 )
 export const TOPIC_FAILED = <StateView state="failed" message="This topic couldn’t be loaded." />

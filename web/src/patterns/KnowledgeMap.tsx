@@ -876,6 +876,7 @@ function MapCanvas({
               cooldownTicks={still ? 0 : 80}
               d3VelocityDecay={0.32}
               enableNodeDrag={false}
+              enableZoomInteraction={variant !== 'card'}
               onNodeHover={(node) => setHover(node ? String(node.id) : null)}
               onNodeClick={(node) => onSelect?.(String(node.id))}
               onBackgroundClick={() => onSelect?.(null)}

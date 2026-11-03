@@ -34,7 +34,11 @@ const def = (over: Partial<DefinitionRow>): DefinitionRow =>
     ...over,
   }) as DefinitionRow
 
-const decision = (id: string, title: string, over: Record<string, unknown> = {}): KnowledgeDecisionRow =>
+const decision = (
+  id: string,
+  title: string,
+  over: Record<string, unknown> = {},
+): KnowledgeDecisionRow =>
   ({
     key: `decision:${id}`,
     kind: 'decision',
@@ -45,7 +49,11 @@ const decision = (id: string, title: string, over: Record<string, unknown> = {})
     decision: { id, title, statement: `${title}.`, binding: true, settles: [], ...over },
   }) as unknown as KnowledgeDecisionRow
 
-const memory = (id: string, title: string, over: Record<string, unknown> = {}): KnowledgeMemoryRow =>
+const memory = (
+  id: string,
+  title: string,
+  over: Record<string, unknown> = {},
+): KnowledgeMemoryRow =>
   ({
     key: id,
     title,
@@ -68,14 +76,27 @@ const memory = (id: string, title: string, over: Record<string, unknown> = {}): 
 describe('topics', () => {
   it('gathers a definition with the decision and memory that name it', () => {
     const topics = buildTopics({
-      definitions: [def({ name: 'Annual Recurring Revenue', synonyms: ['annual_revenue'], aliases: ['ARR'], review: 'agreed' })],
+      definitions: [
+        def({
+          name: 'Annual Recurring Revenue',
+          synonyms: ['annual_revenue'],
+          aliases: ['ARR'],
+          review: 'agreed',
+        }),
+      ],
       decisions: [decision('d1', 'ARR excludes one-off services')],
-      memory: [memory('m1', 'ARR is reported at plan FX rates'), memory('m2', 'Arrival dates are UTC')],
+      memory: [
+        memory('m1', 'ARR is reported at plan FX rates'),
+        memory('m2', 'Arrival dates are UTC'),
+      ],
     })
     const arr = topics.find((t) => t.name === 'Annual Recurring Revenue')!
     expect(arr.decisions.map((d) => d.title)).toEqual(['ARR excludes one-off services'])
     expect(arr.memory.map((m) => m.title)).toEqual(['ARR is reported at plan FX rates'])
-    expect(arr.agentsUse).toMatchObject({ kind: 'decision', text: 'ARR excludes one-off services.' })
+    expect(arr.agentsUse).toMatchObject({
+      kind: 'decision',
+      text: 'ARR excludes one-off services.',
+    })
     expect(arr.state).toBe('agreed')
   })
 
@@ -101,10 +122,16 @@ describe('topics', () => {
   it('shows a decision and the memory it settles as a disagreement, decision first', () => {
     const topics = buildTopics({
       definitions: [],
-      decisions: [decision('d1', 'Fiscal year starts 1 February', { settles: [{ id: 'm1', title: 'x' }] })],
+      decisions: [
+        decision('d1', 'Fiscal year starts 1 February', { settles: [{ id: 'm1', title: 'x' }] }),
+      ],
       memory: [
         memory('m1', 'Fiscal year follows the calendar year', {
-          settled_by: { decision_id: 'd1', title: 'Fiscal year starts 1 February', status: 'pending' },
+          settled_by: {
+            decision_id: 'd1',
+            title: 'Fiscal year starts 1 February',
+            status: 'pending',
+          },
         }),
         memory('m2', 'Fiscal year starts in February'),
       ],
@@ -113,7 +140,11 @@ describe('topics', () => {
     expect(fy.name).toBe('Fiscal year')
     expect(fy.state).toBe('conflict')
     expect(fy.disagreements).toHaveLength(1)
-    expect(fy.disagreements[0]).toMatchObject({ why: 'settled', a: { kind: 'decision' }, b: { id: 'm1' } })
+    expect(fy.disagreements[0]).toMatchObject({
+      why: 'settled',
+      a: { kind: 'decision' },
+      b: { id: 'm1' },
+    })
     expect(fy.agentsUse?.kind).toBe('decision')
   })
 
@@ -122,8 +153,14 @@ describe('topics', () => {
       definitions: [def({ name: 'Daily Active Users' })],
       decisions: [],
       memory: [
-        memory('a', 'Daily active means a rolling 24 hours', { disputed: true, conflicts_with: [{ kind: 'item', id: 'b' }] }),
-        memory('b', 'Daily active means a calendar day', { disputed: true, conflicts_with: [{ kind: 'item', id: 'a' }] }),
+        memory('a', 'Daily active means a rolling 24 hours', {
+          disputed: true,
+          conflicts_with: [{ kind: 'item', id: 'b' }],
+        }),
+        memory('b', 'Daily active means a calendar day', {
+          disputed: true,
+          conflicts_with: [{ kind: 'item', id: 'a' }],
+        }),
       ],
     })
     expect(topics).toHaveLength(1)
@@ -143,7 +180,10 @@ describe('topics', () => {
 
   it('merges a term and a metric with the same name', () => {
     const topics = buildTopics({
-      definitions: [def({ name: 'Active Accounts' }), def({ kind: 'term', key: 'term:a', name: 'Active Account' })],
+      definitions: [
+        def({ name: 'Active Accounts' }),
+        def({ kind: 'term', key: 'term:a', name: 'Active Account' }),
+      ],
       decisions: [],
       memory: [],
     })

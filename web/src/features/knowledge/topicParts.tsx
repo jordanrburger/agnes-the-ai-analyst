@@ -7,7 +7,7 @@ export function topicMark(t: Pick<Topic, 'state' | 'disagreements'>): {
 } | null {
   switch (t.state) {
     case 'conflict':
-      return { tone: 'failed', label: t.disagreements.length > 0 ? 'Disagreement' : 'Conflict' }
+      return { tone: 'failed', label: 'Conflict' }
     case 'waiting':
       return { tone: 'paused', label: 'Waiting' }
     case 'agreed':

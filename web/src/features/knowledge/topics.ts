@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns'
 import { categoryLabel, type DefinitionRow } from './definitions'
 import type { KnowledgeDecisionRow } from './decisionGroups'
 import type { KnowledgeMemoryRow } from './memoryGroups'
@@ -10,6 +11,7 @@ export interface TopicSide {
   title: string
   statement: string
   label: string
+  mark: { tone: StatusTone; label: string } | null
 }
 
 export interface Disagreement {
@@ -17,6 +19,7 @@ export interface Disagreement {
   a: TopicSide
   b: TopicSide
   why: 'conflict' | 'settled'
+  canSettle: boolean
 }
 
 export interface AgentsUse {
@@ -192,7 +195,11 @@ function commonName(titles: readonly string[]): string {
   const split = titles.map((t) => t.split(/\s+/).filter(Boolean))
   const first = split[0] ?? []
   let n = 0
-  while (n < first.length && split.every((w) => w[n] !== undefined && bare(w[n]!) === bare(first[n]!))) n++
+  while (
+    n < first.length &&
+    split.every((w) => w[n] !== undefined && bare(w[n]!) === bare(first[n]!))
+  )
+    n++
   let name = first.slice(0, n)
   const verb = name.findIndex((w, i) => i > 0 && VERBS.has(bare(w)))
   if (verb > 0) name = name.slice(0, verb)
@@ -223,7 +230,8 @@ const decisionSide = (row: KnowledgeDecisionRow): TopicSide => ({
   id: row.decision?.id ?? row.key,
   title: row.title,
   statement: row.decision?.statement ?? row.summary,
-  label: row.decision?.binding ? 'Decision · Agreed' : 'Decision · Waiting',
+  label: 'Decision',
+  mark: row.mark ? { tone: row.mark.tone, label: row.mark.label } : null,
 })
 
 const memorySide = (row: KnowledgeMemoryRow): TopicSide => ({
@@ -231,7 +239,8 @@ const memorySide = (row: KnowledgeMemoryRow): TopicSide => ({
   id: row.item.id,
   title: row.title,
   statement: row.statement,
-  label: row.item.disputed ? 'Learned · Conflict' : 'Learned · Waiting for review',
+  label: 'Learned',
+  mark: row.mark,
 })
 
 function majority(values: readonly (string | null)[]): string | null {
@@ -361,7 +370,8 @@ export function buildTopics(input: TopicInput): Topic[] {
     const size = defs.length + decs.length + mems.length + answerOf[t]!.length
     if (!anchor && size < 2 && decs.length === 0) continue
     const primary = defs.find((d) => d.kind === 'metric') ?? defs[0]
-    const name = primary?.name ?? extra[t - merged.length]!.names[0]!
+    const termName = defs.find((d) => d.kind === 'term')?.name ?? primary?.glossary?.name
+    const name = termName ?? primary?.name ?? extra[t - merged.length]!.names[0]!
     const aliasSeen = new Set([name.toLowerCase()])
     const aliases: string[] = []
     for (const raw of anchor?.names ?? []) {
@@ -382,7 +392,13 @@ export function buildTopics(input: TopicInput): Topic[] {
         const key = [m.item.id, other.item.id].sort().join('|')
         if (seen.has(key)) continue
         seen.add(key)
-        disagreements.push({ key, a: memorySide(m), b: memorySide(other), why: 'conflict' })
+        disagreements.push({
+          key,
+          a: memorySide(m),
+          b: memorySide(other),
+          why: 'conflict',
+          canSettle: m.item.can_retire === true && other.item.can_retire === true,
+        })
       }
       const by = m.item.settled_by
       const dec = by ? decById.get(by.decision_id) : undefined
@@ -390,7 +406,13 @@ export function buildTopics(input: TopicInput): Topic[] {
         const key = `${dec.decision!.id}|${m.item.id}`
         if (!seen.has(key)) {
           seen.add(key)
-          disagreements.push({ key, a: decisionSide(dec), b: memorySide(m), why: 'settled' })
+          disagreements.push({
+            key,
+            a: decisionSide(dec),
+            b: memorySide(m),
+            why: 'settled',
+            canSettle: m.item.can_retire === true,
+          })
         }
       }
     }

@@ -24,8 +24,8 @@ function TopicRoute() {
     <DetailPage<Topic>
       query={query}
       header={(t) => topicHeader(t, report.open)}
-      sections={(t) => topicSections(t, { actions, report: report.open })}
-      aside={(t) => topicAside(t, usedFor)}
+      sections={(t) => topicSections(t, { actions, report: report.open, usedFor })}
+      aside={(t) => topicAside(t)}
       loading="Gathering this topic"
       failed={TOPIC_FAILED}
       notFound={TOPIC_NOT_FOUND}
