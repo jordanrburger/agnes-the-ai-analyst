@@ -215,7 +215,7 @@ def suggest(
     contribution: dict | None,
     current_rails: list[str],
 ) -> list[dict]:
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from connectors.llm.exceptions import LLMError
     from src.observability import llm_context
     from src.repositories import chat_channel_contributions_repo
@@ -250,7 +250,7 @@ def suggest(
     library = chat_channel_contributions_repo().list_guard_rails(str(user["id"]))
     context = build_context(
         user=user,
-        is_admin=bool(is_user_admin(str(user["id"]))),
+        is_admin=admin_reach(user),
         channel=channel,
         role=role,
         accepted_kinds=accepted_kinds,
