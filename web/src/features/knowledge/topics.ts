@@ -1,5 +1,5 @@
 import type { StatusTone } from '../../patterns'
-import { categoryLabel, type DefinitionRow } from './definitions'
+import type { DefinitionRow } from './definitions'
 import type { KnowledgeDecisionRow } from './decisionGroups'
 import type { KnowledgeMemoryRow } from './memoryGroups'
 
@@ -43,12 +43,80 @@ export interface Topic {
   needsYou: boolean
   size: number
   duplicates: string[]
+  related: string[]
+}
+
+export interface TopicArea {
+  name: string
+  slug: string
+  description?: string | null
 }
 
 export interface TopicInput {
   definitions: readonly DefinitionRow[]
   decisions: readonly KnowledgeDecisionRow[]
   memory: readonly KnowledgeMemoryRow[]
+  areas?: readonly TopicArea[]
+}
+
+const MEASURE_WORDS = new Set([
+  'monthly',
+  'weekly',
+  'daily',
+  'annual',
+  'annualized',
+  'annualised',
+  'quarterly',
+  'yearly',
+  'rate',
+  'ratio',
+  'count',
+  'number',
+  'total',
+  'average',
+  'avg',
+  'mean',
+  'median',
+  'percent',
+  'share',
+])
+
+const GENERIC_WORDS = new Set([
+  ...MEASURE_WORDS,
+  'revenue',
+  'value',
+  'customer',
+  'account',
+  'deal',
+  'of',
+  'and',
+  'the',
+  '&',
+])
+
+export const ORG_WIDE = 'Organization-wide'
+
+const FAMILY_MIN = 3
+
+export function areaFor(
+  category: string | null | undefined,
+  areas: readonly TopicArea[],
+): string | null {
+  if (!category) return null
+  const parts = category
+    .toLowerCase()
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+  const whole = parts.join('-')
+  const exact = areas.find((a) => a.slug === whole || a.name.toLowerCase() === parts.join(' '))
+  if (exact) return exact.name
+  const head = parts[0]!
+  const byHead = areas.find((a) => a.slug === head || a.name.toLowerCase() === head)
+  if (byHead) return byHead.name
+  const described = areas.filter((a) =>
+    words(a.description ?? '').some((w) => singular(w.toLowerCase()) === singular(head)),
+  )
+  return described.length === 1 ? described[0]!.name : null
 }
 
 const LEAD_SKIP = new Set(['we', 'our', 'the', 'a', 'an', 'all', 'every', 'any'])
@@ -262,7 +330,7 @@ const ORDER: Record<TopicState, number> = { conflict: 0, waiting: 1, agreed: 2, 
 export function buildTopics(input: TopicInput): Topic[] {
   const anchors = input.definitions.filter((d) => d.kind !== 'query')
   const answers = input.definitions.filter((d) => d.kind === 'query')
-  const merged: { rows: DefinitionRow[]; names: string[] }[] = []
+  const merged: { rows: DefinitionRow[]; names: string[]; title?: string }[] = []
   const byToken = new Map<string, number>()
   for (const row of anchors) {
     const names = namesOf(row)
@@ -273,6 +341,61 @@ export function buildTopics(input: TopicInput): Topic[] {
     merged[at]!.names.push(...names)
     for (const k of keys) if (!byToken.has(k)) byToken.set(k, at)
   }
+
+  for (let i = merged.length - 1; i >= 0; i--) {
+    const group = merged[i]!
+    if (group.rows.some((r) => r.kind === 'term')) continue
+    const own = norm(group.rows[0]!.name)
+    const into = merged.findIndex((other, j) => {
+      if (j === i || !other.rows.some((r) => r.kind === 'term')) return false
+      return other.rows
+        .filter((r) => r.kind === 'term')
+        .some((term) => {
+          const t = norm(term.name)
+          const rest = own.filter((w) => !t.includes(w))
+          return (
+            t.every((w) => own.includes(w)) &&
+            rest.length > 0 &&
+            rest.every((w) => MEASURE_WORDS.has(w))
+          )
+        })
+    })
+    if (into < 0) continue
+    merged[into]!.rows.push(...group.rows)
+    merged[into]!.names.push(...group.names)
+    merged.splice(i, 1)
+  }
+
+  const familyWords = (group: (typeof merged)[number]) =>
+    new Set(
+      group.rows.flatMap((r) =>
+        norm(r.name.replace(/\(.*\)/, '')).filter((w) => w.length > 3 && !GENERIC_WORDS.has(w)),
+      ),
+    )
+  const holders = new Map<string, number[]>()
+  merged.forEach((group, i) => {
+    for (const w of familyWords(group)) holders.set(w, [...(holders.get(w) ?? []), i])
+  })
+  const families = [...holders.entries()]
+    .filter(([, at]) => at.length >= FAMILY_MIN)
+    .sort((a, b) => b[1].length - a[1].length)
+  const taken = new Set<number>()
+  const drop = new Set<number>()
+  for (const [word, at] of families) {
+    const free = at.filter((i) => !taken.has(i))
+    if (free.length < FAMILY_MIN) continue
+    const [into, ...rest] = free
+    const target = merged[into!]!
+    for (const i of rest) {
+      target.rows.push(...merged[i]!.rows)
+      target.names.push(...merged[i]!.names)
+      drop.add(i)
+    }
+    target.title = word.charAt(0).toUpperCase() + word.slice(1)
+    target.names.push(target.title)
+    for (const i of free) taken.add(i)
+  }
+  for (const i of [...drop].sort((a, b) => b - a)) merged.splice(i, 1)
 
   const matchers: Matcher[] = merged.flatMap((m, topic) =>
     [...new Set(m.names)].map((original) => ({
@@ -372,7 +495,7 @@ export function buildTopics(input: TopicInput): Topic[] {
     if (!anchor && size < 2 && decs.length === 0) continue
     const primary = defs.find((d) => d.kind === 'metric') ?? defs[0]
     const termName = defs.find((d) => d.kind === 'term')?.name ?? primary?.glossary?.name
-    const name = termName ?? primary?.name ?? extra[t - merged.length]!.names[0]!
+    const name = anchor?.title ?? termName ?? primary?.name ?? extra[t - merged.length]!.names[0]!
     const aliasSeen = new Set([name.toLowerCase()])
     const aliases: string[] = []
     for (const raw of anchor?.names ?? []) {
@@ -448,8 +571,10 @@ export function buildTopics(input: TopicInput): Topic[] {
       name,
       aliases,
       area:
-        majority([...decs.map((d) => d.area), ...mems.map((m) => m.area)]) ??
-        (primary?.category ? categoryLabel(primary.category) : null),
+        majority(decs.map((d) => d.area)) ??
+        defs.map((d) => areaFor(d.category, input.areas ?? [])).find(Boolean) ??
+        majority(mems.map((m) => m.area)) ??
+        (decs.length > 0 ? ORG_WIDE : null),
       state,
       definitions: defs,
       answers: answerOf[t]!,
@@ -458,6 +583,7 @@ export function buildTopics(input: TopicInput): Topic[] {
       disagreements,
       agentsUse,
       needsYou: decs.some((d) => d.needsAction) || mems.some((m) => m.needsAction),
+      related: [],
       duplicates: mems
         .filter((m) =>
           decs.some((d) => d.title.trim().toLowerCase() === m.title.trim().toLowerCase()),
@@ -466,12 +592,37 @@ export function buildTopics(input: TopicInput): Topic[] {
       size,
     })
   }
+  const topicOfDef = new Map<string, Topic>()
+  for (const topic of topics)
+    for (const d of topic.definitions) {
+      topicOfDef.set(d.id, topic)
+      if (d.glossary) topicOfDef.set(d.glossary.id, topic)
+    }
+  const significant = (t: Topic) =>
+    new Set(norm(t.name.replace(/\(.*\)/, '')).filter((w) => w.length > 3 && !GENERIC_WORDS.has(w)))
+  const sig = new Map(topics.map((t) => [t, significant(t)]))
+  for (const topic of topics) {
+    const found: Topic[] = []
+    for (const d of topic.definitions)
+      for (const ref of d.seeAlso) {
+        const other = topicOfDef.get(ref)
+        if (other && other !== topic && !found.includes(other)) found.push(other)
+      }
+    const mine = sig.get(topic)!
+    for (const other of topics) {
+      if (other === topic || found.includes(other)) continue
+      if ([...sig.get(other)!].some((w) => mine.has(w))) found.push(other)
+    }
+    topic.related = found.slice(0, 6).map((t) => t.name)
+  }
   const used = new Map<string, number>()
   for (const topic of topics) {
     const n = used.get(topic.id) ?? 0
     used.set(topic.id, n + 1)
     if (n > 0) topic.id = `${topic.id}-${n + 1}`
   }
+  const idOf = new Map(topics.map((t) => [t.name, t.id]))
+  for (const topic of topics) topic.related = topic.related.map((name) => idOf.get(name) ?? name)
   return topics.sort(
     (a, b) => ORDER[a.state] - ORDER[b.state] || b.size - a.size || a.name.localeCompare(b.name),
   )

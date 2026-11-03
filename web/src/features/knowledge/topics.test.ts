@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { KnowledgeDecisionRow } from './decisionGroups'
 import type { DefinitionRow } from './definitions'
 import type { KnowledgeMemoryRow } from './memoryGroups'
-import { buildTopics, slugOf } from './topics'
+import { areaFor, buildTopics, slugOf } from './topics'
 
 const def = (over: Partial<DefinitionRow>): DefinitionRow =>
   ({
@@ -194,5 +194,87 @@ describe('topics', () => {
   it('makes readable addresses', () => {
     expect(slugOf('Upsell & Expansion Revenue')).toBe('upsell-and-expansion-revenue')
     expect(slugOf('Discounts above 20%')).toBe('discounts-above-20-percent')
+  })
+
+  it('puts a measure of a concept under the concept', () => {
+    const topics = buildTopics({
+      definitions: [
+        def({ kind: 'term', key: 'term:churn', id: 'churn', name: 'Churn' }),
+        def({ name: 'Monthly Churn Rate' }),
+        def({ kind: 'term', key: 'term:exp', id: 'expansion-arr', name: 'Expansion ARR' }),
+        def({ kind: 'term', key: 'term:arr', id: 'arr', name: 'ARR' }),
+      ],
+      decisions: [],
+      memory: [],
+    })
+    expect(topics.find((t) => t.name === 'Churn')!.definitions.map((d) => d.name)).toEqual([
+      'Churn',
+      'Monthly Churn Rate',
+    ])
+    expect(topics.map((t) => t.name).sort()).toEqual(['ARR', 'Churn', 'Expansion ARR'])
+  })
+
+  it('links related topics by see-also and shared names, not by aliases', () => {
+    const topics = buildTopics({
+      definitions: [
+        def({ kind: 'term', key: 'term:a', id: 'open-pipeline', name: 'Open Pipeline' }),
+        def({ name: 'Pipeline Value' }),
+        def({ name: 'New Customers', synonyms: ['first_time_buyers'] }),
+        def({ name: 'Support Resolution Time', synonyms: ['time_to_resolve'] }),
+        def({ kind: 'term', key: 'term:m', id: 'mrr', name: 'MRR', seeAlso: ['open-pipeline'] }),
+      ],
+      decisions: [],
+      memory: [],
+    })
+    const by = (name: string) => topics.find((t) => t.name === name)!
+    expect(by('Pipeline Value').related).toContain(by('Open Pipeline').id)
+    expect(by('MRR').related).toEqual([by('Open Pipeline').id])
+    expect(by('New Customers').related).toEqual([])
+  })
+
+  it('takes the area from the team area list', () => {
+    const areas = [
+      { name: 'Finance', slug: 'finance', description: 'Revenue, ARR and FX conventions.' },
+      { name: 'Sales', slug: 'sales', description: '' },
+      { name: 'Product', slug: 'product', description: '' },
+    ]
+    expect(areaFor('revenue', areas)).toBe('Finance')
+    expect(areaFor('sales_reporting', areas)).toBe('Sales')
+    expect(areaFor('product_usage', areas)).toBe('Product')
+    expect(areaFor('logistics', areas)).toBeNull()
+    const topics = buildTopics({
+      definitions: [def({ name: 'Total Revenue', category: 'revenue' })],
+      decisions: [decision('d1', 'Enterprise means 1,000+ employees')],
+      memory: [],
+      areas,
+    })
+    expect(topics.find((t) => t.name === 'Total Revenue')!.area).toBe('Finance')
+    expect(topics.find((t) => t.name === 'Enterprise')!.area).toBe('Organization-wide')
+  })
+
+  it('gathers a family of three or more definitions that share a word into one topic', () => {
+    const topics = buildTopics({
+      definitions: [
+        def({ kind: 'term', key: 'term:op', id: 'open-pipeline', name: 'Open Pipeline' }),
+        def({ name: 'Pipeline Value' }),
+        def({ name: 'Pipeline Coverage' }),
+        def({ name: 'Daily Active Users' }),
+        def({ kind: 'term', key: 'term:aa', id: 'active-account', name: 'Active Account' }),
+      ],
+      decisions: [],
+      memory: [memory('m1', 'Pipeline review is the first Monday')],
+    })
+    const pipeline = topics.find((t) => t.name === 'Pipeline')!
+    expect(pipeline.definitions.map((d) => d.name).sort()).toEqual([
+      'Open Pipeline',
+      'Pipeline Coverage',
+      'Pipeline Value',
+    ])
+    expect(pipeline.memory.map((m) => m.title)).toEqual(['Pipeline review is the first Monday'])
+    expect(topics.map((t) => t.name).sort()).toEqual([
+      'Active Account',
+      'Daily Active Users',
+      'Pipeline',
+    ])
   })
 })

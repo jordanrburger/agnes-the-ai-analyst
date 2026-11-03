@@ -7,7 +7,8 @@ import { fromDecision } from './decisionGroups'
 import { MEMORY_QUERY_KEY, knowledgeMemoryApi } from './memory'
 import { fromMemoryItem } from './memoryGroups'
 import { decisionsAvailable } from './tabs'
-import { buildTopics, type Topic } from './topics'
+import { buildTopics, type Topic, type TopicArea } from './topics'
+import { unwrap } from '../../api/errors'
 import { useKnowledgeDefinitions } from './useDefinitions'
 
 const STALE_MS = 60_000
@@ -32,6 +33,14 @@ export function useTopics(
     queryFn: () => knowledgeMemoryApi(api).list(),
     staleTime: STALE_MS,
   })
+  const areas = useQuery({
+    queryKey: ['memory', 'domains', 'topics'],
+    queryFn: () =>
+      unwrap(api.GET('/api/memory/domains')).then(
+        (body) => ((body as { domains?: TopicArea[] }).domains ?? []) as TopicArea[],
+      ),
+    staleTime: STALE_MS,
+  })
   const viewerId = bootstrap.user.id
   const topics = useMemo<Topic[]>(
     () =>
@@ -41,8 +50,9 @@ export function useTopics(
           .filter((d) => d.status === 'active' || d.status === 'pending')
           .map((d) => fromDecision(d, viewerId)),
         memory: (memory.data?.items ?? []).map(fromMemoryItem),
+        areas: areas.data ?? [],
       }),
-    [defs.rows, decisions.data, memory.data, viewerId],
+    [defs.rows, decisions.data, memory.data, areas.data, viewerId],
   )
   const pending =
     defs.definitions.isPending || memory.isPending || (withDecisions && decisions.isPending)

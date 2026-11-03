@@ -1,6 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
-import { IndexPage, ResourceName, foldText, type Column } from '../../../patterns'
+import { useMemo, useState } from 'react'
+import {
+  IndexPage,
+  ResourceName,
+  foldText,
+  type Column,
+  type Facet,
+  type FacetSelection,
+} from '../../../patterns'
 import {
   HIDE_BELOW,
   StackedStatus,
@@ -10,6 +17,7 @@ import {
 } from '../../../features/knowledge/columns'
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
 import { topicMark } from '../../../features/knowledge/topicParts'
+import { NO_AREA } from '../../../features/knowledge/TopicPage'
 import { topicHref, type Topic } from '../../../features/knowledge/topics'
 import { useTopics } from '../../../features/knowledge/useTopics'
 
@@ -58,18 +66,18 @@ const COLUMNS: Column<Topic>[] = [
       )
     },
   },
-  textColumn(
-    'area',
-    'Area',
-    (t: Topic) => t.area ?? 'Organization-wide',
-    WIDTH.kind,
-    HIDE_BELOW.kind,
-  ),
+  textColumn('area', 'Area', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
   statusColumn((t: Topic) => topicMark(t), null),
   textColumn('items', 'Gathers', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
 ]
 
+const FACETS: Facet<Topic>[] = [
+  { key: 'area', label: 'Area', values: (t) => [t.area ?? NO_AREA] },
+  { key: 'status', label: 'Status', values: (t) => [topicMark(t)?.label ?? 'Not reviewed'] },
+]
+
 function TopicsRoute() {
+  const [selection, setSelection] = useState<FacetSelection>({})
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -92,6 +100,13 @@ function TopicsRoute() {
             resetScroll: false,
           }),
         searchText: (t: Topic) => [t.name, ...t.aliases, t.area ?? '', lead(t)].map(foldText),
+      }}
+      facets={{
+        label: 'Filter topics',
+        list: FACETS,
+        selection,
+        noun: 'topic',
+        onChange: setSelection,
       }}
       aside={{ open: false, label: 'Topic', onClose: () => undefined, title: '', content: null }}
       query={{ data: pending ? undefined : rows, isPending: pending, isError: failed, error: null }}

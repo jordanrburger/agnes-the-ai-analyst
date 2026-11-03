@@ -23,14 +23,14 @@ function TopicRoute() {
   const { topic } = Route.useParams()
   const { sel } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { query, usedFor, actions, role } = useTopicPage(api, bootstrap, topic)
+  const { query, usedFor, actions, role, topics } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)
   return (
     <DetailPage<Topic>
       query={query}
       header={(t) => topicHeader(t, report.open)}
       sections={(t) => topicSections(t, { actions, report: report.open, usedFor })}
-      aside={(t) => topicAside(t)}
+      aside={(t) => topicAside(t, topics)}
       loading="Gathering this topic"
       failed={TOPIC_FAILED}
       notFound={TOPIC_NOT_FOUND}

@@ -50,6 +50,7 @@ export function useTopicPage(
     usedFor: data.usedFor,
     actions,
     role: data.role,
+    topics: data.topics,
   }
 }
 
@@ -63,7 +64,7 @@ const topicTarget = (t: Topic): ReportTarget => {
 
 export function topicHeader(t: Topic, report?: ReportOpener): DetailHeader {
   const mark = topicMark(t)
-  const meta = ['Topic', t.area].filter(Boolean).join(' · ')
+  const meta = ['Topic', t.area ?? NO_AREA].filter(Boolean).join(' · ')
   return {
     title: t.name,
     subtitle: meta,
@@ -379,16 +380,36 @@ export function topicSections(
   return sections
 }
 
-export function topicAside(t: Topic): DetailSection[] {
+export const NO_AREA = 'No area yet'
+
+export function topicAside(t: Topic, all: readonly Topic[]): DetailSection[] {
   const owners = [...new Set(t.definitions.map((d) => d.owner).filter(Boolean))] as string[]
   const facts = [
-    { label: 'Area', value: t.area ?? 'Organization-wide' },
+    { label: 'Area', value: t.area ?? NO_AREA },
     ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),
     ...(t.aliases.length
       ? [{ label: 'Also called', value: t.aliases.slice(0, 6).join(', ') }]
       : []),
   ]
-  return [{ id: 'details', title: 'Details', body: <FactList facts={facts} layout="properties" /> }]
+  const related = t.related.flatMap((id) => all.filter((o) => o.id === id))
+  const sections: DetailSection[] = [
+    { id: 'details', title: 'Details', body: <FactList facts={facts} layout="properties" /> },
+  ]
+  if (related.length)
+    sections.push({
+      id: 'related',
+      title: 'Related topics',
+      body: (
+        <ul className="topic-links">
+          {related.map((o) => (
+            <li key={o.id}>
+              <AppLink href={topicHref(o.id)}>{o.name}</AppLink>
+            </li>
+          ))}
+        </ul>
+      ),
+    })
+  return sections
 }
 
 export const TOPIC_NOT_FOUND = (
