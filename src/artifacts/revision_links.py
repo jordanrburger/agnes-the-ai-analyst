@@ -28,7 +28,11 @@ def max_links() -> int:
     return max(1, int(artifacts_limits()["max_links_per_revision"]))
 
 
-def prepare(source: bytes | str | None) -> RevisionLinks:
+def prepare(source: bytes | str | None) -> RevisionLinks | None:
+    from app.artifacts.knowledge import enabled
+
+    if not enabled():
+        return None
     if not source:
         return RevisionLinks((), None)
     from src.artifacts.page_links import extract_bounded
@@ -40,7 +44,9 @@ def prepare(source: bytes | str | None) -> RevisionLinks:
     return RevisionLinks(tuple(found[:cap]), truncation)
 
 
-def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: RevisionLinks) -> None:
+def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: RevisionLinks | None) -> None:
+    if links is None:
+        return
     from src.repositories import artifact_revision_links_repo
     from src.repository_errors import RequiresPostgresBackend
 
@@ -65,6 +71,10 @@ def enqueue_backfill(*, continuation: bool = False, run_at: Any = None) -> None:
 def run_backfill(svc: Any) -> dict:
     from src.repositories import artifact_revision_links_repo
 
+    from app.artifacts.knowledge import enabled
+
+    if not enabled():
+        return {"status": "links-backfill", "scanned": 0, "failed": 0, "continued": False}
     repo = artifact_revision_links_repo()
     skip: set[tuple[str, int]] = set()
     done = errors = 0
@@ -83,6 +93,8 @@ def run_backfill(svc: Any) -> dict:
                 raw = svc.store.get_bytes(row["source_key"]) if row["source_key"] else b""
                 unreadable = raw is None
                 links = RevisionLinks((), None) if raw is None else prepare(raw)
+                if links is None:
+                    return {"status": "links-backfill", "scanned": done, "failed": errors, "continued": False}
                 with repo.engine.begin() as conn:
                     recorded = repo.record(
                         conn,

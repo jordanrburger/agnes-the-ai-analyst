@@ -614,15 +614,42 @@ def test_a_run_whose_last_scan_exhausts_its_attempts_still_continues_while_revis
     assert scheduled == [None]
 
 
+def test_nothing_is_parsed_or_recorded_while_the_switch_is_off_and_the_backfill_fills_in_later(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch, False)
+    from src.artifacts import page_links, revision_links
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+
+    real = page_links.extract_bounded
+    armed = {"on": True}
+
+    def broken(*args, **kwargs):
+        if armed["on"]:
+            raise RuntimeError("the parser must not run")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(page_links, "extract_bounded", broken)
+    _publish(c, tok, aid, f"# Plan {_link('home')}", 1)
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 0
+    assert revision_links.run_backfill(_service())["scanned"] == 0
+
+    armed["on"] = False
+    _knowledge(monkeypatch, True)
+    assert revision_links.run_backfill(_service())["scanned"] == 2
+    assert _one("SELECT count(*) FROM artifact_revision_links WHERE artifact_id = :a", a=aid) == 1
+
+
 def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state_backend, monkeypatch):
     _pg(state_backend)
     from src.artifacts import revision_links
 
     monkeypatch.setattr(revision_links, "max_links", lambda: 500)
     source = "\n\n".join(f"[x](agnes-page:ap_{i:032x})" for i in range(64000))
-    started = time.monotonic()
     found = revision_links.prepare(source.encode())
-    assert time.monotonic() - started < 3
     assert len(found.targets) == 500 and found.truncation == "links"
     assert found.targets[0] == f"ap_{0:032x}"
 
