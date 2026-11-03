@@ -1145,22 +1145,22 @@ export const ChatPage = ({
                       {chatId && (
                         <>
                           <ConversationPopover
-          api={api}
-          client={client}
-          chatId={chatId}
-          artifacts={session.state.artifacts}
-          dock={
-            discuss.dockAvailable
-              ? {
-                  can: (item) => targetFrom(item, readerOrigin) !== null,
-                  show: discuss.showBeside,
-                }
-              : null
-          }
-          files={files}
-          saves={saves}
-          publicLinks={publicLinks}
-          onPreview={openPreview}
+                            api={api}
+                            client={client}
+                            chatId={chatId}
+                            artifacts={session.state.artifacts}
+                            dock={
+                              discuss.dockAvailable
+                                ? {
+                                    can: (item) => targetFrom(item, readerOrigin) !== null,
+                                    show: discuss.showBeside,
+                                  }
+                                : null
+                            }
+                            files={files}
+                            saves={saves}
+                            publicLinks={publicLinks}
+                            onPreview={openPreview}
                           />
                           <Button
                             variant="invisible"
