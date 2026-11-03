@@ -11,6 +11,7 @@ export interface TierEditorProps {
   tiers: readonly Tier[]
   groups: readonly string[]
   groupsLoading: boolean
+  groupsFailed: boolean
   disabled: boolean
   onChange: (tiers: Tier[]) => void
 }
@@ -22,6 +23,7 @@ export function TierEditor({
   tiers,
   groups,
   groupsLoading,
+  groupsFailed,
   disabled,
   onChange,
 }: TierEditorProps) {
@@ -32,8 +34,14 @@ export function TierEditor({
   return (
     <SidePanelSection
       title={`Tiers for ${column}`}
-      description="The first tier whose groups the caller is in decides what they see, top to bottom. Everyone else gets the mask chosen above."
+      description="The first tier whose groups the caller is in decides what they see, top to bottom. Everyone else gets what the mask's Everyone else column says."
     >
+      {groupsFailed ? (
+        <Note tone="neutral">
+          Couldn't load this instance's groups. Type a group name, or close the panel and open it
+          again to pick from the list.
+        </Note>
+      ) : null}
       <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
         {tiers.map((tier, index) => {
           const name = `tier ${index + 1} of ${column}`

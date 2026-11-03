@@ -18,6 +18,7 @@ function mount(overrides: Partial<TierEditorProps> = {}) {
       tiers={TIERS}
       groups={['Finance', 'Support', 'HR']}
       groupsLoading={false}
+      groupsFailed={false}
       disabled={false}
       onChange={onChange}
       {...overrides}
@@ -57,6 +58,11 @@ describe('TierEditor', () => {
       TIERS[0],
       { groups: ['Support', 'HR'], reveal: 'last4' },
     ])
+  })
+
+  it('says the groups could not be read and that a name can still be typed', () => {
+    mount({ groups: [], groupsFailed: true })
+    expect(screen.getByText(/Couldn't load this instance's groups/)).toBeInTheDocument()
   })
 
   it('says what is missing when a tier has no group', () => {

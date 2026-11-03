@@ -251,7 +251,8 @@ export function PolicyRules({
     tiers: tiersOf(row.key),
   }))
   const tierInvalid = tiered.filter((row) => tierProblem(tiersOf(row.key))).length
-  const invalid = rules.invalid + masks.invalid + tierInvalid
+  const fieldInvalid = rules.invalid + masks.invalid
+  const invalid = fieldInvalid + tierInvalid
   const build = async () => {
     setBuilding(true)
     setBuildError(null)
@@ -364,15 +365,18 @@ export function PolicyRules({
           tiers={tiersOf(row.key)}
           groups={groups.data ?? []}
           groupsLoading={groups.isPending}
+          groupsFailed={groups.isError}
           disabled={locked}
           onChange={(next) => setTiers((prev) => ({ ...prev, [row.key]: next }))}
         />
       ))}
       {invalid > 0 ? (
         <Note tone="warn">
-          {invalid === 1
-            ? 'Fix 1 field before building.'
-            : `Fix ${invalid} fields before building.`}
+          {fieldInvalid === 0
+            ? 'Fix the tiers before building.'
+            : invalid === 1
+              ? 'Fix 1 field before building.'
+              : `Fix ${invalid} fields before building.`}
         </Note>
       ) : null}
       {buildError ? <Note tone="danger">{buildError}</Note> : null}
@@ -382,9 +386,11 @@ export function PolicyRules({
           disabledReason={
             locked
               ? 'Row policies are not available for this table.'
-              : invalid > 0
+              : fieldInvalid > 0
                 ? 'Fix the highlighted rules first.'
-                : undefined
+                : tierInvalid > 0
+                  ? 'Fix the tiers first.'
+                  : undefined
           }
           isLoading={building}
           onClick={() => void build()}
