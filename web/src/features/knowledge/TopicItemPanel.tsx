@@ -45,11 +45,19 @@ export function TopicItemPanel({
   const kind = at > 0 ? sel!.slice(0, at) : null
   const key = at > 0 ? sel!.slice(at + 1) : null
   const definition =
-    kind === 'definition' ? (topic?.definitions.find((d) => d.key === key) ?? topic?.answers.find((d) => d.key === key)) : undefined
-  const decision = kind === 'decision' ? topic?.decisions.find((d) => d.decision?.id === key) : undefined
+    kind === 'definition'
+      ? (topic?.definitions.find((d) => d.key === key) ?? topic?.answers.find((d) => d.key === key))
+      : undefined
+  const decision =
+    kind === 'decision' ? topic?.decisions.find((d) => d.decision?.id === key) : undefined
   const memory = kind === 'memory' ? topic?.memory.find((m) => m.item.id === key) : undefined
   const viewerId = bootstrap.user.id
-  const decisionActions = useDecisionActions(decisionsApi(api), decision?.decision ?? undefined, viewerId, 'small')
+  const decisionActions = useDecisionActions(
+    decisionsApi(api),
+    decision?.decision ?? undefined,
+    viewerId,
+    'small',
+  )
   const close = () => onSelect(undefined)
 
   let aside: IndexAside | null = null

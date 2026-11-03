@@ -42,6 +42,7 @@ export interface Topic {
   agentsUse: AgentsUse | null
   needsYou: boolean
   size: number
+  duplicates: string[]
 }
 
 export interface TopicInput {
@@ -434,7 +435,7 @@ export function buildTopics(input: TopicInput): Topic[] {
         : null
 
     const state: TopicState =
-      disagreements.length > 0 || mems.some((m) => m.item.disputed)
+      disagreements.some((d) => d.why === 'conflict') || mems.some((m) => m.item.disputed)
         ? 'conflict'
         : decs.some((d) => !d.decision?.binding)
           ? 'waiting'
@@ -457,6 +458,11 @@ export function buildTopics(input: TopicInput): Topic[] {
       disagreements,
       agentsUse,
       needsYou: decs.some((d) => d.needsAction) || mems.some((m) => m.needsAction),
+      duplicates: mems
+        .filter((m) =>
+          decs.some((d) => d.title.trim().toLowerCase() === m.title.trim().toLowerCase()),
+        )
+        .map((m) => m.item.id),
       size,
     })
   }

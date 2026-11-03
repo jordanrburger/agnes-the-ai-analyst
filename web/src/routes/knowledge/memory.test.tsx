@@ -194,7 +194,7 @@ describe('Knowledge memory list', () => {
     expect(screen.getByText('Out of date')).toBeInTheDocument()
     expect(screen.getByText('Checked')).toBeInTheDocument()
     expect(screen.getByText('Travel budget statement.')).toBeInTheDocument()
-    expect(screen.getAllByText('Not checked').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Not reviewed').length).toBeGreaterThan(0)
     expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: /History/ }))

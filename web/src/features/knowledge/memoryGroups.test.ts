@@ -104,7 +104,7 @@ describe('memory grouping', () => {
   })
 
   it('gives every row a status, Not checked when nothing is known', () => {
-    expect(row({}).mark.label).toBe('Not checked')
+    expect(row({}).mark.label).toBe('Not reviewed')
     expect(row({ needs_action: true }).mark.label).toBe('Waiting on you')
     expect(row({ state: 'retired' }).mark.label).toBe('Retired')
   })

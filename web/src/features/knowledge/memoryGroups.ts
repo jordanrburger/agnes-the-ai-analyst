@@ -15,7 +15,7 @@ export const STATUS_GROUPING = 'status'
 export const AREA_GROUPING = 'area'
 export const NEEDS_MY_ACTION = 'Needs you'
 export const CONFLICTS = 'Conflicts'
-export const NOT_CHECKED = 'Not checked'
+export const NOT_CHECKED = 'Not reviewed'
 export const NO_AREA = 'No area'
 
 export const CONFLICT = 'Conflict'

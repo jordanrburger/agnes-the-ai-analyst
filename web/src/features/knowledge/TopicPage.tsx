@@ -87,86 +87,98 @@ function sideHref(base: string, side: TopicSide): string {
   )
 }
 
+const OUT_OF_DATE = { tone: 'needs-you' as const, label: 'Out of date' }
+
 function DisagreementCard({
   d,
   memory,
+  decisions,
   actions,
-  shown,
   base,
 }: {
   base: string
   d: Disagreement
   memory: readonly KnowledgeMemoryRow[]
+  decisions: readonly KnowledgeDecisionRow[]
   actions: MemoryActions
-  shown: string | null
 }) {
-  const rowOf = (side: TopicSide) =>
+  const memoryOf = (side: TopicSide) =>
     side.kind === 'memory' ? memory.find((m) => m.item.id === side.id) : undefined
-  const a = rowOf(d.a)
-  const b = rowOf(d.b)
-  let buttons: ReactNode = null
-  let note: string | null = null
-  if (d.why === 'settled' && b?.item.can_retire) {
-    buttons = (
-      <Button
-        type="button"
-        variant="secondary"
-        onClick={() => actions.retire(b)}
-        disabled={actions.busy}
-      >
-        Retire “{d.b.title}”
-      </Button>
-    )
-    note = 'You can settle this. Retiring it stops agents from seeing it.'
-  } else if (d.why === 'conflict' && a?.item.can_retire && b?.item.can_retire) {
-    buttons = (
-      <>
+  const decisionOf = (side: TopicSide) =>
+    side.kind === 'decision' ? decisions.find((r) => r.decision?.id === side.id) : undefined
+  const a = memoryOf(d.a)
+  const b = memoryOf(d.b)
+  const settled = d.why === 'settled'
+  const actionFor = (side: TopicSide): ReactNode => {
+    if (settled) {
+      if (side.kind === 'decision')
+        return decisionOf(side)?.decision?.can_manage ? (
+          <AppLink href={sideHref(base, side)} className="topic-conflict__act-link">
+            Change the decision
+          </AppLink>
+        ) : null
+      return b?.item.can_retire ? (
         <Button
           type="button"
           variant="secondary"
+          size="small"
           onClick={() => actions.retire(b)}
           disabled={actions.busy}
         >
-          Keep “{d.a.title}”
+          Retire it
         </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => actions.retire(a)}
-          disabled={actions.busy}
-        >
-          Keep “{d.b.title}”
-        </Button>
-      </>
+      ) : null
+    }
+    if (!(a?.item.can_retire && b?.item.can_retire)) return null
+    const other = side.id === d.a.id ? b : a
+    return (
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        onClick={() => actions.retire(other)}
+        disabled={actions.busy}
+      >
+        Keep this one
+      </Button>
     )
-    note = 'You can settle this. Keeping one retires the other, so agents stop using it.'
   }
+  const sides = [d.a, d.b]
+  const anyAction = sides.some((side) => actionFor(side) !== null)
   return (
     <div className="topic-conflict">
       <p className="topic-conflict__lead">
-        {d.why === 'settled'
-          ? 'Something Agnes learned disagrees with the agreed decision. Agents follow the decision.'
+        {settled
+          ? 'Agnes learned something the agreed decision has replaced. Agents follow the decision.'
           : 'Two things Agnes learned disagree. Agents can’t tell which one is right.'}
       </p>
       <div className="topic-conflict__pair">
-        {[d.a, d.b].map((side) => (
-          <AppLink key={side.id} href={sideHref(base, side)} className="topic-conflict__side">
-            <span className="topic-conflict__head">
-              <span className="topic-conflict__kind">{side.label}</span>
-              {markOf(side.mark)}
-            </span>
-            <span className="topic-conflict__title">{side.title}</span>
-            {side.statement && side.statement !== side.title && side.statement !== shown ? (
-              <span className="topic-conflict__text">{side.statement}</span>
-            ) : null}
-          </AppLink>
-        ))}
+        {sides.map((side) => {
+          const action = actionFor(side)
+          const mark = settled && side.kind === 'memory' ? OUT_OF_DATE : side.mark
+          return (
+            <div key={side.id} className="topic-conflict__side">
+              <span className="topic-conflict__head">
+                <span className="topic-conflict__kind">{side.label}</span>
+                {markOf(mark)}
+              </span>
+              <AppLink href={sideHref(base, side)} className="topic-conflict__title">
+                {side.title}
+              </AppLink>
+              {side.statement && side.statement !== side.title ? (
+                <span className="topic-conflict__text">{side.statement}</span>
+              ) : null}
+              {action ? <span className="topic-conflict__act">{action}</span> : null}
+            </div>
+          )
+        })}
       </div>
-      {buttons ? (
-        <div className="topic-conflict__acts">
-          {buttons}
-          {note ? <span className="topic-conflict__note">{note}</span> : null}
-        </div>
+      {anyAction ? (
+        <p className="topic-conflict__note">
+          {settled
+            ? 'You can settle this. Retiring the learned item stops agents from seeing it.'
+            : 'You can settle this. Keeping one retires the other, so agents stop using it.'}
+        </p>
       ) : null}
     </div>
   )
@@ -230,14 +242,20 @@ const decisionRows = (base: string, rows: readonly KnowledgeDecisionRow[]) => (
   </ul>
 )
 
-const memoryRows = (base: string, rows: readonly KnowledgeMemoryRow[]) => (
+const memoryRows = (
+  base: string,
+  rows: readonly KnowledgeMemoryRow[],
+  duplicates: readonly string[],
+) => (
   <ul className="topic-rows">
     {rows.map((r) => (
       <Row
         key={r.key}
         href={selHref(base, topicItemKey.memory(r.item.id))}
         title={r.title}
-        detail={r.statement}
+        detail={
+          duplicates.includes(r.item.id) ? 'Says the same as the agreed decision.' : r.statement
+        }
         mark={markOf(r.mark)}
       />
     ))}
@@ -259,7 +277,7 @@ const answerRows = (base: string, rows: readonly DefinitionRow[]) => (
             size="small"
             onClick={() => askAgnes(r.summary || r.name)}
           >
-            Ask
+            Run in chat
           </Button>
         </span>
       </li>
@@ -311,8 +329,8 @@ export function topicSections(
               key={d.key}
               d={d}
               memory={t.memory}
+              decisions={t.decisions}
               actions={ctx.actions}
-              shown={t.agentsUse?.text ?? null}
               base={base}
             />
           ))}
@@ -328,7 +346,11 @@ export function topicSections(
   if (t.decisions.length)
     sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(base, t.decisions) })
   if (t.memory.length)
-    sections.push({ id: 'learned', title: 'What Agnes learned', body: memoryRows(base, t.memory) })
+    sections.push({
+      id: 'learned',
+      title: 'What Agnes learned',
+      body: memoryRows(base, t.memory, t.duplicates),
+    })
   if (t.answers.length)
     sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(base, t.answers) })
   const packages = [...new Map(t.definitions.flatMap(ctx.usedFor).map((p) => [p.slug, p])).values()]

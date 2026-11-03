@@ -103,7 +103,11 @@ beforeEach(() => {
         items: [
           memory('m1', 'Fiscal year follows the calendar year', {
             can_retire: canRetire,
-            settled_by: { decision_id: 'd1', title: 'Fiscal year starts 1 February', status: 'pending' },
+            settled_by: {
+              decision_id: 'd1',
+              title: 'Fiscal year starts 1 February',
+              status: 'pending',
+            },
           }),
           memory('m2', 'ARR is reported at plan FX rates'),
         ],
@@ -150,16 +154,21 @@ function mount(path: string) {
 }
 
 describe('Knowledge home', () => {
-  it('shows what is unsettled and the topics', async () => {
+  it('keeps a decision that replaced a learned item out of Unsettled and shows the topics', async () => {
     mount('/knowledge')
-    const unsettled = await screen.findByRole('region', { name: 'Unsettled' })
-    expect(await within(unsettled).findByText('Fiscal year')).toBeInTheDocument()
-    expect(within(unsettled).getByText(/A curator retires the other item/)).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /Fiscal year/ })).toHaveAttribute(
+      'href',
+      '/knowledge/topics/fiscal-year',
+    )
+    expect(screen.queryByRole('region', { name: 'Unsettled' })).toBeNull()
     expect(screen.getByRole('link', { name: /Annual Recurring Revenue/ })).toHaveAttribute(
       'href',
       '/knowledge/topics/annual-recurring-revenue',
     )
-    expect(screen.getByRole('link', { name: 'See all 2 topics' })).toHaveAttribute('href', '/knowledge/topics')
+    expect(screen.getByRole('link', { name: 'See all 2 topics' })).toHaveAttribute(
+      'href',
+      '/knowledge/topics',
+    )
   })
 
   it('searches inside topics and points to data and documents', async () => {
@@ -168,7 +177,10 @@ describe('Knowledge home', () => {
     await userEvent.type(screen.getByLabelText('Search topics or ask Agnes'), 'plan FX')
     expect(await screen.findByText('Topics matching “plan FX”')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Annual Recurring Revenue/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'data and documents' })).toHaveAttribute('href', '/library?q=plan%20FX')
+    expect(screen.getByRole('link', { name: 'data and documents' })).toHaveAttribute(
+      'href',
+      '/library?q=plan%20FX',
+    )
     expect(screen.getByRole('button', { name: 'Ask Agnes' })).toBeInTheDocument()
   })
 })
@@ -177,17 +189,18 @@ describe('Topic page', () => {
   it('says what agents use and shows the disagreement without a settle action for a member', async () => {
     mount('/knowledge/topics/fiscal-year')
     expect(await screen.findByRole('heading', { name: 'Fiscal year' })).toBeInTheDocument()
-    expect(screen.getByText('From the decision “Fiscal year starts 1 February”.')).toBeInTheDocument()
-    expect(screen.getByText(/disagrees with the agreed decision/)).toBeInTheDocument()
+    expect(
+      screen.getByText('From the decision “Fiscal year starts 1 February”.'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('Out of date').length).toBeGreaterThan(0)
+    expect(screen.getByText(/the agreed decision has replaced/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retire/ })).toBeNull()
   })
 
   it('lets a curator settle it', async () => {
     canRetire = true
     mount('/knowledge/topics/fiscal-year')
-    expect(
-      await screen.findByRole('button', { name: 'Retire “Fiscal year follows the calendar year”' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Retire it' })).toBeInTheDocument()
     expect(screen.getByText(/You can settle this/)).toBeInTheDocument()
   })
 

@@ -1,7 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { IndexPage, ResourceName, foldText, type Column } from '../../../patterns'
-import { HIDE_BELOW, StackedStatus, WIDTH, statusColumn, textColumn } from '../../../features/knowledge/columns'
+import {
+  HIDE_BELOW,
+  StackedStatus,
+  WIDTH,
+  statusColumn,
+  textColumn,
+} from '../../../features/knowledge/columns'
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
 import { topicMark } from '../../../features/knowledge/topicParts'
 import { topicHref, type Topic } from '../../../features/knowledge/topics'
@@ -52,7 +58,13 @@ const COLUMNS: Column<Topic>[] = [
       )
     },
   },
-  textColumn('area', 'Area', (t: Topic) => t.area ?? 'Organization-wide', WIDTH.kind, HIDE_BELOW.kind),
+  textColumn(
+    'area',
+    'Area',
+    (t: Topic) => t.area ?? 'Organization-wide',
+    WIDTH.kind,
+    HIDE_BELOW.kind,
+  ),
   statusColumn((t: Topic) => topicMark(t), null),
   textColumn('items', 'Gathers', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
 ]
@@ -79,9 +91,9 @@ function TopicsRoute() {
             replace: true,
             resetScroll: false,
           }),
-        searchText: (t: Topic) =>
-          [t.name, ...t.aliases, t.area ?? '', lead(t)].map(foldText),
+        searchText: (t: Topic) => [t.name, ...t.aliases, t.area ?? '', lead(t)].map(foldText),
       }}
+      aside={{ open: false, label: 'Topic', onClose: () => undefined, title: '', content: null }}
       query={{ data: pending ? undefined : rows, isPending: pending, isError: failed, error: null }}
       body={{
         columns: COLUMNS,

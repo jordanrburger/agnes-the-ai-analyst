@@ -96,7 +96,7 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
     WIDTH.kind,
     HIDE_BELOW.kind,
   ),
-  statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not checked' }),
+  statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not reviewed' }),
   textColumn(
     'source',
     'Source',

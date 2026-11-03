@@ -138,7 +138,7 @@ describe('topics', () => {
     })
     const fy = topics.find((t) => t.id === 'fiscal-year')!
     expect(fy.name).toBe('Fiscal year')
-    expect(fy.state).toBe('conflict')
+    expect(fy.state).toBe('agreed')
     expect(fy.disagreements).toHaveLength(1)
     expect(fy.disagreements[0]).toMatchObject({
       why: 'settled',

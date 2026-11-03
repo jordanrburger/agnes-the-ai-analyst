@@ -166,9 +166,7 @@
 .knowledge-home__topic-foot {
   margin-top: auto;
   display: flex;
-  flex-wrap: nowrap;
-  overflow: hidden;
-  white-space: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
   font-size: 12px;
@@ -260,6 +258,7 @@
 
 .topic-conflict__side {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 4px;
   padding: 12px 14px;
@@ -270,8 +269,29 @@
   font-size: 13px;
 }
 
-.topic-conflict__side:hover .topic-conflict__title {
+.topic-conflict__title {
+  color: var(--ds-text-primary);
+  text-decoration: none;
+}
+
+.topic-conflict__title:hover {
   text-decoration: underline;
+}
+
+.topic-conflict__act {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.topic-conflict__act-link {
+  font-size: 13px;
+}
+
+.topic-missing {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
 }
 
 .topic-conflict__kind {
@@ -379,7 +399,7 @@
 }
 
 .topic-conflict__note {
-  align-self: center;
+  margin: 10px 0 0;
   font-size: 12px;
   color: var(--ds-warn-ink);
 }

@@ -105,7 +105,10 @@ export function KnowledgeHome({
   const map = useMapData(topics, usedFor)
   const showMap = !narrow && map.links.length > 0
   const unsettled = useMemo(
-    () => topics.flatMap((t) => t.disagreements.map((d) => ({ topic: t, d }))),
+    () =>
+      topics.flatMap((t) =>
+        t.disagreements.filter((d) => d.why === 'conflict').map((d) => ({ topic: t, d })),
+      ),
     [topics],
   )
   const terms = q.trim()
@@ -143,10 +146,6 @@ export function KnowledgeHome({
         ) : null}
       </form>
 
-      {!terms && !pending && unsettled.length === 0 ? (
-        <p className="knowledge-home__settled">Nothing disagrees right now.</p>
-      ) : null}
-
       {!terms && (showMap || unsettled.length > 0 || pending) ? (
         <div
           className={`knowledge-home__hero${showMap && (unsettled.length > 0 || pending) ? '' : ' knowledge-home__hero--one'}`}
@@ -155,7 +154,7 @@ export function KnowledgeHome({
             <div className="knowledge-home__map">
               <KnowledgeMap
                 title="What Agnes knows"
-                meta="Topics and the data they use. Pick one to open it."
+                meta={`The ${map.groups[0]?.count ?? 0} topics that use data, and anything unsettled. Pick one to open it.`}
                 label="Map of topics and the data packages they use"
                 loading={pending}
                 nodes={map.nodes}
