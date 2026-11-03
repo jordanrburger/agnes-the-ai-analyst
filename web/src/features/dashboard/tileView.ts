@@ -313,7 +313,7 @@ export function failureFix(input: FailureInput): FailureFix {
   if (input.code && OPENS_ARTIFACT.has(input.code)) return 'open'
   if (input.code && BLOCKED[input.code]) return 'none'
   const cause = failureCause(input)
-  if (cause === 'no_answer') return 'retry'
+  if (cause === 'no_answer' || (cause === 'unknown' && (input.status ?? 0) >= 500)) return 'retry'
   return cause === 'no_access' ? 'none' : 'fix_query'
 }
 
