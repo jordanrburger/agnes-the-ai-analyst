@@ -3864,12 +3864,9 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
-    monkeypatch.setattr(
-        "app.instance_config.get_value",
-        lambda *keys, default=None: (
-            "claude-haiku-4-5@20251001" if keys == ("chat", "vertex_background_model") else default
-        ),
-    )
+    import app.instance_config as ic
+
+    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
 
     conn = migrated_system_db()
     repo = ChatRepository(conn)
