@@ -419,6 +419,14 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
                     member=where,
                 )
     for page in manifest.pages:
+        gains = 1 if page.id == HOME_PAGE_ID or transfer.ALIAS_FORMAT.fullmatch(page.id) else 0
+        if len(page.aliases) + gains > transfer.MAX_PAGE_ALIASES:
+            raise ArchiveInvalid(
+                "a page carries more aliases than a later export can hold",
+                reason="inconsistent_manifest",
+                member=f"pages[{page.id}].aliases",
+            )
+    for page in manifest.pages:
         if page.id == HOME_PAGE_ID:
             continue
         where = f"pages[{page.id}]"

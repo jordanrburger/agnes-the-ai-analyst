@@ -287,3 +287,13 @@ def test_extraction_follows_the_math_mode_of_the_builder():
     md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
     assert page_links.extract_targets(md, math=True) == [PAGE]
     assert page_links.extract_targets(md, math=False) == ["home", PAGE]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_extraction_uses_the_editor_switch_when_math_is_not_given(monkeypatch, on):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name, **kw: on if name == "artifact_web_editor" else real(name, **kw))
+    md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
+    assert page_links.extract_targets(md) == ([PAGE] if on else ["home", PAGE])

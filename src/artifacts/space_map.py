@@ -386,6 +386,7 @@ class _Snapshot:
                 self.current_id = occurrence_id(self.current_path, None)
             elif ref is not None:
                 self.current_page_id = ref.canonical_id
+                self.current_id = occurrence_id(self.current_path, self.current_page_id)
         root = focus[0]
         space = self._space(root)
         if space is None:

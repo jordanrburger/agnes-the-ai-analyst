@@ -872,13 +872,6 @@ def _check_aliases(pages: list[PageEntry]) -> None:
     page_ids = {p.id for p in pages}
     seen: set[str] = set()
     for page in pages:
-        room = MAX_PAGE_ALIASES - (1 if page.id == HOME_PAGE_ID or ALIAS_FORMAT.fullmatch(page.id) else 0)
-        if len(page.aliases) > room:
-            raise ArchiveInvalid(
-                "a page carries more aliases than a later export can hold",
-                reason="inconsistent_manifest",
-                member=f"pages[{page.id}].aliases",
-            )
         for alias in page.aliases:
             where = f"pages[{page.id}].aliases"
             if not ALIAS_FORMAT.fullmatch(alias):

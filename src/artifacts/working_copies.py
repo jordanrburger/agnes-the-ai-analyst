@@ -53,7 +53,13 @@ def normalize_page_id(value: Any, artifact_id: str | None = None) -> str | None:
     if artifact_id is not None:
         from src.artifacts.pages import resolve_page
 
-        return resolve_page(artifact_id, value).storage_page_id
+        ref = resolve_page(artifact_id, value, verify=False)
+        if ref.is_home:
+            return None
+        try:
+            return resolve_page(artifact_id, value).storage_page_id
+        except NotFound:
+            return value
     return value
 
 

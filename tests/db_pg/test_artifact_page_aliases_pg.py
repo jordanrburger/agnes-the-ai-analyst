@@ -371,7 +371,9 @@ def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name, **kw: True if name in {"artifact_knowledge_spaces", "artifact_space_map"} else real(name, **kw),
+        lambda name, **kw: True
+        if name in {"artifact_knowledge_spaces", "artifact_space_map", "artifact_space_reader"}
+        else real(name, **kw),
     )
     ok = c.get(
         f"/api/artifacts/{new}/space-map",
@@ -379,6 +381,9 @@ def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
         headers=tok,
     )
     assert ok.status_code == 200, ok.text
+    body = ok.json()
+    current = [n for n in body["nodes"] if n.get("current")]
+    assert body["current_url"] and any(n.get("id") == body["current_id"] for n in current)
     gone = c.get(
         f"/api/artifacts/{new}/space-map",
         params={"focus_path": new, "current_path": new, "current_page_id": "ap_" + "9" * 32},
@@ -450,3 +455,41 @@ def test_a_legacy_page_id_replays_without_becoming_an_alias(state_backend, seede
     new = response.json()["artifact_id"]
     assert run_import(new)["status"] == "complete"
     assert _aliases(new) == {_home_id(a["id"]): _home_id(new)}
+
+
+def test_concurrent_alias_and_page_creation_with_the_same_id_cannot_both_commit(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.db_pg import get_engine
+    from src.repositories import artifact_pages_repo
+    from src.repositories.artifact_pages_pg import AliasCollision
+
+    c = seeded_app_both["client"]
+    tok = _auth(seeded_app_both["analyst_token"])
+    a = _linked_source(c, tok)
+    repo = artifact_pages_repo()
+    clash = "ap_" + "b" * 32
+
+    def create() -> str:
+        try:
+            with get_engine().begin() as conn:
+                repo.create(a["id"], "Clash", page_id=clash, conn=conn)
+            return "created"
+        except AliasCollision:
+            return "refused"
+
+    with get_engine().begin() as holder:
+        repo.add_aliases(holder, a["id"], a["page"], [clash])
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(create)
+            import time
+
+            time.sleep(0.5)
+            assert not future.done()
+    assert future.result(timeout=20) == "refused"
+    assert _aliases(a["id"]) == {clash: a["page"]}
