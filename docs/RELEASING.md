@@ -1435,8 +1435,8 @@ only. No test module reads either variable itself.
    still carries `sadpath` fails `tests/test_rc_sadpath.py`.
 3. A test that passes disproves it: move it to an ordinary module the same way,
    and it becomes an ordinary regression test. A moved test that keeps
-   `disposable` also gets its new node id in `DISPOSABLE_NODES` of
-   `tests/test_rc_sadpath.py`; this applies to step 2 too.
+   `disposable` also has its old node id replaced with the new one in
+   `DISPOSABLE_NODES` of `tests/test_rc_sadpath.py`; this applies to step 2 too.
 4. A test that skips (the race window was not entered, the delete won)
    proves nothing either way: it keeps `sadpath` until a run reaches it.
 
