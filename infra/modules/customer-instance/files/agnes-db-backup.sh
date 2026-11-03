@@ -200,7 +200,10 @@ pg_dump_backup() {
     local dest="$1"
     docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes \
         > "$dest/agnes-postgres.dump.partial" 2> "$dest/pg-backup.log" \
-        && mv -f "$dest/agnes-postgres.dump.partial" "$dest/agnes-postgres.dump"
+        && mv -f "$dest/agnes-postgres.dump.partial" "$dest/agnes-postgres.dump" \
+        && return 0
+    rm -f "$dest/agnes-postgres.dump.partial"
+    return 1
 }
 
 pg_restore_canary() {
@@ -277,10 +280,14 @@ agnes_run_full_restore() {
         return 0
     fi
     install -d -m 0750 "$FULL_RESTORE_DIR" || return 1
+    exec 9> "$FULL_RESTORE_LOCK"
+    if ! flock -n 9; then
+        logger -t agnes-db-backup "full restore skipped: another one is running"
+        return 0
+    fi
     if ! dir=$(agnes_newest_verified_dump_dir); then
         logger -t agnes-db-backup "full restore skipped: no verified dump yet"
-        agnes_write_full_restore_state SKIPPED
-        return
+        return 0
     fi
     agnes_write_full_restore_state RUNNING "$dir" || return 1
     if pg_restore_canary "$dir/agnes-postgres.dump" "$FULL_RESTORE_DB" > "$FULL_RESTORE_LOG" 2>&1; then
@@ -298,7 +305,12 @@ agnes_run_full_restore() {
 }
 
 agnes_full_restore_running() {
-    [ "$(systemctl show -p ActiveState --value agnes-db-restore-full.service)" = activating ]
+    [ -e "$FULL_RESTORE_LOCK" ] && ! flock -n "$FULL_RESTORE_LOCK" true
+}
+
+agnes_drop_orphaned_full_restore_db() {
+    install -d -m 0750 "$FULL_RESTORE_DIR" || return 0
+    flock -n "$FULL_RESTORE_LOCK" docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
 }
 
 agnes_full_restore_gate_status() {
@@ -316,6 +328,7 @@ ROOT=/data/backups/system-duckdb
 FULL_RESTORE_DIR=/var/lib/agnes-db-backup
 FULL_RESTORE_STATE=$FULL_RESTORE_DIR/PG_FULL_RESTORE_STATUS
 FULL_RESTORE_LOG=$FULL_RESTORE_DIR/pg-full-restore.log
+FULL_RESTORE_LOCK=$FULL_RESTORE_DIR/full-restore.lock
 
 case "$MODE" in
   --apply-schedule) agnes_apply_schedule; exit $? ;;
@@ -347,7 +360,7 @@ fi
 # system.duckdb so the retention sweep below covers it for free.
 PG_STATUS=""
 if pg_backend_active; then
-    agnes_full_restore_running || docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
+    agnes_drop_orphaned_full_restore_db
     if pg_dump_backup "$DEST" && pg_quick_check "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
         PG_STATUS=OK
     else

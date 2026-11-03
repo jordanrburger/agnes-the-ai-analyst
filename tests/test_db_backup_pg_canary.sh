@@ -545,13 +545,24 @@ mkdir -p "$tmp/host-state"
 echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 if full_restore_run; then fail "S: an interrupted full restore must fail the daily job"; fi
 : > "$transcript"
-FAKE_FULL_RESTORE_STATE=activating full_restore_run || fail "S: a running full restore must not fail the daily job"
+flock "$tmp/host-state/full-restore.lock" sleep 10 &
+lock_holder=$!
+sleep 1
+full_restore_run || fail "S: a running full restore must not fail the daily job"
 grep -qF "dropdb -U agnes --if-exists agnes_backup_canary " "$transcript" && fail "S: a running full restore keeps its scratch database"
-full_restore_run --full-restore || fail "S: a full restore with no verified dump must skip"
-grep -q '^OK\|^SKIPPED' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "S: expected a non-failing state"
+kill "$lock_holder" 2>/dev/null || true
+wait "$lock_holder" 2>/dev/null || true
 echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 printf 'database:\n  backend: duckdb\n' > "$instance_yaml"
 FAKE_PG_CONTAINER_UP=0 full_restore_run || fail "S: a failure from before a backend change must not fail the daily job"
+run_scenario T
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+mkdir -p "$tmp/host-state"
+echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+full_restore_run --full-restore || fail "T: no verified dump must skip without failing"
+grep -q '^FAILED ' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "T: a skip must not clear an earlier failure"
+echo "OK: T — a skip keeps an unresolved failure"
+
 echo "OK: S — an interrupted restore fails the gate, a running one or an old backend does not"
 
 
