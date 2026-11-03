@@ -2815,6 +2815,23 @@ comments pin a version against deletion — redirects (302) to the head's
 review page, and browsers carry the `#rv-thread-<id>` fragment across a
 redirect whose Location has none, so the thread stays focused.
 
+Page review (`artifact_knowledge_spaces` + `artifact_space_reader`).
+`/p/<share_id>/pages/<page>/review` and `/pages/<page>/v/<n>/review` serve the
+same trusted wrapper as the artifact's review page; the Page's document arrives
+in the same sandboxed `/pages/<page>/review/frame?v=<n>` (same CSP as the home
+frame, no data token, no form helper), and `review.js` reads the page and the
+viewed revision from its own script tag instead of `/versions`. List, create,
+reply and status calls carry `page_id` and the viewed revision;
+Reply and status calls are checked against the thread's own page and the viewed revision, and "Addressed in" records the viewed revision. `GET /p/<share_id>/comments?page_id=<page>[&revision=<n>]` (default: the Page's displayed head; trashed Pages only for managers) adds, to each passage
+thread, its immutable `anchor` (`revision`, `exact`, `prefix`, `suffix`) and
+`resolution` (`revision`, `state`), where `state` is `found` (one occurrence,
+repeats narrowed by prefix and suffix), `ambiguous` (several remain) or
+`missing`, always computed against the revision asked for. A thread whose
+`anchor.revision` differs from `resolution.revision` is a drifted anchor, never
+"moved". The review routes answer `404` for a trashed or unpublished Page, for
+a reader without access, and while either switch is off, and the same switches gate list, create, reply and status with a `page_id`. An ambiguous anchor is listed as ambiguous and is not highlighted in the document. A Page thread's `url`
+is `.../pages/<page>/review#rv-thread-<id>`.
+
 The loop:
 
 1. The author publishes v1 and sends a colleague the reader link.

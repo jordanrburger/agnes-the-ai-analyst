@@ -145,6 +145,13 @@ user sees there, and when to send them.
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
+  A Page of a Space has its own review screen on the reader host
+  (`/p/{share_id}/pages/{page_id}/review`, or `/v/{n}/review` for one version),
+  opened from *Comment* in the Page's reader menu: select a passage to comment,
+  reply and change a comment's status, with each comment kept on that Page and
+  version and its original quote shown as present, repeated or gone in the
+  version being viewed. It exists only while the `artifact_knowledge_spaces`
+  and `artifact_space_reader` switches are on.
 - `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
   from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only

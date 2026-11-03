@@ -42,7 +42,13 @@ def stored_page_id(ref: PageRef) -> str:
 
 
 def revision_available(
-    conn: Connection, artifact_id: str, ref: PageRef, number: int, *, allow_trashed_page: bool = False
+    conn: Connection,
+    artifact_id: str,
+    ref: PageRef,
+    number: int,
+    *,
+    allow_trashed_page: bool = False,
+    require_published: bool = False,
 ) -> bool:
     if ref.is_home:
         state = conn.execute(
@@ -52,12 +58,14 @@ def revision_available(
         return state is not None and state != "reserved"
     row = conn.execute(
         sa.text(
-            "SELECT v.state, p.trashed_at FROM artifact_page_versions v "
+            "SELECT v.state, p.trashed_at, p.head_version FROM artifact_page_versions v "
             "JOIN artifact_pages p ON p.id = v.page_id "
             "WHERE p.artifact_id = :a AND p.id = :p AND p.kind = 'page' AND v.number = :n"
         ),
         {"a": artifact_id, "p": ref.storage_page_id, "n": number},
     ).first()
     if row is None or row[0] != "live":
+        return False
+    if require_published and row[2] is None:
         return False
     return allow_trashed_page or row[1] is None

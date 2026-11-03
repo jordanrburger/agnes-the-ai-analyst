@@ -115,7 +115,10 @@ from src.artifacts.selectors import (
     Selector,
     anchor_present,
     anchorable_text_of_html,
+    visible_text_of_html,
+    locate,
     parse_selector,
+    squash_text,
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
@@ -463,7 +466,7 @@ def comment_url_for(
     if not base or not thread_id:
         return None
     if page_id and page_id != "home" and page_id != "ap_" + hashlib.md5(f"home:{artifact['id']}".encode()).hexdigest():
-        return f"{base}/pages/{page_id}#rv-{'reply' if reply_id else 'thread'}-{reply_id or thread_id}"
+        return f"{base}/pages/{page_id}/review#rv-{'reply' if reply_id else 'thread'}-{reply_id or thread_id}"
     if reply_id:
         return f"{base}/review#rv-reply-{reply_id}"
     return f"{base}/review#rv-thread-{thread_id}"
@@ -3296,7 +3299,45 @@ class ArtifactsService:
         hidden = set() if at_least(level, "manage") else self._hidden_pages(str(artifact["id"]))
         return [t for t in threads if t.get("page_id") not in hidden]
 
-    def comment_default_revision(self, artifact_id: str, page_id: str | None) -> int | None:
+    def anchor_resolutions(
+        self, artifact_id: str, page_id: str | None, revision: int | None, threads: list[dict]
+    ) -> dict[str, dict] | None:
+        artifact = self._require(artifact_id)
+        page = self._comment_page(artifact, page_id)
+        if revision is None:
+            if page.is_home:
+                return None
+            revision = self.comment_default_revision(artifact_id, page_id, tidy=True)
+            if revision is None:
+                return None
+        version = self._comment_revision(artifact, page, int(revision), tidy=True)
+        if version.get("state", "live") != "live":
+            raise NotFound(f"no such page version: v{revision}")
+        passages = [t for t in threads if t.get("selector")]
+        if not passages:
+            return {}
+        text = squash_text(visible_text_of_html(self._comment_revision_text(artifact_id, page, version)))
+        return {
+            str(t["id"]): {
+                "revision": int(revision),
+                "state": locate(Selector.from_dict(t["selector"]), text, squashed=True),
+            }
+            for t in passages
+        }
+
+    def require_thread_binding(
+        self, *, actor: Any, artifact_id: str, thread_id: str, page_id: str, revision: int | None
+    ) -> None:
+        artifact = self._require(artifact_id)
+        thread = self._require_thread(artifact_id, thread_id)
+        self._require_thread_visible(actor, artifact, thread)
+        page = self._comment_page(artifact, page_id)
+        if self._thread_page(artifact_id, thread).canonical_id != page.canonical_id:
+            raise NotFound("no such comment thread")
+        if revision is not None:
+            self._comment_revision(artifact, page, int(revision), tidy=True)
+
+    def comment_default_revision(self, artifact_id: str, page_id: str | None, *, tidy: bool = False) -> int | None:
         artifact = self._require(artifact_id)
         page = self._comment_page(artifact, page_id)
         if page.is_home:
@@ -3304,7 +3345,7 @@ class ArtifactsService:
         from src.repositories import artifact_pages_repo
 
         row = artifact_pages_repo().get(artifact_id, page.storage_page_id)
-        if row is None or row["trashed_at"] is not None:
+        if row is None or (row["trashed_at"] is not None and not tidy):
             raise NotFound("Page not found")
         return row["head_version"]
 
@@ -4059,7 +4100,7 @@ class ArtifactsService:
                 raise NotFound("no such artifact")
             self._refuse_if_trashed(locked)
             self._require_comment_authority(actor, locked)
-            if not page_targets.revision_available(conn, artifact_id, page, number):
+            if not page_targets.revision_available(conn, artifact_id, page, number, require_published=True):
                 raise NotFound(f"v{number} is no longer available" if page.is_home else "Page not found")
 
         return guard
