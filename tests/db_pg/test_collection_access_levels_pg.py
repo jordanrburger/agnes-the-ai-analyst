@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 
+import pytest
+
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
     _pg_url,
@@ -183,7 +185,8 @@ def test_the_owner_emptying_a_collection_retires_it_with_its_grants(seeded_app_b
     assert source not in _granted_collections()
 
 
-def test_the_owner_emptying_a_source_fed_collection_keeps_it(seeded_app_both, state_backend):  # noqa: F811
+@pytest.mark.parametrize("config_key", ["scopes", "acl_zones"])
+def test_the_owner_emptying_a_source_fed_collection_keeps_it(seeded_app_both, state_backend, config_key):  # noqa: F811
     if state_backend != "pg":
         return
     from src.repositories import corpus_files_repo, source_connections_repo
@@ -199,7 +202,7 @@ def test_the_owner_emptying_a_source_fed_collection_keeps_it(seeded_app_both, st
         id="conn-move-emptied",
         name="Corp SharePoint",
         source_type="sharepoint",
-        config={"tenant_id": "t", "client_id": "c", "scopes": [{"source_scope_id": "s", "collection_id": source}]},
+        config={"tenant_id": "t", "client_id": "c", config_key: [{"status": "active", "collection_id": source}]},
     )
 
     moved = client.post(

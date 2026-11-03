@@ -2279,6 +2279,8 @@ def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id:
 
 def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
     from app.auth.session_principal import PRINCIPAL_TYPES
+    from connectors.sharepoint.drive_paths import connection_collection_ids
+    from src.repositories import source_connections_repo
 
     if isinstance(user, PRINCIPAL_TYPES):
         return False
@@ -2288,7 +2290,10 @@ def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
     owner_id = source.get("created_by")
     if owner_id != user["id"] and not unrestricted_admin_reaches(user, owner_id):
         return False
-    return source_managing_connection(collection_id) is None
+    return not any(
+        collection_id in connection_collection_ids(connection.get("config") or {})
+        for connection in source_connections_repo().list()
+    )
 
 
 @router.post("/{collection_id}/files/{file_id}/move")
