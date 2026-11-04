@@ -341,12 +341,11 @@ class _Run:
         gap_signal = {**signal, "signal_kind": SOURCE_GAP}
         statement = normalise(decision.statement)
         reader = MemoryReader.organisation()
-        if not self.proposals.open_proposal_with_statement(
-            statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader
-        ):
-            touched = self._last_touched
-            self._write(_fix_gap(decision, gap_signal), gap_signal)
-            self._last_touched = touched
+        if self.proposals.open_proposal_with_statement(statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader):
+            return
+        touched = self._last_touched
+        self._write(_fix_gap(decision, gap_signal), gap_signal)
+        self._last_touched = touched
         self.proposals.set_payload_value(proposal_id, OWNER_OFFERED_KEY, terms)
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
