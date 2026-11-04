@@ -475,13 +475,17 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
 
 
 @pytest.mark.parametrize("lookup_ok", [True, False])
-def test_slack_app_token_rotation_preserves_resolved_bot_identity(monkeypatch, slack_vault, caplog, lookup_ok):
+@pytest.mark.parametrize("identity_source", ["reconciler", "startup"])
+def test_slack_app_token_rotation_preserves_resolved_bot_identity(
+    monkeypatch, slack_vault, caplog, lookup_ok, identity_source
+):
     import contextlib
     from types import SimpleNamespace
 
     import httpx
 
     from app.coordination.factory import reset_coordination_for_tests
+    from services.slack_bot.identity import resolve_bot_user_id
     from services.slack_bot.secrets import announce_slack_secrets_changed
 
     reset_coordination_for_tests()
@@ -498,7 +502,13 @@ def test_slack_app_token_rotation_preserves_resolved_bot_identity(monkeypatch, s
     async def run():
         refresh_started = asyncio.Event()
         release_refresh = asyncio.Event()
+        first_poll_done = asyncio.Event()
         calls = 0
+
+        class ReconcilerWake(asyncio.Event):
+            async def wait(self):
+                first_poll_done.set()
+                return await super().wait()
 
         async def respond(request):
             nonlocal calls
@@ -521,8 +531,21 @@ def test_slack_app_token_rotation_preserves_resolved_bot_identity(monkeypatch, s
                     await asyncio.sleep(0)
 
         slack_vault(SLACK_APP_TOKEN="xapp-first", SLACK_BOT_TOKEN="xoxb-bot")
-        main_mod._follow_slack_secret_changes(app)
+        initial_identity = None
+        if identity_source == "startup":
+            app.state.slack_bot_user_id = await resolve_bot_user_id("xoxb-bot")
+            initial_identity = ("xoxb-bot", app.state.slack_bot_user_id)
+        main_mod._follow_slack_secret_changes(app, initial_identity=initial_identity)
+        app.state.slack_identity_wake = ReconcilerWake()
         try:
+            if identity_source == "startup":
+                published.clear()
+                async with asyncio.timeout(5):
+                    while not first_poll_done.is_set():
+                        assert app.state.slack_bot_user_id == "U_BOT"
+                        await asyncio.sleep(0)
+                assert calls == 1
+                assert published == []
             await until(lambda: app.state.slack_bot_user_id == "U_BOT")
             published.clear()
             slack_vault(SLACK_APP_TOKEN="xapp-second", SLACK_BOT_TOKEN="xoxb-bot")

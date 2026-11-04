@@ -1296,11 +1296,16 @@ async def _close_slack_socket_transport(app) -> None:
             await supervisor
 
 
-async def _reconcile_slack_bot_identity(app) -> None:
+async def _reconcile_slack_bot_identity(app, initial_identity: tuple[str, int, str] | None = None) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
 
     resolved_for: str | None = None
     resolved_generation: int | None = None
+    if initial_identity is not None:
+        token, generation, identity = initial_identity
+        if identity and identity == app.state.slack_bot_user_id:
+            resolved_for = token
+            resolved_generation = generation
     pending_identity: tuple[str, int, str] | None = None
     vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
@@ -1343,14 +1348,19 @@ async def _reconcile_slack_bot_identity(app) -> None:
         wake.clear()
 
 
-def _follow_slack_secret_changes(app) -> None:
+def _follow_slack_secret_changes(app, *, initial_identity: tuple[str, str] | None = None) -> None:
     from app.coordination.factory import coordination
     from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
 
     loop = asyncio.get_running_loop()
     app.state.slack_identity_wake = asyncio.Event()
+    initial_binding = (
+        (initial_identity[0], getattr(app.state, "slack_socket_token_generation", 0), initial_identity[1])
+        if initial_identity is not None
+        else None
+    )
     app.state.slack_identity_reconciler = loop.create_task(
-        _reconcile_slack_bot_identity(app), name="slack-identity-reconciler"
+        _reconcile_slack_bot_identity(app, initial_binding), name="slack-identity-reconciler"
     )
 
     def _apply_slack_secret_change(changed_name: str) -> None:
@@ -2738,6 +2748,7 @@ async def lifespan(app):
 
     # --- SLACK-INIT: resolve bot user id once (mention loop-guard / strip) ---
     app.state.slack_bot_user_id = None
+    startup_identity = None
     try:
         from services.slack_bot.identity import resolve_bot_user_id
 
@@ -2749,6 +2760,7 @@ async def lifespan(app):
             startup_bot_token = ""
         app.state.slack_bot_user_id = await resolve_bot_user_id(startup_bot_token) if startup_bot_token else None
         if app.state.slack_bot_user_id:
+            startup_identity = (startup_bot_token, app.state.slack_bot_user_id)
             logger.info("slack bot user id resolved: %s", app.state.slack_bot_user_id)
     except Exception:
         logger.exception("SLACK-INIT failed (non-fatal); bot user id unresolved")
@@ -2769,7 +2781,7 @@ async def lifespan(app):
         logger.exception("Slack Socket Mode wiring failed (non-fatal)")
     if role_enabled(Role.GATEWAY) or role_enabled(Role.API):
         try:
-            _follow_slack_secret_changes(app)
+            _follow_slack_secret_changes(app, initial_identity=startup_identity)
         except Exception:
             logger.exception("slack-secrets-changed subscribe failed (non-fatal)")
     # --- end SLACK SOCKET MODE -----------------------------------------------
