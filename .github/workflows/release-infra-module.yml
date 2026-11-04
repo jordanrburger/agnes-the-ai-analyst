@@ -65,6 +65,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          if [[ "$SOURCE" == -* ]]; then
+            echo "::error::source must be a commit, got '$SOURCE'"
+            exit 1
+          fi
           args=("$TAG")
           if [ -n "$SOURCE" ]; then args+=("$SOURCE"); fi
           if [ "$DRY_RUN" = "true" ]; then args+=("--dry-run"); fi
