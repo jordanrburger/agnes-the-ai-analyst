@@ -54,6 +54,7 @@ import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { addFiles as addDroppedFiles } from './addFiles'
+import { beginPending, settlePending } from './pendingUpload'
 import { mediaKind } from './assets'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
@@ -416,33 +417,43 @@ export function LiveEditor({
   })
 
   const addFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[], alt?: string) => {
       if (!editor) return
-      await addDroppedFiles(files, {
-        artifactId: artifactIdRef.current,
-        csrfToken,
-        assetsOff: assetsOffRef,
-        insertImage: (image) => {
-          if (!editor.isDestroyed) editor.chain().focus().setImage(image).run()
+      const shown = new Map<string, number>()
+      const dismissers = new Map<string, () => void>()
+      await addDroppedFiles(
+        files,
+        {
+          artifactId: artifactIdRef.current,
+          csrfToken,
+          assetsOff: assetsOffRef,
+          begin: (label) => {
+            const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+            beginPending(editor, id, label)
+            return id
+          },
+          settle: (id, settled) => settlePending(editor, id, settled),
+          progress: (name, fraction) => {
+            const percent = Math.round(fraction * 100)
+            const last = shown.get(name)
+            const key = `asset-upload:${name}`
+            if (last === undefined || percent === 100 || Math.abs(percent - last) >= 10) {
+              shown.set(name, percent)
+              dismissers.set(
+                name,
+                toast.info(`Uploading ${name} (${percent}%)`, { id: key, timeout: 15_000 }),
+              )
+            }
+            return () => {
+              shown.delete(name)
+              dismissers.get(name)?.()
+              dismissers.delete(name)
+            }
+          },
+          fail: (text) => toast.error(text),
         },
-        insertLink: ({ href, text }) => {
-          if (editor.isDestroyed) return
-          editor
-            .chain()
-            .focus()
-            .insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] })
-            .run()
-        },
-        progress: (name, fraction) => {
-          const percent = Math.round(fraction * 100)
-          const dismiss = toast.info(`Uploading ${name} (${percent}%)`, {
-            id: `asset-upload:${name}`,
-            timeout: 600_000,
-          })
-          return dismiss
-        },
-        fail: (text) => toast.error(text),
-      })
+        alt,
+      )
     },
     [editor, csrfToken],
   )
@@ -1573,9 +1584,9 @@ export function LiveEditor({
       {dialog === 'image' && editor && (
         <ImageDialog
           onClose={() => setDialog(null)}
-          onInsert={(image) => {
-            editor.chain().focus().setImage(image).run()
+          onAdd={(file, alt) => {
             setDialog(null)
+            void addFiles([file], alt)
           }}
         />
       )}

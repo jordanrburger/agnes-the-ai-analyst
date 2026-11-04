@@ -14,6 +14,7 @@ import { OpaqueBlock } from './opaqueBlock'
 import { MarkdownOrderedList } from './orderedList'
 import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
+import { PendingUpload } from './pendingUpload'
 import { isAssetMarker } from './assets'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
@@ -76,6 +77,7 @@ export function editorExtensions({
       artifactId: getArtifactId ?? (() => null),
     }),
     OpaqueBlock,
+    PendingUpload,
     MathInline.configure({ onEdit: onEditFormula }),
     MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,

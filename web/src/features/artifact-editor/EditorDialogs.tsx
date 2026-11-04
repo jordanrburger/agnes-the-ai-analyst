@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
-import { IMAGE_TYPES, prepareImage } from './images'
+import { IMAGE_TYPES } from './images'
 import { formulaProblem, normalizeFormula } from './math'
 import { renderMath, texProblem } from './mathView'
 import { describeLink, pageHref, pageLinkId, type LinkTarget } from './pageLinks'
@@ -114,35 +114,27 @@ export function LinkDialog({
 }
 
 export function ImageDialog({
-  onInsert,
+  onAdd,
   onClose,
 }: {
-  onInsert: (image: { src: string; alt: string }) => void
+  onAdd: (file: File, alt: string) => void
   onClose: () => void
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [alt, setAlt] = useState('')
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
-  const insert = async () => {
+  const insert = () => {
     if (!file) {
       setError('Choose an image first.')
       return
     }
-    setBusy(true)
-    const prepared = await prepareImage(file)
-    setBusy(false)
-    if ('error' in prepared) {
-      setError(prepared.error)
-      return
-    }
-    onInsert({ src: prepared.src, alt: alt.trim() || prepared.alt })
+    onAdd(file, alt.trim())
   }
   return (
     <DialogShell
       open
       title="Add an image"
-      body="The image is saved inside the document. Large images are shrunk."
+      body="The image is uploaded and kept with the artifact. In a document that is not saved yet it is stored inside the text and large images are shrunk."
       onDismiss={onClose}
       error={error}
       actions={
@@ -150,8 +142,8 @@ export function ImageDialog({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" variant="primary" disabled={busy} onClick={() => void insert()}>
-            {busy ? 'Adding…' : 'Add image'}
+          <Button type="button" variant="primary" onClick={insert}>
+            Add image
           </Button>
         </>
       }

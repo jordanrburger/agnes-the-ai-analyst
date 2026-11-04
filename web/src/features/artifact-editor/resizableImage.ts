@@ -41,11 +41,11 @@ export function shownSrc(src: unknown, artifactId: string | null): string | null
   return hash && artifactId ? previewUrl(artifactId, hash) : null
 }
 
-function inertImage(node: PmNode): HTMLElement {
+function inertImage(node: PmNode, missing = false): HTMLElement {
   const alt = String(node.attrs.alt ?? '').trim()
   const span = document.createElement('span')
   span.setAttribute('style', INERT_IMAGE_STYLE)
-  span.textContent = `Image from another site, not shown${alt ? `: ${alt}` : ''}`
+  span.textContent = `${missing ? 'Image not available' : 'Image from another site, not shown'}${alt ? `: ${alt}` : ''}`
   return span
 }
 
@@ -55,6 +55,7 @@ class ResizableImageView implements NodeView {
   private handle: HTMLButtonElement | null = null
   private node: PmNode
   private dragging = false
+  private broken = false
 
   constructor(
     node: PmNode,
@@ -79,6 +80,15 @@ class ResizableImageView implements NodeView {
     wrapper.append(img)
     this.img = img
     this.dom = wrapper
+    if (isAssetMarker(node.attrs.src)) {
+      img.addEventListener('error', () => {
+        this.broken = true
+        img.style.display = 'none'
+        this.handle?.remove()
+        this.handle = null
+        wrapper.append(inertImage(this.node, true))
+      })
+    }
     this.buildHandle(wrapper)
     this.sync()
   }
@@ -173,6 +183,7 @@ class ResizableImageView implements NodeView {
 
   update(node: PmNode): boolean {
     if (node.type !== this.node.type) return false
+    if (this.broken && node.attrs.src !== this.node.attrs.src) return false
     if ((shownSrc(node.attrs.src, this.artifactId()) !== null) !== (this.img !== null)) return false
     this.node = node
     this.sync()
@@ -222,8 +233,7 @@ export const ResizableImage = Image.extend<ImageOptions & { artifactId: () => st
 
   renderHTML({ node, HTMLAttributes }) {
     const src = String(node.attrs.src ?? '')
-    if (isAssetMarker(src)) return ['img', mergeAttributes(HTMLAttributes, { style: IMAGE_STYLE })]
-    if (IMAGE_DATA_URL.test(src)) {
+    if (isAssetMarker(src) || IMAGE_DATA_URL.test(src)) {
       const width = validWidth(node.attrs.width)
       const style = width ? `${IMAGE_STYLE};width:${width}%` : IMAGE_STYLE
       return ['img', mergeAttributes(HTMLAttributes, { style })]

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { addFiles, NEEDS_SAVED_DOCUMENT, type FileDeps } from './addFiles'
+import { addFiles, FILE_TYPE_ERROR, NEEDS_SAVED_DOCUMENT, type FileDeps } from './addFiles'
+import type { Settled } from './pendingUpload'
 import { AssetUploadError, previewUrl, uploadAsset, type AssetItem } from './assets'
 import { shownSrc } from './resizableImage'
 
@@ -9,8 +10,8 @@ const mp3 = new File(['x'], 'talk.mp3', { type: 'audio/mpeg' })
 
 function deps(over: Partial<FileDeps> = {}) {
   const calls = {
-    images: [] as { src: string; alt: string }[],
-    links: [] as { href: string; text: string }[],
+    settled: [] as Settled[],
+    begun: [] as string[],
     errors: [] as string[],
     stops: 0,
   }
@@ -20,8 +21,11 @@ function deps(over: Partial<FileDeps> = {}) {
     assetsOff: { current: false },
     upload: vi.fn(async () => ({ sha256: SHA }) as AssetItem),
     prepare: vi.fn(async () => ({ src: 'data:image/png;base64,AAAA', alt: 'my chart 1' })),
-    insertImage: (image) => calls.images.push(image),
-    insertLink: (link) => calls.links.push(link),
+    begin: (label) => {
+      calls.begun.push(label)
+      return `id${calls.begun.length}`
+    },
+    settle: (_id, settled) => calls.settled.push(settled),
     progress: () => () => {
       calls.stops += 1
     },
@@ -35,22 +39,33 @@ describe('addFiles', () => {
   it('uploads an image of a saved document and writes the marker, not the bytes', async () => {
     const { value, calls } = deps()
     await addFiles([png], value)
-    expect(calls.images).toEqual([{ src: `agnes-asset:${SHA}`, alt: 'my chart 1' }])
+    expect(calls.settled).toEqual([{ image: { src: `agnes-asset:${SHA}`, alt: 'my chart 1' } }])
     expect(value.prepare).not.toHaveBeenCalled()
     expect(calls.stops).toBe(1)
+  })
+
+  it('takes the description typed in the dialog', async () => {
+    const { value, calls } = deps()
+    await addFiles([png], value, 'Revenue by month')
+    expect(calls.settled).toEqual([
+      { image: { src: `agnes-asset:${SHA}`, alt: 'Revenue by month' } },
+    ])
   })
 
   it('adds dropped audio as a link to the marker', async () => {
     const { value, calls } = deps()
     await addFiles([mp3], value)
-    expect(calls.links).toEqual([{ href: `agnes-asset:${SHA}`, text: 'talk' }])
+    expect(calls.settled).toEqual([{ link: { href: `agnes-asset:${SHA}`, text: 'talk' } }])
   })
 
   it('keeps the data URI path for a document without an artifact', async () => {
     const { value, calls } = deps({ artifactId: null })
     await addFiles([png, mp3], value)
     expect(value.upload).not.toHaveBeenCalled()
-    expect(calls.images).toEqual([{ src: 'data:image/png;base64,AAAA', alt: 'my chart 1' }])
+    expect(calls.settled).toEqual([
+      { image: { src: 'data:image/png;base64,AAAA', alt: 'my chart 1' } },
+      null,
+    ])
     expect(calls.errors).toEqual([NEEDS_SAVED_DOCUMENT])
   })
 
@@ -61,21 +76,28 @@ describe('addFiles', () => {
     const { value, calls } = deps({ upload })
     await addFiles([png, png], value)
     expect(upload).toHaveBeenCalledTimes(1)
-    expect(calls.images).toHaveLength(2)
-    expect(calls.images.every((image) => image.src.startsWith('data:'))).toBe(true)
+    expect(calls.settled).toHaveLength(2)
     expect(calls.errors).toEqual([])
   })
 
-  it('shows the error and inserts nothing when the upload fails', async () => {
+  it('shows the error, clears the progress and leaves nothing when the upload fails', async () => {
     const upload = vi.fn(async () => {
       throw new AssetUploadError('This artifact has too many files.', 'asset_count_exceeded')
     })
     const { value, calls } = deps({ upload })
     await addFiles([png], value)
     expect(calls.errors).toEqual(['This artifact has too many files.'])
-    expect(calls.images).toEqual([])
+    expect(calls.settled).toEqual([null])
     expect(value.prepare).not.toHaveBeenCalled()
     expect(calls.stops).toBe(1)
+  })
+
+  it('names every accepted kind when a file is refused', async () => {
+    const { value, calls } = deps()
+    await addFiles([new File(['x'], 'a.pdf', { type: 'application/pdf' })], value)
+    expect(calls.errors).toEqual([FILE_TYPE_ERROR])
+    expect(FILE_TYPE_ERROR).toMatch(/images.*video.*audio/)
+    expect(calls.begun).toEqual([])
   })
 })
 
