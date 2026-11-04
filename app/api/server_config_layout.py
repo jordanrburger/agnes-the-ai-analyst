@@ -1863,6 +1863,16 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "graph.source_anchors": {
+        "label": "Use artifacts and tables as graph evidence",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets a graph claim cite an artifact or a table instead of a document. Each read checks whether the "
+        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
+        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",

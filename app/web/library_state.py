@@ -138,7 +138,7 @@ def cached_collection_facts_summary(
 
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
     key: tuple = (corpus_id, user.get("id") or "", _credential_surface(user), offset, version)
-    if scope.sp_enforced:
+    if scope.sp_enforced or scope.source_anchors_exist:
         key = (*key, scope.cache_key)
     deadline = time.monotonic() + FACTS_SUMMARY_WAIT_S
     ours: threading.Event | None = None
