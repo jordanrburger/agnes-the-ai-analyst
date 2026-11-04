@@ -621,8 +621,18 @@ export interface components {
          * @description A persisted user message replayed to a sink that attached with history.
          */
         HistoryMessageFrame: {
+            /**
+             * Client Msg Id
+             * @default null
+             */
+            client_msg_id?: string | null;
             /** Content */
             content: string;
+            /**
+             * Message Id
+             * @default null
+             */
+            message_id?: string | null;
             /**
              * Sender Email
              * @default null

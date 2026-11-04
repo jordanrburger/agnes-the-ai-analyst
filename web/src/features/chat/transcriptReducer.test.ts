@@ -92,6 +92,25 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
+    const other = run([
+      frame({
+        type: 'user_msg',
+        content: 'TWOTABS',
+        sender_email: 'a@example.com',
+        client_msg_id: 'm9',
+        message_id: 'msg-9',
+      }),
+    ])
+    expect(messages(other).map((m) => m.parts)).toEqual([[{ type: 'text', text: 'TWOTABS' }]])
+    const own = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'user_msg', content: 'hi', client_msg_id: 'm1', message_id: 'msg-1' }),
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'msg-1' }),
+    ])
+    expect(messages(own)).toHaveLength(1)
+  })
+
   it('marks a refused submit as failed and lets it be resent or discarded', () => {
     const sent = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
@@ -212,7 +231,29 @@ describe('transcript reducer', () => {
       },
     ])
     expect(messages(state)).toEqual([])
-    expect(notices(state)).toHaveLength(1)
+    expect(notices(state).map((n) => n.text)).toContain('This answer was stopped.')
+    expect(notices(state)).toHaveLength(2)
+  })
+
+  it('shows the stopped notice after the partial answer it belongs to', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+    ])
+    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.text))).toEqual([
+      'u1',
+      'a2',
+      'This answer was stopped.',
+      'u2',
+    ])
   })
 
   it('keeps the text an interrupted answer had already written', () => {

@@ -202,6 +202,35 @@ const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
 
 const messageItem = (message: ChatMessage): TranscriptItem => ({ kind: 'message', message })
 
+const isCancelMarker = (row: HistoryMessage): boolean =>
+  row.role === 'assistant' && (row.tool_calls ?? []).some((c) => c.cancelled === true)
+
+const stoppedNotice = (row: HistoryMessage): TranscriptItem =>
+  noticeItem({ id: `stopped-${row.id}`, tone: 'info', text: 'This answer was stopped.' })
+
+const historyRowItems = (rows: readonly HistoryMessage[], brand: string): TranscriptItem[] => {
+  const items: TranscriptItem[] = []
+  let pending: TranscriptItem | null = null
+  const flush = () => {
+    if (pending) items.push(pending)
+    pending = null
+  }
+  for (const row of rows) {
+    if (isCancelMarker(row)) {
+      flush()
+      pending = stoppedNotice(row)
+      continue
+    }
+    if (pending && row.role === 'user') flush()
+    items.push(...historyItems(row, brand))
+    if (pending && row.role === 'assistant' && ((row.content ?? '').trim() || row.parts?.length)) {
+      flush()
+    }
+  }
+  flush()
+  return items
+}
+
 const openAssistantIndex = (items: readonly TranscriptItem[]): number => {
   const last = items.length - 1
   const item = items[last]
@@ -784,13 +813,23 @@ const onFrame = (
     }
     case 'session_renamed':
       return { ...state, title: frame.title }
-    case 'user_msg':
+    case 'user_msg': {
+      const known = state.items.some(
+        (i) =>
+          i.kind === 'message' &&
+          i.message.role === 'user' &&
+          ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
+            (frame.message_id && i.message.persistedId === frame.message_id)),
+      )
+      if (known) return state
       return {
         ...state,
         items: [
           ...state.items,
           messageItem({
             id: `echo-${state.items.length}`,
+            persistedId: frame.message_id ?? undefined,
+            clientMsgId: frame.client_msg_id ?? undefined,
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
@@ -798,6 +837,7 @@ const onFrame = (
           }),
         ],
       }
+    }
     default:
       return state
   }
@@ -928,10 +968,7 @@ export const transcriptReducer = (
     case 'reset':
       return emptyTranscript
     case 'history': {
-      const rows = keepKeys(
-        state.items,
-        action.messages.flatMap((row) => historyItems(row, action.brand)),
-      )
+      const rows = keepKeys(state.items, historyRowItems(action.messages, action.brand))
       const withDecisions = keepDecisionParts(state.items, rows)
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
@@ -1032,9 +1069,10 @@ export const transcriptReducer = (
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
     case 'prepend': {
-      const rows = action.messages
-        .filter((row) => !knownMessage(state.items, row.id))
-        .flatMap((row) => historyItems(row, action.brand))
+      const rows = historyRowItems(
+        action.messages.filter((row) => !knownMessage(state.items, row.id)),
+        action.brand,
+      )
       return { ...state, items: [...rows, ...state.items] }
     }
     case 'restoreUnsent': {

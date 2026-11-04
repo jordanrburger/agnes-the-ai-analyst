@@ -72,6 +72,8 @@ class HistoryMessageFrame(_Frame):
     type: Literal["user_msg"]
     content: str
     sender_email: str | None = None
+    client_msg_id: str | None = None
+    message_id: str | None = None
 
 
 class UserMessageAckFrame(_Frame):

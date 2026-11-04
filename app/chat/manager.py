@@ -7832,6 +7832,27 @@ class ChatManager:
             # covers, arriving through the other door.
             await self._renotify_unattended_approvals(live)
 
+    async def announce_user_message(
+        self,
+        chat_id: str,
+        *,
+        text: str,
+        sender_email: str | None,
+        message_id: str,
+        client_msg_id: str | None,
+    ) -> None:
+        """Show a persisted user message to every socket attached to the session,
+        so a second tab sees the question beside the answer it is about to get.
+        The tab that sent it already echoes it and matches this frame by
+        ``client_msg_id`` / ``message_id``."""
+        live = self._live.get(chat_id)
+        if live is None or getattr(live, "channel_seat", False):
+            return
+        frame: dict = {"type": "user_msg", "content": text, "sender_email": sender_email, "message_id": message_id}
+        if client_msg_id:
+            frame["client_msg_id"] = client_msg_id
+        await self._broadcast(live, frame)
+
     @staticmethod
     async def _safe_close(sink) -> None:
         try:

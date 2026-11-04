@@ -1428,9 +1428,33 @@
         "additionalProperties": false,
         "description": "A persisted user message replayed to a sink that attached with history.",
         "properties": {
+          "client_msg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Msg Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
           },
           "sender_email": {
             "anyOf": [
