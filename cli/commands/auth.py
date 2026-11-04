@@ -59,12 +59,16 @@ def _warn_verify_unavailable(server_url: str, reason: str) -> None:
 
 def _manual_token_hint(server_url: str) -> None:
     """Print the fallback path when the browser flow can't be used."""
+    from cli.profile import resolve
+
     server = server_url.rstrip("/")
+    resolution = resolve()
+    profile = f"--profile {resolution.name} " if resolution.reason == "flag" else ""
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
         f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        f"  3. agnes auth import-token --server {server}  (paste the token when asked)",
+        f"  3. agnes {profile}auth import-token --server {server}  (paste the token when asked)",
         err=True,
     )
 
