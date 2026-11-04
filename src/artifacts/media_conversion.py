@@ -404,7 +404,7 @@ class MediaConverter:
         if plan.occurrences == 0:
             repo = _repo()
             with repo.engine.begin() as conn:
-                self._guard_receipt(conn, actor, artifact_id)
+                self._guard_receipt(conn, actor, artifact_id, ref, int(base_version))
                 self._remember(
                     conn,
                     artifact_id,
@@ -447,7 +447,7 @@ class MediaConverter:
             raise StorageFailed("The conversion receipt was not recorded")
         return self._answer(artifact_id, ref, record, replayed=False)
 
-    def _guard_receipt(self, conn: Any, actor: Any, artifact_id: str) -> None:
+    def _guard_receipt(self, conn: Any, actor: Any, artifact_id: str, ref: Any, base_version: int) -> None:
         from app.artifacts.knowledge import enabled
         from src import request_memo
         from src.artifacts.content_access import ArtifactContentAccess
@@ -458,6 +458,19 @@ class MediaConverter:
             raise NotFound("Artifact not found")
         self.artifacts._refuse_if_finalized(current)
         ArtifactContentAccess(self.artifacts).require_edit(actor, current)
+        if ref.is_home:
+            statement = (
+                "SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state IN ('live', 'reserved')"
+            )
+            owner = artifact_id
+        else:
+            statement = (
+                "SELECT max(number) FROM artifact_page_versions WHERE page_id = :id AND state IN ('live', 'reserved')"
+            )
+            owner = ref.canonical_id
+        newest = conn.execute(sa.text(statement), {"id": owner}).scalar()
+        if newest is not None:
+            self.artifacts._refuse_stale_base(base_version, int(newest))
 
     @staticmethod
     def _remember(conn: Any, artifact_id: str, ref: Any, token: str, number: int | None, receipt: dict) -> None:

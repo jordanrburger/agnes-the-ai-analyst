@@ -703,3 +703,31 @@ def test_a_noop_receipt_is_not_written_after_the_editor_lost_access_mid_operatio
 
     assert refused.value.status in {403, 404}
     assert _receipts(aid) == 0 and _live_count(aid, page) == 1
+
+
+@KINDS
+def test_a_noop_receipt_is_refused_when_a_revision_appeared_after_planning(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    from src.artifacts.media_conversion import MediaConverter
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid, page = _setup(c, tok, kind, _doc(_png(192)))
+    url = f"/api/artifacts/{aid}/versions" if page == "home" else f"/api/artifacts/{aid}/pages/{page}/versions"
+    _limits(monkeypatch, max_asset_bytes=10)
+    real = MediaConverter._plan
+
+    def publish_after_plan(self, *args, **kwargs):
+        out = real(self, *args, **kwargs)
+        assert c.post(url, json={"markdown": _doc(_png(193)), "base_version": 1}, headers=tok).status_code == 201
+        return out
+
+    monkeypatch.setattr(MediaConverter, "_plan", publish_after_plan)
+    with pytest.raises(ArtifactError) as refused:
+        _convert(aid, page)
+
+    assert refused.value.status == 409 and refused.value.code == "base_not_head"
+    assert _receipts(aid) == 0
+    monkeypatch.setattr(MediaConverter, "_plan", real)
+    _limits(monkeypatch, max_asset_bytes=10_000_000)
+    assert _convert(aid, page, base=2)["published_version"] == 3
