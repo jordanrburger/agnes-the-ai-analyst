@@ -467,9 +467,9 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)
-def remove_user(user_id: str = typer.Argument(..., help="User ID to remove")):
+def remove_user(user_ref: str = typer.Argument(..., help="User id or email")):
     """Remove a user."""
-    resp = api_delete(f"/api/users/{user_id}")
+    resp = api_delete(f"/api/users/{_resolve_user_id(user_ref)}")
     if resp.status_code == 204:
         typer.echo("User removed.")
     else:
