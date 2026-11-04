@@ -326,13 +326,27 @@ def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
     assert am["http"].delete(f"/api/collections/{corpus_id}/files/{file_id}", headers=headers).status_code == 404
     assert am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=headers).status_code == 200
 
-    for resource_type, resource_id in (("collection", corpus_id), ("corpus_file", file_id)):
-        response = am["http"].post(
+    from src.repositories import corpus_files_repo, file_corpora_repo, user_groups_repo
+
+    group_id = user_groups_repo().create(name="anchor-refusal", description="t", created_by="t")["id"]
+    ordinary_collection = file_corpora_repo().create(
+        name="Ordinary", slug="ordinary", description=None, created_by="admin1"
+    )
+    ordinary_file = corpus_files_repo().add(
+        corpus_id=ordinary_collection, filename="o.md", sha256="o", file_type="md", size_bytes=1, storage_path="/b/o"
+    )
+
+    def grant(resource_type, resource_id):
+        return am["http"].post(
             "/api/admin/grants",
             headers=headers,
-            json={"group_id": "does-not-matter", "resource_type": resource_type, "resource_id": resource_id},
+            json={"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id},
         )
-        assert response.status_code in (404, 422), (resource_type, response.status_code, response.text)
+
+    assert grant("collection", ordinary_collection).status_code == 201
+    assert grant("corpus_file", ordinary_file).status_code == 201
+    assert grant("collection", corpus_id).status_code == 404
+    assert grant("corpus_file", file_id).status_code == 404
 
 
 def test_server_config_says_why_document_mode_blocks_source_anchors(anchored_matrix):
