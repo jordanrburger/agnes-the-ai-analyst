@@ -61,6 +61,15 @@ describe('opening the main conversation from a link', () => {
     await expect(findMainConversation(client, 'bob')).resolves.toBe('s1')
   })
 
+  it('opens a listed conversation by agent id when the picker fails', async () => {
+    const client = clientWith(
+      () => Promise.reject(new Error('unused')),
+      () => Promise.resolve([{ session_id: 's1', agent_id: 'a1', agent_slug: 'sales' }]),
+      () => Promise.reject(failing(503, 'unavailable')),
+    )
+    await expect(findMainConversation(client, 'a1')).resolves.toBe('s1')
+  })
+
   it('falls back to a plain chat when conversations are disabled', async () => {
     const client = clientWith(
       () => Promise.reject(new Error('unused')),

@@ -33,7 +33,10 @@ export const findMainConversation = async (
   ref: string,
   agents?: readonly PickerAgent[],
 ): Promise<string | null> => {
-  const [rows, known] = await Promise.all([client.rail(), agents ?? client.agents()])
+  const rows = await client.rail()
+  const direct = rows.find((row) => row.agent_id === ref)
+  if (direct) return direct.session_id
+  const known = agents ?? (await client.agents())
   const agent =
     known.find((a) => a.id === ref) ?? known.find((a) => a.mine === true && a.slug === ref)
   if (!agent) return null
