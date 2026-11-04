@@ -239,6 +239,7 @@ export function IndexSection<T>({
               rows={rows}
               state={belowTable ? 'ready' : state}
               onClear={onClear}
+              onRetry={query.refetch ? () => void query.refetch?.() : undefined}
               footer={footerNode}
             />
           )}

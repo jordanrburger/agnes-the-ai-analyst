@@ -134,6 +134,7 @@ export interface IndexBodyProps<T> {
   }
   emptyAction?: ReactNode
   onClear?: () => void
+  onRetry?: () => void
   rowActions?: RowActionsProp<T>
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
@@ -286,13 +287,23 @@ function ClearSearchButton({ onClear }: { onClear: () => void }) {
   )
 }
 
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+      Try again
+    </Button>
+  )
+}
+
 export function stateAction(
   state: ViewState | 'ready',
   emptyAction: ReactNode,
   onClear: (() => void) | undefined,
+  onRetry?: () => void,
 ): ReactNode {
   if (state === 'empty') return emptyAction
   if (state === 'nothing_found' && onClear) return <ClearSearchButton onClear={onClear} />
+  if (state === 'failed' && onRetry) return <RetryButton onRetry={onRetry} />
   return undefined
 }
 
@@ -313,6 +324,7 @@ export function IndexBody<T>({
   messages,
   emptyAction,
   onClear,
+  onRetry,
   rowActions,
   rowClassName,
   selectedKey,
@@ -414,7 +426,7 @@ export function IndexBody<T>({
   const message = messageKey
     ? (messages[messageKey] ?? (messageKey === 'nothingFound' ? NOTHING_FOUND : undefined))
     : undefined
-  const action = stateAction(state, emptyAction, onClear)
+  const action = stateAction(state, emptyAction, onClear, onRetry)
   const cardOwnsActions = quietActions !== undefined && card !== undefined && card.length > 1
   const cardBox = (row: T) =>
     selection && (selection.selectable?.(row) ?? true) ? (
