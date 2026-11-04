@@ -893,6 +893,8 @@ def array_sections(monkeypatch):
         return [[1.0, 0.0, 0.0, 0.0] if "capybara" in t else [0.0, 1.0, 0.0, 0.0] for t in texts]
 
     class Pending:
+        elapsed_ms = None
+
         def result(self):
             return [1.0, 0.0, 0.0, 0.0]
 

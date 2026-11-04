@@ -36,6 +36,7 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
@@ -560,6 +561,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
 def list_artifacts(
     background: BackgroundTasks,
+    response: Response,
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -596,7 +598,9 @@ def list_artifacts(
     paging covers at most 200 results and ``reranked`` says whether the
     re-ranking model reordered them), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
-    skipped a stage (re-ranking, snippets, or the meaning ranking itself);
+    skipped a stage (re-ranking, snippets, or the meaning ranking itself),
+    and an admin's response carries a ``Server-Timing`` header with the time
+    each stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;
     ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
@@ -620,6 +624,8 @@ def list_artifacts(
     caller's visibility. A restricted principal gets ``400 person_only_filter``
     for ``tag``, ``watching`` and ``made_by_agents``.
     """
+    route_wall = time.perf_counter()
+    route_cpu = time.thread_time()
     uid = human_id(user)
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
@@ -643,6 +649,7 @@ def list_artifacts(
         **filters,
     }
     outcome = None
+    before_ms = (time.perf_counter() - route_wall) * 1000
     if semantic_search.applies(q, sort):
         outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
         rows, total = outcome.rows, outcome.total
@@ -680,7 +687,7 @@ def list_artifacts(
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
-    response = {
+    body = {
         "data": [svc._decorated(row) for row in rows],
         "total": total,
         "limit": limit,
@@ -688,11 +695,20 @@ def list_artifacts(
         "view": view,
     }
     if outcome is not None:
-        response["search_mode"] = outcome.mode
-        response["partial"] = outcome.partial
+        body["search_mode"] = outcome.mode
+        body["partial"] = outcome.partial
         if outcome.mode == semantic_search.SEMANTIC:
-            response["reranked"] = outcome.reranked
-    return response
+            body["reranked"] = outcome.reranked
+        if is_admin:
+            response.headers["Server-Timing"] = semantic_search.server_timing(
+                {
+                    **outcome.stages,
+                    "before": before_ms,
+                    "route": (time.perf_counter() - route_wall) * 1000,
+                    "route_cpu": (time.thread_time() - route_cpu) * 1000,
+                }
+            )
+    return body
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)

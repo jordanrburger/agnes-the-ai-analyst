@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from time import perf_counter, thread_time
 from typing import Any
 
 import sqlalchemy as sa
@@ -61,6 +63,22 @@ class SearchOutcome:
     reranked: bool = False
     partial: bool = False
     refresh_index: bool = False
+    stages: dict[str, float] = field(default_factory=dict)
+
+
+@contextmanager
+def _timed(outcome: SearchOutcome, name: str) -> Iterator[None]:
+    wall = perf_counter()
+    cpu = thread_time()
+    try:
+        yield
+    finally:
+        outcome.stages[name] = (perf_counter() - wall) * 1000
+        outcome.stages[f"{name}_cpu"] = (thread_time() - cpu) * 1000
+
+
+def server_timing(stages: dict[str, float]) -> str:
+    return ", ".join(f"{name};dur={value:.1f}" for name, value in stages.items())
 
 
 def _pages_enabled() -> bool:
@@ -188,16 +206,21 @@ def _semantic(
     filters["include_trashed"] = False
     query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
-        in_database = sections.vector_enabled()
-        if in_database:
-            from src.artifacts import section_vectors
+        with _timed(outcome, "setup"):
+            in_database = sections.vector_enabled()
+            if in_database:
+                from src.artifacts import section_vectors
 
-            section_vectors.reset()
-        pending = start_query_embedding(config, query, deadline)
+                section_vectors.reset()
+            pending = start_query_embedding(config, query, deadline)
         try:
-            outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
-            lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
-            vector = pending.result()
+            with _timed(outcome, "stale"):
+                outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
+            with _timed(outcome, "lexical"):
+                lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
+            with _timed(outcome, "embed_wait"):
+                vector = pending.result()
+            outcome.stages["embed_call"] = pending.elapsed_ms or 0.0
         finally:
             pending.cancel()
         lexical = {row["id"]: row for row in lexical_rows}
@@ -207,30 +230,34 @@ def _semantic(
             from src.artifacts import section_vectors
 
             try:
-                snapshot = section_vectors.current(sections, config.fingerprint, config.dimensions)
+                with _timed(outcome, "snapshot"):
+                    snapshot = section_vectors.current(sections, config.fingerprint, config.dimensions)
             except section_vectors.Timeout as exc:
                 raise _Cut(str(exc)) from exc
             except section_vectors.Unavailable as exc:
                 raise SearchModelError(str(exc)) from exc
             _budget_ms(deadline)
-            memory = snapshot.scorer(vector).sections_for(list(lexical))
+            with _timed(outcome, "score"):
+                memory = snapshot.scorer(vector).sections_for(list(lexical))
             _budget_ms(deadline)
-        candidates = repo.semantic_candidates(
-            uid,
-            query_vector=vector_literal(vector),
-            fingerprint=config.fingerprint,
-            limit=CANDIDATES,
-            include_ids=list(lexical),
-            dimensions=config.dimensions,
-            ann_sections=ANN_SECTIONS,
-            include_pages=_pages_enabled(),
-            memory=memory,
-            memory_deadline=deadline,
-            **filters,
-        )
+        with _timed(outcome, "candidates"):
+            candidates = repo.semantic_candidates(
+                uid,
+                query_vector=vector_literal(vector),
+                fingerprint=config.fingerprint,
+                limit=CANDIDATES,
+                include_ids=list(lexical),
+                dimensions=config.dimensions,
+                ann_sections=ANN_SECTIONS,
+                include_pages=_pages_enabled(),
+                memory=memory,
+                memory_deadline=deadline,
+                **filters,
+            )
         by_id = {c["id"]: c for c in candidates}
         fused = fuse([c["id"] for c in candidates[:CANDIDATES]], list(lexical))
-        reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
+        with _timed(outcome, "rerank"):
+            reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
         if reordered is not None:
             fused = reordered
         page_ids = fused[offset : offset + limit]
@@ -240,14 +267,15 @@ def _semantic(
         if not page_ids:
             return
         _budget_ms(deadline)
-        rows, _ = repo.list_view(
-            uid,
-            sort="updated",
-            limit=len(page_ids),
-            offset=0,
-            artifact_ids=page_ids,
-            **{**list_kwargs, "include_trashed": False},
-        )
+        with _timed(outcome, "hydrate"):
+            rows, _ = repo.list_view(
+                uid,
+                sort="updated",
+                limit=len(page_ids),
+                offset=0,
+                artifact_ids=page_ids,
+                **{**list_kwargs, "include_trashed": False},
+            )
     found_rows = {row["id"]: row for row in rows}
     best_sections = {
         artifact_id: best
@@ -255,7 +283,8 @@ def _semantic(
         if (best := _best_section(by_id.get(artifact_id) or {}, row)) is not None
     }
     without_section = [artifact_id for artifact_id in found_rows if artifact_id not in best_sections]
-    snippets = _snippets(repo, without_section, query, deadline, outcome)
+    with _timed(outcome, "snippets"):
+        snippets = _snippets(repo, without_section, query, deadline, outcome)
     for artifact_id in page_ids:
         row = found_rows.get(artifact_id)
         if row is None:
@@ -273,9 +302,10 @@ def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs:
     deadline = time.monotonic() + deadline_ms() / 1000
     outcome = SearchOutcome(rows=[], total=0, mode=DEGRADED)
     try:
-        _semantic(
-            repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs, deadline=deadline, outcome=outcome
-        )
+        with _timed(outcome, "search"):
+            _semantic(
+                repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs, deadline=deadline, outcome=outcome
+            )
         return outcome
     except (SearchModelSkipped, _Cut, sa.exc.TimeoutError) as exc:
         log.info("artifacts: semantic search degraded: %s", exc)
@@ -291,7 +321,7 @@ def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs:
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
-        with bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
+        with _timed(outcome, "fallback"), bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
             rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
     except sa.exc.TimeoutError:
         log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
@@ -302,5 +332,10 @@ def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs:
         log.info("artifacts: search fallback cut: the search deadline cancelled the query")
         rows, total, outcome.partial = [], 0, True
     return SearchOutcome(
-        rows=rows, total=total, mode=DEGRADED, partial=outcome.partial, refresh_index=outcome.refresh_index
+        rows=rows,
+        total=total,
+        mode=DEGRADED,
+        partial=outcome.partial,
+        refresh_index=outcome.refresh_index,
+        stages=outcome.stages,
     )
