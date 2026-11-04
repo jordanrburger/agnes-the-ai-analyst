@@ -1,4 +1,5 @@
 import { Node, type Editor, type JSONContent } from '@tiptap/core'
+import { closeHistory } from '@tiptap/pm/history'
 import type { Node as PmNode } from '@tiptap/pm/model'
 
 export const PENDING_NODE = 'assetPending'
@@ -68,13 +69,15 @@ export function settlePending(editor: Editor, id: string, settled: Settled): voi
     editor.state.tr.delete(at.pos, at.pos + at.node.nodeSize).setMeta('addToHistory', false),
   )
   if (settled === null) return
-  const content =
+  const { schema } = editor.state
+  const node =
     'image' in settled
-      ? { type: 'image', attrs: settled.image }
-      : {
-          type: 'text',
-          text: settled.link.text,
-          marks: [{ type: 'link', attrs: { href: settled.link.href } }],
-        }
-  editor.chain().insertContentAt(at.pos, content).run()
+      ? schema.nodes.image?.create(settled.image)
+      : schema.marks.link
+        ? schema.text(settled.link.text, [schema.marks.link.create({ href: settled.link.href })])
+        : undefined
+  if (!node) return
+  const tr = editor.state.tr.insert(at.pos, node).setMeta('addToHistory', true)
+  editor.view.dispatch(closeHistory(tr))
+  editor.view.dispatch(closeHistory(editor.state.tr))
 }

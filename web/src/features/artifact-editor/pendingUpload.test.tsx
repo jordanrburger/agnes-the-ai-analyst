@@ -58,6 +58,19 @@ describe('an upload placeholder in the editor', () => {
     expect(serializeBody(editor)).toContain(MARKER)
   })
 
+  it('makes the finished insert its own undo step, apart from the typing around it', () => {
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' one')
+    beginPending(editor, 'u1', 'shot.png')
+    settlePending(editor, 'u1', { image: { src: MARKER, alt: 'shot' } })
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' two')
+    editor.commands.undo()
+    expect(serializeBody(editor)).toContain(MARKER)
+    expect(serializeBody(editor)).not.toContain('two')
+    editor.commands.undo()
+    expect(serializeBody(editor)).not.toContain(MARKER)
+    expect(serializeBody(editor)).toContain('one')
+  })
+
   it('is removed without a trace when the upload fails', () => {
     beginPending(editor, 'u1', 'shot.png')
     settlePending(editor, 'u1', null)
