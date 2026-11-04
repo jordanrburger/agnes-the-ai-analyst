@@ -10626,8 +10626,9 @@ def register_foundation_tools(
         the first on the proposed answer, a second on the revision),
         ``revised`` (the delivered answer is the revision the review asked
         for), the ``reviewer`` model and its ``cost_usd`` (part of the run's
-        cost). It is null for a run that was not reviewed, for a run whose
-        content is withheld, and while model routing is off.
+        cost). It is null for a run that was not reviewed, for a run that
+        failed or was cancelled, for a run whose content is withheld, and
+        while model routing is off.
 
         Args:
             slug:         Agent slug (from ``agent_list``).

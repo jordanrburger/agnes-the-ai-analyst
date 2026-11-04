@@ -1669,7 +1669,7 @@ _WITHHELD_RUN_FIELDS = (
 def _shown_review(row: dict[str, Any]) -> dict[str, Any] | None:
     from connectors.llm.routing import routing_enabled
 
-    review = public_review(row.get("end_detail"))
+    review = public_review(row)
     return review if review is not None and routing_enabled() else None
 
 

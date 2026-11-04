@@ -253,8 +253,10 @@ outcome, the reviewer model, the review's cost and how long it took). There
 `revised`, `reviewer`, `cost_usd` and `duration_ms`, without the reviewer's
 reasons or `reason`, since a run row carries no message text. The review's
 cost is part of the run's own `cost_usd`. It is `null` for a run that was not
-reviewed, for a run whose content is withheld from the caller (a shared
-agent's run someone else started) and while the switch is off.
+reviewed, for a run that failed or was cancelled (it delivered no answer, even
+when it stopped during a revision), for a run whose content is withheld from
+the caller (a shared agent's run someone else started) and while the switch is
+off.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
 eligible when it ended with an answer and no error and tried no tool whose
