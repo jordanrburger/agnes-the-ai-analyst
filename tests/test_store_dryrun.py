@@ -242,6 +242,26 @@ class TestDryRunPluginNameLength:
         assert r.status_code == 200, r.text
         assert r.json()["would_publish"] is True
 
+    @pytest.mark.parametrize(
+        ("manifest_name", "override"),
+        [("a" * 5, "../../escape"), ("../../escape", None), ("Bad Name", None)],
+    )
+    def test_unsafe_name_refused_before_baking(self, web_client, manifest_name, override):
+        _, cookies = _create_user(web_client, "erin@x.com")
+        data = {"type": "plugin", "description": _OK_DESC}
+        if override:
+            data["name"] = override
+
+        r = web_client.post(
+            "/api/store/entities/dryrun",
+            files={"file": ("p.zip", _make_plugin_zip(manifest_name), "application/zip")},
+            data=data,
+            cookies=cookies,
+        )
+
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"] == "invalid_name_format"
+
 
 @pytest.mark.parametrize(
     ("owner_username", "rename_hint"),

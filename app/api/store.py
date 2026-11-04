@@ -173,7 +173,10 @@ def _plugin_name_length_message(username: str) -> str:
 
 
 def _published_name(name: str | None, meta: dict) -> str:
-    return (name or meta.get("name") or "").strip()
+    published = str(name or meta.get("name") or "").strip()
+    if published and not _NAME_RE.match(published):
+        raise HTTPException(status_code=400, detail="invalid_name_format")
+    return published
 
 
 def _require_stored_plugin_name_fits(entity: dict) -> None:
@@ -2733,10 +2736,6 @@ async def dryrun_entity(
                 detail={"code": "plugin_name_too_long", "message": length_error},
             )
 
-        # Bake into a throwaway tree so the checks see the same canonical
-        # layout the real create path would persist. final_name == the
-        # raw bundle name (no -by-<user> suffix needed for a dry-run; the
-        # checks don't care about the namespaced name).
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
@@ -3751,8 +3750,6 @@ async def create_entity(
         final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
-        if not _NAME_RE.match(final_name):
-            raise HTTPException(status_code=400, detail="invalid_name_format")
         length_error = _plugin_name_length_error(type, final_name, username)
         if length_error:
             raise HTTPException(
