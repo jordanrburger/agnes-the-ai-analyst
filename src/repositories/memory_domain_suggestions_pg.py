@@ -70,8 +70,7 @@ class MemoryDomainSuggestionsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "SELECT pg_advisory_xact_lock(hashtextextended("
-                    "CAST(:created_by AS text) || chr(0) || :name, 0))"
+                    "SELECT pg_advisory_xact_lock(hashtext(:created_by), hashtext(:name))"
                 ),
                 {"created_by": created_by or "", "name": name},
             )
