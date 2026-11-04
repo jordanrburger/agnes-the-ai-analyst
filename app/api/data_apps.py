@@ -1619,7 +1619,7 @@ def _mint_git_credential(row: dict, *, lineage: dict | None = None, for_user: di
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
-def _agent_token_with_admin_reach_only(row: dict, request: Request, user: dict | None) -> bool:
+def _agent_token_reaching_as_admin(row: dict, request: Request, user: dict | None) -> bool:
     return user is not None and is_agent_surface_credential(request) and _my_role(user, row) == "admin"
 
 
@@ -1628,7 +1628,7 @@ def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -
     if is_chat_session_credential(request):
         _require_owner_can_author(row, for_user)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
-    if is_mcp_connector_credential(request) or _agent_token_with_admin_reach_only(row, request, user):
+    if is_mcp_connector_credential(request) or _agent_token_reaching_as_admin(row, request, user):
         _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
     return _mint_git_credential(row, lineage=request_credential_lineage_claims(request), for_user=for_user)
@@ -3326,9 +3326,10 @@ async def mint_git_credential(
     """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
     An Admin reaching someone else's app on an MCP connector, Kai engine or
-    chat token gets `403 sandbox_credential_not_allowed`: that credential would
-    carry the owner's identity and outlive the token that asked for it. The
-    app's owner and its collaborators keep this route on those tokens.
+    chat token gets `403 sandbox_credential_not_allowed`, even when also a
+    collaborator: that credential would carry the owner's identity and outlive
+    the token that asked for it. The app's owner and a collaborator who is not
+    an Admin keep this route on those tokens.
 
     A chat-session caller gets the credential-free relay URL
     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
@@ -3444,7 +3445,7 @@ async def create_draft(
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
     credential only for a PAT, browser or Kai-engine caller, and never for a
-    Kai engine token whose only reach to the app is Admin
+    Kai engine token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes

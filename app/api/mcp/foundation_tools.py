@@ -11226,8 +11226,9 @@ def register_foundation_tools(
         the token into chat.
 
         An Admin calling this on someone else's app through a connector or the Kai
-        engine gets `403 sandbox_credential_not_allowed`; the app's owner and its
-        collaborators are not affected.
+        engine gets `403 sandbox_credential_not_allowed`, even when also a
+        collaborator; the app's owner and a collaborator who is not an Admin are
+        not affected.
         """
         async with _self_call_client() as c:
             r = await c.post(
