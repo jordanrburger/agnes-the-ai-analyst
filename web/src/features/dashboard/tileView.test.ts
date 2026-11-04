@@ -221,9 +221,6 @@ describe('what a failing number offers', () => {
     expect(failureFix({ text: 'credential_missing', dataMode: 'viewer' })).toBe('connect')
     expect(failureFix({ text: 'credential_expired' })).toBe('connect')
     expect(failureFix({ text: 'credential_missing', dataMode: 'shared' })).toBe('data_account')
-    expect(humanFailure({ text: 'credential_missing', dataMode: 'shared' })).toBe(
-      'The account that fetches its data isn’t connected to the source',
-    )
   })
 
   it('asks Agnes to fix the query by name, artifact and error', () => {

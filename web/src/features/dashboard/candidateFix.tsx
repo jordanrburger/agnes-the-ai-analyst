@@ -94,7 +94,7 @@ export function useCandidateFix({
               href={artifactHref(candidate.artifact_id, '#pd-data')}
               className="landing-card__link"
             >
-              Change its data account
+              Change its technical account
             </AppLink>
           ),
         }
