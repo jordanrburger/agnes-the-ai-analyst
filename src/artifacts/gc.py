@@ -109,7 +109,7 @@ def is_asset_key(key: str) -> bool:
     return check(key)
 
 
-ORPHAN_ASSET_MIN_AGE_S = 2 * 1800
+ORPHAN_ASSET_MIN_AGE_S = 2 * 21600
 
 
 def sweep_orphan_asset_objects(*, assets: Any, store: ObjectStore, limit: int, now: datetime) -> int:

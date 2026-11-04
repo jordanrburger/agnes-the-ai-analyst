@@ -117,6 +117,14 @@ class ArtifactAssetsPgRepository:
             if existing is not None:
                 if existing["state"] == "ready":
                     self._lease(conn, artifact_id, sha256, holder, now + timedelta(seconds=lease_ttl_s))
+                    if existing["unused_since"] is not None:
+                        conn.execute(
+                            text(
+                                "UPDATE artifact_assets SET unused_since = :now "
+                                "WHERE artifact_id = :artifact AND sha256 = :sha"
+                            ),
+                            {"now": now, "artifact": artifact_id, "sha": sha256},
+                        )
                     return "ready", existing
                 if existing["state"] == "deleting":
                     return "deleting", existing

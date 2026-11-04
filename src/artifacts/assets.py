@@ -16,7 +16,7 @@ from src.artifacts.errors import ArtifactError, InvalidContent, InvalidState, No
 
 SWITCH = "artifact_knowledge_spaces"
 MARKER_PREFIX = "agnes-asset:"
-PENDING_TTL_S = 1800
+PENDING_TTL_S = 21600
 LEASE_TTL_S = 86400
 MAX_FILENAME_CHARS = 255
 HEAD_BYTES = 64

@@ -971,3 +971,19 @@ def test_the_guard_of_a_non_owner_editor_and_a_content_grant_agent_opens_no_seco
 
     assert reserve_with(editor, 210) == 1
     assert reserve_with(agent, 211) == 1
+
+
+def test_uploading_an_unused_asset_again_restarts_its_grace_period(state_backend, seeded_app_both, monkeypatch, store):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    data = _png(91)
+    sha = _sha(data)
+    _upload(aid, data, store)
+    _sql(
+        "UPDATE artifact_assets SET unused_since = :old WHERE artifact_id = :a",
+        a=aid,
+        old=datetime.now(UTC) - timedelta(days=6),
+    )
+    _upload(aid, data, store)
+    now = datetime.now(UTC) + timedelta(days=2)
+    assert _repo().candidates(now - timedelta(days=7), now, 10) == []
