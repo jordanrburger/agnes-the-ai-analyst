@@ -120,7 +120,9 @@ describe('loading-and-error-states: web/src routes and features', () => {
     const stale = Object.entries(exemptions()).flatMap(([file, entry]) => {
       const left = offending.get(file)?.length ?? 0
       if (left === 0) return [`${file}: nothing left to exempt — remove its exemption`]
-      return left < (entry.count ?? 0) ? [`${file}: only ${left} left — lower its count to ${left}`] : []
+      return left < (entry.count ?? 0)
+        ? [`${file}: only ${left} left — lower its count to ${left}`]
+        : []
     })
     expect(stale).toEqual([])
   })
@@ -129,7 +131,9 @@ describe('loading-and-error-states: web/src routes and features', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>
       entry.kind === 'debt' && (entry.count ?? 0) > 0 && entry.reason.trim().length > 10
         ? []
-        : [`${file}: needs kind "debt", a count above zero and a reason of more than ten characters`],
+        : [
+            `${file}: needs kind "debt", a count above zero and a reason of more than ten characters`,
+          ],
     )
     expect(bad).toEqual([])
   })
