@@ -25,15 +25,16 @@ import {
   type AdoptionUserRow,
   type AdoptionWindow,
 } from './api'
+import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
 
 const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
 export function formatCount(value: number): string {
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
+  if (value >= 1e6) return `${formatNumber(value / 1e6, { digits: 1, fixed: true })}M`
   if (value >= 1e4) return `${Math.round(value / 1e3)}k`
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}k`
+  if (value >= 1e3) return `${formatNumber(value / 1e3, { digits: 1, fixed: true })}k`
   return String(value)
 }
 
@@ -41,7 +42,7 @@ export function formatUsd(value: number | null): string {
   if (value == null) return '—'
   if (value === 0) return '$0.00'
   if (value < 0.01) return '<$0.01'
-  return `$${value.toFixed(2)}`
+  return dollars(value)
 }
 
 function useDebounced(value: string, delay: number): string {

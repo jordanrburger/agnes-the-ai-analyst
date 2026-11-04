@@ -14,9 +14,10 @@ import { personaOf, previewTable } from './policyModel'
 import { errorText } from './register'
 
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function count(n: number | null | undefined): string {
-  return typeof n === 'number' ? n.toLocaleString('en-US') : '—'
+  return typeof n === 'number' ? formatNumber(n) : '—'
 }
 
 export function PolicyPreview({

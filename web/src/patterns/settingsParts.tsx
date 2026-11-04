@@ -20,7 +20,6 @@ import { ConfirmAction } from './ConfirmAction'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
-import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
 import {
@@ -309,7 +308,7 @@ export function readable(n: number, unit?: string | null): string | null {
     }
     return null
   }
-  return n >= 10000 ? n.toLocaleString('en-US') : null
+  return n >= 10000 ? formatNumber(n) : null
 }
 
 function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
@@ -476,7 +475,7 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   if (bytes.length > rule.maxBytes) {
     throw new Error(
-      `This file is ${formatSize(bytes.length)}. Choose one up to ${formatSize(rule.maxBytes)}.`,
+      `This file is ${formatBytes(bytes.length)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`,
     )
   }
   const type = sniffImage(bytes)
@@ -490,7 +489,7 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
 function rejectionText(rejection: FileUploadRejection, rule: UploadRule): string {
   if (rejection.errors.some((e) => e.code === 'too-many-files')) return 'Choose one file.'
   if (rejection.errors.some((e) => e.code === 'file-too-large')) {
-    return `This file is ${formatSize(rejection.file.size)}. Choose one up to ${formatSize(rule.maxBytes)}.`
+    return `This file is ${formatBytes(rejection.file.size)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`
   }
   return `This file isn't a ${rule.types} image. Choose one of those.`
 }
@@ -1218,6 +1217,7 @@ import { PageSkeleton } from './PageSkeleton'
 import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
 import { Segmented } from './Segmented'
 import { pluralize, pluralWord } from './pluralize'
+import { formatBytes, formatNumber } from './numberFormat'
 
 export interface AreaNavItem {
   id: string

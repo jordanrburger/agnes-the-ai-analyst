@@ -257,8 +257,42 @@ const noManualPlural = {
   },
 }
 
+const RAW_NUMBER_METHODS = new Set(['toFixed', 'toLocaleString'])
+
+const noRawNumberFormat = {
+  meta: {
+    type: 'problem',
+    messages: {
+      raw: 'Numbers, sizes and percents go through formatNumber, formatBytes, formatPercent or formatUsd from web/src/patterns/numberFormat; a date goes through web/src/patterns/timeFormat (docs/ux-principles/numbers.md).',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (
+          callee.type === 'MemberExpression' &&
+          !callee.computed &&
+          RAW_NUMBER_METHODS.has(callee.property.name)
+        )
+          context.report({ node, messageId: 'raw' })
+      },
+      NewExpression(node) {
+        const callee = node.callee
+        if (
+          callee.type === 'MemberExpression' &&
+          callee.object.name === 'Intl' &&
+          callee.property.name === 'NumberFormat'
+        )
+          context.report({ node, messageId: 'raw' })
+      },
+    }
+  },
+}
+
 const agnes = {
   rules: {
+    'no-raw-number-format': noRawNumberFormat,
     'no-manual-plural': noManualPlural,
     'no-low-contrast-badge': noLowContrastBadge,
     'no-loading-text': noLoadingText,
@@ -317,6 +351,8 @@ const rawErrorToast = {
   message:
     'A toast shows humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/mutation-feedback.md).',
 }
+
+const numberExemptFiles = Object.keys(uxExemptions.numbers ?? {}).map((file) => `src/${file}`)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -505,6 +541,12 @@ export default defineConfig([
     ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...pluralExemptFiles],
     plugins: { agnes },
     rules: { 'agnes/no-manual-plural': 'error' },
+  },
+  {
+    files: ['src/{routes,features,chrome,api}/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...numberExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-raw-number-format': 'error' },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

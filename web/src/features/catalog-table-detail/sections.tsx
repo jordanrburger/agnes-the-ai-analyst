@@ -19,6 +19,7 @@ import { StateView } from '../../patterns/StateView'
 import { shapeFacts } from '../catalog-common/shape'
 import { formatBytes, formatRows } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const COLUMN_COLUMNS: Column<TableColumn>[] = [
   {
@@ -82,7 +83,7 @@ export function mainSections(
     sections.push({
       id: 'td-columns',
       title: 'Columns',
-      meta: `${table.columns.length.toLocaleString('en-US')} columns`,
+      meta: `${formatNumber(table.columns.length)} columns`,
       actions:
         table.columns.length > 10 ? (
           <ListSearch

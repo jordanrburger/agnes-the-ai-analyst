@@ -11,10 +11,10 @@ import {
   type Fact,
   type PageHeaderFact,
 } from '../../patterns'
-import { formatSize } from '../../patterns/fileSize'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
 import { compactNumber, videoEmbed } from './model'
 import type { InnerItemSummary, MarketplaceView, Telemetry } from './types'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const VIDEO_FRAME = { width: '100%', aspectRatio: '16 / 9', border: 0 } as const
 
@@ -291,7 +291,7 @@ export function mainSections(view: MarketplaceView): DetailSection[] {
       body: (
         <>
           {view.files.map((f) => (
-            <ListRow key={f.path} interactive={false} title={f.path} meta={formatSize(f.size)} />
+            <ListRow key={f.path} interactive={false} title={f.path} meta={formatBytes(f.size)} />
           ))}
         </>
       ),
@@ -320,6 +320,6 @@ export function detailFacts(view: MarketplaceView): Fact[] {
   }
   if (view.versionLabel) facts.push({ label: 'Version', value: view.versionLabel })
   if (view.bundleSize !== null)
-    facts.push({ label: 'Bundle size', value: formatSize(view.bundleSize) })
+    facts.push({ label: 'Bundle size', value: formatBytes(view.bundleSize) })
   return facts
 }

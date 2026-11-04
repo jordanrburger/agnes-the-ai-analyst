@@ -3,6 +3,7 @@ import type { SourceClaim, ToolPart } from './model'
 import { maskSecretText } from './secretMask'
 import { unwrapped } from './toolText'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export interface SearchHit {
   filename: string
@@ -303,7 +304,7 @@ const rowsWord = (count: number) => pluralWord(count, 'row')
 export const rowsLabel = (step: QueryStep) => {
   if (step.failed) return "Didn't run"
   if (step.rows === null) return ''
-  const n = step.rows.toLocaleString('en-US')
+  const n = formatNumber(step.rows)
   return step.truncated
     ? `First ${n} ${rowsWord(step.rows)} returned`
     : `${n} ${rowsWord(step.rows)} returned`

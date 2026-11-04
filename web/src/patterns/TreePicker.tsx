@@ -5,6 +5,7 @@ import { SkeletonBlock } from './PageSkeleton'
 import { matchesAllTerms } from './quickFilter'
 import { pluralize } from './pluralize'
 import './patterns.css'
+import { formatNumber } from './numberFormat'
 
 export interface TreeNode {
   id: string
@@ -237,7 +238,7 @@ export function TreePicker({
                     open.forEach((m) => toggle({ node: m.node, trail, path: m.path }, true))
                   }
                 >
-                  {`Select all ${open.length.toLocaleString('en-US')}`}
+                  {`Select all ${formatNumber(open.length)}`}
                 </ButtonInline>
               )}
             </div>
