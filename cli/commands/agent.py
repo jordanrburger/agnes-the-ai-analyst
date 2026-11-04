@@ -2668,7 +2668,7 @@ def credential_set(
             typer.echo("--value and --private-key-file are exclusive.", err=True)
             raise typer.Exit(2)
         assert private_key_file is not None
-        value = private_key_file.read_text()
+        value = read_user_text(private_key_file)
     if value is None:
         value = _read_secret_value()
     if not value:
