@@ -114,11 +114,6 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
 _QUERY_TIMEOUT_S = 300.0
 
 
-_NOT_AN_ARTIFACT_404 = frozenset(
-    {"no_such_query", "feature_disabled", "run_not_found", "artifacts_disabled", "artifact_knowledge_spaces_disabled"}
-)
-
-
 def _fail(resp, *, ref: str | None = None) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
@@ -127,7 +122,7 @@ def _fail(resp, *, ref: str | None = None) -> None:
     except Exception:  # noqa: BLE001 — error rendering must never itself crash
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
-    names_artifact = not (isinstance(detail, dict) and detail.get("error") in _NOT_AN_ARTIFACT_404)
+    names_artifact = isinstance(detail, dict) and detail.get("error") == "artifact_not_found"
     if isinstance(detail, dict):
         message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
         typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
