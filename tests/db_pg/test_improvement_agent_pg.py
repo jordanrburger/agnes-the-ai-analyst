@@ -771,12 +771,16 @@ def _guard_on(monkeypatch):
 
 def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_joins(store, monkeypatch):
     from src.corporate_memory.policy import already_known, policy_decision
-    from src.repositories import metric_repo
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
 
     signals, proposals, _ = store
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
     statement = "Revenue excludes refunds."
     _capture(signals, "c1", [_signal(0, statement=statement)])
-    _run(Scripted(_create(statement)))
+    _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
     assert "defined_terms" not in _lessons(proposals)[statement]["payload"]
 
     _guard_on(monkeypatch)
@@ -787,6 +791,10 @@ def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_jo
     _run(Scripted())
     lesson = _lessons(proposals)[statement]
     assert lesson["payload"]["defined_terms"] == ["Revenue"]
+    assert lesson["payload"]["domain_ids"] == ["md_finance"]
+    reader = MemoryReader.organisation()
+    gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
+    assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
     verified = {**lesson, "status": "verified", "support_distinct_users": 5}
     assert policy_decision(verified, config) == "review"

@@ -294,10 +294,22 @@ class _Run:
         if not hold:
             return
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
-        held = (proposal.get("payload") or {}).get(DEFINED_TERMS_KEY) or []
+        payload = proposal.get("payload") or {}
+        held = payload.get(DEFINED_TERMS_KEY) or []
         combined = sorted({*held, *hold})
-        if combined != held:
-            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+        if combined == held:
+            return
+        self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+        reason = f"{payload.get('reason') or ''} Touches agreed definitions ({', '.join(hold)}), so a person decides."
+        self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
+        if proposal.get("action") == "create":
+            domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
+            self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
+        if not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS:
+            joined = fallback_decision(signal, "")
+            title = str(payload.get("title") or joined.title)
+            statement = str(payload.get("statement") or joined.statement)
+            self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         self._bring_definition_hold(proposal_id, signal)
@@ -327,7 +339,9 @@ class _Run:
         reader = MemoryReader.organisation()
         if self.proposals.open_proposal_with_statement(statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader):
             return
+        touched = self._last_touched
         self._write(_fix_gap(decision, gap_signal), gap_signal)
+        self._last_touched = touched
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         decision = _report_fallback(decision, signal, self.index)
