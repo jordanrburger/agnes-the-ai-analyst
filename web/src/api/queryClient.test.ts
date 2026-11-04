@@ -30,11 +30,30 @@ describe('mutation-feedback default', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('says a declared success and stays quiet for one shown in place', async () => {
+  it('says a declared success only while the rollout switch is on', async () => {
+    const said = 'Declared success'
+    const declared = {
+      mutationFn: () => Promise.resolve({ status: 'ok' }),
+      meta: { success: said },
+    }
     success.mockClear()
-    await run({ mutationFn: () => Promise.resolve(1), meta: { success: 'View saved.' } })
-    await run({ mutationFn: () => Promise.resolve(1), meta: { success: { inPlace: true } } })
-    expect(success).toHaveBeenCalledTimes(1)
-    expect(success).toHaveBeenCalledWith('View saved.')
+    await run(declared)
+    expect(success).not.toHaveBeenCalled()
+    vi.stubGlobal('document', {
+      getElementById: () => ({
+        textContent: JSON.stringify({ switches: { mutation_success_toast: true } }),
+      }),
+    })
+    try {
+      await run(declared)
+      await run({ mutationFn: () => Promise.resolve(1), meta: { success: { inPlace: true } } })
+      await run({
+        mutationFn: () => Promise.resolve({ status: 'ok' }),
+        meta: { success: (data: unknown) => `from ${(data as { status: string }).status}` },
+      })
+      expect(success.mock.calls).toEqual([[said], ['from ok']])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -7,12 +7,14 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'mutation-feedback'
-const DEBT_CEILING = 56
+const DEBT_CEILING = 75
 const TOAST = /^(toast|\w*Toast)$/
+const NOT_SUCCESS = new Set(['error', 'warning'])
 
 interface Exemption {
   kind: string
   reason: string
+  count?: number
 }
 
 function sourceFiles(dir: string): string[] {
@@ -35,8 +37,13 @@ function property(
 function toasts(node: ts.Node): boolean {
   if (ts.isCallExpression(node)) {
     const callee = node.expression
+    const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : null
     const base = ts.isPropertyAccessExpression(callee) ? callee.expression : callee
-    if (ts.isIdentifier(base) && TOAST.test(base.text)) return true
+    const tone = node.arguments[1]
+    const failure =
+      (method !== null && NOT_SUCCESS.has(method)) ||
+      (tone !== undefined && ts.isStringLiteralLike(tone) && NOT_SUCCESS.has(tone.text))
+    if (ts.isIdentifier(base) && TOAST.test(base.text) && !failure) return true
   }
   return ts.forEachChild(node, toasts) ?? false
 }
@@ -119,6 +126,12 @@ const d = useMutation({ mutationFn: f, onSuccess: () => { close(); flashToast('D
     expect(silentMutations(source)).toEqual([])
   })
 
+  it('does not count an error toast as success feedback', () => {
+    const source = `const a = useMutation({ mutationFn: f, onSuccess: (r) => r.ok || toast.error('No') })
+const b = useMutation({ mutationFn: f, onSuccess: () => toast('Failed', 'error') })`
+    expect(silentMutations(source)).toEqual([1, 2])
+  })
+
   it('flags options it cannot read', () => {
     expect(silentMutations(`const save = useMutation(options)`)).toEqual([1])
   })
@@ -128,7 +141,7 @@ describe('mutation-feedback: web/src routes and features', () => {
   it('every mutation declares its success feedback, or its file is exempted', () => {
     const listed = exemptions()
     const missing = [...offendingFiles()].flatMap(([file, lines]) =>
-      file in listed
+      file in listed && lines.length <= (listed[file]?.count ?? 0)
         ? []
         : [
             `${file}: useMutation at line ${lines.join(', ')} declares no success feedback. Add meta: { success: 'What happened.' } for a toast, meta: { success: { inPlace: true } } when the page visibly changes, or a toast in onSuccess — see docs/ux-principles/${PRINCIPLE}.md.`,
@@ -142,24 +155,29 @@ describe('mutation-feedback: web/src routes and features', () => {
     const stale = Object.keys(exemptions()).flatMap((file) => {
       if (!existsSync(join(SRC, file)))
         return [`${file}: the file no longer exists — remove its exemption`]
-      return offending.has(file)
-        ? []
-        : [`${file}: every mutation in it now declares its success — remove its exemption`]
+      const left = offending.get(file)?.length ?? 0
+      if (left === 0)
+        return [`${file}: every mutation in it now declares its success — remove its exemption`]
+      return left < (exemptions()[file]?.count ?? 0)
+        ? [`${file}: only ${left} silent mutations left — lower its count to ${left}`]
+        : []
     })
     expect(stale).toEqual([])
   })
 
-  it('every exemption is debt and gives a reason', () => {
+  it('every exemption is debt with a count and gives a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>
-      entry.kind === 'debt' && entry.reason.trim().length > 10
+      entry.kind === 'debt' && (entry.count ?? 0) > 0 && entry.reason.trim().length > 10
         ? []
-        : [`${file}: needs kind "debt" and a reason of more than ten characters`],
+        : [
+            `${file}: needs kind "debt", a count above zero and a reason of more than ten characters`,
+          ],
     )
     expect(bad).toEqual([])
   })
 
   it('only ever lowers the debt ceiling', () => {
-    const debt = Object.values(exemptions()).filter((e) => e.kind === 'debt').length
+    const debt = Object.values(exemptions()).reduce((sum, e) => sum + (e.count ?? 0), 0)
     expect(
       debt,
       'A new "debt" exemption is not allowed: declare the success feedback.',
