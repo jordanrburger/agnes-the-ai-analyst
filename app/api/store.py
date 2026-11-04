@@ -172,6 +172,10 @@ def _plugin_name_length_message(username: str) -> str:
     return message + f"Use a name of at most {max_name_length} characters for this owner."
 
 
+def _published_name(name: str | None, meta: dict) -> str:
+    return (name or meta.get("name") or "").strip()
+
+
 def _require_stored_plugin_name_fits(entity: dict) -> None:
     if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
         return
@@ -2717,12 +2721,11 @@ async def dryrun_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
-        meta_name = meta.get("name") or ""
+        published_name = _published_name(name, meta)
         try:
             username = sanitize_username(user["email"])
         except (KeyError, ValueError):
             username = ""
-        published_name = (name or meta_name).strip()
         length_error = _plugin_name_length_error(type, published_name, username) if username else None
         if length_error:
             raise HTTPException(
@@ -2738,8 +2741,8 @@ async def dryrun_entity(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
-            final_name=meta_name,
-            suffixed=meta_name or "dryrun",
+            final_name=published_name,
+            suffixed=published_name or "dryrun",
             description=description,
         )
 
@@ -2769,7 +2772,7 @@ async def dryrun_entity(
                 llm_review.review_bundle,
                 plugin_dir,
                 type_=type,
-                name=meta_name,
+                name=published_name,
                 version="",
                 description=description,
                 api_key=default_api_key_loader(),
@@ -2803,7 +2806,7 @@ async def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": meta_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": description, "type": type}
                 lint_report = await run_in_threadpool(
                     _lint_skill_standalone,
                     lint_entity,
@@ -3745,7 +3748,7 @@ async def create_entity(
         meta = _validate_and_extract_metadata(type, scratch)
         _refuse_content_system_from_agent(user, request, uploaded=scratch)
         _require_valid_content_system_upload(scratch)
-        final_name = (name or meta.get("name") or "").strip()
+        final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
         if not _NAME_RE.match(final_name):

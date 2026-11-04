@@ -235,11 +235,12 @@ class TestDryRunPluginNameLength:
         r = web_client.post(
             "/api/store/entities/dryrun",
             files={"file": ("p.zip", _make_plugin_zip("a" * 60), "application/zip")},
-            data={"type": "plugin", "name": "short-name", "description": _OK_DESC, "lint_only": "true"},
+            data={"type": "plugin", "name": "short-name", "description": _OK_DESC},
             cookies=cookies,
         )
 
         assert r.status_code == 200, r.text
+        assert r.json()["would_publish"] is True
 
 
 @pytest.mark.parametrize(
