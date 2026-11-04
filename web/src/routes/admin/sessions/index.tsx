@@ -2,7 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
-import { ConfirmAction, DisplayMenu, IndexPage, Pager, ViewTabs } from '../../../patterns'
+import {
+  ConfirmAction,
+  DisplayMenu,
+  formatTimestamp,
+  IndexPage,
+  Pager,
+  ViewTabs,
+} from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import {
   DEFAULT_FILTERS,
@@ -342,8 +349,12 @@ function SessionsRoute() {
       />
       <ConfirmAction
         open={unannotating != null}
-        title="Remove this annotation?"
-        body="Its tags, note, review and rating are deleted from this session. They cannot be restored."
+        title="Remove the session annotation?"
+        body={
+          annotating
+            ? `The session by ${annotating.username || annotating.session_dir || 'an unassigned user'}, started ${formatTimestamp(annotating.started_at) || 'at an unknown time'}, loses its tags, note, review and rating. They cannot be restored.`
+            : ''
+        }
         confirmLabel="Remove annotation"
         busy={removeAnnotation.isPending}
         onCancel={() => setUnannotating(null)}

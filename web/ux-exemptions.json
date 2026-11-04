@@ -114,10 +114,6 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
-    "features/decisions/request-actions.tsx": {
-      "kind": "delegated",
-      "reason": "Discard draft is an action with a title and body that features/decisions/actions.tsx asks through ConfirmAction before submit."
-    },
     "features/marketplace-detail/page.tsx": {
       "kind": "reversible",
       "reason": "Remove from my agents is undone by Add to my agents on the same page."

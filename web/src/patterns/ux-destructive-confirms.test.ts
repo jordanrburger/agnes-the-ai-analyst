@@ -144,6 +144,7 @@ function identifiersIn(node: ts.Node, into: Set<string>): void {
     if (ts.isCallExpression(child)) {
       const name = baseName(child.expression)
       if (name) into.add(name)
+      if (ts.isPropertyAccessExpression(child.expression)) into.add(child.expression.name.text)
     }
     ts.forEachChild(child, visit)
   }
@@ -303,6 +304,16 @@ export const make = (api: A) => ({ drop: (id: string) => wrap(api.DELETE('/api/x
   <Button onClick={() => client.revoke(id)}>Revoke</Button>
 </>`
     expect(triggers(source, imported)).toEqual(['revoke'])
+  })
+
+  it('follows onConfirm into an action object whose method the mutation calls', () => {
+    const imported = [{ names: [], destructive: new Set(['discard']) }]
+    const source = `function useActs() {
+  const acts = [{ label: 'Discard', submit: () => client.discard(id) }]
+  const run = useMutation({ mutationFn: (act) => act.submit() })
+  return <ConfirmAction onConfirm={() => run.mutate(asking)} />
+}`
+    expect(triggers(source, imported)).toEqual([])
   })
 
   it('follows onConfirm through the handler and mutation it calls', () => {
