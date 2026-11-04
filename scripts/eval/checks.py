@@ -28,6 +28,7 @@ from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn
 from scripts.eval.spend import AgnesLedger, anthropic_cost_usd
+from scripts.eval.tool_chain import bare_name
 from scripts.eval.verdict import decide as decide_test
 from scripts.eval.verdict import paired_interval
 from src.corporate_memory.check_expect import CheckExpect, expect_to_json, normalise_text, parse_expect
@@ -43,7 +44,7 @@ from src.corporate_memory.check_scoring import (
     score_evaluation,
 )
 from src.llm_pricing import aggregate_cost_usd, call_cost_usd
-from src.tool_call_capture import ToolCall, bare_tool_name
+from src.tool_call_capture import ToolCall
 
 TIER_PROPOSAL = "proposal"
 TIER_COMPARISON = "comparison"
@@ -1074,7 +1075,7 @@ def _by_case(answers: Iterable[Answer]) -> dict[tuple[str, str], list[Answer]]:
 
 
 def _is_graph_call(name: str, arguments: Mapping[str, Any] | None = None) -> bool:
-    if bare_tool_name(name) in GRAPH_TOOLS:
+    if bare_name(name) in GRAPH_TOOLS:
         return True
     return bool(_GRAPH_COMMAND.search(str((arguments or {}).get("command") or "")))
 
