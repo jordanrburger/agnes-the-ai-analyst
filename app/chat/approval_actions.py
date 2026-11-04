@@ -1514,6 +1514,10 @@ def _page_publish(ctx: _Ctx) -> None:
 def _section_replace(ctx: _Ctx) -> None:
     _page_target(ctx, "replace one section of a page")
     ctx.fact("Section", _str(ctx.get("section_id")))
+    ctx.fact("New page title", _str(ctx.get("title")))
+    read_hash = _str(ctx.get("expected_sha256"))
+    ctx.fact("Section as read", read_hash[:12] if read_hash else None)
+    ctx.get("idempotency_key")
     markdown = ctx.get("markdown")
     if isinstance(markdown, str) and markdown.strip():
         ctx.body = _excerpt(markdown, "markdown", "The new section text")
