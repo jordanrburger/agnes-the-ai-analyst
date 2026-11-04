@@ -284,9 +284,23 @@ class _Run:
         if decision_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
 
+    def _note_author_outside_groups(self, proposal_id: str) -> None:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        if payload.get(OUTSIDE_LISTED_GROUPS_KEY) or str(payload.get("scope") or ALL) != ALL:
+            return
+        self.proposals.set_payload_value(proposal_id, OUTSIDE_LISTED_GROUPS_KEY, True)
+        self.proposals.set_payload_value(
+            proposal_id, "reason", f"{payload.get('reason') or ''} {OUTSIDE_LISTED_REASON}".strip()
+        )
+        self.stats["outside_listed_groups"] += 1
+
     def _attach(self, proposal_id: str, signal: dict) -> bool:
-        if self._author_scope(signal).held_reason:
+        author = self._author_scope(signal)
+        if author.held_reason:
             self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
+        if author.outside_listed:
+            self._note_author_outside_groups(proposal_id)
         try:
             self.proposals.add_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:

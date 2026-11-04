@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.corporate_memory.knowledge_scope import author_scope, load_knowledge_groups
 from src.corporate_memory.policy import OUTSIDE_LISTED_GROUPS_KEY
 from src.corporate_memory.scope import MemoryReader
 
@@ -9,7 +10,13 @@ from typing import Any
 
 from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
 from src.corporate_memory.checks import check_queue
-from src.repositories import improvement_proposals_repo, jobs_repo, llm_calls_repo, memory_signals_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    jobs_repo,
+    llm_calls_repo,
+    memory_signals_repo,
+    user_group_members_repo,
+)
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
 STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
@@ -56,6 +63,27 @@ def _embeddings() -> dict:
     return {"available": available, "fallback": None if available else LEXICAL_FALLBACK}
 
 
+def authors_outside_listed_groups() -> int:
+    listed = load_knowledge_groups()
+    if listed is None:
+        return 0
+    reader = MemoryReader.organisation()
+    proposals = improvement_proposals_repo()
+    flagged = proposals.open_with_payload_value(
+        target_kind="memory", key=OUTSIDE_LISTED_GROUPS_KEY, value="true", reader=reader
+    )
+    members = user_group_members_repo()
+
+    def still_outside(row: Mapping) -> bool:
+        evidence = (proposals.get(row["id"], reader=reader) or {}).get("evidence") or []
+        authors = {e["user_id"] for e in evidence if e.get("user_id")}
+        if not authors:
+            return True
+        return any(author_scope(members.list_group_names_for_user(user), listed).outside_listed for user in authors)
+
+    return sum(1 for row in flagged if still_outside(row))
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -77,11 +105,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "check_budget_too_small": budget["too_small"],
         "checks_waiting": len(check_queue()),
         "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
-        "authors_outside_listed_groups": len(
-            improvement_proposals_repo().open_with_payload_value(
-                target_kind="memory", key=OUTSIDE_LISTED_GROUPS_KEY, value="true", reader=MemoryReader.organisation()
-            )
-        ),
+        "authors_outside_listed_groups": authors_outside_listed_groups(),
         "proposals_open": improvement_proposals_repo().impact_counts(
             since=since, until=now, reader=MemoryReader.organisation()
         )["open"],

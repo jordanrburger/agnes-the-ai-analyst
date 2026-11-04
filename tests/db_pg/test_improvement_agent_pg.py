@@ -933,3 +933,23 @@ def test_a_deleted_group_is_no_longer_checkable(store, two_groups):
     from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, not_checkable_reason
 
     assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_NOT_CHECKABLE
+
+
+def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(store, two_groups):
+    from src.corporate_memory.loop_health import authors_outside_listed_groups
+    from src.repositories import user_group_members_repo
+
+    signals, proposals, _ = store
+    statement = "Head office says this too."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="both_user")])
+    _run(Scripted(_create(statement)))
+    assert "outside_listed_groups" not in _lessons(proposals)[statement]["payload"]
+    assert authors_outside_listed_groups() == 0
+
+    _capture(signals, "c2", [_signal(0, statement=statement, user="no_group_user")])
+    _run(Scripted())
+    assert _lessons(proposals)[statement]["payload"]["outside_listed_groups"] is True
+    assert authors_outside_listed_groups() == 1
+
+    user_group_members_repo().add_member("no_group_user", two_groups["Alpha"], source="admin")
+    assert authors_outside_listed_groups() == 0
