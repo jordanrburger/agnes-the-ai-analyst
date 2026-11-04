@@ -291,7 +291,7 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
 export function spaceFacts(row: ArtifactRowData): string | null {
   if (row.is_space) {
     const n = row.space_member_count ?? 0
-    return pluralize(n, 'document')
+    return n === 0 ? 'No documents yet' : pluralize(n, 'document')
   }
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null

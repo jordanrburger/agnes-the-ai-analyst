@@ -11,3 +11,6 @@
 - The Artifacts list calls its things artifacts: the kind "Page" is now "Artifact" (old `kind=Page` links keep
   working), and New page / the New page dialog are New artifact. Group rows in every list are sentence case
   instead of small capitals.
+  In the card grid a space's cover is a small stack of its first documents, so it reads as a container
+  at a glance; an empty space shows the layers mark and says "No documents yet". The line under a card's
+  title wraps instead of cutting off the owner's name.

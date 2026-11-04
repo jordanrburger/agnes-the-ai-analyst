@@ -1,0 +1,50 @@
+.space-stack {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 100%;
+  background: var(--ds-surface-sunken);
+}
+
+.space-stack__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-text-muted);
+}
+
+.space-stack__deck {
+  position: absolute;
+  inset: 24% 22% 7%;
+}
+
+.space-stack__card {
+  position: absolute;
+  inset: auto 0 0;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--ds-surface);
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--ds-text-primary) 8%, transparent),
+    0 2px 6px color-mix(in oklch, var(--ds-text-primary) 10%, transparent);
+  transform-origin: 50% 100%;
+}
+
+.space-stack__card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.space-stack__card[data-depth='1'] {
+  transform: translateY(-16%) scale(0.92);
+}
+
+.space-stack__card[data-depth='2'] {
+  transform: translateY(-30%) scale(0.84);
+}

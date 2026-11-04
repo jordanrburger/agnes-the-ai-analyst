@@ -1,5 +1,6 @@
 import { FileText } from '@keboola/design/icons'
-import { ArtifactCover } from '../../patterns'
+import { useQuery } from '@tanstack/react-query'
+import { ArtifactCover, SpaceStack } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
@@ -89,10 +90,24 @@ export function ArtifactPreview({
   staticOnly?: boolean
 }) {
   const next = useLookNext()
+  if (row.is_space) return <SpacePreview row={row} api={api} />
   const cover = coverImageUrl(row)
   if (cover) return <CoverImage url={cover} title={row.title} next={next} />
   if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
+}
+
+function SpacePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
+  const members = useQuery({
+    queryKey: ['artifacts', 'space-stack', row.id],
+    queryFn: () => api.spaceMembers(row.id),
+    enabled: (row.space_member_count ?? 0) > 0,
+    staleTime: 60_000,
+  })
+  const covers = (members.data?.data ?? [])
+    .slice(0, 3)
+    .map((member) => ({ id: member.id, title: member.title }))
+  return <SpaceStack covers={covers} ratio={PREVIEW_RATIO} />
 }
 
 const CLASSIC_FRAME = {

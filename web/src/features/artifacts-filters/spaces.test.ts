@@ -24,6 +24,7 @@ describe('spaces in the Artifacts list', () => {
   it('says how big a space is and which spaces a document sits in', () => {
     expect(spaceFacts(row({ is_space: true, space_member_count: 1 }))).toBe('1 document')
     expect(spaceFacts(row({ is_space: true, space_member_count: 12 }))).toBe('12 documents')
+    expect(spaceFacts(row({ is_space: true, space_member_count: 0 }))).toBe('No documents yet')
     expect(spaceFacts(row({ spaces: [{ id: 's', title: 'Finance handbook' }] }))).toBe(
       'In Finance handbook',
     )
