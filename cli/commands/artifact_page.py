@@ -144,13 +144,22 @@ def create(
     markdown_source: Path | None = typer.Option(None, exists=True, dir_okay=False),
     summary: str | None = typer.Option(None, help="One or two sentences shown in lists and search."),
     keywords: str | None = typer.Option(None, help="Comma-separated keywords; an empty value means none."),
+    properties_file: Path | None = typer.Option(
+        None, "--properties-file", exists=True, dir_okay=False, help="JSON object of properties for the first revision."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a Markdown or HTML subpage using its parent artifact's permissions."""
+    properties = read_properties_file(properties_file)
     _output(
         api_post(
             f"/api/artifacts/{artifact_id}/pages",
-            json={"title": title, **_content(markdown, html, markdown_source), **_metadata(summary, keywords)},
+            json={
+                "title": title,
+                **_content(markdown, html, markdown_source),
+                **_metadata(summary, keywords),
+                **({"properties": properties} if properties is not None else {}),
+            },
         ),
         artifact_id,
         as_json,

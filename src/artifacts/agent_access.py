@@ -91,7 +91,6 @@ def fence_untrusted(text: str) -> str:
 
 
 def fence_properties(value: Any) -> Any:
-    """Every revision-property text value (and list item) fenced; the keys stay readable."""
     if isinstance(value, dict) and isinstance(value.get("properties"), dict):
         value = {**value, "properties": {k: _fence_property(v) for k, v in value["properties"].items()}}
     if isinstance(value, dict) and isinstance(value.get("data"), list):

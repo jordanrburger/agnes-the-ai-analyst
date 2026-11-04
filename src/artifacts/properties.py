@@ -1,10 +1,3 @@
-"""Revision properties: a small flat map an author attaches to one revision.
-
-One validator for every writer (REST, MCP, CLI, ZIP import), run before a
-revision is hashed or stored. A map is replaced as a whole: omitted means
-inherit from the declared base revision, an object replaces, ``{}`` clears.
-"""
-
 from __future__ import annotations
 
 import json
@@ -72,7 +65,6 @@ def _check_value(key: str, value: Any) -> None:
 
 
 def validate_properties(value: Any) -> dict[str, Any] | None:
-    """The normalized map, or ``None`` when ``value`` is ``None`` (omitted)."""
     if value is None:
         return None
     if not isinstance(value, dict):
@@ -92,14 +84,12 @@ def validate_properties(value: Any) -> dict[str, Any] | None:
 
 
 def as_map(value: Any) -> dict[str, Any]:
-    """A stored ``properties`` jsonb value as a dict (the driver may hand back text)."""
     if isinstance(value, str):
         value = json.loads(value)
     return dict(value) if isinstance(value, dict) else {}
 
 
 def refuse_when_off() -> None:
-    """Writing a map needs the knowledge-spaces switch; inheriting one never does."""
     from app.artifacts.knowledge import enabled
 
     if not enabled():

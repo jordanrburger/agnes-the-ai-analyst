@@ -2409,7 +2409,7 @@ def _artifact_comment_payload(
 def _artifact_summary_payload(
     payload: dict, summary: str | None, keywords: list[str] | None, properties: dict | None = None
 ) -> None:
-    """Add a version's ``summary``/``keywords``/``properties`` to a publish body — only the
+    """Add a version's ``summary``/``keywords`` to a publish body — only the
     ones given, so an omitted field stays "not sent" rather than ``null``."""
     if summary is not None:
         payload["summary"] = summary

@@ -470,3 +470,58 @@ def test_a_history_whose_head_is_cleared_still_declares_the_capability(state_bac
     manifest = json.loads(zipfile.ZipFile(io.BytesIO(_export(c, tok, aid))).read(".agnes/manifest.json"))
     assert manifest["required_capabilities"] == ["properties"]
     assert [r["properties"] for r in manifest["revisions"]] == [FIRST, {}]
+
+
+@pytest.mark.parametrize("kind", ["home", "page"])
+def test_an_editor_who_loses_manage_during_the_upload_publishes_nothing(
+    state_backend, seeded_app_both, monkeypatch, kind
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.errors import InsufficientLevel
+    from src.artifacts.service import ArtifactsService
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _create(c, tok, kind, properties=FIRST)
+    revoked = {"on": False}
+    real_upload = ArtifactsService._upload_version_blobs
+    real_reauthorize = ArtifactsService._reauthorize
+
+    def upload(self, **kwargs):
+        real_upload(self, **kwargs)
+        revoked["on"] = True
+
+    def reauthorize(self, actor, artifact, required):
+        if revoked["on"]:
+            raise InsufficientLevel("this change needs the manage level")
+        return real_reauthorize(self, actor, artifact, required)
+
+    monkeypatch.setattr(ArtifactsService, "_upload_version_blobs", upload)
+    monkeypatch.setattr(ArtifactsService, "_reauthorize", reauthorize)
+    refused = _publish(c, tok, aid, page, 1, properties={"kind": "late"})
+    assert refused.status_code in (403, 404), refused.text
+    assert _stored(aid, page) == [FIRST]
+    assert _one(
+        "SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'reserved'", a=aid
+    ) == 0
+
+
+def test_with_the_switch_off_version_reads_leave_properties_out(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _create(c, tok, "home", properties=FIRST)
+    shown = c.get(f"/api/artifacts/{aid}/versions/1", headers=tok).json()
+    assert shown["properties"] == FIRST
+    _knowledge(monkeypatch, on=False)
+    assert "properties" not in c.get(f"/api/artifacts/{aid}/versions/1", headers=tok).json()
+    listed = c.get(f"/api/artifacts/{aid}/versions", headers=tok).json()["data"]
+    assert all("properties" not in v for v in listed)
+
+
+def test_the_orm_models_declare_the_properties_columns_the_migration_adds():
+    from src.models.artifacts import ArtifactPageVersion, ArtifactVersion
+
+    for model in (ArtifactVersion, ArtifactPageVersion):
+        column = model.__table__.c.properties
+        assert not column.nullable and "{}" in str(column.server_default.arg)

@@ -652,6 +652,8 @@ class ArtifactPagesService:
                 if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
                     raise NotFound("Page was removed during publication")
                 self._require_edit(actor, parent)
+                if properties is not None:
+                    self._require_manage(actor, parent)
                 self.artifacts._refuse_if_finalized(parent)
                 if not self.repo.finalize(
                     conn,

@@ -1039,9 +1039,11 @@ class ArtifactsService:
             ),
             self.repo.engine.begin() as conn,
         ):
-            self.repo.get_in(conn, artifact_id, for_update=True)
+            locked = self.repo.get_in(conn, artifact_id, for_update=True)
             if properties is not None:
                 refuse_when_off()
+                if locked is not None:
+                    self._reauthorize(actor, locked, "manage")
             if design_system_ref is not None and not self.repo.lock_design_system_version(
                 conn, *_split_ref(design_system_ref)
             ):

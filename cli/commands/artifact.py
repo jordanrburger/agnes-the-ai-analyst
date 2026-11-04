@@ -333,6 +333,13 @@ def create(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    properties_file: Path | None = typer.Option(
+        None,
+        "--properties-file",
+        exists=True,
+        dir_okay=False,
+        help="JSON object of properties for the first revision.",
+    ),
     cover: Path | None = typer.Option(
         None, "--cover", exists=True, dir_okay=False, help="Cover image (PNG, JPEG, WebP or GIF) for link previews"
     ),
@@ -377,6 +384,9 @@ def create(
     if a is not None:
         body["actions"] = a
     _add_summary(body, summary, summary_file, keywords)
+    properties = read_properties_file(properties_file)
+    if properties is not None:
+        body["properties"] = properties
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
         _fail(resp)

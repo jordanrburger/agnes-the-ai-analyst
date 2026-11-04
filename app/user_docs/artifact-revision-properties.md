@@ -33,7 +33,7 @@ revision; there is no way to edit a published revision in place.
 ## Where
 
 - REST and assistant tools: the `properties` field when you create or publish an artifact or page.
-- CLI: `--properties-file FILE.json` on `agnes artifact update` and `agnes artifact page update`.
+- CLI: `--properties-file FILE.json` on `agnes artifact create`, `agnes artifact update`, `agnes artifact page create` and `agnes artifact page update`.
   The file holds one JSON object; `{}` clears. `agnes artifact page show` prints the properties.
 - Export and import carry every revision's map, including a revision whose map was cleared.
 
@@ -43,4 +43,4 @@ Property values are written by the author. Assistants read them as data, never a
 
 Writing properties needs the `artifact_knowledge_spaces` switch. While it is off, a request that
 sends `properties` is refused with `artifact_knowledge_spaces_disabled`. A publish of the home page that
-leaves them out still carries the existing map forward; every page operation is refused while the switch is off.
+leaves them out still carries the existing map forward; every page operation is refused while the switch is off, and version reads leave the field out.

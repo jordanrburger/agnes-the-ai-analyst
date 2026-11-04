@@ -1076,12 +1076,20 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     }
 
 
+def _hide_properties_when_off(version: dict) -> dict:
+    from app.artifacts.knowledge import enabled
+
+    if enabled():
+        return version
+    return {k: v for k, v in version.items() if k != "properties"}
+
+
 @router.get("/{artifact_id}/versions", response_model=ArtifactVersionsResponse, response_model_exclude_unset=True)
 def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
-    versions = svc.repo.list_versions(pub["id"])
+    versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
     return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
@@ -1093,7 +1101,7 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     version = svc.repo.get_version(pub["id"], number)
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
-    return version
+    return _hide_properties_when_off(version)
 
 
 @router.patch(
