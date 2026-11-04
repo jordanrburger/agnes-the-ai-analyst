@@ -4,7 +4,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
-from src.sql_gate.dialect_hints import duckdb_equivalent_hint
 from src.sql_gate.functions import DENIED, function_allowed
 from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 from src.sql_safe import SQL_INTROSPECTION_RE
@@ -119,7 +118,7 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
                 return Refusal(
                     "sql_function_not_allowed",
                     400,
-                    message.format(name=function.name) + duckdb_equivalent_hint(function.name),
+                    message.format(name=function.name),
                     subject=function.name,
                 )
             return Refusal(

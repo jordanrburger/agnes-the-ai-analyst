@@ -7,7 +7,6 @@ from src.sql_gate.authorization import (
     _FUNCTION_UNKNOWN_LOCALLY_MESSAGE,
 )
 from src.sql_gate.catalog_view import CatalogView
-from src.sql_gate.dialect_hints import duckdb_equivalent_hint
 from src.sql_gate.parse import ParsedSql
 
 VIEW = CatalogView(
@@ -152,8 +151,7 @@ def test_functions_refused_for_everyone(sql, admin):
 def test_function_refusal_tells_a_missing_duckdb_function_from_a_forbidden_one(sql, name, message):
     refusal = _check(sql)
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
-    hint = "" if message is _FUNCTION_MESSAGE else duckdb_equivalent_hint(name)
-    assert refusal.message == message.format(name=name) + hint
+    assert refusal.message == message.format(name=name)
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():
