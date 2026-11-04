@@ -168,3 +168,18 @@ class TestEffectiveAccessStackHint:
 
         assert body["table_stack_hint"] is None
         assert "auto_data" in {t["table_id"] for t in body["tables"]}
+
+
+
+def test_a_co_session_is_told_the_table_is_missing_for_a_participant_and_not_to_retry():
+    from app.auth.session_principal import SessionPrincipal
+    from src.rbac import table_not_in_stack_message
+
+    co = SessionPrincipal(
+        session_id="s2",
+        participant_user_ids=["u1", "u2"],
+        participant_emails=["a@example.com", "b@example.com"],
+        intersection={"table": frozenset()},
+    )
+    detail = table_not_in_stack_message("margins", co)
+    assert "shared conversation" in detail and "Retrying" in detail and "agnes pull" not in detail

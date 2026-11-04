@@ -7,8 +7,6 @@ authorization itself flows through ``app.auth.access`` — this file is a
 shim mapping the table-grain helpers onto the generic resource_grants check.
 """
 
-from typing import Optional
-
 import duckdb
 from fastapi import HTTPException
 
@@ -33,7 +31,7 @@ def _credential_surface(user) -> str:
 
 
 def table_not_in_stack_message(
-    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
+    table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
 ) -> str:
     """Standardized 403 detail string for table-access denial.
 
@@ -106,6 +104,9 @@ def table_not_in_stack_message(
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop."
         )
+    principal_refusal = _restricted_principal_refusal(table_id, user)
+    if principal_refusal is not None:
+        return principal_refusal
     addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
@@ -120,6 +121,70 @@ def table_not_in_stack_message(
     )
 
 
+_NO_RETRY = "Retrying this table, or another spelling of it, will be refused the same way."
+
+
+def _agent_name(agent_id: str) -> str:
+    from src.repositories import agents_repo
+
+    try:
+        row = agents_repo().get_by_id(agent_id, include_managed=True) or {}
+    except Exception:  # noqa: BLE001
+        row = {}
+    return str(row.get("name") or row.get("slug") or "this agent")
+
+
+def _person_reads(user_id: str, table_id: str) -> bool:
+    try:
+        return can_access_table({"id": user_id, "credential_surface": "stack"}, table_id)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _agent_gap(table_id: str, principal) -> str:
+    caller_id = principal.caller_user_id
+    if caller_id and caller_id != principal.owner_user_id and not _person_reads(caller_id, table_id):
+        return (
+            f"{principal.caller_email}, who is running this shared agent, cannot read it, and the agent reads "
+            f"only what the person running it can. They need a Data Package that holds it in their stack"
+        )
+    if not _person_reads(principal.owner_user_id, table_id):
+        return (
+            f"its owner {principal.owner_email} cannot read it either. The owner needs a Data Package that "
+            f"holds it in their stack first"
+        )
+    return (
+        f"it is not attached to the agent. Its owner {principal.owner_email} can attach it, or the Data "
+        f"Package that holds it, under 'What it can reach' in the agent builder"
+    )
+
+
+def _agent_refusal(table_id: str, principal) -> str:
+    return (
+        f"Table '{table_id}' is outside what agent '{_agent_name(principal.agent_id)}' can read: "
+        f"{_agent_gap(table_id, principal)}. {_NO_RETRY} Tell the user which table this agent could not read "
+        f"and what access is missing."
+    )
+
+
+def _co_session_refusal(table_id: str) -> str:
+    return (
+        f"Table '{table_id}' is not readable by every person in this shared conversation, and a shared "
+        f"conversation reads only the tables all its participants can read. {_NO_RETRY} Tell the participants "
+        f"which table is missing; it becomes readable once each of them has it in their stack."
+    )
+
+
+def _restricted_principal_refusal(table_id: str, user) -> str | None:
+    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+
+    if isinstance(user, AgentPrincipal):
+        return _agent_refusal(table_id, user)
+    if isinstance(user, SessionPrincipal):
+        return _co_session_refusal(table_id)
+    return None
+
+
 def _registry_row_of(table_ref: str) -> dict | None:
     from src.repositories import table_registry_repo
 
@@ -129,13 +194,12 @@ def _registry_row_of(table_ref: str) -> dict | None:
     )
 
 
-def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
+def addable_packages_of_table(user, table_ref: str, conn: duckdb.DuckDBPyConnection | None = None) -> list[dict]:
     if not isinstance(user, dict) or not user.get("id"):
         return []
     from app.resource_types import ResourceType
     from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
     from src.repositories import data_packages_repo
-
     from src.table_retirement import retirement_of
 
     try:
@@ -170,7 +234,7 @@ def unsubscribed_package_hint(user, table_ref: str, conn: duckdb.DuckDBPyConnect
 def require_table_access(
     user: dict,
     table_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> None:
     """Convenience: ``can_access_table`` or raise 403 with the standard
     message. Centralizes the deny path so every CLI surface returns the
@@ -186,7 +250,7 @@ def require_table_access(
 def can_access_table(
     user,  # dict | Principal
     table_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> bool:
     """True iff the user can read ``table_id``.
 
@@ -345,10 +409,10 @@ _DERIVED_SOURCE_TYPES = ("collection", "data_app")
 _OWNER_SCAN_LIMIT = 100_000
 
 
-def _derived_owners() -> dict[tuple[str, str], Optional[str]]:
+def _derived_owners() -> dict[tuple[str, str], str | None]:
     from src.repositories import data_apps_repo, file_corpora_repo
 
-    owners: dict[tuple[str, str], Optional[str]] = {}
+    owners: dict[tuple[str, str], str | None] = {}
     for corpus in file_corpora_repo().list(limit=_OWNER_SCAN_LIMIT):
         owners[("collection", corpus["id"])] = corpus.get("created_by")
     for app in data_apps_repo().list(include_drafts=True, limit=_OWNER_SCAN_LIMIT):
@@ -392,7 +456,7 @@ def hidden_from_admin(user_id: str, table_ids: list[str]) -> frozenset[str]:
     return _hidden_derived_ids(user_id, [row for row in (repo.get(t) for t in table_ids) if row])
 
 
-def _admin_table_ids(user_id: str) -> Optional[list[str]]:
+def _admin_table_ids(user_id: str) -> list[str] | None:
     from app.auth.super_admin import user_reaches_private_content
     from src.request_memo import memoized
 
@@ -401,7 +465,7 @@ def _admin_table_ids(user_id: str) -> Optional[list[str]]:
     return memoized(("admin_table_ids", user_id), lambda: _admin_table_ids_uncached(user_id))
 
 
-def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
+def _admin_table_ids_uncached(user_id: str) -> list[str] | None:
     from src.repositories import table_registry_repo
 
     rows = table_registry_repo().list_all()
@@ -432,8 +496,8 @@ def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[
 def get_accessible_ids(
     user,  # dict | Principal
     resource_type: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
-) -> Optional[frozenset]:
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> frozenset | None:
     """Grant-based accessible id set for ``resource_type``. ``None`` means
     "all" (admin).
 
@@ -480,8 +544,8 @@ def get_accessible_ids(
 
 def get_accessible_tables(
     user,  # dict | Principal
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
-) -> Optional[list[str]]:
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> list[str] | None:
     """List of table IDs the user can read. ``None`` means "all" (admin).
 
     Stack-gated for analysts: the set is
@@ -548,8 +612,8 @@ def get_accessible_tables(
         if admin_reach(user, conn, rolling_out=True):
             return _admin_table_ids(user_id)
 
-        from app.services.stack_resolver import StackResolver
         from app.resource_types import ResourceType
+        from app.services.stack_resolver import StackResolver
 
         resolver = StackResolver(conn)
         pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
