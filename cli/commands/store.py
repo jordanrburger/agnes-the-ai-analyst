@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
 import typer
 
 from cli.lib.user_input import read_user_text
@@ -395,7 +396,7 @@ def _print_review_findings(sub: dict) -> None:
 def _review_in_flight(entity_id: str) -> bool:
     try:
         status = api_get_json(f"/api/store/entities/{entity_id}/status")
-    except V2ClientError:
+    except (V2ClientError, httpx.TransportError):
         return False
     return (status.get("submission") or {}).get("status") in ("pending_inline", "pending_llm")
 
