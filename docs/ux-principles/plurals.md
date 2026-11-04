@@ -1,6 +1,6 @@
 # plurals
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A count shown with its word uses the word that agrees with the count ("1 table", "0 tables", "3 people") and writes the count in the viewer's locale; every count-and-word pair, and every word chosen by a count, comes from the one shared helper.
 
