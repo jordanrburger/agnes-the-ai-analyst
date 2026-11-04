@@ -446,10 +446,11 @@ def test_a_page_over_the_section_limit_is_remembered_and_recomputed_when_the_lim
 
     outline = _outline(c, tok, aid, page)
     assert (outline["status"], outline["sections"]) == ("too_many", [])
-    row = "SELECT created_at, status, section_count FROM artifact_revision_outlines WHERE artifact_id = :a"
-    before = _sql(row, a=aid)
+    row = "SELECT created_at, status, section_count FROM artifact_revision_outlines WHERE page_id = :p AND revision = 1"
+    canonical = outline["canonical_id"]
+    before = _sql(row, p=canonical)
     assert _outline(c, tok, aid, page)["status"] == "too_many"
-    assert _sql(row, a=aid) == before and before[0]["section_count"] == 4
+    assert _sql(row, p=canonical) == before and before[0]["section_count"] == 4
     refused = c.put(
         f"{_base(aid, page)}/sections/sec_0123456789abcdef", json=_body({"sha256": "0" * 64}, "# x\n"), headers=tok
     )
@@ -459,7 +460,7 @@ def test_a_page_over_the_section_limit_is_remembered_and_recomputed_when_the_lim
     monkeypatch.setattr("src.artifacts.section_edit.max_sections", lambda: 100)
     grown = _outline(c, tok, aid, page)
     assert grown["status"] == "ok" and len(grown["sections"]) == 4
-    assert _sql(row, a=aid)[0]["status"] == "ok"
+    assert _sql(row, p=canonical)[0]["status"] == "ok"
 
 
 def test_an_html_page_has_no_sections(state_backend, seeded_app_both, monkeypatch):
