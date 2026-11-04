@@ -1,7 +1,7 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
-import { formatNumber, formatPercent } from '../../patterns/numberFormat'
+import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -62,19 +62,17 @@ function valueOf(row: Row): number | null {
 
 export function formatValue(value: number, unit: string | null): string {
   const upper = unit?.toUpperCase() ?? ''
-  if (CURRENCIES.has(upper))
-    return new Intl.NumberFormat('en', {
-      style: 'currency',
-      currency: upper,
-      notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
-      maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
-    }).format(value)
+  if (CURRENCIES.has(upper)) {
+    const large = Math.abs(value) >= 10_000
+    return formatMoney(value, upper, { digits: large ? 2 : 0, minDigits: 0, compact: large })
+  }
   if (unit === '%')
     return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
-  return new Intl.NumberFormat('en', {
-    notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
-    maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
-  }).format(value)
+  const large = Math.abs(value) >= 100_000
+  return formatNumber(value, {
+    digits: large ? 2 : Number.isInteger(value) ? 0 : 1,
+    compact: large,
+  })
 }
 
 const percentSize = (value: number, base: number) => ({

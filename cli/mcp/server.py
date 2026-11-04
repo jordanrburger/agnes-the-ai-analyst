@@ -2171,12 +2171,15 @@ def data_app_stop(slug: str) -> dict:
 
 @tool(read_only=False, destructive=True)
 def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
-    """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
+    """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
     secrets, the git repository Agnes hosts for it with its whole history and
     its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
-    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    the catalog for an admin. A linked app only loses its registry row and
+    collaborators: the groups that can open it are kept and get it back only if
+    an MCP server lists it again under the same slug; an app linked again by
+    hand starts shared with nobody. There is no undo, so ``confirm_slug`` must repeat
     ``slug`` exactly; ask the user before calling.
 
     Args:
