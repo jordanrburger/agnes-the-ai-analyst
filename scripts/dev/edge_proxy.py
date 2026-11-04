@@ -9,8 +9,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HOP_BY_HOP = frozenset(
     {
         "connection",
-        "content-length",
-        "host",
         "keep-alive",
         "proxy-authenticate",
         "proxy-authorization",
@@ -20,6 +18,7 @@ HOP_BY_HOP = frozenset(
         "upgrade",
     }
 )
+REQUEST_SKIPPED = HOP_BY_HOP | {"content-length", "host"}
 SIGN_IN_URL = "https://team.cloudflareaccess.example/cdn-cgi/access/login"
 
 
@@ -30,31 +29,39 @@ def make_handler(upstream: tuple[str, int], host: str, allow: list[str], require
         def log_message(self, *args) -> None:
             return None
 
-        def reply(self, status: int, headers: list[tuple[str, str]], body: bytes) -> None:
+        def start(self, status: int, headers: list[tuple[str, str]]) -> None:
             print(f"{self.command} {self.path} -> {status}", file=sys.stderr, flush=True)
             self.send_response(status)
             for name, value in headers:
                 self.send_header(name, value)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            self.close_connection = True
+
+        def refuse(self, status: int, headers: list[tuple[str, str]], body: bytes) -> None:
+            self.start(status, [*headers, ("Content-Length", str(len(body)))])
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def forward(self) -> None:
             if any(not self.headers.get(name) for name in required):
-                return self.reply(302, [("Location", SIGN_IN_URL)], b"")
+                return self.refuse(302, [("Location", SIGN_IN_URL)], b"")
             if allow and not any(self.path.startswith(prefix) for prefix in allow):
-                return self.reply(403, [("Content-Type", "text/plain")], b"blocked by the edge path allowlist")
+                return self.refuse(403, [("Content-Type", "text/plain")], b"blocked by the edge path allowlist")
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in REQUEST_SKIPPED}
             headers["Host"] = host
             headers["X-Forwarded-Proto"] = "https"
             connection = http.client.HTTPConnection(*upstream, timeout=120)
             connection.request(self.command, self.path, body=body, headers=headers)
             response = connection.getresponse()
-            payload = response.read()
-            passed = [(k, v) for k, v in response.getheaders() if k.lower() not in HOP_BY_HOP]
-            self.reply(response.status, passed, payload)
+            self.start(response.status, [(k, v) for k, v in response.getheaders() if k.lower() not in HOP_BY_HOP])
+            if self.command == "HEAD":
+                return
+            while chunk := response.read1(65536):
+                self.wfile.write(chunk)
+                self.wfile.flush()
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = forward
 
@@ -66,7 +73,8 @@ def main() -> None:
         description=(
             "Stand in for a network edge in front of a local Agnes: rewrite the Host header, allow only some "
             "path prefixes, and optionally answer 302 to an access sign-in page unless named headers are sent. "
-            "Every request and its status goes to stderr, so the paths a CLI command needs can be read off."
+            "Every request and its status goes to stderr, so the paths a CLI command needs can be read off. "
+            "Responses are streamed, so server-sent events pass through."
         )
     )
     parser.add_argument("--listen-port", type=int, default=9101)
