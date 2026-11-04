@@ -323,7 +323,7 @@ def test_graph_tools_fence_document_text_and_stay_in_budget(pg_env, repo, mcp_ca
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE corpus_files SET filename = :name WHERE id = 'cf_a1'"), {"name": PLANTED})
 
-    poisoned = {"quote": PLANTED, "attrs": {"status": PLANTED}}
+    poisoned = {"quote": PLANTED, "attrs": {"status": PLANTED, PLANTED: "active"}}
     evidence = {"corpus_file_id": "cf_a1", "corpus_id": CORPUS_A, "file_sha256": "sha1"}
     client = repo.create_node(type="client", natural_key=PLANTED, corpus_id=CORPUS_A)
     other = repo.create_node(type="client", natural_key="other", corpus_id=CORPUS_A)

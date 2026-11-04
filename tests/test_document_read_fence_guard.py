@@ -143,7 +143,7 @@ def _unfenced(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value] if PLANTED in _FENCED.sub("", value) else []
     if isinstance(value, dict):
-        return [s for v in value.values() for s in _unfenced(v)]
+        return [s for k, v in value.items() for s in (*_unfenced(k), *_unfenced(v))]
     if isinstance(value, list):
         return [s for v in value for s in _unfenced(v)]
     return []

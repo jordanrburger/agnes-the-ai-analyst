@@ -25,6 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
@@ -484,6 +485,15 @@ GRAPH_CONTENT_NOTICE = (
 )
 
 
+_PLAIN_ATTR_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+
+def _fence_attr_name(name: str) -> str:
+    from src.artifacts.agent_access import fence_untrusted
+
+    return name if _PLAIN_ATTR_NAME.fullmatch(name) else fence_untrusted(name)
+
+
 def _fence_strings(value: Any) -> Any:
     from src.artifacts.agent_access import fence_untrusted
 
@@ -492,7 +502,7 @@ def _fence_strings(value: Any) -> Any:
     if isinstance(value, list):
         return [_fence_strings(item) for item in value]
     if isinstance(value, dict):
-        return {key: _fence_strings(item) for key, item in value.items()}
+        return {_fence_attr_name(key): _fence_strings(item) for key, item in value.items()}
     return value
 
 
@@ -502,7 +512,7 @@ def _fence_projected_attrs(attrs: Any) -> Any:
     fenced: dict[str, Any] = {}
     for key, projected in attrs.items():
         field = next((f for f in ("value", "values") if isinstance(projected, dict) and f in projected), None)
-        fenced[key] = (
+        fenced[_fence_attr_name(key)] = (
             {**projected, field: _fence_strings(projected[field])} if field is not None else _fence_strings(projected)
         )
     return fenced

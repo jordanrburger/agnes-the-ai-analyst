@@ -7620,8 +7620,8 @@ repository directly — facts have no local scope, so every result is labeled
 `[server]` on the CLI's stderr, a deliberate deviation from the `--scope
 auto|local|server` convention (spec §12). The REST routes stay raw for their
 programmatic callers. Every MCP graph tool adds `untrusted: true` and a
-`notice`, and fences aliases, attribute values, quotes, facet labels and
-document names and paths between `UNTRUSTED_ARTIFACT_CONTENT` markers, inside
+`notice`, and fences aliases, attribute values, attribute names that are not
+plain identifiers, quotes, facet labels and document names and paths between `UNTRUSTED_ARTIFACT_CONTENT` markers, inside
 the tool output budget. `agnes graph` fences its table output and adds the flag
 and notice to `--json`.
 
