@@ -64,7 +64,12 @@ describe('panelConversationOf', () => {
       sessionId: 's1',
       beside: true,
       artifacts: [{ artifact_id: 'a', roles: [] }, { artifact_id: 3 }, null, 'x'],
+      saves: [
+        { path: 'p', stamp: 's', state: { status: 'saving' } },
+        { path: 'p', stamp: 's', state: { status: 'saved' } },
+      ],
     })
+    expect(got.saves).toHaveLength(1)
     expect(got.sessionId).toBe('s1')
     expect(got.beside).toBe(true)
     expect(got.artifacts).toHaveLength(1)

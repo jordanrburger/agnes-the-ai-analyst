@@ -431,6 +431,13 @@ describe('AgentPanel · Files', () => {
         sessionId: 's-live',
         beside: true,
         act,
+        saves: [
+          {
+            path: 'uploads/brief.pdf',
+            stamp: 'size:10@2026-10-12T08:00:00Z',
+            state: { status: 'saved', url: '/library/x' },
+          },
+        ],
         artifacts: [
           {
             artifact_id: 'art-1',
@@ -446,6 +453,7 @@ describe('AgentPanel · Files', () => {
     const artifacts = screen.getByRole('region', { name: 'Artifacts' })
     expect(within(artifacts).getByText('Weekly KPI snapshot')).toBeInTheDocument()
     const mine = await screen.findByRole('region', { name: 'This conversation' })
+    expect(within(mine).getByText('Saved to Library')).toBeInTheDocument()
     await userEvent.click(within(mine).getByText('brief.pdf'))
     expect(act).toHaveBeenCalledWith({
       action: 'preview',

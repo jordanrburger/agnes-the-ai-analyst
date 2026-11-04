@@ -7,6 +7,7 @@ import {
   tellParent,
 } from '../agent-conversation/model'
 import type { ConversationArtifact } from './model'
+import type { SavedEntry } from './useLibrarySaves'
 
 export interface ShownSession {
   sessionId: string | null
@@ -78,15 +79,16 @@ export const useArtifactsReport = (
   sessionId: string | null,
   artifacts: readonly ConversationArtifact[],
   beside: boolean,
+  saves: readonly SavedEntry[],
 ) => {
   const sent = useRef<string | null>(null)
   useEffect(() => {
     if (!agentId) return
-    const key = JSON.stringify([agentId, sessionId, beside, artifacts])
+    const key = JSON.stringify([agentId, sessionId, beside, artifacts, saves])
     if (sent.current === key) return
     sent.current = key
-    tellParent({ type: ARTIFACTS_MESSAGE, agentId, sessionId, artifacts, beside })
-  }, [agentId, sessionId, artifacts, beside])
+    tellParent({ type: ARTIFACTS_MESSAGE, agentId, sessionId, artifacts, beside, saves })
+  }, [agentId, sessionId, artifacts, beside, saves])
 }
 
 export const useHistoryPaintedReport = (chatId: string | null, painted: boolean) => {

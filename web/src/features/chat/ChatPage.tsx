@@ -791,6 +791,7 @@ export const ChatPage = ({
     chatId,
     transcriptShown ? session.state.artifacts : NO_ARTIFACTS,
     discuss.dockAvailable,
+    saves.entries,
   )
   const [parentPublishing, setParentPublishing] = useState<SessionFile | null>(null)
   const fileActions = useRef({
@@ -1124,6 +1125,16 @@ export const ChatPage = ({
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
+      {chatId && parentPublishing && (
+        <PublishFileDialog
+          api={api}
+          client={client}
+          chatId={chatId}
+          file={parentPublishing}
+          publicLinks={publicLinks}
+          onClose={() => setParentPublishing(null)}
+        />
+      )}
       {session.loading || lookingForMain ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
@@ -1146,16 +1157,6 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
-              {chatId && parentPublishing && (
-                <PublishFileDialog
-                  api={api}
-                  client={client}
-                  chatId={chatId}
-                  file={parentPublishing}
-                  publicLinks={publicLinks}
-                  onClose={() => setParentPublishing(null)}
-                />
-              )}
               {chatId && lookNext && !panelInParent && (
                 <ConversationFilesPanel
                   key={chatId}

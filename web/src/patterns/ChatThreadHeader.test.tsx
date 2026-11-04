@@ -20,9 +20,8 @@ it('puts the panel toggle after the menu', () => {
       panelToggle={<button type="button">Agent panel</button>}
     />,
   )
-  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
-    'Files',
-    '',
-    'Agent panel',
-  ])
+  const buttons = screen.getAllByRole('button')
+  const menu = screen.getByRole('button', { name: 'More actions' })
+  expect(buttons.at(-1)).toHaveTextContent('Agent panel')
+  expect(buttons.indexOf(menu)).toBeLessThan(buttons.length - 1)
 })

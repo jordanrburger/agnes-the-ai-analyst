@@ -9,6 +9,7 @@ import { SectionHead } from '../agents-list/agentParts'
 import { conversationApi, type SessionFile } from './api'
 import { ConversationArtifactRow } from '../chat/ConversationArtifactRow'
 import { ConversationFileRow } from '../chat/ConversationFileRow'
+import { saveStamp } from '../chat/sessionFiles'
 import type { PanelConversation, PanelFileAction } from './model'
 import { chipLook, fileKind, momentOf, sourceText, type RunCardItem } from './runCardModel'
 
@@ -193,7 +194,11 @@ export function FilesTab({
                   key={f.path}
                   chatId={session}
                   file={f}
-                  saved={undefined}
+                  saved={
+                    conversation.saves.find(
+                      (entry) => entry.path === f.path && entry.stamp === saveStamp(f),
+                    )?.state
+                  }
                   onPreview={() => conversation.act({ action: 'preview', file: f })}
                   onSave={() => conversation.act({ action: 'save', file: f })}
                   onPublish={() => conversation.act({ action: 'publish', file: f })}

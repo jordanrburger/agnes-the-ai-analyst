@@ -10,6 +10,7 @@ import { STATUS_WORDS } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { ConversationArtifact } from '../chat/model'
+import type { SavedEntry } from '../chat/useLibrarySaves'
 import type { SessionFile } from './api'
 
 export const PANEL_MESSAGE = 'agnes:agent-panel'
@@ -36,6 +37,19 @@ export interface PanelConversation {
   sessionId: string | null
   artifacts: readonly ConversationArtifact[]
   beside: boolean
+  saves: readonly SavedEntry[]
+}
+
+const isSavedEntry = (value: unknown): value is SavedEntry => {
+  if (typeof value !== 'object' || value === null) return false
+  const state: unknown = Reflect.get(value, 'state')
+  if (typeof state !== 'object' || state === null) return false
+  const status = Reflect.get(state, 'status')
+  return (
+    typeof Reflect.get(value, 'path') === 'string' &&
+    typeof Reflect.get(value, 'stamp') === 'string' &&
+    (status === 'saving' || (status === 'saved' && typeof Reflect.get(state, 'url') === 'string'))
+  )
 }
 
 const isArtifactRow = (value: unknown): value is ConversationArtifact =>
@@ -48,6 +62,7 @@ export const panelConversationOf = (message: Record<string, unknown>): PanelConv
   sessionId: typeof message.sessionId === 'string' ? message.sessionId : null,
   artifacts: Array.isArray(message.artifacts) ? message.artifacts.filter(isArtifactRow) : [],
   beside: message.beside === true,
+  saves: Array.isArray(message.saves) ? message.saves.filter(isSavedEntry) : [],
 })
 export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
 export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'

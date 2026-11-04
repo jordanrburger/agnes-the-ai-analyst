@@ -1,12 +1,19 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import type { ChatApi } from './api'
 import { fileErrorMessage, saveStamp, type FileRef } from './sessionFiles'
 
 export type SaveState = { status: 'saving' } | { status: 'saved'; url: string }
 
+export interface SavedEntry {
+  path: string
+  stamp: string
+  state: SaveState
+}
+
 export interface LibrarySaves {
   stateOf: (file: FileRef) => SaveState | undefined
+  entries: readonly SavedEntry[]
   save: (file: FileRef, surface: 'chip' | 'drawer') => void
   error: string | null
   clearError: () => void
@@ -50,6 +57,16 @@ export const useLibrarySaves = (client: ChatApi, chatId: string | null): Library
     [client, chatId, states],
   )
 
+  const entries = useMemo(
+    () =>
+      chatId
+        ? Object.entries(states).flatMap(([key, state]) => {
+            const [owner, path, stamp] = key.split('\n')
+            return owner === chatId && path && stamp ? [{ path, stamp, state }] : []
+          })
+        : [],
+    [states, chatId],
+  )
   const clearError = useCallback(() => setError(null), [])
-  return { stateOf, save, error, clearError }
+  return { stateOf, entries, save, error, clearError }
 }

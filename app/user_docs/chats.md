@@ -537,9 +537,8 @@ in two places:
   disappears — once those recent messages no longer touch any artifact,
   except in a conversation opened from an artifact, which always keeps
   that artifact as **discussed**.
-- **In the new look**, there is no strip. The **Files** button, last at the
-  top right of the conversation, counts both and opens the **Files** side
-  panel: artifacts first, writes on top, each saying what
+- **In the new look**, there is no strip. The conversation's **Files**
+  button counts both and opens the **Files** side panel: artifacts first, writes on top, each saying what
   happened (**Published vN**, **Commented on vN**, **Discussed** or
   **Read vN**), then the conversation's files. Click an artifact to open it
   in a new tab, or a file to preview it beside the chat. The ⋮ menu has
@@ -563,12 +562,11 @@ Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 
-- **Copy transcript.** The **Copy transcript** button at the top of a
-  conversation copies the whole thing — your questions, the answers and the
+- **Copy transcript.** **Copy transcript** in a conversation's ⋯ menu
+  copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer. On a phone it's in the
-  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  helping you with a wrong or confusing answer. Each step appears where it happened in the answer,
   with what it was given and what came back (or the error it hit); a very
   long result is shortened and says how long it was. `agnes chat transcript
   <id>` prints the same. Token, cookie, API-key and payment values in the
