@@ -164,6 +164,16 @@ def test_codex_not_installed_is_a_row_and_exit_zero(env, monkeypatch):
     assert set(config(env)["telemetry_grant"]) == {"claude-code"}
 
 
+def test_enable_mints_nothing_when_no_client_can_be_enabled(env, monkeypatch):
+    monkeypatch.setattr("cli.commands.telemetry._claude_installed", lambda: False)
+    r = run("enable", "--client", "claude-code")
+    assert r.exit_code == 1
+    assert env.posts == []
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load() is None
+
+
 def test_501_writes_nothing_and_exits_one(env):
     env.post_status = 501
     r = run("enable")

@@ -234,9 +234,12 @@ def enable_telemetry(
                 "grant": None,
             }
         )
+    claude_ready = "claude-code" in targets and _claude_installed()
+    codex_ready = "codex" in targets and is_default()
+    has_target = claude_ready or codex_ready
     if stored_here:
         probe = _probe_token(server, record["token"], as_json=as_json)
-        if probe == 401:
+        if probe == 401 and has_target:
             previous_token = record["token"]
             rows.append(
                 {
@@ -258,13 +261,13 @@ def enable_telemetry(
                     "grant": None,
                 }
             )
-    else:
+    elif has_target:
         record = _mint(server, as_json=as_json)
         telemetry_token.save(record)
 
     grants = _grants()
     if "claude-code" in targets:
-        if _claude_installed():
+        if claude_ready:
             rows.append(telemetry_setup.install_claude(server, force=force, previous=grants.get("claude-code")))
         else:
             rows.append(
@@ -284,7 +287,7 @@ def enable_telemetry(
                 }
             )
     if "codex" in targets:
-        if is_default():
+        if codex_ready:
             rows.append(
                 telemetry_setup.apply_codex(
                     server, record["token"], force=force, previous=grants.get("codex"), previous_token=previous_token
