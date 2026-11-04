@@ -429,47 +429,47 @@ export function LiveEditor({
       }
       editor.on('update', watch)
       try {
-      await addDroppedFiles(
-        files,
-        {
-          artifactId: artifactIdRef.current,
-          csrfToken,
-          assetsOff: assetsOffRef,
-          begin: (label) => {
-            const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-            beginPending(editor, id, label)
-            return id
+        await addDroppedFiles(
+          files,
+          {
+            artifactId: artifactIdRef.current,
+            csrfToken,
+            assetsOff: assetsOffRef,
+            begin: (label) => {
+              const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+              beginPending(editor, id, label)
+              return id
+            },
+            settle: (id, settled) => {
+              controllers.delete(id)
+              settlePending(editor, id, settled)
+            },
+            signal: (id) => {
+              const controller = new AbortController()
+              controllers.set(id, controller)
+              return controller.signal
+            },
+            progress: (name, fraction) => {
+              const percent = Math.round(fraction * 100)
+              const last = shown.get(name)
+              const key = `asset-upload:${name}`
+              if (last === undefined || percent === 100 || Math.abs(percent - last) >= 10) {
+                shown.set(name, percent)
+                dismissers.set(
+                  name,
+                  toast.info(`Uploading ${name} (${percent}%)`, { id: key, timeout: 15_000 }),
+                )
+              }
+              return () => {
+                shown.delete(name)
+                dismissers.get(name)?.()
+                dismissers.delete(name)
+              }
+            },
+            fail: (text) => toast.error(text),
           },
-          settle: (id, settled) => {
-            controllers.delete(id)
-            settlePending(editor, id, settled)
-          },
-          signal: (id) => {
-            const controller = new AbortController()
-            controllers.set(id, controller)
-            return controller.signal
-          },
-          progress: (name, fraction) => {
-            const percent = Math.round(fraction * 100)
-            const last = shown.get(name)
-            const key = `asset-upload:${name}`
-            if (last === undefined || percent === 100 || Math.abs(percent - last) >= 10) {
-              shown.set(name, percent)
-              dismissers.set(
-                name,
-                toast.info(`Uploading ${name} (${percent}%)`, { id: key, timeout: 15_000 }),
-              )
-            }
-            return () => {
-              shown.delete(name)
-              dismissers.get(name)?.()
-              dismissers.delete(name)
-            }
-          },
-          fail: (text) => toast.error(text),
-        },
-        alt,
-      )
+          alt,
+        )
       } finally {
         editor.off('update', watch)
       }

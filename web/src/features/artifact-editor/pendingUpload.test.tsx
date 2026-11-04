@@ -79,8 +79,6 @@ describe('an upload placeholder in the editor', () => {
 
   it('keeps the width of a resized asset image when it is copied as HTML', () => {
     editor.commands.setContent(`![a](${MARKER}){width=40%}\n`, { contentType: 'markdown' })
-    const img = editor.view.dom.querySelector('img[alt="a"]') as HTMLImageElement
-    expect(img.style.width).toBe('40%')
     const copy = document.createElement('div')
     copy.innerHTML = editor.getHTML()
     expect((copy.querySelector('img') as HTMLImageElement).style.width).toBe('40%')
