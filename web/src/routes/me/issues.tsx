@@ -83,7 +83,8 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId, scope } = Route.useSearch()
+  const routed = Route.useSearch()
+  const { report: openId, scope } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {

@@ -16,7 +16,7 @@ type HealthSearch = { window?: HealthWindow }
 export const Route = createFileRoute('/admin/telemetry_/health')({
   validateSearch: (raw: Record<string, unknown>): HealthSearch => {
     const window = HEALTH_WINDOWS.find((choice) => choice === raw.window)
-    return window && window !== DEFAULT_HEALTH_WINDOW ? { window } : {}
+    return { window: window && window !== DEFAULT_HEALTH_WINDOW ? window : undefined }
   },
   component: AdminTelemetryHealthRoute,
 })

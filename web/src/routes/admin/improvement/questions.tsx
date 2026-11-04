@@ -65,7 +65,8 @@ function QuestionsRoute() {
   const decisions = useMemo(() => decisionsApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const readOnly = !(bootstrap.user.is_admin && bootstrap.user.can_read_transcripts)
   const view = readOnly ? 'open' : (search.view ?? 'open')
   const update = useCallback(
