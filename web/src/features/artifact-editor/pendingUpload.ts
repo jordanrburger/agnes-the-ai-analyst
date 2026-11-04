@@ -53,11 +53,7 @@ function find(editor: Editor, id: string): { pos: number; node: PmNode } | null 
 
 export function beginPending(editor: Editor, id: string, label: string): void {
   if (editor.isDestroyed) return
-  editor
-    .chain()
-    .focus()
-    .insertContent({ type: PENDING_NODE, attrs: { id, label } })
-    .run()
+  editor.chain().focus().insertContent({ type: PENDING_NODE, attrs: { id, label } }).run()
 }
 
 export function settlePending(editor: Editor, id: string, settled: Settled): void {
