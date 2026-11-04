@@ -41396,7 +41396,7 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
-            /** @description Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            /** @description Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired). */
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;

@@ -38,7 +38,7 @@ import {
 } from './api'
 import { UsageCard } from './UsageCard'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
-import { useCandidateFix, type CandidateFailure } from './candidateFix'
+import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { askInChat } from './HomeAsk'
 import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
@@ -138,21 +138,51 @@ const UNPINNABLE_TITLE = 'Can’t pin this number yet'
 const shortTitle = (title: string) =>
   title === tileBlocked(undefined).title ? FAILED_TITLE : title
 
+const dataModeOf = (value: TileData): TileCandidate['data_mode'] | undefined =>
+  value.mode === 'shared' || value.mode === 'viewer' ? value.mode : undefined
+
+function valueFailure(
+  value: TileData,
+  detail: string | undefined,
+  dataMode: TileCandidate['data_mode'] | undefined,
+): CandidateFailure {
+  return {
+    fix: failureFix({ text: detail, dataMode }),
+    detail,
+    connection: value.error_connection?.key,
+  }
+}
+
 function PinnedTile({
+  client,
   pin,
   data,
   isAdmin,
+  brand,
   onRemove,
 }: {
+  client: Client
   pin: HomePin
   data: TileQuery
   isAdmin: boolean
+  brand: string
   onRemove: (pin: HomePin) => void
 }) {
   const label = tileLabel(pin.query_name, pin.query_description)
   const href =
     pin.kind === 'usage' ? undefined : `/artifacts/${encodeURIComponent(pin.artifact_id)}`
   const retry = () => void data.refetch()
+  const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
+  const fix = useCandidateFix({
+    client,
+    candidate: pin,
+    failure: broken
+      ? credentialFailure(valueFailure(broken, broken.error ?? undefined, dataModeOf(broken)))
+      : undefined,
+    brand,
+    retrying: data.isFetching,
+    onRetry: retry,
+  })
   const remove = () => onRemove(pin)
   if (!pin.available) {
     const why = unavailableOf(pin)
@@ -215,7 +245,7 @@ function PinnedTile({
       />
     )
   }
-  const view = tileView(value)
+  const view = tileView(value, dataModeOf(value))
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
@@ -227,7 +257,7 @@ function PinnedTile({
         state={{
           ...view.state,
           title: shortTitle(view.state.title),
-          action: <RetryButton onRetry={retry} />,
+          ...(fix.action ? fix : { action: <RetryButton onRetry={retry} /> }),
         }}
       />
     )
@@ -323,11 +353,7 @@ function candidateState(
     state: { ...view.state, title: shortTitle(view.state.title) },
     broken: true,
     settled: true,
-    failure: {
-      fix: failureFix({ text: view.state.detail, dataMode }),
-      detail: view.state.detail,
-      connection: value.error_connection?.key,
-    },
+    failure: valueFailure(value, view.state.detail, dataMode),
   }
 }
 
@@ -915,7 +941,16 @@ export function Tiles({
       {
         key: pin.id,
         label: tileLabel(pin.query_name, pin.query_description),
-        node: <PinnedTile pin={pin} data={tiles[index]!} isAdmin={isAdmin} onRemove={remove} />,
+        node: (
+          <PinnedTile
+            client={client}
+            pin={pin}
+            data={tiles[index]!}
+            isAdmin={isAdmin}
+            brand={brand}
+            onRemove={remove}
+          />
+        ),
       },
     ]
   })

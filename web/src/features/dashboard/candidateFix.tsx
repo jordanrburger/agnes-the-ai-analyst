@@ -14,6 +14,13 @@ export interface CandidateFailure {
   connection?: string
 }
 
+export type FixTarget = Pick<TileCandidate, 'artifact_id' | 'query_name' | 'artifact_title'>
+
+const CREDENTIAL_FIXES: ReadonlySet<FailureFix> = new Set(['connect', 'data_account'])
+
+export const credentialFailure = (failure: CandidateFailure | undefined) =>
+  failure && CREDENTIAL_FIXES.has(failure.fix) ? failure : undefined
+
 export interface CandidateFix {
   action?: ReactNode
   hint?: string
@@ -46,7 +53,7 @@ export function useCandidateFix({
   onFix,
 }: {
   client: Client
-  candidate: TileCandidate
+  candidate: FixTarget
   failure: CandidateFailure | undefined
   brand: string
   retrying: boolean

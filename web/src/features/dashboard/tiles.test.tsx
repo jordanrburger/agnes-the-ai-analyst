@@ -220,6 +220,44 @@ describe('Your numbers at the pin limit', () => {
   })
 })
 
+describe('a pinned number that fails', () => {
+  const pin = {
+    id: 'pin-1',
+    kind: 'artifact',
+    artifact_id: 'a1',
+    query_name: 'revenue_mtd',
+    query_description: 'Revenue MTD',
+    artifact_title: 'Finance pulse',
+    position: 0,
+    available: true,
+  }
+
+  const failingWith = (value: object) => {
+    const api = client([pin])
+    api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
+    return api
+  }
+
+  it('opens the exact connection when the reader’s own account is not connected', async () => {
+    renderTiles(
+      vi.fn(),
+      failingWith({
+        mode: 'viewer',
+        error: 'credential_missing: connect BigQuery',
+        error_connection: { key: 'bigquery', label: 'BigQuery' },
+      }),
+    )
+    const link = await screen.findByRole('link', { name: 'Connect your account' })
+    expect(link.getAttribute('href')).toContain(encodeURIComponent('credential:bigquery'))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('still offers Retry when the data source did not answer', async () => {
+    renderTiles(vi.fn(), failingWith({ mode: 'viewer', error: 'Gateway Timeout' }))
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
 describe('the Add numbers gallery layout', () => {
   const group = (id: string, n: number) => ({
     id,
