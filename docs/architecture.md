@@ -886,6 +886,7 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
   to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
   routes do not see them, including for admins.
 - Names follow the file through `node_alias_file_sources`, never the collection.
+- A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to.
 - An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
   (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
   only while every anchor collection that exists answers "all". A credential that is
