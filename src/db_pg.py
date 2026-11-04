@@ -364,6 +364,50 @@ def _apply_statement_bound(conn, cursor, statement, parameters, context, execute
         logging.getLogger(__name__).debug("db_pg: the statement bound was not applied", exc_info=True)
 
 
+_bound_connection: contextvars.ContextVar[sa.Connection | None] = contextvars.ContextVar(
+    "agnes_pg_bound_connection", default=None
+)
+
+
+@contextlib.contextmanager
+def bound_connection(conn: sa.Connection) -> Iterator[None]:
+    token = _bound_connection.set(conn)
+    try:
+        yield
+    finally:
+        _bound_connection.reset(token)
+
+
+class _Borrowed:
+    def __init__(self, conn: sa.Connection) -> None:
+        self._conn = conn
+
+    def __enter__(self) -> sa.Connection:
+        return self._conn
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def close(self) -> None:
+        return None
+
+    def __getattr__(self, name: str):
+        return getattr(self._conn, name)
+
+
+class _BoundAwareEngine(sa.Engine):
+    def connect(self):
+        bound = _bound_connection.get()
+        if bound is not None and bound.engine is self and not bound.closed:
+            return _Borrowed(bound)
+        return super().connect()
+
+
+def _install_bound_awareness(engine: sa.Engine) -> None:
+    if type(engine) is sa.Engine:
+        engine.__class__ = _BoundAwareEngine
+
+
 def install_statement_bounds(engine: sa.Engine) -> None:
     if not sa.event.contains(engine, "before_cursor_execute", _apply_statement_bound):
         sa.event.listen(engine, "before_cursor_execute", _apply_statement_bound)
@@ -411,6 +455,7 @@ def get_engine() -> sa.Engine:
                 instrument_engine(_engine)
             except Exception:
                 pass
+        _install_bound_awareness(_engine)
         return _engine
 
 

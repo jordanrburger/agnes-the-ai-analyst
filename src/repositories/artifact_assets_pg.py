@@ -59,6 +59,12 @@ class ArtifactAssetsPgRepository:
         )
         return None if row is None else dict(row)
 
+    def _run_guard(self, conn: Connection, guard: Callable[[Connection], None]) -> None:
+        from src.db_pg import bound_connection
+
+        with bound_connection(conn):
+            guard(conn)
+
     def _next_generation(self, conn: Connection) -> int:
         return int(conn.execute(sa.text("SELECT nextval('artifact_asset_generation_seq')")).scalar_one())
 
@@ -102,7 +108,7 @@ class ArtifactAssetsPgRepository:
         with self.engine.begin() as conn:
             status = self._lock_artifact(conn, artifact_id)
             if status is not None and guard is not None:
-                guard(conn)
+                self._run_guard(conn, guard)
             if status is None:
                 return "missing_artifact", None
             if status == "trashed":
@@ -200,7 +206,7 @@ class ArtifactAssetsPgRepository:
             if self._lock_artifact(conn, artifact_id) is None:
                 return None
             if guard is not None:
-                guard(conn)
+                self._run_guard(conn, guard)
             row = (
                 conn.execute(
                     sa.text(
@@ -293,7 +299,7 @@ class ArtifactAssetsPgRepository:
             if self._lock_artifact(conn, artifact_id) is None:
                 return "missing", None
             if guard is not None:
-                guard(conn)
+                self._run_guard(conn, guard)
             row = self._row(conn, artifact_id, sha256, lock=True)
             if row is None:
                 return "missing", None

@@ -860,3 +860,114 @@ def test_a_late_write_that_lost_its_row_is_swept_once_old_enough_and_nothing_els
     assert result["asset_orphans_deleted"] == 2
     assert old_orphan not in store.objects and wrong_generation not in store.objects
     assert young_orphan in store.objects and unknown_age in store.objects and live["object_key"] in store.objects
+
+
+def test_the_guard_reads_the_artifact_inside_the_mutation_transaction(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from app.api.artifact_assets import _authorizer
+    from src.artifacts.service import service
+    from src.db_pg import get_engine
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    owner = {"id": "analyst1", "email": "analyst@test.com"}
+    authorize = _authorizer(service(), owner, aid)
+    seen: list = []
+    repo_class = type(_repo())
+    real = repo_class.finalize
+
+    def spy(self, *args, guard=None, **kwargs):
+        def wrapped(conn):
+            seen.append(conn.in_transaction())
+            guard(conn)
+
+        return real(self, *args, guard=wrapped, **kwargs)
+
+    monkeypatch.setattr(repo_class, "finalize", spy)
+    _upload(aid, _png(200), store, authorize=authorize)
+    assert seen == [True]
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET owner_user_id = 'admin1' WHERE id = :a"), {"a": aid})
+        authorize()
+        with pytest.raises(ArtifactError):
+            authorize(conn)
+
+
+def test_the_orphan_sweep_reaches_keys_far_past_the_first_batch(state_backend, seeded_app_both, monkeypatch, store):
+    from src.artifacts.gc import gc_assets
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    now = datetime.now(UTC)
+    for n in range(1200):
+        key = f"artifacts/{aid}/assets/{'c' * 64}/{n}"
+        store.objects[key] = b"x"
+        store.modified[key] = now - timedelta(minutes=1)
+    last = f"artifacts/{aid}/assets/{'f' * 64}/1"
+    store.objects[last] = b"x"
+    store.modified[last] = now - timedelta(hours=5)
+
+    result = gc_assets(assets=_repo(), store=store, grace_days=7, now=now, limit=5)
+
+    assert result["asset_orphans_deleted"] == 1 and last not in store.objects
+    assert len([k for k in store.objects if "c" * 64 in k]) == 1200
+
+
+def test_the_guard_of_a_non_owner_editor_and_a_content_grant_agent_opens_no_second_connection(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from app.api.artifact_assets import _authorizer
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.service import service
+    from src.db_pg import get_engine
+    from src.repositories import agents_repo, artifact_agent_content_grants_repo, artifacts_repo, users_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    users_repo().create(id="editor3", email="editor3@test.com", name="Editor Three")
+    agents_repo().create(id="agt_assets", owner_user_id="analyst1", name="Assets", slug="assets-bot")
+    artifact_agent_content_grants_repo().grant(aid, "agt_assets", "analyst1")
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"editor3": "manage"}, actor_id="analyst1")
+    editor = {"id": "editor3", "email": "editor3@test.com"}
+    agent = AgentPrincipal(
+        session_id="s",
+        agent_id="agt_assets",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"artifact": frozenset({aid})},
+    )
+    checkouts: list[int] = []
+    sa.event.listen(get_engine(), "checkout", lambda *_: checkouts.append(1))
+
+    def reserve_with(who, seed: int) -> int:
+        data = _png(seed)
+        guard = _authorizer(service(), who, aid)
+        before = len(checkouts)
+        outcome, _ = _repo().reserve(
+            aid,
+            _sha(data),
+            size=len(data),
+            media_type="image/png",
+            media_class="image",
+            filename=None,
+            actor="analyst1",
+            holder="h",
+            max_bytes=10**9,
+            max_count=100,
+            pending_ttl_s=60,
+            lease_ttl_s=60,
+            guard=guard,
+        )
+        assert outcome == "created"
+        return len(checkouts) - before
+
+    assert reserve_with(editor, 210) == 1
+    assert reserve_with(agent, 211) == 1
