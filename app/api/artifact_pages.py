@@ -331,6 +331,27 @@ class SectionReplaced(BaseModel):
     section: SectionEntry | None = None
 
 
+class MediaConvert(BaseModel):
+    base_version: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    note: str | None = None
+
+
+class MediaConverted(BaseModel):
+    artifact_id: str
+    page_id: str
+    canonical_id: str
+    kind: Literal["home", "page"]
+    published_version: int | None = None
+    converted: int
+    uploaded: int
+    skipped: dict[str, int]
+    inline_bytes_removed: int
+    head_version: int | None = None
+    head_pinned: bool
+    replayed: bool
+
+
 def _sections(svc: Any = Depends(_pages)) -> Any:
     from src.artifacts.section_edit import SectionEditor
 
@@ -408,6 +429,40 @@ def replace_section(
             title=optional.get("title", OMITTED),
             summary=optional.get("summary", OMITTED),
             keywords=optional.get("keywords", OMITTED),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{artifact_id}/pages/{page_id}/convert-media", response_model=MediaConverted)
+def convert_media(
+    artifact_id: str,
+    page_id: str,
+    body: MediaConvert,
+    user: Any = Depends(_require_read),
+    svc: Any = Depends(_pages),
+) -> dict:
+    """Move the inline base64 images and media of one page into stored assets and publish one new revision.
+
+    Editor access or an agent content grant. `base_version` must be the newest revision of the page
+    (`409 base_not_head` otherwise). Only PNG, JPEG, GIF and WebP images, MP4 and WebM video and MP3 and Ogg
+    audio in `img`, `video`, `audio` and `source` attributes and Markdown images are converted; everything
+    else stays inline and is counted in `skipped`. The conversion is all or nothing: a page with more than
+    `artifacts.limits.max_media_conversions_per_call` media, or whose result would pass the asset limits, is
+    refused before anything is uploaded. Nothing to convert answers `200` with `published_version: null`.
+    Retrying the same `idempotency_key` returns the original counts. Answers `404
+    artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+    """
+    from src.artifacts.media_conversion import MediaConverter
+
+    try:
+        return MediaConverter(svc).convert(
+            actor=_actor(user[0], level=user[2]),
+            artifact_id=artifact_id,
+            page_id=page_id,
+            base_version=body.base_version,
+            idempotency_key=body.idempotency_key,
+            note=body.note,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

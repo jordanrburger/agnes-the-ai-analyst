@@ -23,6 +23,22 @@ file already stored instead of storing it twice. If an upload is cut off, send t
 If {{ brand }} answers that the upload is in progress or the asset is being deleted, wait a moment and
 send it again.
 
+## Move images that are already inside a page
+
+A page can carry images and media as long base64 text (`data:` addresses), which makes it heavy to
+open and to edit. An editor runs `agnes artifact page convert-media <artifact> <page> --base-version N`
+to store those as files and publish one new revision of the page that points at them. It converts
+images and media of the types above in Markdown images and in the `src` of `img`, `video`, `audio` and
+`source` tags and the `poster` of `video`; links, scripts, styles, comments, code examples and files of
+any other type (SVG included) stay as they are and are counted in the answer. A page written as HTML keeps
+its HTML; media that appears only in its Markdown companion stays inline too.
+
+The conversion is all or nothing: if the page has more media than the admin's per-call limit, would
+pass the limit of distinct files on one page or the artifact's storage limits, nothing is changed and
+nothing is stored. The same happens when {{ brand }} cannot tell with certainty how the page would be read, for example a tag that is never closed or an `<svg>` that holds images; the answer names the construct. The base version must be the newest revision, so read the page again if someone else
+published first. Retrying with the same key returns the original answer. Earlier revisions keep their
+inline media, so the artifact's storage grows first and is not released by the conversion.
+
 ## Limits and cleanup
 
 A single file, the size of all files of one artifact and the number of files are capped; an admin

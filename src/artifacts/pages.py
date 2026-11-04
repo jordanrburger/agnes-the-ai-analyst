@@ -377,6 +377,7 @@ class ArtifactPagesService:
         summary_source: str | None = None,
         section_hint: Any = None,
         properties: Any = None,
+        in_version_txn: Any = None,
     ) -> dict:
         parent = self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -422,6 +423,7 @@ class ArtifactPagesService:
             summary_source=summary_source if checked["summary"] else None,
             section_hint=section_hint,
             properties=checked["properties"],
+            in_version_txn=in_version_txn,
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -525,6 +527,7 @@ class ArtifactPagesService:
         summary_source: str | None = None,
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
+        in_version_txn: Any = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -673,6 +676,8 @@ class ArtifactPagesService:
                 record(conn, artifact_id, page_id, number, revision_links)
                 record_outline(conn, artifact_id, page_id, number, base_version, revision_outline)
                 asset_refs.record(conn, artifact_id, page_id, number, revision_assets)
+                if in_version_txn is not None:
+                    in_version_txn(conn, artifact_id, number)
         except Exception as exc:
             with self.repo.engine.begin() as conn:
                 self.repo.abort(conn, page_id, number)

@@ -939,6 +939,7 @@ class ArtifactsService:
                 summary_source=summary_source,
                 section_hint=section_hint,
                 properties=properties,
+                in_version_txn=in_version_txn,
             )
         if import_ctx is not None:
             return self._replay_version(
@@ -1704,6 +1705,7 @@ class ArtifactsService:
         section_hint: Any = None,
         revision_title: str | None = None,
         properties: Any = None,
+        inherit_design: bool = False,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1777,9 +1779,11 @@ class ArtifactsService:
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
             design_system_ref=change,
-            design_systems=self._design_repo(content, change, fallback=section_hint is not None and base),
+            design_systems=self._design_repo(
+                content, change, fallback=(section_hint is not None or inherit_design) and base
+            ),
             design_store=self.store,
-            fallback_design_ref=base.get("design_system_ref") if section_hint is not None else None,
+            fallback_design_ref=base.get("design_system_ref") if (section_hint is not None or inherit_design) else None,
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),

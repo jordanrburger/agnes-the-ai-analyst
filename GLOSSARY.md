@@ -378,6 +378,10 @@ _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedbac
 An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
 _Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
 
+**Media conversion**:
+An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
+_Avoid_: Media migration, extraction, optimize (for the action)
+
 **Page (Artifact kind)**:
 An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
 _Avoid_: Document, doc (an uploaded file in the Library), report (as the name of the kind)

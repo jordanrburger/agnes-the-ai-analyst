@@ -66815,6 +66815,125 @@
         "title": "McpTurnResponse",
         "type": "object"
       },
+      "MediaConvert": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "base_version",
+          "idempotency_key"
+        ],
+        "title": "MediaConvert",
+        "type": "object"
+      },
+      "MediaConverted": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "converted": {
+            "title": "Converted",
+            "type": "integer"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "inline_bytes_removed": {
+            "title": "Inline Bytes Removed",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped",
+            "type": "object"
+          },
+          "uploaded": {
+            "title": "Uploaded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "converted",
+          "uploaded",
+          "skipped",
+          "inline_bytes_removed",
+          "head_pinned",
+          "replayed"
+        ],
+        "title": "MediaConverted",
+        "type": "object"
+      },
       "MediaUpload": {
         "properties": {
           "accept": {
@@ -173122,6 +173241,90 @@
           }
         },
         "summary": "Read Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": {
+      "post": {
+        "description": "Move the inline base64 images and media of one page into stored assets and publish one new revision.\n\nEditor access or an agent content grant. `base_version` must be the newest revision of the page\n(`409 base_not_head` otherwise). Only PNG, JPEG, GIF and WebP images, MP4 and WebM video and MP3 and Ogg\naudio in `img`, `video`, `audio` and `source` attributes and Markdown images are converted; everything\nelse stays inline and is counted in `skipped`. The conversion is all or nothing: a page with more than\n`artifacts.limits.max_media_conversions_per_call` media, or whose result would pass the asset limits, is\nrefused before anything is uploaded. Nothing to convert answers `200` with `published_version: null`.\nRetrying the same `idempotency_key` returns the original counts. Answers `404\nartifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "convert_media_api_artifacts__artifact_id__pages__page_id__convert_media_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaConvert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaConverted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Convert Media",
         "tags": [
           "artifacts"
         ]

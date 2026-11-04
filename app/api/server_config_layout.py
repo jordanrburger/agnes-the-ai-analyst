@@ -1203,6 +1203,21 @@ FIELDS: dict[str, _Field] = {
         "help": "How many sections (headings) one Markdown page revision is outlined with, 1 to 20,000. "
         "A page over it cannot be edited by section.",
     },
+    "artifacts.limits.max_media_conversions_per_call": {
+        "label": "Media replaced per conversion",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most inline images or media one page conversion replaces in a single call, 1 to 200. "
+        "A page with more is refused before anything is uploaded.",
+    },
+    "artifacts.limits.max_concurrent_media_conversions": {
+        "label": "Concurrent media conversions",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

@@ -106,6 +106,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_asset_refs": ["artifact_id", "sha256", "holder_kind", "holder_id", "revision"],
     "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
     "artifact_revision_outlines": ["page_id", "revision"],
+    "artifact_media_conversions": ["page_id", "publish_token"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],

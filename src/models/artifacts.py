@@ -1487,6 +1487,27 @@ class ArtifactRevisionOutline(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactMediaConversion(Base):
+    __tablename__ = "artifact_media_conversions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_media_conversions_page",
+            ondelete="CASCADE",
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    publish_token: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int | None] = mapped_column(Integer)
+    converted: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded: Mapped[int] = mapped_column(Integer, nullable=False)
+    skipped: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    inline_bytes_removed: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (

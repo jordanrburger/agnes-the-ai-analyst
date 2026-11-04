@@ -3519,6 +3519,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
     "max_sections_per_revision": 2000,
+    "max_media_conversions_per_call": 200,
+    "max_concurrent_media_conversions": 2,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

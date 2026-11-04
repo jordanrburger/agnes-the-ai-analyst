@@ -1424,6 +1424,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_outline",
     "artifact_page_section_read",
     "artifact_page_section_replace",
+    "artifact_page_convert_media",
     "artifact_link_add",
     "artifact_link_remove",
     "artifact_webhook_add",
@@ -2184,6 +2185,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_outline",
             "artifact_page_section_read",
             "artifact_page_section_replace",
+            "artifact_page_convert_media",
         }
     try:
         from app.switches import switch_value
@@ -14285,6 +14287,37 @@ def register_foundation_tools(
                 **({"title": title} if title is not None else {}),
                 **({"summary": summary} if summary is not None else {}),
                 **({"keywords": keywords} if keywords is not None else {}),
+            },
+        )
+        return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Update Inline Media Of An Artifact Page")
+    async def artifact_page_convert_media(
+        artifact_id: str,
+        page_id: str,
+        base_version: int,
+        idempotency_key: str,
+        note: str | None = None,
+    ) -> dict:
+        """Move the inline base64 images and media of a page into stored assets and publish one new revision, as an Editor or explicitly granted agent.
+
+        base_version must be the newest revision of the page (base_not_head
+        otherwise). Only PNG, JPEG, GIF and WebP images, MP4 and WebM video and
+        MP3 and Ogg audio are converted; everything else stays inline and is
+        counted in skipped. All or nothing: a page over
+        artifacts.limits.max_media_conversions_per_call, or whose result would
+        pass the asset limits, is refused before anything is uploaded. Nothing
+        to convert returns published_version null and publishes nothing.
+        Retrying with the same idempotency_key returns the original counts.
+        Mirrors POST /api/artifacts/{id}/pages/{page_id}/convert-media.
+        """
+        body = await _artifact_call(
+            "post",
+            f"{await _artifact_page_path(artifact_id, page_id)}/convert-media",
+            json={
+                "base_version": base_version,
+                "idempotency_key": idempotency_key,
+                **({"note": note} if note is not None else {}),
             },
         )
         return _artifact_page_data(body)
