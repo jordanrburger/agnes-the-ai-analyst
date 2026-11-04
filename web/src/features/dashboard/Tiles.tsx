@@ -323,7 +323,11 @@ function candidateState(
     state: { ...view.state, title: shortTitle(view.state.title) },
     broken: true,
     settled: true,
-    failure: { fix: failureFix({ text: view.state.detail, dataMode }), detail: view.state.detail },
+    failure: {
+      fix: failureFix({ text: view.state.detail, dataMode }),
+      detail: view.state.detail,
+      connection: value.error_connection?.key,
+    },
   }
 }
 

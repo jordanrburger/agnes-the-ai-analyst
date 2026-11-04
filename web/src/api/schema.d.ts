@@ -40420,6 +40420,19 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /** ArtifactErrorConnection */
+        ArtifactErrorConnection: {
+            /**
+             * Key
+             * @description The source connection to connect, as Settings → Connections names it.
+             */
+            key: string;
+            /**
+             * Label
+             * @description The connection's display name.
+             */
+            label: string;
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -41383,6 +41396,8 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
+            /** @description Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;
             /** Name */

@@ -11,6 +11,7 @@ type Client = ReturnType<typeof homeDashboardApi>
 export interface CandidateFailure {
   fix: FailureFix
   detail?: string
+  connection?: string
 }
 
 export interface CandidateFix {
@@ -27,7 +28,10 @@ const whoConnects = (ownerName: string | null) =>
     ? `${ownerName}, its owner, can connect that account or pick another one.`
     : 'Its owner can connect that account or pick another one.'
 
-const CONNECTIONS_HREF = '/settings/connections'
+const connectionsHref = (connection?: string) =>
+  connection
+    ? `/settings/connections?tool=${encodeURIComponent(`credential:${connection}`)}`
+    : '/settings/connections'
 
 const artifactHref = (artifactId: string, section = '') =>
   `/artifacts/${encodeURIComponent(artifactId)}${section}`
@@ -79,7 +83,7 @@ export function useCandidateFix({
     return {
       technical,
       action: (
-        <AppLink href={CONNECTIONS_HREF} className="landing-card__link">
+        <AppLink href={connectionsHref(failure.connection)} className="landing-card__link">
           Connect your account
         </AppLink>
       ),

@@ -362,6 +362,7 @@ class LiveDataService:
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
                 "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
+                "error_connection": result.get("error_connection") if result.get("error") else None,
                 "result_id": result.get("result_id"),
                 "verification": verification,
             }
@@ -909,10 +910,14 @@ class LiveDataService:
                 **dependencies,
             )
         except Exception as exc:
+            from src.source_access.refusals import refused_connection
+
             message = self._error_text(exc)
             log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
             carried = None if _is_authorization_failure(exc) else previous.get(query.name)
-            return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            entry = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            connection = refused_connection(exc)
+            return {**entry, "error_connection": connection} if connection else entry
         return entry
 
     @staticmethod
