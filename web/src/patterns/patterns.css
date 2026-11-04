@@ -608,8 +608,6 @@ tr.is-checked:hover,
   flex: 1 1 auto;
 }
 
-/* A record opened inside a split view under the page header is a detail
-   header, not the index header: it wraps its facts and has no fixed height. */
 .index-page .split-view .page-header--plain .page-header__subtitle {
   min-height: 0;
 }
@@ -840,8 +838,6 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 
 :is(.pattern-section__body, .pattern-section__body > .editable-rows) > .data-table-wrap:last-child {
   margin-bottom: -20px;
-  /* Flush with the card's bottom edge: round with it, or the table's own
-     background paints square over the card's corners. */
   border-bottom-left-radius: var(--ds-radius-card);
   border-bottom-right-radius: var(--ds-radius-card);
 }
@@ -2875,25 +2871,6 @@ tr.is-expired,
   border-top-width: 1px;
   border-top-left-radius: 12px;
   border-top-right-radius: 12px;
-}
-
-/* Sections that share one set of columns read as one table: the column
-   labels show once, on the first section, not again under every group. */
-.index-section--grouped.index-section--shared-columns
-  + .index-section--grouped.index-section--shared-columns
-  thead
-  tr:not(.fbar-grouprow)
-  > th {
-  /* Visually hidden, still announced: each table keeps its column names
-     for screen readers. */
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
 }
 
 .index-section--grouped:not(:has(+ .index-section--grouped)) .data-table {

@@ -120,7 +120,6 @@ function plainHolder(grant: OverviewGrant): Holder {
   }
 }
 
-/** `memory_item` -> `Memory items`, for a type the overview does not list. */
 function typeWords(type: string): string {
   const words = type.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1) + 's'

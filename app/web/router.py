@@ -300,7 +300,7 @@ def _view_as_state(ctx) -> dict | None:
 
         target = users_repo().get_by_id(ticket.target_user_id) or {}
         target_name = str(target.get("name") or "")
-    except Exception:  # noqa: BLE001 — the banner falls back to the email
+    except Exception:
         logger.debug("view-as banner: target name unresolved", exc_info=True)
     return {
         "viewer_email": ticket.viewer_email,

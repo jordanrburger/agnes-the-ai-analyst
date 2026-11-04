@@ -2,15 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
-import {
-  IndexPage,
-  IndexSection,
-  KindTile,
-  Note,
-  SectionTabs,
-  sharedSection,
-  type FacetSelection,
-} from '../../../patterns'
+import { IndexPage, KindTile, Note, SectionTabs, type FacetSelection } from '../../../patterns'
 import { OVERVIEW_KEY, accessApi } from '../../../features/admin-access/api'
 import { RESOURCE_COLUMNS, kindGroups } from '../../../features/admin-access/columns'
 import {
@@ -107,19 +99,20 @@ function AccessResourcesRoute() {
     [overview.data, baseSections, files.data, people.data],
   )
   const facets = useMemo(() => resourceFacets(sections), [sections])
-  // One level of headers: each type is its own section, in family order. Two
-  // stacked levels (Knowledge › Collections) drew identically and read as one.
-  const typeSections = useMemo(
+  const allRows = useMemo(() => sections.flatMap((family) => family.rows), [sections])
+  const typeGroups = useMemo(
     () =>
-      sections.flatMap((family) =>
-        kindGroups(family.rows).map((group) => ({
-          key: group.key,
-          name: String(group.label),
-          about: typeof group.hint === 'string' ? group.hint : '',
-          rows: group.rows,
-        })),
-      ),
-    [sections],
+      kindGroups(allRows).map((group) => ({
+        ...group,
+        label:
+          typeof group.hint === 'string' ? (
+            <span title={group.hint}>{group.label}</span>
+          ) : (
+            group.label
+          ),
+        hint: undefined,
+      })),
+    [allRows],
   )
   const selected = findRow(sections, search.resource)
   const handoffTable = search.resource?.startsWith('table:') ? search.resource.slice(6) : null
@@ -170,63 +163,44 @@ function AccessResourcesRoute() {
           </>
         ) : undefined
       }
-      sharedToolbar={{
-        search: {
-          label: 'Search everything that can be granted',
-          placeholder: 'Search resources…',
-          value: search.q ?? '',
-          onChange: (q) => setSearch({ q: q === '' ? undefined : q }),
-        },
-        facets: {
-          label: 'Filter what can be granted',
-          selection,
-          onChange: (next) =>
-            setSearch(
-              Object.fromEntries(
-                FACET_KEYS.map((k) => [k, (next[k] ?? []).length ? next[k]!.join(',') : undefined]),
-              ),
-            ),
-        },
-        sections: typeSections.map((family) =>
-          sharedSection({
-            id: family.key,
-            name: family.name,
-            noun: 'item',
-            rows: family.rows,
-            isPending: overview.isPending,
-            isError: overview.isError,
-            facets,
-            searchText: resourceSearchText,
-          }),
-        ),
+      query={{
+        data: allRows,
+        isPending: overview.isPending,
+        isError: overview.isError,
+        error: overview.error,
       }}
-      sections={
-        <>
-          {typeSections.map((family) => (
-            <IndexSection<ResourceRow>
-              key={family.key}
-              className="index-section--shared-columns"
-              title={family.about ? <span title={family.about}>{family.name}</span> : family.name}
-              sectionId={family.key}
-              query={{
-                data: family.rows,
-                isPending: overview.isPending,
-                isError: overview.isError,
-                error: overview.error,
-              }}
-              nothingFound={`Nothing in ${family.name} matches your search or filters.`}
-              body={{
-                columns: RESOURCE_COLUMNS,
-                rowKey: (row) => row.key,
-                tableExtraClassName: 'data-table--stack',
-                selectedKey: selected?.key,
-                onRowActivate: open,
-                messages: { loading: 'Loading access…', empty: '', failed },
-              }}
-            />
-          ))}
-        </>
-      }
+      search={{
+        label: 'Search everything that can be granted',
+        placeholder: 'Search resources…',
+        value: search.q ?? '',
+        onChange: (q) => setSearch({ q: q === '' ? undefined : q }),
+        searchText: resourceSearchText,
+      }}
+      facets={{
+        label: 'Filter what can be granted',
+        list: facets,
+        selection,
+        onChange: (next) =>
+          setSearch(
+            Object.fromEntries(
+              FACET_KEYS.map((k) => [k, (next[k] ?? []).length ? next[k]!.join(',') : undefined]),
+            ),
+          ),
+      }}
+      body={{
+        columns: RESOURCE_COLUMNS,
+        rowKey: (row) => row.key,
+        groups: typeGroups,
+        tableExtraClassName: 'data-table--stack',
+        selectedKey: selected?.key,
+        onRowActivate: open,
+        messages: {
+          loading: 'Loading access…',
+          empty: 'Nothing can be granted on this instance yet.',
+          nothingFound: 'Nothing matches your search or filters.',
+          failed,
+        },
+      }}
       aside={{
         open: selected !== undefined,
         label: 'Who has it',

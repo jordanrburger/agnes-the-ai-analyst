@@ -89,7 +89,6 @@ export function AccessByGroup({
   })
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
-  // A double click lands before `busy` re-renders the button disabled.
   const deletingNow = useRef(false)
 
   const groups = overview.data?.groups

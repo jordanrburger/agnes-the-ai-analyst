@@ -36,8 +36,6 @@ html[data-look="next"][data-theme="dark"] {
         --split-view-height: calc(100dvh - var(--shell-gap));
     }
 
-    /* The read-only view-as banner is fixed above everything (view_as.css):
-       the shell starts below it, or the page's first line hides under it. */
     html[data-look="next"][data-ui-layout="rail"] body:has(.rail):has(.view-as-banner) {
         padding-top: calc(var(--shell-gap) + var(--view-as-offset));
         --app-header-height: calc(var(--shell-gap) + var(--view-as-offset));

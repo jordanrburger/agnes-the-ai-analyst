@@ -65,7 +65,6 @@ export function ViewAsButton({
   )
 }
 
-/** The groups a person is in, Everyone last: it is the one every account has. */
 export function personGroups(user: AdminUser) {
   return [...user.groups].sort(
     (a, b) =>
@@ -74,9 +73,6 @@ export function personGroups(user: AdminUser) {
   )
 }
 
-/** `inList` leaves Everyone out: every row would carry it, so it says nothing
-    there. The panel keeps it, because it is where some of their access
-    comes from. */
 export function GroupChips({
   user,
   limit,
@@ -107,8 +103,6 @@ const itemColumns: Column<EffectiveAccessItem>[] = [
     id: 'name',
     header: 'What',
     cell: (item) => {
-      // Everyone-scoped grants come back as "Everyone (workspace)"; the
-      // group is called Everyone everywhere else on this page.
       const via = viaGroups(item)
         .map((g) => (g.kind === 'scope' ? 'Everyone' : g.group_name))
         .join(', ')
@@ -150,8 +144,6 @@ function byType(
     groups.set(item.resource_type, group)
   }
   const sorted = [...groups.values()].sort((a, b) => String(a.label).localeCompare(String(b.label)))
-  // Grants on things that are gone reach nobody; they sit last, apart, so
-  // they neither read as access nor pad the count.
   return removed.length
     ? [
         ...sorted,

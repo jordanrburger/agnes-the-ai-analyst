@@ -32,12 +32,7 @@ export interface SplitViewProps {
   asideOpen?: boolean
   resizableAside?: boolean
   empty?: ReactNode
-  /** Sits inside a page, under its header and tabs, rather than filling the
-      viewport on its own: it fits the rest of the screen and each side
-      scrolls on its own, so the page above never scrolls away. */
   framed?: boolean
-  /** Changing it scrolls the pane back to the top: a new record opens at
-      its header, not where the last one was left. */
   paneKey?: string
 }
 
@@ -64,15 +59,10 @@ function useViewportRest(ref: React.RefObject<HTMLElement | null>, framed: boole
       if (!el) return
       const box = el.getBoundingClientRect()
       const top = box.top + window.scrollY
-      // A framed view leaves room for the page's own bottom padding, so the
-      // page itself never scrolls. Read from the ancestors' styles, never from
-      // the document's height: that one moves with this view's own height.
       const below = framed ? bottomInsets(el) : 0
       setHeight(Math.max(MIN_HEIGHT, window.innerHeight - top - below))
     }
     measure()
-    // Framed, the page around the view can change height after mount (a
-    // header that wraps, a notice that appears): measure again when it does.
     const parent = ref.current?.parentElement
     const observer =
       framed && parent && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null

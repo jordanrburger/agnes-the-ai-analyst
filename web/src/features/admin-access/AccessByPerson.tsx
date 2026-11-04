@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import {
@@ -52,13 +52,16 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
   useEffect(() => {
     setTyped((now) => (now.trim() === term ? now : term))
   }, [term])
+  const latest = useRef({ term, onSearch })
+  useEffect(() => {
+    latest.current = { term, onSearch }
+  })
   useEffect(() => {
     const handle = window.setTimeout(() => {
       const next = typed.trim()
-      if (next !== term) onSearch({ q: next || undefined })
+      if (next !== latest.current.term) latest.current.onSearch({ q: next || undefined })
     }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(handle)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed])
 
   const people = useQuery({
