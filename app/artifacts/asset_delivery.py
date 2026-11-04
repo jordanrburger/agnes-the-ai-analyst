@@ -371,7 +371,7 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
     row = plan.row
     size = int(row["size"])
     headers = base_headers(row, sha256)
-    head_request = request.method == "HEAD"
+    head_request = request.method == "HEAD" or bool(request.scope.get("agnes_head"))
     kind, start, end = choose_range(
         None if head_request else request.headers.get("range"),
         None if head_request else request.headers.get("if-range"),
@@ -406,10 +406,11 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
         apply_asset_headers(busy)
         return busy
     slot = _Slot(semaphore)
-    stream = _SlotStream(_service().store.iter_range(row["object_key"], start, end), None, slot)
     try:
+        stream = _SlotStream(_service().store.iter_range(row["object_key"], start, end), None, slot)
         first = await stream.read()
     except KeyError:
+        slot.release()
         log.warning("artifact asset object is missing: %s", row["object_key"])
         return not_found()
     if first is None:

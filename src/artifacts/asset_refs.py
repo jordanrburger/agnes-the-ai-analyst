@@ -59,6 +59,7 @@ class _Scanner(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._starts = [0]
         self.fed = 0
+        self.consumed = 0
         self.tags: list[Tag] = []
 
     def add(self, text: str) -> None:
@@ -69,9 +70,28 @@ class _Scanner(HTMLParser):
         self.fed += len(text)
         self.feed(text)
 
-    @property
-    def consumed(self) -> int:
-        return self.fed - len(self.rawdata)
+    def _mark(self) -> None:
+        line, column = self.getpos()
+        if line - 1 < len(self._starts):
+            self.consumed = self._starts[line - 1] + column
+
+    def handle_data(self, data: str) -> None:
+        self._mark()
+
+    def handle_endtag(self, tag: str) -> None:
+        self._mark()
+
+    def handle_comment(self, data: str) -> None:
+        self._mark()
+
+    def handle_decl(self, decl: str) -> None:
+        self._mark()
+
+    def handle_pi(self, data: str) -> None:
+        self._mark()
+
+    def unknown_decl(self, data: str) -> None:
+        self._mark()
 
     def _take(self, name: str, attrs: list[tuple[str, str | None]], selfclosing: bool) -> None:
         if name not in TAGS:
@@ -85,9 +105,11 @@ class _Scanner(HTMLParser):
         self.tags.append(Tag(self._starts[line - 1] + column, len(raw), name, tuple(attrs), selfclosing))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._mark()
         self._take(tag, attrs, False)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._mark()
         self._take(tag, attrs, True)
 
 
@@ -159,14 +181,18 @@ class _Rewriter:
     def _emit(self, limit: int) -> str:
         out: list[str] = []
         position = self._base
+        kept: list[Tag] = []
         for tag in self._scanner.tags:
+            if tag.start + tag.length > limit:
+                kept.append(tag)
+                continue
             replacement = _rewritten(tag, self._resolve)
-            if replacement is None or tag.start < position or tag.start + tag.length > limit:
+            if replacement is None or tag.start < position:
                 continue
             out.append(self._buffer[position - self._base : tag.start - self._base])
             out.append(replacement)
             position = tag.start + tag.length
-        self._scanner.tags.clear()
+        self._scanner.tags[:] = kept
         out.append(self._buffer[position - self._base : limit - self._base])
         self._buffer = self._buffer[limit - self._base :]
         self._base = limit
