@@ -223,6 +223,63 @@ def test_transfer_owner_refuses_a_stale_owner_or_a_deleted_agent(repo):
     assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is False
 
 
+def _transfer_neighbours(repo):
+    if hasattr(repo, "conn"):
+        from src.repositories.access_tokens import AccessTokenRepository
+        from src.repositories.agent_webhooks import AgentWebhooksRepository
+
+        return AgentWebhooksRepository(repo.conn), AccessTokenRepository(repo.conn)
+    from src.repositories.access_tokens_pg import AccessTokenPgRepository
+    from src.repositories.agent_webhooks_pg import AgentWebhooksPgRepository
+
+    return AgentWebhooksPgRepository(repo._engine), AccessTokenPgRepository(repo._engine)
+
+
+def _break_token_revocation(repo, broken: bool) -> None:
+    if hasattr(repo, "conn"):
+        names = ("personal_access_tokens", "pat_hidden") if broken else ("pat_hidden", "personal_access_tokens")
+        repo.conn.execute(f"ALTER TABLE {names[0]} RENAME TO {names[1]}")
+        return
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        if broken:
+            conn.execute(
+                sa.text(
+                    "CREATE FUNCTION pat_fail() RETURNS trigger LANGUAGE plpgsql AS "
+                    "$$ BEGIN RAISE EXCEPTION 'injected'; END $$"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "CREATE TRIGGER pat_fail BEFORE UPDATE ON personal_access_tokens "
+                    "FOR EACH ROW EXECUTE FUNCTION pat_fail()"
+                )
+            )
+        else:
+            conn.execute(sa.text("DROP TRIGGER pat_fail ON personal_access_tokens"))
+
+
+def test_transfer_owner_drops_webhooks_and_agent_tokens_or_nothing(repo):
+    webhooks, tokens = _transfer_neighbours(repo)
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    webhooks.create(id="wh1", agent_id="a1", owner_user_id="u1", url="https://example.com/h", secret="s", events="[]")
+    tokens.create(id="t1", user_id="u1", name="t", token_hash="h", prefix="p", agent_id="a1")
+
+    _break_token_revocation(repo, True)
+    with pytest.raises(Exception):
+        repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x")
+    _break_token_revocation(repo, False)
+    assert repo.get_by_id("a1")["owner_user_id"] == "u1"
+    assert [w["id"] for w in webhooks.list_for_agent("a1")] == ["wh1"]
+    assert [t["id"] for t in tokens.list_for_agent("a1", include_revoked=False)] == ["t1"]
+
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is True
+    assert repo.get_by_id("a1")["owner_user_id"] == "u2"
+    assert webhooks.list_for_agent("a1") == []
+    assert tokens.list_for_agent("a1", include_revoked=False) == []
+
+
 def test_get_or_create_default_idempotent(repo):
     d1 = repo.get_or_create_default("u1")
     d2 = repo.get_or_create_default("u1")

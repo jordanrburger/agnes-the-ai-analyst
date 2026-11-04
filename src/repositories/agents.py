@@ -315,12 +315,27 @@ class AgentsRepository:
         return None
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
-        row = self.conn.execute(
-            "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
-            "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
-            [to_user_id, slug, datetime.now(timezone.utc), agent_id, from_user_id],
-        ).fetchone()
-        return row is not None
+        now = datetime.now(timezone.utc)
+        self.conn.execute("BEGIN TRANSACTION")
+        try:
+            row = self.conn.execute(
+                "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
+                "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
+                [to_user_id, slug, now, agent_id, from_user_id],
+            ).fetchone()
+            if row is None:
+                self.conn.execute("ROLLBACK")
+                return False
+            self.conn.execute("DELETE FROM agent_webhooks WHERE agent_id = ?", [agent_id])
+            self.conn.execute(
+                "UPDATE personal_access_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL",
+                [now, agent_id],
+            )
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return True
 
     def soft_delete(self, agent_id: str) -> None:
         self.conn.execute(
