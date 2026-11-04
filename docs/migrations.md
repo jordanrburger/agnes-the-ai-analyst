@@ -275,8 +275,12 @@ old parent, and renumbers it itself when merging `main` conflicts in
 `migrations/HEAD` and nowhere else:
 
 1. *select* lists them, reading revision files as data. A fork, a pull request
-   based on another branch, an id `main` now holds with other content, and the
-   `no-auto-renumber` label each leave a pull request to the notice below.
+   based on another branch, a revision the pull request itself adds or edits
+   whose id `main` now holds with other content, and the `no-auto-renumber`
+   label each leave a pull request to the notice below. A revision it only
+   inherited from an older `main` does not count, even when `main` has rewritten
+   it since: merging `main` takes `main`'s copy. The pull request's own revisions
+   are the files GitHub lists as changed against its merge base.
 2. *prepare* first refuses a branch with a symlink that `main` does not have at
    the same path with the same target (added, retargeted, or gone from `main`).
    It decides from git objects, before reading or writing a file, because the
