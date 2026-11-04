@@ -1,4 +1,4 @@
-caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
 }
 
@@ -27,6 +27,10 @@ migrate = container "Schema migrator" "One-shot container of the Postgres overla
 }
 
 stateApplier = container "DB backend state applier" "Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings the Postgres side-car up or down to match the target flag and, for a backend-switch job an admin queued, stops the app, runs scripts.db_state_migrator in a one-off container (Alembic upgrade, backup, copy, row-count verify, instance.yaml flip) and recreates app and scheduler." "bash, systemd" {
+    tags "Infrastructure"
+}
+
+hostCollector = container "Host telemetry collector" "Opt-in OpenTelemetry Collector the customer-instance module installs as a host systemd service next to the Datadog agent (otel_collector_enabled): host, container, app, Postgres, HTTP/TLS-check and heartbeat metrics plus the compose containers' and host jobs' logs, masked before they leave the host, sent to the operator's OTLP backend." "OpenTelemetry Collector, systemd" {
     tags "Infrastructure"
 }
 

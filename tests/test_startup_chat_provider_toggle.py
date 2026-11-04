@@ -199,6 +199,11 @@ def _render(**overrides) -> str:
         datadog_api_key_secret="",
         datadog_agent_version="",
         datadog_files_b64={},
+        otel_collector_enabled=False,
+        otel_collector_config_b64="",
+        otel_collector_version="",
+        otel_collector_deb_sha256="",
+        otel_collector_token_secret="",
     )
     variables.update(overrides)
     return render_template(TPL.read_text(), variables)

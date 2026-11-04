@@ -537,6 +537,8 @@ ai:
   switch is on, models with a price.
 - **`ai.prices`** maps a model id to its admin-set price, for a model the
   built-in price table does not know (see *Admin-set prices* below).
+- **`ai.providers`** names more AI providers next to the instance's own, each
+  with the models it serves (see *Named providers* below).
 
 A workload is a name from `WORKLOADS` in `src/observability/llm_context.py`,
 the same label the call carries into `llm_calls`; a purpose is the free-text
@@ -664,6 +666,98 @@ that does not parse (an overlay edited by hand) is skipped with one warning in
 the log, and the model prices as before. With the switch off, or with no
 `ai.prices`, every price is exactly what it was before.
 
+### Named providers
+
+`ai.providers` adds AI providers next to the instance's own `ai:` provider,
+for residency (one kind of work stays with a provider in a given region),
+capability (a model the main provider does not serve) and on-prem (a local
+endpoint beside a cloud one). The price gap between providers is small; the
+cost lever is the tier. Each provider is named, lists the model ids it serves,
+and takes the same settings as `ai:` itself:
+
+```yaml
+ai:
+  provider: vertex
+  model: claude-haiku-5-5
+  providers:
+    openai:
+      provider: openai
+      models: [gpt-5-mini]
+    eu-gateway:
+      provider: openai_compat
+      base_url: https://llm.eu.example.com/v1
+      structured_output: json
+      models: [mistral-large-2]
+    eu-vertex:
+      provider: vertex
+      vertex: {project_id: my-eu-project, region: europe-west1}
+      models: [claude-sonnet-5-5]
+  routes:
+    knowledge: gpt-5-mini
+    corporate_memory: mistral-large-2
+```
+
+- **Which calls go there.** With the switch on, a routed decision (source
+  `route:<key>` or `default_tier:<tier>`) whose model a named provider lists is
+  built on that provider; so is a cascade model, and so is each fallback model.
+  A fallback model whose named provider cannot be built is skipped with a
+  warning, and the next one is tried. An agent pin, a feature's own
+  model setting, `ai.model` and the default stay on the `ai:` provider even
+  when a named provider lists the same model, so adding a provider changes no
+  call until a route or tier points at one of its models. A model id is listed
+  by one provider at most; a hand-edited overlay that lists one twice makes
+  its calls fail rather than pick one. A cascade model whose named provider
+  cannot be built (no key, a host outside the allowlist, a kind that needs the
+  runtime) is left out with one warning in the log, so the route's own model
+  still answers and only the rerun is missing; the routes view names the
+  cascade provider's problem.
+- **Kinds.** `anthropic`, `vertex` and `openai_compat` always; `google` and
+  `openai` only while `inprocess_llm_runtime` is on. `openai_compat` takes
+  `base_url` (required), `structured_output` and `verify_ssl`; `vertex` takes
+  `vertex.project_id` (required) and `vertex.region` (default `global`). A
+  named Vertex provider keeps the region and project it names:
+  `ai.vertex.model_regions`, `ANTHROPIC_VERTEX_PROJECT_ID` and
+  `CLOUD_ML_REGION` never move its calls.
+- **Keys.** A provider's key is its own vault row,
+  `ai/providers/<name>/api_key`, set with `agnes admin ai-key set --provider
+  <name>` or `PUT /api/admin/ai/providers/{name}/key`. It is never part of the
+  configuration, and a provider never falls back to the instance's AI key
+  (`ai/api_key`, `ai.api_key`) or the environment: with no key of its own,
+  calls routed to it fail with a message naming the command. Vertex uses
+  Google ADC, as the `ai:` provider does.
+- **A new subprocessor is acknowledged.** A provider is identified by its
+  company or endpoint: Anthropic, Google Cloud (Vertex AI), Google (Gemini
+  API), OpenAI, or the host of an `openai_compat` `base_url`. A save whose
+  `ai.providers` holds one the instance does not use yet (not the `ai:`
+  provider, not `chat.llm.provider`, not a provider already saved) is answered
+  `409 ai_provider_needs_acknowledgement`, naming each new provider, until it
+  is sent with `acknowledge_subprocessor: true` (the editor asks in a dialog;
+  the CLI takes `agnes admin config apply --acknowledge-subprocessor`). The
+  `instance_config.update` audit row records the acknowledged providers under
+  `subprocessors_acknowledged`. Renaming a provider asks nothing; pointing one
+  at a new host asks again.
+- **The allowlist.** An `openai_compat` provider's host must be in
+  `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, which whoever runs the server sets, as
+  for `ai.base_url`. Adding one is an operator step as well as a config edit:
+  a save naming a host outside the list is refused, and a stored provider
+  whose host is later removed shows on the server-config overview and in the
+  routes view, and its calls fail.
+- **Claude-only workloads never use one.** They call the Anthropic SDK with
+  the instance's own credentials, so a save that routes, cascades or falls back
+  one onto a model a named provider lists is refused, and a default tier that
+  lands there (auto-titles on `light`) carries the `provider_not_followed`
+  warning. The agent run review takes only a model id as well and never runs on
+  a named provider.
+- **What is recorded.** A call made on a named provider carries the span
+  attribute `agnes.named_provider`, and its `llm_calls` row has the provider's
+  name in `upstream`.
+- **With the switch off** `ai.providers` is ignored at call time, the key
+  routes answer `404 llm_model_routing_disabled` and the overview lists no
+  provider problems. A save is still checked, and still asks for the
+  acknowledgement: turning the switch on later starts routing to the stored
+  providers without another question, so the question is asked when a
+  provider is saved.
+
 ### Call sites with special rules
 
 - **Claude-only workloads.** `auto_title`, `readiness`, `extraction`, `ocr`,
@@ -765,6 +859,22 @@ error codes, whichever switch state unless the row says otherwise:
 | `ai_fallback_unpriced` | the same as `ai_cascade_unpriced`, for a model in a fallback list |
 | `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
 | `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
+| `ai_provider_bad_name` | an `ai.providers` name is not lowercase letters, digits, dashes and underscores starting with a letter (at most 32), or reads as a secret's name (it contains `secret`, `token`, `password`, `passwd`, `api_key`, `private`, `credential` or `dsn`), which the settings page would mask whole |
+| `ai_provider_invalid` | a provider block is not an object, names a setting a provider does not take, or gives `base_url`, `structured_output`, `verify_ssl` or `vertex` to a kind that does not use it |
+| `ai_provider_unknown_kind` | a provider's `provider` is not `anthropic`, `vertex`, `openai_compat`, `google` or `openai` |
+| `ai_provider_runtime_off` | a `google` or `openai` provider is saved while `inprocess_llm_runtime` is off (and the same save does not turn it on) |
+| `ai_provider_incomplete` | a provider lists no models, an `openai_compat` provider has no `base_url`, or a `vertex` provider has no `project_id` or a malformed one or region |
+| `ai_provider_key_in_config` | a provider block carries `api_key`, a `${...}` reference, or a `base_url` with a user name or password; its key is its vault row |
+| `ai_provider_model_duplicate` | a model id is listed by two providers |
+| `ai_provider_claude_only_workload` | a route, cascade or fallback on a Claude-only workload names a model a named provider lists |
+| `ai_provider_model_still_routed` | the save removes a provider, or a model from its `models`, while a route, cascade or fallback (a tier counts by its model) still names that model; its calls would otherwise move to the `ai:` provider. Change or remove the route in the same save |
+| `llm_base_url_host_not_allowed` | an `openai_compat` provider's `base_url` host is not in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` |
+
+A provider change is checked against the configuration the save writes, and
+only the providers the save changes are held to the rules above. A save that
+adds a provider the instance does not use yet is answered `409
+ai_provider_needs_acknowledgement` after these checks pass (see *Named
+providers*).
 
 Only the keys in the save are checked, against the config as it would be
 after the save. A later change to `ai.provider` or `ai.tiers` can therefore
@@ -792,7 +902,13 @@ ledger saw in the window or that `ai.routes` or `ai.cascades` names:
   cascade reacts to) and `max_input_tokens`;
 - `escalations`, `escalation_rate`, `fallbacks`, `fallback_rate`,
   `cost_per_call_usd` and `cascade_only_cost_per_call_usd`, defined below;
+- `provider` and `cascade_provider`, the named provider each model runs on
+  (`null` for the `ai:` provider);
 - `warnings`.
+
+Next to the rows, `providers` lists each named provider with its kind, models,
+`subprocessor` (its company or host), `key_set` (`null` for Vertex) and
+`host_allowed` (`null` unless `openai_compat`).
 
 An escalation is a successful call on the cascade model. `escalations` counts
 the successful calls recorded on `cascade_model`, except those a fallback made
@@ -840,6 +956,11 @@ other settings:
 | `unknown_model` | the model, an observed model, the cascade model or a fallback model has no price in the price table or in `ai.prices` and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
 | `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |
+| `provider_key_missing` | the named provider of the route's model, its cascade or a fallback has no key in the vault, so those calls fail |
+| `provider_host_not_allowed` | the named provider of the route's model, its cascade or a fallback points at a host outside `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, so those calls fail |
+| `provider_runtime_off` | the named provider of the route's model, its cascade or a fallback is `google` or `openai` while `inprocess_llm_runtime` is off, so those calls fail |
+| `provider_ambiguous` | the route's model, its cascade or a fallback is listed by two named providers (a hand-edited overlay), so those calls fail |
+| `provider_not_followed` | the row is a Claude-only workload or the agent run review whose model a named provider lists; the call runs on the `ai:` provider's credentials instead |
 
 Before turning the switch on, an admin checks a route in two places. The save
 itself refuses every route the resolver would reject (the codes above), with

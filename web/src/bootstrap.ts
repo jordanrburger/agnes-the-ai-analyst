@@ -199,13 +199,7 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
-  home: z
-    .object({
-      artifacts: z.boolean(),
-      agents: z.boolean(),
-      credential_connection_link: z.boolean().optional(),
-    })
-    .optional(),
+  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
   settings: z
     .object({
       memory: z.boolean(),

@@ -353,7 +353,7 @@ class LiveDataService:
                 manifest.get(name), mode="viewer", row=served, has_object=True, now=now
             )
             withheld = verified_metrics.withholds_rows(verification)
-            connection = exposed_connection(result)
+            connection = result.get("error_connection") if result.get("error") else None
             return {
                 **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
@@ -2193,14 +2193,6 @@ def _json_cell(value: Any) -> Any:
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     return str(value)
-
-
-def exposed_connection(result: dict) -> str | None:
-    from app.switches import switch_value
-
-    if not result.get("error") or not switch_value("home_credential_connection_link"):
-        return None
-    return result.get("error_connection")
 
 
 def _viewer_carry_forward(

@@ -478,6 +478,17 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def live_ids_for_principal(
+        self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
+    ) -> list[str]:
+        own = "OR (p.created_by_agent_id = :agent AND p.owner_user_id = :uid)" if agent_id else ""
+        sql = f"SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.id = ANY(:ids) {own})"
+        params: dict[str, Any] = {"ids": list(artifact_ids)}
+        if agent_id:
+            params.update(agent=agent_id, uid=owner_user_id)
+        with self._engine.connect() as conn:
+            return [r[0] for r in conn.execute(sa.text(sql), params).all()]
+
     def list_view(
         self,
         user_id: str,

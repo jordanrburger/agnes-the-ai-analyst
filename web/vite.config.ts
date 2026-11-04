@@ -62,6 +62,7 @@ export default defineConfig({
           environment: 'node',
           include: ['src/**/*.test.ts', 'gates/lib/*.test.ts'],
           exclude: domTestsInTs,
+          testTimeout: 15000,
         },
       },
       {

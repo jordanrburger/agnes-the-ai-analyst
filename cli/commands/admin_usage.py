@@ -428,6 +428,19 @@ def llm_routes(
     tiers = data.get("tiers") or {}
     if tiers:
         typer.echo("  tiers: " + ", ".join(f"{name}={model}" for name, model in tiers.items()))
+    for name, status in (data.get("providers") or {}).items():
+        lacks = [
+            label
+            for label, missing in (
+                ("no key", status.get("key_set") is False),
+                ("host not allowed", status.get("host_allowed") is False),
+            )
+            if missing
+        ]
+        typer.echo(
+            f"  provider {name}: {status.get('provider')} ({status.get('subprocessor')}), "
+            f"models {', '.join(status.get('models') or [])}" + (f" - {', '.join(lacks)}" if lacks else "")
+        )
     routes = data.get("routes") or []
     if not routes:
         typer.echo("  (no LLM calls recorded and no routes configured)")
@@ -439,7 +452,9 @@ def llm_routes(
     )
     for r in routes:
         key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
-        model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        model = r["model"] + (f" [{r['provider']}]" if r.get("provider") else "")
+        if r.get("cascade_model"):
+            model += f" -> {r['cascade_model']}" + (f" [{r['cascade_provider']}]" if r.get("cascade_provider") else "")
         if r.get("fallback_models"):
             model += f" | fb {', '.join(r['fallback_models'])}"
         observed = r.get("observed_models") or []

@@ -1,7 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { ChatDock, chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
-import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -52,6 +51,7 @@ import { useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
+  useArtifactsReport,
   useHeaderShownReport,
   useHistoryPaintedReport,
   useSessionReport,
@@ -87,7 +87,9 @@ import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus } from './api'
+import { chatApi, errorCode, errorStatus, type SessionFile } from './api'
+import { PublishFileDialog } from './PublishFileDialog'
+import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
@@ -96,7 +98,8 @@ import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
-import { ConversationPopover } from './ConversationPopover'
+import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
+import type { ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
@@ -138,7 +141,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -179,6 +182,7 @@ const greetingFor = (brand: string) =>
   `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
+const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 
 export const ChatPage = ({
   api,
@@ -782,6 +786,54 @@ export const ChatPage = ({
     }),
   )
   useHistoryPaintedReport(chatId, transcriptShown)
+  useArtifactsReport(
+    lookNext ? paneAgentId : null,
+    chatId,
+    transcriptShown ? session.state.artifacts : NO_ARTIFACTS,
+    discuss.dockAvailable,
+    saves.entries,
+  )
+  const [parentPublishing, setParentPublishing] = useState<SessionFile | null>(null)
+  const fileActions = useRef({
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  })
+  fileActions.current = {
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  }
+  useEffect(() => {
+    if (!panelInParent || !lookNext) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      const data: unknown = event.data
+      if (typeof data !== 'object' || data === null) return
+      if (Reflect.get(data, 'type') !== FILE_ACTION_MESSAGE) return
+      const action = Reflect.get(data, 'action')
+      const now = fileActions.current
+      if (action === 'beside') {
+        const id = Reflect.get(data, 'artifactId')
+        const share = Reflect.get(data, 'shareId') ?? null
+        const item = now.artifacts.find(
+          (row) => row.artifact_id === id && (row.share_id ?? null) === share,
+        )
+        if (item && now.discuss.dockAvailable && targetFrom(item, readerOrigin) !== null)
+          now.discuss.showBeside(item)
+        return
+      }
+      const file = sessionFileOf(Reflect.get(data, 'file'))
+      if (!file) return
+      if (action === 'preview') now.openPreview(file)
+      else if (action === 'save') now.save(file, 'chip')
+      else if (action === 'publish') setParentPublishing(file)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [panelInParent, lookNext, readerOrigin])
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -953,6 +1005,10 @@ export const ChatPage = ({
               },
             ]
           : []),
+        {
+          label: 'Copy transcript',
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
+        },
         ...(threadKind === 'main' && agentId
           ? [
               {
@@ -978,10 +1034,10 @@ export const ChatPage = ({
                   }
                 : { label: 'Agent settings', href: '/me/personal-agent' },
             ]
-          : panelAgent && !panelInParent
-            ? [{ label: 'Agent panel', onSelect: () => sidePane.open('agent') }]
-            : []),
-        ...(panelInParent ? parentPanel.menu : []),
+          : []),
+        ...(panelInParent
+          ? parentPanel.menu.map((item, i) => (i === 0 ? { ...item, separator: true } : item))
+          : []),
       ]
     : panelInParent
       ? parentPanel.menu
@@ -1056,12 +1112,29 @@ export const ChatPage = ({
     />
   )
 
+  const artifactDock = discuss.dockAvailable
+    ? {
+        can: (item: ConversationArtifact) => targetFrom(item, readerOrigin) !== null,
+        show: discuss.showBeside,
+      }
+    : null
+
   return (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
+      {chatId && parentPublishing && (
+        <PublishFileDialog
+          api={api}
+          client={client}
+          chatId={chatId}
+          file={parentPublishing}
+          publicLinks={publicLinks}
+          onClose={() => setParentPublishing(null)}
+        />
+      )}
       {session.loading || lookingForMain ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
@@ -1070,7 +1143,7 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                (!lookNext && sidePane.isOpen('files')) ||
+                (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1084,6 +1157,22 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
+              {chatId && lookNext && !panelInParent && (
+                <ConversationFilesPanel
+                  key={chatId}
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  artifacts={session.state.artifacts}
+                  dock={artifactDock}
+                  files={files}
+                  saves={saves}
+                  publicLinks={publicLinks}
+                  open={sidePane.isOpen('files')}
+                  onOpenChange={(next) => sidePane.set('files', next)}
+                  onPreview={openPreview}
+                />
+              )}
               {chatId && !lookNext && (
                 <SessionFilesPanel
                   api={api}
@@ -1148,6 +1237,26 @@ export const ChatPage = ({
                           }}
                         />
                       )}
+                      {chatId && !lookNext && (
+                        <FilesButton
+                          count={files.count}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
+                      )}
+                    </>
+                  ) : undefined
+                }
+                panelToggle={
+                  (chatId && lookNext && !panelInParent) || panelAgent ? (
+                    <>
+                      {chatId && lookNext && !panelInParent && (
+                        <FilesPanelButton
+                          count={files.count + session.state.artifacts.length}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
+                      )}
                       {panelAgent && (
                         <AgentPanelButton
                           open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
@@ -1157,47 +1266,6 @@ export const ChatPage = ({
                               : () => sidePane.set('agent', !sidePane.isOpen('agent'))
                           }
                         />
-                      )}
-                      {chatId && (
-                        <>
-                          {lookNext ? (
-                            <ConversationPopover
-                              api={api}
-                              client={client}
-                              chatId={chatId}
-                              artifacts={session.state.artifacts}
-                              dock={
-                                discuss.dockAvailable
-                                  ? {
-                                      can: (item) => targetFrom(item, readerOrigin) !== null,
-                                      show: discuss.showBeside,
-                                    }
-                                  : null
-                              }
-                              files={files}
-                              saves={saves}
-                              publicLinks={publicLinks}
-                              onPreview={openPreview}
-                            />
-                          ) : (
-                            <FilesButton
-                              count={files.count}
-                              open={sidePane.isOpen('files')}
-                              onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                            />
-                          )}
-                          <Button
-                            variant="invisible"
-                            size="small"
-                            aria-label="Copy transcript"
-                            onClick={() =>
-                              void copyTranscript(client, chatId, title, agent.label, newestFirst)
-                            }
-                          >
-                            <Copy aria-hidden />
-                            <span className="chat-thread-header__label">Copy transcript</span>
-                          </Button>
-                        </>
                       )}
                     </>
                   ) : undefined
@@ -1264,17 +1332,7 @@ export const ChatPage = ({
                 />
               )}
               {!lookNext && session.state.artifacts.length > 0 && (
-                <ArtifactsStrip
-                  items={session.state.artifacts}
-                  dock={
-                    discuss.dockAvailable
-                      ? {
-                          can: (item) => targetFrom(item, readerOrigin) !== null,
-                          show: discuss.showBeside,
-                        }
-                      : null
-                  }
-                />
+                <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
               )}
               {session.state.companionClosed !== null && (
                 <ChatNotice

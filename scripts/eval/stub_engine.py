@@ -115,7 +115,7 @@ async def graph_turn(credential: str, question: str) -> tuple[list[dict[str, Any
             ordinal += 1
             call_id = f"call_{ordinal}"
             result, failed = await broker.call(name, arguments)
-            events.append(stub._tool_call(call_id, f"mcp__agnes__{name}", arguments))
+            events.append(stub._tool_call(call_id, f"mcp__host__{name}", arguments))
             if failed:
                 events.append(stub._tool_error(call_id, json.dumps(result, default=str)))
             else:

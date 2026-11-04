@@ -29,7 +29,7 @@ import { FormPage } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
 const SUBTITLE =
-  'Author the entity and relationship types the fact graph extracts against. An attribute is free to add later; a new type means re-extracting the corpus.'
+  'Author the entity and relationship types the fact graph extracts against. An edit reaches new and changed documents. Existing documents change only when an admin starts a re-read.'
 
 const QUERY_KEY = ['admin-ontology'] as const
 
@@ -117,6 +117,8 @@ function AdminOntologyRoute() {
         typeof slug === 'string' ? `Saved as semantic model "${slug}"` : 'Saved to semantic layer',
         'success',
       )
+      const notice = result.reread_notice as { message?: unknown } | null | undefined
+      if (typeof notice?.message === 'string') toast(notice.message, 'info')
     } catch (error) {
       toast(errorDetail(error, 'Save failed'), 'error')
     }

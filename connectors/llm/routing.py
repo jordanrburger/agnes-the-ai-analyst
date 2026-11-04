@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -11,6 +11,7 @@ from src.observability.llm_context import llm_context
 
 from .base import StructuredExtractor
 from .factory import DEFAULT_MODEL, MODEL_TIERS
+from .providers import providers_listing
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ class RouteDecision:
     model: str
     cascade_model: str | None
     source: str
+    provider: str | None = None
+    cascade_provider: str | None = None
     fallback_models: tuple[str, ...] = ()
 
 
@@ -268,6 +271,15 @@ def followed_route_key(workload: str, purpose: str | None, ai_config: dict | Non
     return matched[0] if matched else None
 
 
+def uses_named_providers(workload: str, source: str, *, enabled: bool) -> bool:
+    return enabled and workload not in MODEL_ONLY_WORKLOADS and source.startswith(("route:", "default_tier:"))
+
+
+def _named_provider(model: str | None, ai_config: dict | None) -> str | None:
+    listing = providers_listing(model, ai_config)
+    return listing[0].name if len(listing) == 1 else None
+
+
 def resolve_route(
     workload: str,
     purpose: str | None = None,
@@ -276,6 +288,34 @@ def resolve_route(
     agent_model: str | None = None,
     legacy_model: str | None = None,
     default_tier: str | None = None,
+    enabled: bool,
+) -> RouteDecision:
+    decision = _resolve_routed(
+        workload,
+        purpose,
+        ai_config=ai_config,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=enabled,
+    )
+    if not uses_named_providers(workload, decision.source, enabled=enabled):
+        return decision
+    return replace(
+        decision,
+        provider=_named_provider(decision.model, ai_config),
+        cascade_provider=_named_provider(decision.cascade_model, ai_config),
+    )
+
+
+def _resolve_routed(
+    workload: str,
+    purpose: str | None,
+    *,
+    ai_config: dict | None,
+    agent_model: str | None,
+    legacy_model: str | None,
+    default_tier: str | None,
     enabled: bool,
 ) -> RouteDecision:
     resolve = partial(
@@ -334,7 +374,7 @@ def _resolve_route(
                 routed,
                 resolve_target(cascade, ai_config) if cascade else None,
                 f"route:{key}",
-                _fallback_models(key, routed, ai_config),
+                fallback_models=_fallback_models(key, routed, ai_config),
             )
     if legacy:
         return RouteDecision(legacy, None, "legacy")
