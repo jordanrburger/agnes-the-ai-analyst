@@ -2309,7 +2309,7 @@ else
 
     ( umask 077; printf 'OTLP_TOKEN=%s\n' "$OTLP_TOKEN_VALUE" > /etc/otelcol-contrib/otlp.env ) \
         || echo "WARNING: could not write the OTLP token file — the collector cannot authenticate" >&2
-    printf '[Service]\nEnvironmentFile=/etc/otelcol-contrib/otlp.env\nEnvironmentFile=-/etc/otelcol-contrib/pg.env\nSupplementaryGroups=docker systemd-journal adm\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n' \
+    printf '[Service]\nEnvironment=PG_PASSWORD=unset\nEnvironmentFile=/etc/otelcol-contrib/otlp.env\nEnvironmentFile=-/etc/otelcol-contrib/pg.env\nSupplementaryGroups=docker systemd-journal adm\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n' \
         > /etc/systemd/system/otelcol-contrib.service.d/agnes.conf \
         || echo "WARNING: could not write the OpenTelemetry Collector service drop-in" >&2
 
@@ -2318,7 +2318,7 @@ else
         _otel_dir=$(mktemp -d)
         (
             cd "$_otel_dir" \
-            && curl -fsSL -o "$OTELCOL_DEB" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${otel_collector_version}/$OTELCOL_DEB" \
+            && curl --connect-timeout 10 --max-time 120 -fsSL -o "$OTELCOL_DEB" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${otel_collector_version}/$OTELCOL_DEB" \
             && echo "${otel_collector_deb_sha256}  $OTELCOL_DEB" | sha256sum -c - >/dev/null \
             && DEBIAN_FRONTEND=noninteractive dpkg --force-confold --force-confdef -i "$OTELCOL_DEB" >/dev/null
         ) || echo "WARNING: OpenTelemetry Collector ${otel_collector_version} install failed — OTLP monitoring unavailable this boot" >&2
