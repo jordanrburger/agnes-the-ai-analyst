@@ -143,6 +143,30 @@ class TestDataAppFilesSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestAiProviderKeySmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+            assert c.post("/api/admin/server-config", json=routing_on, headers=h).status_code == 200
+            path = "/api/admin/ai/providers/gw/key"
+            assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
+            r = c.get(path, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json() == {"set": True, "configured": False}
+            assert "sk-gw-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get(path, headers=h).json()["set"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestDataAppSecretsSmoke:
     def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
@@ -589,10 +613,14 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
-    def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
+    def test_reach_preview_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_decision_effects" and real(name))
         r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}

@@ -2496,7 +2496,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
-        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -3393,6 +3393,24 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_scoped_knowledge": {
+        "label": "Let groups keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.knowledge_groups": {
+        "label": "Groups that keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide, and admins are told.",
+        "control": "chips",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",
@@ -3408,7 +3426,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. Off by default: the seven tabs.",
+        "page. On by default. Off: the seven tabs.",
         "control": "toggle",
     },
     "features.improvement_review_counts": {
@@ -4002,6 +4020,16 @@ FIELDS: dict[str, _Field] = {
         "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
         "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
         "caching prompts.",
+    },
+    "ai.providers": {
+        "label": "Named providers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
+        "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Set each "
+        "one's key with agnes admin ai-key set --provider NAME. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5321,7 +5349,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. Off by default.",
+        "as Approve without checks, and retired items say who retired them and why. On by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -5408,7 +5436,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

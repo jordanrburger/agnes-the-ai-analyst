@@ -720,6 +720,19 @@ def is_mcp_connector_credential(request: Request) -> bool:
     )
 
 
+def is_agent_surface_credential(request: Request) -> bool:
+    _token, payload = _request_credential(request)
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth"))
+
+
+def refuse_agent_surface_credential(request: Request) -> None:
+    if is_agent_surface_credential(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE),
+        )
+
+
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Like get_current_user but rejects every non-interactive token kind —
     for endpoints that must not be callable via a long-lived service or CI
@@ -783,6 +796,12 @@ _STACK_SURFACE_MESSAGE = (
 )
 
 
+_SANDBOX_CREDENTIAL_MESSAGE = (
+    "This action cannot be done from a chat or agent sandbox or a connector token. "
+    "Ask the person to do it in the web UI."
+)
+
+
 def _surface_refusal(surface: str, payload: dict) -> dict:
     if payload.get("typ") == "pat" and surface == "stack":
         return _credential_refusal("stack_surface_credential", _STACK_SURFACE_MESSAGE)
@@ -791,11 +810,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
             "credential_surface_not_allowed",
             "This token's surface is not allowed here. Use an interactive session or your own full-surface personal token.",
         )
-    return _credential_refusal(
-        "sandbox_credential_not_allowed",
-        "This action cannot be done from a chat or agent sandbox or a connector token. "
-        "Ask the person to do it in the web UI.",
-    )
+    return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):

@@ -151,6 +151,8 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
         out["principal"] = user
     if isinstance(user, dict) and user.get("pat_kind") == "agent_pat":
         out["pat_kind"] = "agent_pat"
+    if isinstance(user, dict) and "credential_surface" in user:
+        out["credential_surface"] = user["credential_surface"]
     if level is not None:
         out["level"] = level
     return out
@@ -461,6 +463,11 @@ def _list_filters(
         if pub_access.admin_level_withheld(user):
             raise super_admin_refusal(
                 "With super admin mode on, only a super admin sees every artifact on this instance."
+            )
+        if pub_access.admin_level_narrowed(user):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "admin_required", "message": pub_access.NARROWED_ADMIN_MESSAGE},
             )
         raise HTTPException(
             status_code=403,

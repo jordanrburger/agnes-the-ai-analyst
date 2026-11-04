@@ -456,7 +456,7 @@ tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
-`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+`agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
@@ -730,6 +730,16 @@ ignored:
   `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
   that does not cache prompts. A model {{ brand }} already prices cannot be
   given another price.
+- **Named providers** adds AI companies or OpenAI-compatible gateways next to
+  the one above, each named and listing the model ids it serves, for example an
+  OpenAI account for one model or a gateway in your own region. A route or tier
+  that names one of those models runs on that named provider; nothing else
+  moves. It shows while **Route AI calls by task** is on. Each named provider
+  has its own key, set with `agnes admin ai-key set --provider NAME`; it never
+  uses the instance's AI key. A named provider your instance does not use yet
+  receives customer data, so {{ brand }} asks you to confirm it as a new
+  subprocessor before it saves. A gateway's address must also be allowed by
+  whoever runs the server; until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade without a route, a cascade onto a model with no price (while
@@ -1023,8 +1033,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
-  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
+  switch is off, Improvement has five tabs instead: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"

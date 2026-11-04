@@ -106,6 +106,8 @@ A model cannot be named `new`, because [New semantic model](/semantic-layer/new)
 
 If you leave the page with an unsaved draft, {{ brand }} asks before discarding it.
 
+Admins can also start from the [semantic coverage report](/admin/semantic-layer?tab=coverage). Its **Add a metric**, **Add glossary terms** and **Author a model** actions open the same model builder, even when Studio is turned off. The builder writes datasets and metrics, but it does not bind a metric to a registered table or add glossary terms, so a model published from it does not close a **Metrics** or **Glossary** gap in the report.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

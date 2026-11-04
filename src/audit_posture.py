@@ -110,6 +110,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/registry/{table_id}": "update_table",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
+    "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
+    "DELETE /api/admin/ai/providers/{name}/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
@@ -1639,6 +1641,7 @@ READ_POSTURE: dict[str, str] = {
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/ai/key": "ai.key.read",
+    "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",

@@ -34,7 +34,3 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
-test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
-  issue: TEAG-716
-  note: agnes whoami reports a revoked token as expired instead of rejected
-  match: "whoami must report a revoked token as rejected, got error='credential_expired'"
