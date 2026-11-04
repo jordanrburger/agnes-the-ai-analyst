@@ -26,6 +26,12 @@ def test_nul_in_path_query_and_body_answers_422(seeded_app_both):
             content=b"email=a%40example.com&password=a%00b",
             headers={"content-type": "application/x-www-form-urlencoded; charset=json"},
         ),
+        c.post("/api/mcp/http/register", content=b'{"client_name": "a\\u0000b"}'),
+        c.post(
+            "/auth/token",
+            content=b'{"email": "a\\u0000b", "password": "x"}',
+            headers={"content-type": "text/plain"},
+        ),
         c.post("/api/mcp/http/register", json={"client_name": "a\u0000b", "redirect_uris": ["https://example.com/cb"]}),
     ):
         assert (r.status_code, r.json()) == (422, refused)
