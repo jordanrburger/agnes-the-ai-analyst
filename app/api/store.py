@@ -2679,6 +2679,7 @@ def _run_publish_lint(entity_id: str) -> None:
 async def dryrun_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
+    name: str | None = Form(None),
     description: str | None = Form(None),
     lint_only: bool = Form(False),
     user: dict = Depends(get_current_user),
@@ -2721,7 +2722,8 @@ async def dryrun_entity(
             username = sanitize_username(user["email"])
         except (KeyError, ValueError):
             username = ""
-        length_error = _plugin_name_length_error(type, meta_name, username) if username else None
+        published_name = (name or meta_name).strip()
+        length_error = _plugin_name_length_error(type, published_name, username) if username else None
         if length_error:
             raise HTTPException(
                 status_code=400,

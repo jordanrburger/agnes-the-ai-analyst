@@ -20596,6 +20596,17 @@
             "title": "Lint Only",
             "type": "boolean"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "type": {
             "title": "Type",
             "type": "string"

@@ -229,6 +229,18 @@ class TestDryRunPluginNameLength:
         assert r.json()["detail"]["code"] == "plugin_name_too_long"
         assert _row_counts() == before
 
+    def test_upload_name_override_is_the_name_measured(self, web_client):
+        _, cookies = _create_user(web_client, "erin@x.com")
+
+        r = web_client.post(
+            "/api/store/entities/dryrun",
+            files={"file": ("p.zip", _make_plugin_zip("a" * 60), "application/zip")},
+            data={"type": "plugin", "name": "short-name", "description": _OK_DESC, "lint_only": "true"},
+            cookies=cookies,
+        )
+
+        assert r.status_code == 200, r.text
+
 
 @pytest.mark.parametrize(
     ("owner_username", "rename_hint"),
@@ -237,7 +249,7 @@ class TestDryRunPluginNameLength:
 def test_stored_plugin_over_limit_hints_rename_only_when_a_name_can_fit(owner_username, rename_hint):
     from fastapi import HTTPException
 
-    from app.api.store import _require_stored_plugin_name_fits
+    from app.api.store import _plugin_name_length_message, _require_stored_plugin_name_fits
 
     entity = {"type": "plugin", "synthetic_name": "x" * 65, "owner_username": owner_username}
 
@@ -245,7 +257,7 @@ def test_stored_plugin_over_limit_hints_rename_only_when_a_name_can_fit(owner_us
         _require_stored_plugin_name_fits(entity)
 
     assert exc.value.detail["code"] == "plugin_name_too_long"
-    assert ("Rename this plugin first." in exc.value.detail["message"]) is rename_hint
+    assert (exc.value.detail["message"] != _plugin_name_length_message(owner_username)) is rename_hint
 
 
 class TestDryRunBanned:
