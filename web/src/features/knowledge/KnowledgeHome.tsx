@@ -22,7 +22,7 @@ import {
 import { AskBar } from '../../patterns/AskBar'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { KindTile } from '../../patterns/KindTile'
-import { LandingBoard, LandingCard, LandingPage, LandingSection } from '../../patterns/LandingPage'
+import { LandingBoard, LandingCard, LandingSection } from '../../patterns/LandingPage'
 import { askAgnes } from '../../patterns/askHandoff'
 import { KnowledgeHelp } from './KnowledgeHelp'
 import { knowledgeStatus } from './KnowledgeStatus'
@@ -179,13 +179,18 @@ function useMapData(
   }, [topics, usedFor, prefs])
 }
 
-export function KnowledgeHome({
-  api,
-  bootstrap,
-}: {
-  api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'> & { instance?: { brand?: string } }
-}) {
+export interface KnowledgeHomeParts {
+  title: string
+  aside: ReactNode
+  lead: ReactNode
+  hero: ReactNode
+  body: ReactNode
+}
+
+export function useKnowledgeHome(
+  api: ApiClient,
+  bootstrap: Pick<Bootstrap, 'switches' | 'user'>,
+): KnowledgeHomeParts {
   const navigate = useNavigate()
   const { topics, pending, failed, usedFor, role } = useTopics(api, bootstrap, true)
   const [q, setQ] = useState('')
@@ -277,11 +282,6 @@ export function KnowledgeHome({
     [areas],
   )
 
-  if (failed)
-    return (
-      <StateView state="failed" message="Knowledge couldn’t load. Reload the page to try again." />
-    )
-
   const needsMe = issues.filter(({ d }) => d.canSettle).length + waiting.length
   const actionable = needsMe > 0
   const leadLine =
@@ -297,203 +297,213 @@ export function KnowledgeHome({
     writePrefs(updated)
   }
 
-  return (
-    <LandingPage
-      title="Knowledge"
-      aside={<KnowledgeHelp labelled={!narrow} />}
-      lead={<span className="knowledge-lead">{leadLine}</span>}
-      hero={
-        <AskBar
-          label="Search Knowledge or ask Agnes"
-          placeholder="Search topics, definitions and data, or ask a question"
-          value={q}
-          onChange={setQ}
-          onSend={(text) => {
-            if (text.trim()) askAgnes(text.trim())
-          }}
+  const head = {
+    title: 'Knowledge',
+    aside: <KnowledgeHelp labelled={!narrow} />,
+    lead: <span className="knowledge-lead">{leadLine}</span>,
+    hero: (
+      <AskBar
+        label="Search Knowledge or ask Agnes"
+        placeholder="Search topics, definitions and data, or ask a question"
+        value={q}
+        onChange={setQ}
+        onSend={(text) => {
+          if (text.trim()) askAgnes(text.trim())
+        }}
+      />
+    ),
+  }
+  if (failed)
+    return {
+      ...head,
+      body: (
+        <StateView
+          state="failed"
+          message="Knowledge couldn’t load. Reload the page to try again."
         />
-      }
-    >
-      {terms ? (
-        <SearchResults
-          terms={terms}
-          pending={pending}
-          pinned={pinned}
-          found={found}
-          sources={sources}
-        />
-      ) : (
-        <>
-          {curator || actionable ? (
-            <div id="knowledge-attention" className="knowledge-attention">
-              {curator ? (
-                <LandingBoard
-                  main={<Attention issues={issues} waiting={waiting} />}
-                  side={<Coverage topics={topics} pending={pending} weakest={weakest} />}
-                />
-              ) : (
-                <Attention issues={issues} waiting={waiting} />
-              )}
-            </div>
-          ) : null}
-
-          <LandingSection title="What’s in Knowledge">
-            <ul className="knowledge-kinds">
-              <KindLink
-                href={knowledgePath('topics')}
-                kind="library"
-                name="Topics"
-                count={pending ? undefined : topics.length}
-                line="One page per business idea, like ARR or Churn: what it means, what was decided and the data behind it."
+      ),
+    }
+  return {
+    ...head,
+    body: terms ? (
+      <SearchResults
+        terms={terms}
+        pending={pending}
+        pinned={pinned}
+        found={found}
+        sources={sources}
+      />
+    ) : (
+      <>
+        {curator || actionable ? (
+          <div id="knowledge-attention" className="knowledge-attention">
+            {curator ? (
+              <LandingBoard
+                main={<Attention issues={issues} waiting={waiting} />}
+                side={<Coverage topics={topics} pending={pending} weakest={weakest} />}
               />
-              <KindLink
-                href="/library?view=data"
-                kind="data"
-                name="Data"
-                count={library.data ? dataCount : undefined}
-                line="Tables and data packages Agnes can query."
-              />
-              <KindLink
-                href="/library?view=files"
-                kind="folder"
-                name="Documents"
-                count={library.data ? docCount : undefined}
-                line="Folders and files Agnes reads."
-              />
-              <KindLink
-                href="/library?map=open"
-                kind="group"
-                name="People and projects"
-                line="Clients, people and projects found in your documents."
-              />
-            </ul>
-          </LandingSection>
+            ) : (
+              <Attention issues={issues} waiting={waiting} />
+            )}
+          </div>
+        ) : null}
 
-          {!curator && !actionable && issues.length > 0 ? <SortingOut issues={issues} /> : null}
+        <LandingSection title="What’s in Knowledge">
+          <ul className="knowledge-kinds">
+            <KindLink
+              href={knowledgePath('topics')}
+              kind="library"
+              name="Topics"
+              count={pending ? undefined : topics.length}
+              line="One page per business idea, like ARR or Churn: what it means, what was decided and the data behind it."
+            />
+            <KindLink
+              href="/library?view=data"
+              kind="data"
+              name="Data"
+              count={library.data ? dataCount : undefined}
+              line="Tables and data packages Agnes can query."
+            />
+            <KindLink
+              href="/library?view=files"
+              kind="folder"
+              name="Documents"
+              count={library.data ? docCount : undefined}
+              line="Folders and files Agnes reads."
+            />
+            <KindLink
+              href="/library?map=open"
+              kind="group"
+              name="People and projects"
+              line="Clients, people and projects found in your documents."
+            />
+          </ul>
+        </LandingSection>
 
-          {map.nodes.length > 0 || pending ? (
-            <LandingSection
-              title="Map"
-              aside={
-                <DisplayMenu
-                  compact={narrow}
-                  grouping={{
-                    label: 'Colour by',
-                    items: [
-                      { value: 'kind', label: 'Type' },
-                      { value: 'area', label: 'Area' },
-                      { value: 'status', label: 'Status' },
-                    ],
-                    value: prefs.colorBy,
-                    onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
-                  }}
-                  fields={{
-                    label: 'Show',
-                    items: [
-                      { key: 'data', label: 'Data packages' },
-                      { key: 'loose', label: 'Topics that use no data' },
-                    ],
-                    shown: prefs.shown,
-                    onChange: (shown) => changePrefs({ ...prefs, shown }),
-                  }}
-                  changed={
-                    prefs.colorBy !== MAP_DEFAULT.colorBy ||
-                    prefs.shown.join() !== MAP_DEFAULT.shown.join()
-                  }
-                  onReset={() => changePrefs(MAP_DEFAULT)}
-                />
-              }
-            >
-              <KnowledgeMap
-                label="Map of topics and the data they use"
-                meta={
-                  pending
-                    ? undefined
-                    : map.shown < topics.length && !prefs.shown.includes('loose')
-                      ? `${map.shown} of ${topics.length} topics. ${topics.length - map.shown} that use no data are hidden; show them in Display.`
-                      : `${map.shown} topics. Pick one to open it.`
-                }
-                loading={pending}
-                nodes={map.nodes}
-                links={map.links}
-                groups={map.groups}
-                onSelect={(id) => {
-                  if (!id) return
-                  if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
-                  else if (id.startsWith('pkg:')) {
-                    const name = map.nodes.find((n) => n.id === id)?.label ?? ''
-                    void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
-                  }
-                }}
-                height={narrow ? 260 : 380}
-                legend
-              />
-            </LandingSection>
-          ) : null}
+        {!curator && !actionable && issues.length > 0 ? <SortingOut issues={issues} /> : null}
 
-          {areas.length > 0 ? (
-            <LandingSection
-              title="Browse by area"
-              aside={
-                <AppLink href={knowledgePath('topics')} className="landing-card__link">
-                  All topics
-                </AppLink>
-              }
-            >
-              <ul className="knowledge-areas">
-                {areas.map((a) => (
-                  <li key={a.name}>
-                    <AppLink
-                      href={`${knowledgePath('topics')}?area=${encodeURIComponent(a.name)}`}
-                      className="knowledge-area"
-                    >
-                      <span className="knowledge-area__name">{a.name}</span>
-                      <span
-                        className="knowledge-area__bar"
-                        role="img"
-                        aria-label={`${a.agreed} of ${a.total} agreed`}
-                      >
-                        <span style={{ width: `${(a.agreed / a.total) * 100}%` }} />
-                      </span>
-                      <span className="knowledge-area__agreed">
-                        {a.total === 1 ? '1 topic' : `${a.total} topics`} ·{' '}
-                        {Math.round((a.agreed / a.total) * 100)}% agreed
-                      </span>
-                    </AppLink>
-                  </li>
-                ))}
-              </ul>
-            </LandingSection>
-          ) : null}
-
+        {map.nodes.length > 0 || pending ? (
           <LandingSection
-            title="Key topics"
+            title="Map"
+            aside={
+              <DisplayMenu
+                compact={narrow}
+                grouping={{
+                  label: 'Colour by',
+                  items: [
+                    { value: 'kind', label: 'Type' },
+                    { value: 'area', label: 'Area' },
+                    { value: 'status', label: 'Status' },
+                  ],
+                  value: prefs.colorBy,
+                  onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
+                }}
+                fields={{
+                  label: 'Show',
+                  items: [
+                    { key: 'data', label: 'Data packages' },
+                    { key: 'loose', label: 'Topics that use no data' },
+                  ],
+                  shown: prefs.shown,
+                  onChange: (shown) => changePrefs({ ...prefs, shown }),
+                }}
+                changed={
+                  prefs.colorBy !== MAP_DEFAULT.colorBy ||
+                  prefs.shown.join() !== MAP_DEFAULT.shown.join()
+                }
+                onReset={() => changePrefs(MAP_DEFAULT)}
+              />
+            }
+          >
+            <KnowledgeMap
+              label="Map of topics and the data they use"
+              meta={
+                pending
+                  ? undefined
+                  : map.shown < topics.length && !prefs.shown.includes('loose')
+                    ? `${map.shown} of ${topics.length} topics. ${topics.length - map.shown} that use no data are hidden; show them in Display.`
+                    : `${map.shown} topics. Pick one to open it.`
+              }
+              loading={pending}
+              nodes={map.nodes}
+              links={map.links}
+              groups={map.groups}
+              onSelect={(id) => {
+                if (!id) return
+                if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
+                else if (id.startsWith('pkg:')) {
+                  const name = map.nodes.find((n) => n.id === id)?.label ?? ''
+                  void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
+                }
+              }}
+              height={narrow ? 260 : 380}
+              legend
+            />
+          </LandingSection>
+        ) : null}
+
+        {areas.length > 0 ? (
+          <LandingSection
+            title="Browse by area"
             aside={
               <AppLink href={knowledgePath('topics')} className="landing-card__link">
-                See all {topics.length} topics
+                All topics
               </AppLink>
             }
           >
-            {pending ? (
-              <StateView state="loading" message="Gathering topics" />
-            ) : keyTopics.length === 0 ? (
-              <p className="knowledge-home__calm">
-                Topics appear as you agree on definitions and decisions.
-              </p>
-            ) : (
-              <ul className="knowledge-topics">
-                {keyTopics.map((t) => (
-                  <li key={t.id}>
-                    <TopicCard topic={t} />
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="knowledge-areas">
+              {areas.map((a) => (
+                <li key={a.name}>
+                  <AppLink
+                    href={`${knowledgePath('topics')}?area=${encodeURIComponent(a.name)}`}
+                    className="knowledge-area"
+                  >
+                    <span className="knowledge-area__name">{a.name}</span>
+                    <span
+                      className="knowledge-area__bar"
+                      role="img"
+                      aria-label={`${a.agreed} of ${a.total} agreed`}
+                    >
+                      <span style={{ width: `${(a.agreed / a.total) * 100}%` }} />
+                    </span>
+                    <span className="knowledge-area__agreed">
+                      {a.total === 1 ? '1 topic' : `${a.total} topics`} ·{' '}
+                      {Math.round((a.agreed / a.total) * 100)}% agreed
+                    </span>
+                  </AppLink>
+                </li>
+              ))}
+            </ul>
           </LandingSection>
-        </>
-      )}
-    </LandingPage>
-  )
+        ) : null}
+
+        <LandingSection
+          title="Key topics"
+          aside={
+            <AppLink href={knowledgePath('topics')} className="landing-card__link">
+              See all {topics.length} topics
+            </AppLink>
+          }
+        >
+          {pending ? (
+            <StateView state="loading" message="Gathering topics" />
+          ) : keyTopics.length === 0 ? (
+            <p className="knowledge-home__calm">
+              Topics appear as you agree on definitions and decisions.
+            </p>
+          ) : (
+            <ul className="knowledge-topics">
+              {keyTopics.map((t) => (
+                <li key={t.id}>
+                  <TopicCard topic={t} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </LandingSection>
+      </>
+    ),
+  }
 }
 
 function KindLink({
