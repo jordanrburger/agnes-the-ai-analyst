@@ -58,6 +58,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
     # These await the request body, then run their service call through
     # asyncio.to_thread — see each handler.
     assert still_async == [
+        "artifact_asset",
         "comment_status",
         "create_comment",
         "create_form_response",

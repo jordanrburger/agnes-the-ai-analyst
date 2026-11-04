@@ -156,6 +156,16 @@ def switch_on() -> bool:
     return bool(switch_value("artifact_knowledge_spaces"))
 
 
+def assets_repo() -> Any:
+    from src.repositories import artifact_assets_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        return artifact_assets_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
 @dataclass(frozen=True)
 class AssetRefs:
     hashes: tuple[str, ...]
@@ -168,9 +178,8 @@ def prepare(artifact_id: str, compiled_html: str | None) -> AssetRefs | None:
         return AssetRefs(())
     hashes = extract(compiled_html)
     if hashes:
-        from src.repositories import artifact_assets_repo
-
-        missing = artifact_assets_repo().not_ready(artifact_id, hashes)
+        repo = assets_repo()
+        missing = repo.not_ready(artifact_id, hashes) if repo is not None else hashes
         if missing:
             raise UnknownAsset(
                 f"the content references an asset that is not stored or not ready: {missing[0][:12]}",
@@ -180,11 +189,10 @@ def prepare(artifact_id: str, compiled_html: str | None) -> AssetRefs | None:
 
 
 def record(conn: Any, artifact_id: str, page_id: str, revision: int, refs: AssetRefs | None) -> None:
-    if refs is None:
+    repo = assets_repo() if refs is not None else None
+    if refs is None or repo is None:
         return
-    from src.repositories import artifact_assets_repo
-
-    artifact_assets_repo().sync_holder(conn, artifact_id, "revision", page_id, revision, list(refs.hashes), strict=True)
+    repo.sync_holder(conn, artifact_id, "revision", page_id, revision, list(refs.hashes), strict=True)
 
 
 def draft_hashes(markdown: str | None) -> list[str] | None:
@@ -201,16 +209,14 @@ def draft_hashes(markdown: str | None) -> list[str] | None:
 
 
 def sync_draft(conn: Any, artifact_id: str | None, working_copy_id: str, hashes: list[str] | None) -> None:
-    if artifact_id is None or hashes is None:
+    repo = assets_repo() if artifact_id is not None and hashes is not None else None
+    if repo is None or artifact_id is None or hashes is None:
         return
-    from src.repositories import artifact_assets_repo
-
-    artifact_assets_repo().sync_holder(conn, artifact_id, "working_copy", working_copy_id, 0, hashes, strict=False)
+    repo.sync_holder(conn, artifact_id, "working_copy", working_copy_id, 0, hashes, strict=False)
 
 
 def release_draft(conn: Any, artifact_id: str | None, working_copy_id: str) -> None:
-    if artifact_id is None:
+    repo = assets_repo() if artifact_id is not None else None
+    if repo is None or artifact_id is None:
         return
-    from src.repositories import artifact_assets_repo
-
-    artifact_assets_repo().release_holder(conn, artifact_id, "working_copy", working_copy_id, None)
+    repo.release_holder(conn, artifact_id, "working_copy", working_copy_id, None)

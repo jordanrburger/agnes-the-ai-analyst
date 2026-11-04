@@ -213,9 +213,9 @@ def asset_fields(artifact: dict, text: str) -> dict[str, Any]:
     markers = asset_refs.markers_in(text)
     if not markers:
         return {}
-    from src.repositories import artifact_assets_repo
-
-    repo = artifact_assets_repo()
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        return {}
     base = artifact_identity(artifact).get("url")
     assets = []
     for sha256 in markers[:_MAX_ASSET_FIELDS]:

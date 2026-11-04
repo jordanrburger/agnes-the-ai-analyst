@@ -389,6 +389,7 @@ class MessageTooLong(_Coded):
 CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
+        UnknownAsset,
         NotFound,
         Finalized,
         RetentionFull,

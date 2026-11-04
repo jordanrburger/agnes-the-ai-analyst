@@ -97,9 +97,8 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
     if revision is None or not asset_refs.switch_on():
         return stream
     from app.instance_config import artifacts_limits
-    from src.repositories import artifact_assets_repo
-
-    known = set(artifact_assets_repo().ref_hashes(ctx.artifact_id, page_id, int(revision)))
+    repo = asset_refs.assets_repo()
+    known = set(repo.ref_hashes(ctx.artifact_id, page_id, int(revision))) if repo is not None else set()
     if not known:
         return stream
     binding = ctx.binding or ctx.asset_binding
@@ -218,7 +217,7 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
 def authorize(request: Request, share_id: str, sha256: str) -> Plan | None:
     from src.repositories import artifact_assets_repo
 
-    if not asset_refs.HASH.fullmatch(sha256) or not asset_refs.switch_on():
+    if not asset_refs.HASH.fullmatch(sha256) or not asset_refs.switch_on() or asset_refs.assets_repo() is None:
         return None
     token = request.query_params.get("t")
     try:
