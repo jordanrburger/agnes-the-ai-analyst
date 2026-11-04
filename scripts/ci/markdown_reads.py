@@ -8,7 +8,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def tracked_markdown(root: Path) -> list[str]:
@@ -18,20 +18,36 @@ def tracked_markdown(root: Path) -> list[str]:
     return sorted(path for path in listing.split("\0") if path)
 
 
+def _directories(paths: list[str]) -> set[str]:
+    directories = {"."}
+    for path in paths:
+        parts = path.split("/")[:-1]
+        directories.update("/".join(parts[:depth]) for depth in range(1, len(parts) + 1))
+    return directories
+
+
+def _table(keys: set[str] | list[str]) -> dict[str, set[str]]:
+    return {key: set() for key in keys}
+
+
 def build(reads_dir: Path, root: Path, commit: str) -> dict:
     parts = sorted(reads_dir.rglob("*.json"))
     if not parts:
         raise ValueError(f"{reads_dir} holds no recorded markdown reads")
-    readers: dict[str, set[str]] = {path: set() for path in tracked_markdown(root)}
+    markdown = tracked_markdown(root)
+    readers, listers = _table(markdown), _table(_directories(markdown))
     for part in parts:
-        for path, tests in json.loads(part.read_text(encoding="utf-8")).items():
-            if path in readers:
-                readers[path].update(tests)
+        recorded = json.loads(part.read_text(encoding="utf-8"))
+        for table, key in ((readers, "reads"), (listers, "listings")):
+            for path, tests in recorded.get(key, {}).items():
+                if path in table:
+                    table[path].update(tests)
     return {
         "version": FORMAT_VERSION,
         "commit": commit,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "readers": {path: sorted(tests) for path, tests in sorted(readers.items())},
+        "listers": {path: sorted(tests) for path, tests in sorted(listers.items()) if tests},
     }
 
 
@@ -39,8 +55,11 @@ def load(path: Path) -> dict:
     reads = json.loads(path.read_text(encoding="utf-8"))
     if reads.get("version") != FORMAT_VERSION:
         raise ValueError(f"{path}: markdown reads version {reads.get('version')!r}, expected {FORMAT_VERSION}")
-    if not isinstance(reads.get("readers"), dict):
-        raise TypeError(f"{path}: the readers table is not a mapping")
+    if not reads.get("commit"):
+        raise ValueError(f"{path}: no measured commit")
+    for table in ("readers", "listers"):
+        if not isinstance(reads.get(table), dict):
+            raise TypeError(f"{path}: the {table} table is not a mapping")
     return reads
 
 
@@ -51,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reads", type=Path, required=True, help="Directory holding the recorded *.json parts.")
     parser.add_argument("--out", type=Path, required=True, help="Where to write the combined JSON table.")
     parser.add_argument("--root", type=Path, default=Path(), help="Checkout the reads were recorded in.")
-    parser.add_argument("--commit", default="", help="Commit the reads were recorded at.")
+    parser.add_argument("--commit", required=True, help="Commit the reads were recorded at.")
     args = parser.parse_args(argv)
     try:
         reads = build(args.reads, args.root.resolve(), args.commit)
@@ -62,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     read = sum(1 for tests in reads["readers"].values() if tests)
     pairs = sum(len(tests) for tests in reads["readers"].values())
     print(
-        f"markdown_reads: {len(reads['readers'])} tracked markdown files, {read} read by a test, {pairs} file-test pairs"
+        f"markdown_reads: {len(reads['readers'])} tracked markdown files, {read} read by a test, {pairs} file-test pairs, "
+        f"{len(reads['listers'])} directories listed by a test"
     )
     return 0
 

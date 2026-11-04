@@ -9,7 +9,7 @@ from scripts.ci import markdown_reads
 from scripts.ci.markdown_reads_site.markdown_read_hook import Recorder
 
 
-def test_recorder_keeps_only_reads_of_markdown_under_the_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recorder_keeps_reads_and_listings_under_the_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "project"
     root.mkdir()
     monkeypatch.chdir(root)
@@ -25,16 +25,24 @@ def test_recorder_keeps_only_reads_of_markdown_under_the_root(tmp_path: Path, mo
         ("docs/code.py", "r", os.O_RDONLY),
     ):
         recorder.hook("open", args)
+    recorder.hook("os.scandir", (str(root / ".claude" / "skills"),))
+    recorder.hook("os.listdir", ("docs",))
+    monkeypatch.syspath_prepend(str(root / ".claude"))
+    recorder.hook("os.listdir", (str(root / ".claude"),))
+    recorder.hook("os.scandir", (str(tmp_path),))
     recorder.current = ""
     recorder.hook("open", ("docs/between.md", "r", os.O_RDONLY))
+    recorder.hook("os.scandir", ("docs",))
     recorder.write()
     tracked = ["docs/absolute.md", "docs/between.md", "docs/bytes.md", "docs/read.md", "docs/relative.md"]
-    monkeypatch.setattr(markdown_reads, "tracked_markdown", lambda _root: [*tracked, "docs/written.md"])
+    skill = ".claude/skills/x/SKILL.md"
+    monkeypatch.setattr(markdown_reads, "tracked_markdown", lambda _root: [*tracked, "docs/written.md", skill])
 
-    readers = markdown_reads.build(tmp_path / "reads", root, "c")["readers"]
+    table = markdown_reads.build(tmp_path / "reads", root, "c")
 
     probe = ["tests/test_probe.py"]
-    assert readers == {
+    assert table["readers"] == {
+        skill: [],
         "docs/absolute.md": probe,
         "docs/between.md": [],
         "docs/bytes.md": probe,
@@ -42,3 +50,4 @@ def test_recorder_keeps_only_reads_of_markdown_under_the_root(tmp_path: Path, mo
         "docs/relative.md": [],
         "docs/written.md": [],
     }
+    assert table["listers"] == {".claude/skills": probe, "docs": probe}

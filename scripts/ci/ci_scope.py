@@ -200,35 +200,58 @@ def _names_exactly(path: str) -> Matcher:
     return _file_matcher(path)
 
 
-def select_readers(repo_dir: Path, changed: Iterable[str], readers: dict[str, list[str]]) -> list[str]:
+def _listed_directories(path: str) -> list[str]:
+    parts = path.split("/")[:-1]
+    return ["/".join(parts[:depth]) for depth in range(1, len(parts) + 1)] or ["."]
+
+
+def _tests_changed_since(repo_dir: Path, commit: str, head_sha: str) -> set[str]:
+    diff = _run_git(repo_dir, "diff", "--no-renames", "--name-only", commit, head_sha, "--", "tests", "connectors")
+    if diff.returncode != 0:
+        raise RuntimeError(f"diff from the measured commit {commit} failed: {diff.stderr.strip()}")
+    return {path for path in diff.stdout.splitlines() if _TEST_FILE.match(path)}
+
+
+def select_readers(repo_dir: Path, changed: Iterable[str], reads: dict, head_sha: str) -> list[str]:
     changed = list(changed)
+    readers, listers = reads["readers"], reads["listers"]
     selected = {path for path in ALWAYS_RUN if (repo_dir / path).is_file()}
     for path in changed:
         if path in readers:
             selected.update(readers[path])
+        else:
+            parent = _parent(path)
+            selected.update(test for read, tests in readers.items() if _parent(read) == parent for test in tests)
+        for directory in _listed_directories(path):
+            selected.update(listers.get(directory, ()))
+    fresh = _tests_changed_since(repo_dir, reads["commit"], head_sha)
+    exact = [_names_exactly(path) for path in changed if "/" in path or path not in _GENERIC_BASENAMES]
+    broad = matchers_for(changed)
+    for path in tracked_test_files(repo_dir):
+        matchers = broad if path in fresh else exact
+        if not matchers:
             continue
-        parent = _parent(path)
-        selected.update(test for read, tests in readers.items() if _parent(read) == parent for test in tests)
-    matchers = [_names_exactly(path) for path in changed if "/" in path or path not in _GENERIC_BASENAMES]
-    if matchers:
-        for path in tracked_test_files(repo_dir):
-            literals = string_literals((repo_dir / path).read_text(encoding="utf-8"))
-            if any(matcher(literal) for literal in literals for matcher in matchers):
-                selected.add(path)
+        literals = string_literals((repo_dir / path).read_text(encoding="utf-8"))
+        if any(matcher(literal) for literal in literals for matcher in matchers):
+            selected.add(path)
     return sorted(path for path in selected if (repo_dir / path).is_file())
 
 
-def measured_readers(path: Path | None) -> tuple[dict[str, list[str]] | None, str]:
+def markdown_lane_tests(
+    repo_dir: Path, changed: list[str], head_sha: str, reads_path: Path | None
+) -> tuple[list[str], str]:
     from scripts.ci.markdown_reads import load
 
-    if path is None:
-        return None, "no measured markdown reads, so the tests that name the changed paths"
+    fallback = "so the tests that name the changed paths"
+    if reads_path is None:
+        return select_tests(repo_dir, changed), f"no measured markdown reads, {fallback}"
     try:
-        reads = load(path)
-    except (OSError, ValueError, TypeError) as error:
-        return None, f"measured markdown reads unusable ({error}), so the tests that name the changed paths"
-    measured = f"read by the tests measured at {str(reads.get('commit', ''))[:10]} on {reads.get('created', '?')}"
-    return reads["readers"], measured
+        reads = load(reads_path)
+        tests = select_readers(repo_dir, changed, reads, head_sha)
+    except (OSError, ValueError, TypeError, RuntimeError) as error:
+        return select_tests(repo_dir, changed), f"measured markdown reads unusable ({error}), {fallback}"
+    measured = f"read or listed by the tests measured at {str(reads['commit'])[:10]} on {reads.get('created', '?')}"
+    return tests, measured
 
 
 def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
@@ -512,8 +535,7 @@ def decide(
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
         consumer = runtime_consumer(repo_dir, changed)
-        readers, source = measured_readers(markdown_reads)
-        tests = select_tests(repo_dir, changed) if readers is None else select_readers(repo_dir, changed, readers)
+        tests, source = markdown_lane_tests(repo_dir, changed, head_sha, markdown_reads)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:

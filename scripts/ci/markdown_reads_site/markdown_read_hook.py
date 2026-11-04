@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 DIR_VAR = "AGNES_MARKDOWN_READS_DIR"
 ROOT_VAR = "AGNES_MARKDOWN_READS_ROOT"
 TEST_VAR = "AGNES_MARKDOWN_READS_TEST"
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR
+_LISTING_EVENTS = frozenset({"os.listdir", "os.scandir"})
 
 
 def _is_read(args: tuple) -> bool:
@@ -33,31 +35,56 @@ class Recorder:
         self.label = label
         self.current = ""
         self.reads: dict[str, set[str]] = {}
+        self.listings: dict[str, set[str]] = {}
+
+    def _relative(self, target: str | bytes) -> str | None:
+        relative = os.path.relpath(os.path.abspath(os.fsdecode(target)), self.root)
+        return None if relative.startswith(os.pardir) else Path(relative).as_posix()
 
     def hook(self, event: str, args: tuple) -> None:
-        if event != "open" or not self.current or not args or not _names_markdown(args[0]):
+        if not self.current or not args:
             return
+        if event in _LISTING_EVENTS:
+            self._record_listing(args[0])
+        elif event == "open" and _names_markdown(args[0]):
+            self._record_read(args)
+
+    def _record_read(self, args: tuple) -> None:
         try:
-            if not _is_read(args):
-                return
-            relative = os.path.relpath(os.path.abspath(os.fsdecode(args[0])), self.root)
+            relative = self._relative(args[0]) if _is_read(args) else None
         except (OSError, ValueError, TypeError):
             return
-        if relative.startswith(os.pardir):
+        if relative is not None:
+            self.reads.setdefault(relative, set()).add(self.current)
+
+    def _record_listing(self, target: object) -> None:
+        if target is None:
+            target = "."
+        if not isinstance(target, (str, bytes)):
             return
-        self.reads.setdefault(Path(relative).as_posix(), set()).add(self.current)
+        try:
+            absolute = os.path.abspath(os.fsdecode(target))
+            if absolute in {os.path.abspath(entry or os.curdir) for entry in sys.path if isinstance(entry, str)}:
+                return
+            relative = self._relative(absolute)
+        except (OSError, ValueError, TypeError):
+            return
+        if relative is not None:
+            self.listings.setdefault(relative, set()).add(self.current)
 
     def write(self) -> None:
-        if not self.reads:
+        if not self.reads and not self.listings:
             return
         self.out.mkdir(parents=True, exist_ok=True)
-        payload = {path: sorted(tests) for path, tests in sorted(self.reads.items())}
+        payload = {
+            "reads": {path: sorted(tests) for path, tests in sorted(self.reads.items())},
+            "listings": {path: sorted(tests) for path, tests in sorted(self.listings.items())},
+        }
         (self.out / f"{self.label}-{os.getpid()}.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def install_for_subprocess() -> Recorder | None:
     import atexit
-    import sys
 
     test, root, out = os.environ.get(TEST_VAR), os.environ.get(ROOT_VAR), os.environ.get(DIR_VAR)
     if not (test and root and out):

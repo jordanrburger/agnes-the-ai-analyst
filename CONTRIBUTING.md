@@ -680,14 +680,16 @@ pull request or merge-queue entry in which every changed path is a root-level
 `changelog.d/`, or any file under `docs/product/product-pages/` (the product
 pages and their generator, published as artifacts, never shipped or tested by
 the suite). Such a diff skips the test matrices and `docker-build` and runs
-only the `docs-tests` job: the test files measured opening a changed file, the
-test files whose string literals hold its full path, and `ALWAYS_RUN`. The
-weekly `coverage-map` workflow measures the reads: `scripts/ci/markdown_reads_plugin.py`
-records which test file opens which tracked `*.md` (in the test process and in
-the Python subprocesses it starts) and uploads the table as the `markdown-reads`
-artifact. A file added since that run selects the tests that read its
-directory's other markdown. Without the artifact the lane falls back to the
-test files whose string literals name the changed tree. A non-markdown file
+only the `docs-tests` job: the test files measured opening a changed file or
+listing one of its directories, the test files whose string literals hold its
+full path, the test files added or changed since the measurement that name it,
+and `ALWAYS_RUN`. The weekly `coverage-map` workflow measures this:
+`scripts/ci/markdown_reads_plugin.py` records which test file opens which
+tracked `*.md` and lists which directory (in the test process and in the Python
+subprocesses it starts) and uploads the table as the `markdown-reads` artifact.
+A file added since that run also selects the tests that read its directory's
+other markdown. Without the artifact the lane falls back to the test files
+whose string literals name the changed tree. A non-markdown file
 under those trees, or a markdown file that non-test runtime code names
 (`docs/api-reference.md` is rendered by the web and CLI, root `README.md` is
 named too; the contributor router `CLAUDE.md` is not, as runtime code only
