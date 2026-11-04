@@ -356,6 +356,14 @@ bound to. Either failing records the error on the source row and imports
 nothing, rather than filing another project's semantic layer under this
 connection's provenance.
 
+Every expression of a model is tagged with the model's `sql_dialect`
+(`Snowflake` → `SNOWFLAKE`, `BigQuery` → `BIGQUERY`; a model without one is
+treated as `SNOWFLAKE`, the default Keboola backend). Metrics then go through
+the same DuckDB translation as `snowflake_semantic` below: a metric that
+translates, passes the SQL gate and binds to a registered table runs locally
+as DuckDB SQL, and any other metric is listed with a "not locally runnable"
+note.
+
 ### `snowflake_semantic`
 
 Register it as a `connection`-kind source; the config carries only scope, never
@@ -388,16 +396,20 @@ time dimensions and every relationship's `join_type` appear at all, so it is
 parsed for those two and carried whole in the model's `custom_extensions`. A
 malformed payload costs its annotations and nothing else.
 
-**Every expression is tagged `SNOWFLAKE`, which makes it readable but not
-runnable here.** `src/semantic/dialect.py` resolves `ANSI_SQL` as the local
-dialect — the only one the pinned schema's `Dialect` enum accepts today that
-is also locally runnable (a dormant `DUCKDB` preference sits ahead of it in
-code for when the vendored schema grows that value, but no document can
-declare it yet) — and reports anything else as unusable *with its reason* —
-so an imported Snowflake metric will not be spliced into a local DuckDB
-query. That is the intended
-outcome: importing gives you the catalog, the metric SQL, the lineage and
-Snowflake's own AI instructions; it does not give you local execution. Facts and
+**Every expression is tagged `SNOWFLAKE`.** `src/semantic/dialect.py` resolves
+`ANSI_SQL` as the local dialect — the only one the pinned schema's `Dialect`
+enum accepts today that is also locally runnable (a dormant `DUCKDB`
+preference sits ahead of it in code for when the vendored schema grows that
+value, but no document can declare it yet). A `SNOWFLAKE` or `BIGQUERY`
+expression is translated to DuckDB with sqlglot; when the translation parses,
+passes the SQL gate's function rules and binds to a registered table, the
+projected metric's `sql` is the DuckDB version and its `notes` carry the
+warehouse original. Anything else projects with a "not locally runnable" note
+and is never spliced into a local DuckDB query. `get_semantic_context` adds a
+`local_expression` (the DuckDB translation, or the reason there is none) to
+every full metric whose expression is only in a warehouse dialect. Importing
+gives you the catalog, the metric SQL, the lineage and Snowflake's own AI
+instructions. Facts and
 metrics marked `PRIVATE` upstream carry that label in `custom_extensions` rather
 than being presented as ordinary public surface.
 

@@ -1035,7 +1035,7 @@ def _sync_one_source(
     if unresolved_tables:
         logger.warning(
             "Keboola semantic layer: %d dataset table(s) referenced by metrics are not registered "
-            "in Agnes; those metrics are skipped. Register them to pick the metrics up: %s",
+            "in Agnes; those metrics cannot run locally. Register them to run the metrics here: %s",
             len(unresolved_tables),
             ", ".join(unresolved_tables[:_MAX_REPORTED_UNRESOLVED_TABLES]),
         )

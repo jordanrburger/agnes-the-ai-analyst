@@ -17,12 +17,8 @@ An adapter's only job is to return documents as text (see
 Wire shapes below are the live-verified ones from
 `docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md`
 and `docs/superpowers/specs/2026-07-17-keboola-relationship-metrics-design.md`
-— EXCEPT `semantic-model.sqlDialect`, which no prior spec or code path in
-this repo has ever read or verified against a live project. It is used here
-because composing a dialect-tagged expression requires *some* dialect, and
-`semantic-model` is the only object type scoped to the whole model rather
-than one dataset/metric — but it should be confirmed against a live
-Metastore response before this adapter is relied on in production.
+— plus `semantic-model.sql_dialect`, whose wire values (`Snowflake`,
+`BigQuery`) come from the Metastore's own schema.
 """
 
 from __future__ import annotations
@@ -112,30 +108,30 @@ def _identity(item: Dict[str, Any]) -> Dict[str, Any]:
     return identity
 
 
+_KEBOOLA_DIALECTS = {"snowflake": "SNOWFLAKE", "bigquery": "BIGQUERY"}
+_DIALECT_WHEN_UNDECLARED = "SNOWFLAKE"
+
+
 def _resolve_dialect(raw: Optional[str]) -> str:
-    """Normalize a Keboola project's declared SQL dialect into the tag every
-    expression composed for its model carries.
+    """Normalize a Keboola model's ``sql_dialect`` (``Snowflake`` or
+    ``BigQuery`` on the wire) into the vendored Ossie ``Dialect`` value every
+    expression composed for that model carries.
 
-    Missing entirely -> ``ANSI_SQL``: this mirrors the flat importer's
-    pre-existing, implicit assumption (its composed SQL, e.g.
-    ``SELECT SUM("amount") FROM "orders" AS t``, was always emitted with no
-    dialect tracking at all).
+    Missing -> ``SNOWFLAKE``, never ``ANSI_SQL``: every Keboola backend is a
+    warehouse, Snowflake is the default one, and a SNOWFLAKE tag sends the
+    expression through the translation and SQL-gate check
+    (``src/semantic/dialect.py::resolve_local_expression``) instead of
+    splicing it into DuckDB unchecked.
 
-    Declared but outside the vendored Ossie ``Dialect`` enum (``ANSI_SQL``,
-    ``SNOWFLAKE``, ``MDX``, ``TABLEAU``, ``DATABRICKS``, ``MAQL``,
-    ``BIGQUERY``) is passed through UPPERCASED as-is rather than silently
-    substituted — Redshift, a real Keboola backend, has no Ossie counterpart
-    in the pinned schema version, and relabeling a Redshift fragment as
-    ``ANSI_SQL`` would let it be spliced into a DuckDB query as if it were
-    portable SQL, exactly what ``src/semantic/dialect.py``'s resolution
-    exists to prevent. The importer already treats a document that fails
-    schema validation as ``status='invalid'`` (recorded, not fatal), so an
-    unmappable dialect surfaces as a visible validation error instead of a
-    silent wrong answer.
+    Any other declared value (e.g. Redshift, which has no Ossie counterpart)
+    is passed through UPPERCASED rather than substituted, so the document
+    fails schema validation and is recorded ``status='invalid'`` instead of
+    being relabeled as something it is not.
     """
     if raw is None or not str(raw).strip():
-        return "ANSI_SQL"
-    return str(raw).strip().upper()
+        return _DIALECT_WHEN_UNDECLARED
+    value = str(raw).strip()
+    return _KEBOOLA_DIALECTS.get(value.casefold(), value.upper())
 
 
 def _resolve_datatype(raw: Optional[str]) -> Optional[str]:
@@ -335,7 +331,7 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     """
     attrs = model_item.get("attributes") or {}
     name = attrs.get("name") or model_item.get("id") or ""
-    dialect = _resolve_dialect(attrs.get("sqlDialect"))
+    dialect = _resolve_dialect(attrs.get("sql_dialect"))
 
     dataset_name_by_table_id: Dict[str, str] = {}
     datasets: List[Dict[str, Any]] = []

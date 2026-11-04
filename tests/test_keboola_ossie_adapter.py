@@ -181,8 +181,17 @@ class TestComposeDocumentEdgeCases:
         }
         assert compose_document(model_item, model_items) is None
 
-    def test_missing_dialect_defaults_to_ansi_sql(self):
-        model_item = {"id": "m1", "attributes": {"name": "no_dialect_model"}}
+    @pytest.mark.parametrize(
+        ("wire_attributes", "expected"),
+        [
+            ({"sql_dialect": "Snowflake"}, "SNOWFLAKE"),
+            ({"sql_dialect": "BigQuery"}, "BIGQUERY"),
+            ({}, "SNOWFLAKE"),
+            ({"sqlDialect": "BigQuery"}, "SNOWFLAKE"),
+        ],
+    )
+    def test_model_sql_dialect_tags_every_expression(self, wire_attributes, expected):
+        model_item = {"id": "m1", "attributes": {"name": "model", **wire_attributes}}
         model_items = {
             "semantic-dataset": [
                 {
@@ -193,14 +202,15 @@ class TestComposeDocumentEdgeCases:
                     }
                 }
             ],
-            "semantic-metric": [],
+            "semantic-metric": [{"attributes": {"name": "total", "sql": 'SUM("a")'}}],
             "semantic-constraint": [],
             "semantic-relationship": [],
             "semantic-glossary": [],
         }
         doc = yaml.safe_load(compose_document(model_item, model_items))
-        field = doc["semantic_model"][0]["datasets"][0]["fields"][0]
-        assert field["expression"]["dialects"][0]["dialect"] == "ANSI_SQL"
+        model = doc["semantic_model"][0]
+        assert model["datasets"][0]["fields"][0]["expression"]["dialects"][0]["dialect"] == expected
+        assert model["metrics"][0]["expression"]["dialects"][0]["dialect"] == expected
 
     def test_metric_without_a_name_is_dropped_not_emitted_invalid(self):
         """Metric.required includes `name` — a metric item missing it has no
@@ -231,7 +241,7 @@ class TestComposeDocumentEdgeCases:
 
 
 def _model_item(uuid="model-1", name="core"):
-    return {"type": "semantic-model", "id": uuid, "attributes": {"name": name, "sqlDialect": "ANSI_SQL"}}
+    return {"type": "semantic-model", "id": uuid, "attributes": {"name": name, "sql_dialect": "Snowflake"}}
 
 
 def _items(**overrides):

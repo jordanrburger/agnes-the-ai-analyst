@@ -4,7 +4,10 @@ The vendored, pinned Ossie schema's ``$defs.Dialect`` enum only accepts
 ``ANSI_SQL``, ``SNOWFLAKE``, ``MDX``, ``TABLEAU``, ``DATABRICKS``, ``MAQL``,
 ``BIGQUERY`` — there is no ``DUCKDB`` value, so no document can actually
 declare ``dialect: DUCKDB`` today (it would fail schema validation). ANSI_SQL
-is therefore the only dialect that is both authorable and locally runnable.
+is therefore the only dialect that is both authorable and locally runnable
+as written; a SNOWFLAKE or BIGQUERY expression becomes locally runnable only
+through :func:`resolve_local_expression`'s sqlglot translation to DuckDB, and
+only when the translation passes the SQL gate's function rules.
 
 ``_PREFERRED`` still lists DUCKDB ahead of ANSI_SQL as a dormant preference:
 cheap forward-compat for if/when the vendored schema grows a DUCKDB value, at
@@ -18,6 +21,14 @@ is more dangerous than one that fails.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot.errors import ErrorLevel, SqlglotError
+
+from src.sql_gate.functions import function_allowed
+from src.sql_gate.parse import Refusal, parse_sql
 
 _PREFERRED = ("DUCKDB", "ANSI_SQL")  # DUCKDB is dormant — see module docstring
 
@@ -76,6 +87,51 @@ def resolve_expression_any(expression: dict) -> tuple[str | None, str | None, bo
     return None, None, False
 
 
+_SQLGLOT_READERS = {"SNOWFLAKE": "snowflake", "BIGQUERY": "bigquery"}
+
+
+@dataclass(frozen=True)
+class LocalExpression:
+    sql: str | None
+    dialect: str | None
+    locally_runnable: bool
+    translated_from: str | None = None
+    original: str | None = None
+
+
+def passes_local_gate(fragment: str) -> bool:
+    from src.sql_length import max_inspected_sql_bytes
+
+    parsed = parse_sql(f"SELECT {fragment}", max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal) or parsed.catalog_listing:
+        return False
+    return all(function_allowed(f.name, f.kind) for f in parsed.functions)
+
+
+def translate_to_duckdb(fragment: str, dialect: str | None) -> str | None:
+    reader = _SQLGLOT_READERS.get(dialect or "")
+    if reader is None:
+        return None
+    try:
+        statements = sqlglot.parse(fragment, read=reader, error_level=ErrorLevel.RAISE)
+        if len(statements) != 1 or statements[0] is None:
+            return None
+        translated = statements[0].sql(dialect="duckdb", unsupported_level=ErrorLevel.RAISE, comments=False)
+    except SqlglotError:
+        return None
+    return translated if translated and passes_local_gate(translated) else None
+
+
+def resolve_local_expression(expression: dict) -> LocalExpression:
+    sql, dialect, locally_runnable = resolve_expression_any(expression)
+    if sql is None or locally_runnable:
+        return LocalExpression(sql, dialect, locally_runnable)
+    translated = translate_to_duckdb(sql, dialect)
+    if translated is None:
+        return LocalExpression(sql, dialect, False)
+    return LocalExpression(translated, "DUCKDB", True, translated_from=dialect, original=sql)
+
+
 def count_warehouse_only_metrics(metrics: list) -> int:
     """How many of ``metrics`` project into ``metric_definitions``
     (``src/semantic/projection.py::project_document``, via
@@ -98,7 +154,7 @@ def count_warehouse_only_metrics(metrics: list) -> int:
     for metric in metrics or []:
         if not isinstance(metric, dict):
             continue
-        sql, _dialect, locally_runnable = resolve_expression_any(metric.get("expression") or {})
-        if sql is not None and not locally_runnable:
+        resolved = resolve_local_expression(metric.get("expression") or {})
+        if resolved.sql is not None and not resolved.locally_runnable:
             count += 1
     return count
