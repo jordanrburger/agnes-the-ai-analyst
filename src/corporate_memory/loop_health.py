@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.corporate_memory.policy import OUTSIDE_LISTED_GROUPS_KEY
 from src.corporate_memory.scope import MemoryReader
 
 from collections.abc import Mapping
@@ -76,6 +77,11 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "check_budget_too_small": budget["too_small"],
         "checks_waiting": len(check_queue()),
         "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
+        "authors_outside_listed_groups": len(
+            improvement_proposals_repo().open_with_payload_value(
+                target_kind="memory", key=OUTSIDE_LISTED_GROUPS_KEY, value="true", reader=MemoryReader.organisation()
+            )
+        ),
         "proposals_open": improvement_proposals_repo().impact_counts(
             since=since, until=now, reader=MemoryReader.organisation()
         )["open"],

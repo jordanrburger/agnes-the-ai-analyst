@@ -79842,6 +79842,12 @@
       },
       "PipelineOut": {
         "properties": {
+          "authors_outside_listed_groups": {
+            "default": 0,
+            "description": "Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.",
+            "title": "Authors Outside Listed Groups",
+            "type": "integer"
+          },
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },

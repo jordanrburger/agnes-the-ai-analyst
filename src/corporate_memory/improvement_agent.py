@@ -31,13 +31,19 @@ from src.corporate_memory.improvement_decision import (
     within_ceiling,
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
-from src.corporate_memory.lesson_scope import AuthorScope, author_scope, load_lesson_groups
+from src.corporate_memory.knowledge_scope import (
+    OUTSIDE_LISTED_REASON,
+    AuthorScope,
+    author_scope,
+    load_knowledge_groups,
+)
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
 from src.corporate_memory.policy import (
     CONFLICT_AWARE_KEY,
     IMPROVEMENT_AGENT_ACTOR,
     OWNER_ACTIONS,
+    OUTSIDE_LISTED_GROUPS_KEY,
     SCOPE_HELD_KEY,
     SCOPE_KEEPING_ACTIONS,
 )
@@ -230,9 +236,10 @@ class _Run:
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
         self.semantic_coverage = load_semantic_coverage()
-        self.lesson_groups = load_lesson_groups()
+        self.knowledge_groups = load_knowledge_groups()
         self.stats = {
             "conversations": 0,
+            "outside_listed_groups": 0,
             "signals": 0,
             "created": 0,
             "source_gaps": 0,
@@ -278,6 +285,8 @@ class _Run:
             file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
+        if self._author_scope(signal).held_reason:
+            self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
         try:
             self.proposals.add_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
@@ -290,21 +299,24 @@ class _Run:
         return True
 
     def _author_scope(self, signal: dict) -> AuthorScope:
-        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+        if self.knowledge_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
             return AuthorScope()
-        return author_scope(self._groups_of(signal.get("user_id")), self.lesson_groups)
+        return author_scope(self._groups_of(signal.get("user_id")), self.knowledge_groups)
 
     def _receivable(self, signal: dict) -> Callable[[Candidate], bool] | None:
-        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+        if self.knowledge_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
             return None
         author = self._author_scope(signal)
-        return lambda candidate: author.receives(candidate.scope)
+        groups = set(self._groups_of(signal.get("user_id")))
+        readable = {d["id"] for d in self.domains if EVERYONE in d["readers"] or groups & set(d["readers"])}
+        return lambda candidate: author.receives(candidate.scope) and (
+            not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
+        )
 
-    def _outside_author_scope(self, proposal_id: str, signal: dict) -> bool:
-        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
-            return False
-        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
-        return not self._author_scope(signal).receives(str((proposal.get("payload") or {}).get("scope") or ALL))
+    def _matching_scopes(self, signal: dict) -> tuple[str, ...] | None:
+        if self.knowledge_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+            return None
+        return tuple(dict.fromkeys((ALL, self._author_scope(signal).scope)))
 
     def _offered_to(self, author: AuthorScope) -> list[dict[str, Any]]:
         if author.group is None:
@@ -340,6 +352,10 @@ class _Run:
         if held_reason:
             payload[SCOPE_HELD_KEY] = True
             payload["reason"] = f"{decision.reason} {held_reason}".strip()
+        if author.outside_listed and decision.action == "create":
+            payload[OUTSIDE_LISTED_GROUPS_KEY] = True
+            payload["reason"] = f"{decision.reason} {OUTSIDE_LISTED_REASON}".strip()
+            self.stats["outside_listed_groups"] += 1
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         statement_author = authored_by(signal, decision.statement)
@@ -477,7 +493,11 @@ class _Run:
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             return self._semantic_layer_gap(signal, handled, key)
         existing = self.proposals.open_proposal_with_statement(
-            norm, target_kind=_target_kind(signal), target_id=_reported_item(signal), reader=MemoryReader.organisation()
+            norm,
+            target_kind=_target_kind(signal),
+            target_id=_reported_item(signal),
+            scopes=self._matching_scopes(signal),
+            reader=MemoryReader.organisation(),
         )
         if (
             existing is not None
@@ -486,8 +506,6 @@ class _Run:
         ):
             existing = None
         if existing is not None and self._withholds_owner_path(existing, signal):
-            existing = None
-        if existing is not None and self._outside_author_scope(existing, signal):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)

@@ -730,11 +730,11 @@ def two_groups(store, monkeypatch):
 
     real_switch, real_value = switches.switch_value, instance_config.get_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: name == "memory_group_scoped_lessons" or real_switch(name)
+        switches, "switch_value", lambda name: name == "memory_group_scoped_knowledge" or real_switch(name)
     )
 
     def value(*keys, **kwargs):
-        if keys == ("corporate_memory_v2", "lesson_groups"):
+        if keys == ("corporate_memory_v2", "knowledge_groups"):
             return ["Alpha", "Beta"]
         return real_value(*keys, **kwargs)
 
@@ -802,6 +802,11 @@ def test_authors_outside_exactly_one_listed_group_follow_the_rule(store, two_gro
     assert several["payload"]["scope"] == none["payload"]["scope"] == "all"
     assert several["payload"]["scope_held"] is True
     assert "scope_held" not in none["payload"]
+    assert none["payload"]["outside_listed_groups"] is True
+    assert "outside_listed_groups" not in several["payload"]
+    assert proposals.open_with_payload_value(
+        target_kind="memory", key="outside_listed_groups", value="true", reader=MemoryReader.organisation()
+    )
     assert policy_decision({**several, "status": "verified", "support_distinct_users": 5}, config) == "review"
     assert policy_decision({**none, "status": "verified", "support_distinct_users": 5}, config) == "auto"
 
@@ -869,3 +874,62 @@ def test_a_group_author_cannot_automatically_change_what_everyone_receives(store
     assert lesson["payload"]["scope"] == "all" and lesson["payload"]["scope_held"] is True
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+
+
+def test_another_groups_restricted_item_never_reaches_the_model(store, two_groups):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_beta_only",
+        title="definition of bench",
+        statement="Secret Beta rule about bench hours.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_beta"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    statement = "Bench hours exclude training."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="alpha_user")])
+    extractor = Recording({**_create(statement), "domain_ids": ["md_alpha"]})
+    _run(extractor)
+    assert "mem_beta_only" not in extractor.prompts[0]
+
+
+def test_an_author_in_several_groups_holds_the_open_proposal_they_repeat(store, two_groups):
+    from src.corporate_memory.policy import already_known, policy_decision
+
+    signals, proposals, _ = store
+    statement = "Head office and both groups say this."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="no_group_user")])
+    _run(Scripted(_create(statement)))
+    assert "scope_held" not in _lessons(proposals)[statement]["payload"]
+
+    _capture(signals, "c2", [_signal(0, statement=statement, user="both_user")])
+    _run(Scripted())
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["scope_held"] is True
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+    evaluation = {"status": "unverified", "reason": "no_lift", "baseline_rate": 1.0, "candidate_rate": 1.0}
+    assert already_known({**lesson, "status": "unverified"}, config, evaluation) is False
+
+
+def test_each_group_finds_its_own_open_proposal_of_the_same_statement(store, two_groups):
+    signals, proposals, _ = store
+    statement = "Revenue excludes intercompany sales."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="alpha_user")])
+    _capture(signals, "c2", [_signal(0, statement=statement, user="beta_user")])
+    _run(Scripted(_create(statement), _create(statement)))
+    _capture(signals, "c3", [_signal(0, statement=statement, user="beta_user2")])
+    from src.repositories import user_group_members_repo
+
+    user_group_members_repo().add_member("beta_user2", two_groups["Beta"], source="admin")
+    stats = _run(Scripted())
+    assert stats["attached"] == 1 and stats["created"] == 0
+
+
+def test_a_deleted_group_is_no_longer_checkable(store, two_groups):
+    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, not_checkable_reason
+
+    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_NOT_CHECKABLE
