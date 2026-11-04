@@ -14291,7 +14291,7 @@ def register_foundation_tools(
         )
         return _artifact_page_data(body)
 
-    @tool(read_only=False, idempotent=True, title="Convert Inline Media Of An Artifact Page")
+    @tool(read_only=False, idempotent=True, title="Update Inline Media Of An Artifact Page")
     async def artifact_page_convert_media(
         artifact_id: str,
         page_id: str,
