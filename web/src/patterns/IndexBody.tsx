@@ -55,15 +55,16 @@ const pixels = (width: string | undefined): number =>
 
 function fitToWidth<T>(columns: Column<T>[], width: number, reserved: number): Column<T>[] {
   if (width <= 0) return columns
-  const kept = [...columns]
-  let fixed = kept.reduce((sum, col) => sum + pixels(col.col?.width), reserved)
-  for (let i = kept.length - 1; i >= 0 && fixed + FLEXIBLE_COLUMN_MIN > width; i--) {
-    const col = kept[i]
-    if (col.compact !== 'hide' || pixels(col.col?.width) === 0) continue
-    fixed -= pixels(col.col?.width)
-    kept.splice(i, 1)
+  let fixed = columns.reduce((sum, col) => sum + pixels(col.col?.width), reserved)
+  const dropped = new Set<string>()
+  for (const col of [...columns].reverse()) {
+    if (fixed + FLEXIBLE_COLUMN_MIN <= width) break
+    const own = pixels(col.col?.width)
+    if (col.compact !== 'hide' || own === 0) continue
+    fixed -= own
+    dropped.add(col.id)
   }
-  return kept
+  return columns.filter((col) => !dropped.has(col.id))
 }
 
 export interface QuietRowActions<T> {
