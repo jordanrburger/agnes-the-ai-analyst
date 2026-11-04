@@ -21,6 +21,7 @@ GZIP = "gzip"
 TRANSIENT_ERRORS = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 _FULL_CHECK_SECONDS = 2.0
+_NEAR_CAP_CHECK_SECONDS = 0.25
 _NEAR_CAP_BYTES = 64 * 1024 * 1024
 _pending_checked_at = float("-inf")
 _pending = 0
@@ -72,10 +73,11 @@ def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
 def inbox_is_full(incoming: int = 0) -> bool:
     global _pending, _pending_checked_at
     now = time.monotonic()
-    stale = now - _pending_checked_at >= _FULL_CHECK_SECONDS
-    if stale or _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES:
-        _pending = otlp_inbox_repo().pending_bytes()
+    near_cap = _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES
+    check_every = min(_FULL_CHECK_SECONDS, _NEAR_CAP_CHECK_SECONDS) if near_cap else _FULL_CHECK_SECONDS
+    if now - _pending_checked_at >= check_every:
         _pending_checked_at = now
+        _pending = otlp_inbox_repo().pending_bytes()
     return _pending + incoming > MAX_PENDING_BYTES
 
 

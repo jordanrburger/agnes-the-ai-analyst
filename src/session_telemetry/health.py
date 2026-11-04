@@ -60,6 +60,7 @@ REASON_TEXT = {
 OUTCOME_EVIDENCE = {
     "busy": "Refused because every slot stayed taken for too long",
     "db_unavailable": "Refused because the database did not answer in time",
+    "inbox_full": "Refused because the inbox of waiting batches was full",
     "client_gone_lost": "The client left before Agnes confirmed the batch was saved",
     "too_large": "Refused because the batch was larger than the limit",
     "undecodable": "Refused because the batch could not be decoded",
@@ -477,6 +478,11 @@ def verdict(
             sentences.append(
                 f"The receiver refused {_plural(refused, 'request', 'requests')} of {total:,} "
                 f"({_percent(refused, total)}) in the last {words}."
+            )
+        if totals.get("inbox_full"):
+            sentences.append(
+                f"{_plural(totals['inbox_full'], 'request was', 'requests were')} refused because the inbox of "
+                "waiting batches was full, so the worker is not keeping up."
             )
         if turned_away:
             sentences.append(f"{_plural(turned_away, 'request', 'requests')} came with a token the server refuses.")

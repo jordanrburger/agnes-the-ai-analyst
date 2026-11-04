@@ -482,3 +482,24 @@ def test_erasing_an_account_removes_its_waiting_batches(otlp_client, telemetry_t
     assert len(_inbox(pg_engine)) == 1
     client_sessions_repo().purge_owner("analyst1", "analyst@test.com")
     assert _inbox(pg_engine) == []
+
+
+def test_a_full_inbox_reads_the_pending_total_at_most_once_per_interval(monkeypatch):
+    from src.session_telemetry import inbox
+
+    class Repo:
+        reads = 0
+
+        def pending_bytes(self):
+            Repo.reads += 1
+            return inbox.MAX_PENDING_BYTES
+
+    clock = [100.0]
+    monkeypatch.setattr(inbox, "otlp_inbox_repo", Repo)
+    monkeypatch.setattr(inbox.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(inbox, "_pending", inbox.MAX_PENDING_BYTES)
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+
+    assert all(inbox.inbox_is_full(1) for _ in range(50)) and Repo.reads == 1
+    clock[0] += inbox._NEAR_CAP_CHECK_SECONDS
+    assert inbox.inbox_is_full(1) and Repo.reads == 2
