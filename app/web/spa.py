@@ -1966,8 +1966,6 @@ def build_bootstrap(
     user = user or {}
     uid = user.get("id")
     is_admin = bool(user.get("is_admin", False))
-    flags = client_flags(request, raw_user)
-    granted = flags.get("requires", {})
     bootstrap: dict[str, Any] = {
         "user": {
             "id": str(uid) if uid is not None else None,
@@ -1989,9 +1987,9 @@ def build_bootstrap(
         "routes": [
             _route_entry(r, siblings or {}, layout=nav is not None)
             for r in routes
-            if is_admin or r.path == route.path or not r.admin or granted.get(r.requires, False)
+            if is_admin or r.path == route.path or not (r.admin and r.requires == "admin")
         ],
-        "flags": flags,
+        "flags": client_flags(request, raw_user),
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),

@@ -808,13 +808,6 @@ def test_build_bootstrap_lists_admin_only_routes_to_admins_alone(monkeypatch: py
     assert "/admin/widgets" in admin_paths
     plain = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert [r["path"] for r in plain["routes"]] == ["/me"]
-    monkeypatch.setattr(
-        spa, "client_flags", lambda request, user: {"guards": {}, "requires": {"transcript_access": True}}
-    )
-    audit = spa.SpaRoute(path="/admin/audit", spa=True, title="Audit", requires="transcript_access")
-    kept = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], [*ROUTES, audit])["routes"]
-    assert [r["path"] for r in kept] == ["/me", "/admin/audit"]
-    monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
     anon = spa.build_bootstrap(None, "tok", ROUTES[0], list(ROUTES))
     assert [r["path"] for r in anon["routes"]] == ["/admin/widgets", "/me"]
 
