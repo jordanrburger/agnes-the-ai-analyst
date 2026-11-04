@@ -6975,6 +6975,16 @@
             ],
             "title": "Report Kind"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session_id": {
             "anyOf": [
               {
@@ -7528,6 +7538,16 @@
             ],
             "title": "Report Kind"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session_id": {
             "anyOf": [
               {
@@ -7695,6 +7715,68 @@
           "data"
         ],
         "title": "AgentRunRecentOut",
+        "type": "object"
+      },
+      "AgentRunReviewOut": {
+        "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
+        "properties": {
+          "cost_usd": {
+            "description": "What the reviewer's calls cost; part of the run's `cost_usd`.",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model that reviewed the answer.",
+            "title": "Reviewer"
+          },
+          "revised": {
+            "description": "The delivered answer is the revision the first review asked for.",
+            "title": "Revised",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed.",
+            "enum": [
+              "reviewed",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verdicts": {
+            "description": "Each review's verdict in order: the first on the proposed answer, a second on the revised one.",
+            "items": {
+              "enum": [
+                "approve",
+                "revise"
+              ],
+              "type": "string"
+            },
+            "title": "Verdicts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "verdicts",
+          "revised",
+          "cost_usd",
+          "duration_ms"
+        ],
+        "title": "AgentRunReviewOut",
         "type": "object"
       },
       "AgentRunTranscriptOut": {
@@ -90197,6 +90279,16 @@
               }
             ],
             "title": "Report Kind"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "session_id": {
             "anyOf": [

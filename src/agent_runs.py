@@ -586,6 +586,20 @@ def turn_review(session_id: str, turn_id: str) -> dict[str, Any] | None:
     return (coerce_end_detail(raw) or {}).get("review")
 
 
+def public_review(raw: Any) -> dict[str, Any] | None:
+    review = (coerce_end_detail(raw) or {}).get("review")
+    if review is None:
+        return None
+    return {
+        "status": review["status"],
+        "verdicts": [item["verdict"] for item in review["verdicts"]],
+        "revised": review["revised"],
+        "reviewer": review["reviewer"],
+        "cost_usd": review["cost_usd"],
+        "duration_ms": review["duration_ms"],
+    }
+
+
 def public_end_detail(raw: Any) -> dict[str, Any] | None:
     detail = coerce_end_detail(raw)
     if detail is None:
