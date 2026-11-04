@@ -50,6 +50,10 @@ const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
     flag: 'confirm_widen',
     title: "Read BigQuery with the server's access instead of each person's?",
   },
+  ai_provider_needs_acknowledgement: {
+    flag: 'acknowledge_subprocessor',
+    title: 'Send customer data to a new AI provider?',
+  },
 }
 
 function leafPatch(before: SettingValue, after: SettingValue): unknown {
@@ -326,6 +330,7 @@ export function serverConfigApi(api: ApiClient) {
               confirm_danger: true,
               confirm_connection_change: confirmations.includes('confirm_connection_change'),
               confirm_widen: confirmations.includes('confirm_widen'),
+              acknowledge_subprocessor: confirmations.includes('acknowledge_subprocessor'),
             },
           }),
         )

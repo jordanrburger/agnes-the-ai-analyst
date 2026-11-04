@@ -69114,6 +69114,12 @@ export interface components {
          */
         ServerConfigUpdateRequest: {
             /**
+             * Acknowledge Subprocessor
+             * @description Must be true to save ai.providers entries whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @default false
+             */
+            acknowledge_subprocessor: boolean;
+            /**
              * Confirm Connection Change
              * @description Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)
              * @default false
