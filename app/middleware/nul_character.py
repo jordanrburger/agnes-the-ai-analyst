@@ -68,7 +68,7 @@ async def _buffer_body(receive: Receive) -> tuple[list[dict], bytes, bool]:
     while True:
         message = await receive()
         messages.append(message)
-        if message["type"] != "http.request":
+        if message["type"] == "http.disconnect":
             return messages, b"".join(chunks), False
         chunk = message.get("body", b"")
         chunks.append(chunk)
