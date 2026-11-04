@@ -6,8 +6,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from starlette.requests import ClientDisconnect
 from pydantic import BaseModel
+from starlette.requests import ClientDisconnect
 
 from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
 from app.artifacts.access import human_id, require_artifacts_enabled
