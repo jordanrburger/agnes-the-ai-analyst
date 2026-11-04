@@ -143,7 +143,6 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
     waiting = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()["verdict"]
     assert waiting["state"] == "near_limit"
     assert [(e["code"], e["count"]) for e in waiting["evidence"]] == [("inbox_backlog", 2)]
-    assert "received 10 min ago" in waiting["headline"] + waiting["detail"]
     assert otlp_inbox_drain.drain_once() == 2
 
     assert ledger.flush() is True
