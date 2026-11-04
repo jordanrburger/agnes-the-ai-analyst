@@ -25,10 +25,8 @@ import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import {
-  APP,
   KIND_HINTS,
   NOT_PUBLISHED,
-  PAGE,
   SPACE,
   kindOf,
   appStatus,
@@ -36,10 +34,11 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { plural } from './format'
+
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
@@ -169,7 +168,7 @@ export function rowFlags(
   if (verifiable > 0)
     flags.push(
       <Badge key="report" color="gray-inverse">
-        {`Report · ${verifiable} verifiable ${verifiable === 1 ? 'number' : 'numbers'}`}
+        {`Report · ${verifiable} verifiable ${pluralWord(verifiable, 'number')}`}
       </Badge>,
     )
   if (row.data_mode && row.data_mode !== 'none')
@@ -181,7 +180,7 @@ export function rowFlags(
   const comments = row.open_comments ?? 0
   if (comments > 0)
     flags.push(
-      <IconFlag key="comments" tooltip={`${comments} open comment${comments === 1 ? '' : 's'}`}>
+      <IconFlag key="comments" tooltip={`${comments} open ${pluralWord(comments, 'comment')}`}>
         <MessageSquare aria-hidden size={ICON} />
         {comments}
       </IconFlag>,
@@ -292,7 +291,7 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
 export function spaceFacts(row: ArtifactRowData): string | null {
   if (row.is_space) {
     const n = row.space_member_count ?? 0
-    return n === 1 ? '1 document' : `${n} documents`
+    return pluralize(n, 'document')
   }
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null
@@ -590,11 +589,11 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0
-  const people = `${u} ${u === 1 ? 'person' : 'people'}`
+  const people = pluralize(u, 'person', 'people')
   return {
-    label: plural(n, 'open'),
+    label: pluralize(n, 'open'),
     people: u > 0 ? people : n > 0 ? 'anonymous only' : undefined,
-    title: `${plural(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${u === 1 ? 'person' : 'people'}`,
+    title: `${pluralize(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${pluralWord(u, 'person', 'people')}`,
   }
 }
 

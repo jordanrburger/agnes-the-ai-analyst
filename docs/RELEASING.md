@@ -320,6 +320,16 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### Ticket before PR creation
+
+Before an agent opens any PR, including a draft or a manual release-cut,
+follow [the PR ticket requirement](../CONTRIBUTING.md#pr-ticket-requirement).
+If the task does not establish its ticket, explicitly ask the user and wait
+for the answer. The PR body's `## Ticket` section contains the Linear ticket
+link or, in place of the link, `No ticket — <specific reason for the
+exception>`. Without a concrete exception, a missing ticket must be created
+before the PR is opened.
+
 ### Landing PRs through the merge queue
 
 Since 2026-09-07 `main` has a GitHub **merge queue** (ruleset *Merge queue on
@@ -1358,7 +1368,10 @@ is one verdict message per candidate, posted at the end.
     commit of the Release run named by the last field of the version's local
     segment, or the `v<prev>` tag when the version names no build. It takes `tests/remote/shards.yaml` from the candidate's tree and
     checks that every test file of the candidate is in exactly one shard; a
-    mismatch is "no verdict (S0)". It also fetches the newest `l2-culprits` artifact, when one exists.
+    mismatch is "no verdict (S0)". A candidate whose tree has no
+    `tests/remote/shards.yaml` was cut before the release regression reached
+    its release branch (the 2026.45 hotfixes are such candidates); S0 names
+    that and the tests do not run. It also fetches the newest `l2-culprits` artifact, when one exists.
   - **S1 align.** Removes what earlier attempts of the run left, applies
     `tests/remote/profiles/regression.yaml` to both instances
     (`apply_profile.py --apply --check`), fingerprints them and compares the
@@ -1404,7 +1417,10 @@ is one verdict message per candidate, posted at the end.
   - **No verdict**, naming the stage: a stage did not finish (a missing or
     unreadable artifact, a failed install, a shard that timed out, an
     unredactable report, instances whose fingerprints differ). It is never RED:
-    a run that did not finish says nothing about the candidate.
+    a run that did not finish says nothing about the candidate. The message
+    says "the tests did not run" when S0 or S1 stopped the run and "the tests
+    did not finish" when a later stage did, lists only the first stage that
+    did not finish (the later ones never started) and shows no finding counts.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
   entry names its open tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`)

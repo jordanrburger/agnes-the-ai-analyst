@@ -1,4 +1,5 @@
 import type { CommentThread } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const COMMENT_TITLE_MAX = 200
 export const COMMENT_BODY_MAX = 204800
@@ -41,7 +42,7 @@ export const commentMeta = (row: CommentThread) => {
   return [
     row.author_name || 'a reader',
     `on v${row.version_number ?? '?'}`,
-    ...(replies ? [`${replies} ${replies === 1 ? 'reply' : 'replies'}`] : []),
+    ...(replies ? [pluralize(replies, 'reply', 'replies')] : []),
   ].join(' · ')
 }
 

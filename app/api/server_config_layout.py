@@ -349,6 +349,18 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "chat.vertex_background_model": {
+        "label": "Model for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
+        "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
+        "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
+        "the next chat session.",
+    },
     "chat.broker_admin_reads": {
         "label": "Admin reads inside chat sandbox",
         "area": "chat",
@@ -2040,6 +2052,15 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
+    "features.library_upload_scan_ocr": {
+        "label": "Read scanned PDFs uploaded to collections",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
+        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
@@ -2176,6 +2197,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A Home page with what needs each person, their meetings and their agents' results. "
         "Left unset, it comes with the new look. Off: people land in Chat.",
+        "control": "toggle",
+    },
+    "features.home_usage_numbers": {
+        "label": "Usage numbers on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
+        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2423,6 +2453,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.unsaved_changes_guard": {
+        "label": "Ask before discarding typed input",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
+        "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -2506,6 +2545,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
         "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_awaiting_reporter": {
+        "label": "Mark issue reports as waiting on the reporter",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
         "Off by default.",
         "control": "toggle",
     },
@@ -2649,7 +2698,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Navigation & home",
         "tier": "advanced",
         "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. Off by default, which keeps the menu as it is today.",
+        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -3876,7 +3925,18 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "For a route key, the tier or model that reruns a call once when its "
-        "structured answer fails a check. A cascade needs a route under the same key in Model routes.",
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
+        "and a model with no built-in price needs one in Admin-set prices.",
+    },
+    "ai.prices": {
+        "label": "Admin-set prices",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "What a model with no built-in price costs, so its calls are not costed at Claude Opus "
+        "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
+        "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
+        "caching prompts.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5283,6 +5343,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

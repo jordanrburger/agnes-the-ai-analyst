@@ -43,10 +43,12 @@ import type {
 } from './api'
 import { EVENTS_LIMIT } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtN, humanize, pct, plural } from './format'
+import { fmtN, humanize, pct } from './format'
 import { SuccessCell } from './overview'
 import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -149,7 +151,7 @@ function signalsPerConversation(node: TaxonomyNode): string {
   const health = node.health
   if (!health?.conversations) return '—'
   const total = Object.values(health.signals).reduce((sum, count) => sum + count, 0)
-  return (total / health.conversations).toFixed(1)
+  return formatNumber(total / health.conversations, { digits: 1, fixed: true })
 }
 
 export function trendText(node: TaxonomyNode): string {
@@ -196,12 +198,12 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
       key: theme.id,
       label: nodeName(theme),
       hint: [
-        plural(theme.conversations, 'conversation', 'conversations'),
+        pluralize(theme.conversations, 'conversation', 'conversations'),
         theme.health?.success_rate == null ? null : `${share(theme.health.success_rate)} success`,
       ]
         .filter(Boolean)
         .join(' · '),
-      countLabel: plural(rows.length, 'category', 'categories'),
+      countLabel: pluralize(rows.length, 'category', 'categories'),
       rows,
     })
   }
@@ -210,7 +212,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: NO_PARENT_GROUP,
       label: 'Not in a Theme yet',
-      countLabel: plural(loose.length, 'category', 'categories'),
+      countLabel: pluralize(loose.length, 'category', 'categories'),
       rows: loose,
     })
   const looseTopics = index.orphanTopics.filter((topic) => !searching || nodeMatches(topic, term))
@@ -218,7 +220,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: `${NO_PARENT_GROUP}:topics`,
       label: 'Not in a Category yet',
-      countLabel: plural(looseTopics.length, 'topic', 'topics'),
+      countLabel: pluralize(looseTopics.length, 'topic', 'topics'),
       rows: looseTopics,
     })
   return {
@@ -243,7 +245,7 @@ function taxonomyColumns(
       cell: (node) => {
         const topics = node.level === 'category' ? shown.topics(node) : []
         const meta = [
-          node.level === 'category' ? plural(topics.length, 'topic', 'topics') : null,
+          node.level === 'category' ? pluralize(topics.length, 'topic', 'topics') : null,
           node.status === 'dormant' ? 'quiet' : null,
         ]
           .filter(Boolean)
@@ -764,7 +766,7 @@ function PickDialog({
             value: candidate.id,
             title: nodeName(candidate),
             description: candidate.description ?? undefined,
-            detail: plural(candidate.conversations, 'conversation', 'conversations'),
+            detail: pluralize(candidate.conversations, 'conversation', 'conversations'),
             searchText: [nodeName(candidate), candidate.description ?? ''].join(' '),
           }))}
         />
@@ -865,7 +867,7 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     {
       label: 'Behavioral failures',
       value: health?.failures
-        ? `${share(health.behavioral_share)} of ${plural(health.failures, 'failure', 'failures')}`
+        ? `${share(health.behavioral_share)} of ${pluralize(health.failures, 'failure', 'failures')}`
         : '—',
     },
     { label: 'Signals per conversation', value: signalsPerConversation(node) },
@@ -901,12 +903,12 @@ function impactFacts(node: TaxonomyNode): Fact[] {
   return [
     {
       label: 'Impact: success with a memory item',
-      value: `${share(impact.attributed_success_rate)} of ${plural(impact.attributed, 'conversation', 'conversations')}`,
+      value: `${share(impact.attributed_success_rate)} of ${pluralize(impact.attributed, 'conversation', 'conversations')}`,
     },
     {
       label: 'Success without one, same Topics',
       value: impact.unattributed
-        ? `${share(impact.unattributed_success_rate)} of ${plural(impact.unattributed, 'conversation', 'conversations')}`
+        ? `${share(impact.unattributed_success_rate)} of ${pluralize(impact.unattributed, 'conversation', 'conversations')}`
         : '—',
     },
   ]

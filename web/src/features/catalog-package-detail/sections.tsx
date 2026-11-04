@@ -29,6 +29,8 @@ import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
 import { latestSync, queryModes, tableLabel } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function keyGotchas(t: DataPackageDetailTable): string[] {
   return t.gotchas.filter((g) => g.key).map((g) => g.body)
@@ -57,9 +59,7 @@ function gotchaBadge(t: DataPackageDetailTable) {
       placement="top"
     >
       <span tabIndex={0} className="tw:inline-flex" data-row-activate-ignore>
-        <Badge color="amber-inverse">
-          {keys.length === 1 ? '1 key gotcha' : `${keys.length} key gotchas`}
-        </Badge>
+        <Badge color="amber-inverse">{pluralize(keys.length, 'key gotcha')}</Badge>
       </span>
     </Tooltip>
   )
@@ -275,7 +275,7 @@ export function mainSections(
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    meta: pkg.tables.length > 0 ? `${pkg.tables.length.toLocaleString('en-US')} tables` : undefined,
+    meta: pkg.tables.length > 0 ? `${formatNumber(pkg.tables.length)} tables` : undefined,
     actions:
       pkg.tables.length > 10 ? (
         <ListSearch

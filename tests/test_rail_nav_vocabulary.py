@@ -28,6 +28,8 @@ import re
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 ITEMS = (
     ("Marketplace", "/library?scope=available", "nav-marketplace"),
     ("Data packages", "/library?section=data_package", "nav-data-packages"),

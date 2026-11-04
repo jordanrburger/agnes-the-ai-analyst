@@ -150,5 +150,77 @@
       "kind": "delegated",
       "reason": "Deactivate… calls useControls (features/workflows/useControls.tsx), which asks through ConfirmAction before the DELETE."
     }
+  },
+  "unsaved-changes": {
+    "features/agents-list/AgentsWelcome.tsx": {
+      "kind": "debt",
+      "reason": "The Describe a job brief is a multi-line draft; a guard must let the submit hand-off to the builder through."
+    },
+    "features/artifacts-filters/Views.tsx": {
+      "kind": "debt",
+      "reason": "The saved-view name and description form in the toolbar closes on Escape without asking."
+    },
+    "features/channels/MembersSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
+    },
+    "features/chat/channel/NewTopicForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One-line topic title; retyping it costs nothing."
+    },
+    "features/chat/channel/ThreadHead.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One-line rename of a topic title; the old title stays if it is abandoned."
+    },
+    "features/data-app-detail/collaborators.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One email field that adds a collaborator; nothing to lose but the address."
+    },
+    "features/data-app-detail/sections.tsx": {
+      "kind": "debt",
+      "reason": "The variable or secret form and the file upload form on the data app page have no leave guard."
+    },
+    "features/documentation/SearchForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A search box (role=search); a query is not a draft."
+    },
+    "features/first-time-setup/FirstTimeSetupWizard.tsx": {
+      "kind": "debt",
+      "reason": "The first-time setup wizard steps keep typed values without a leave guard."
+    },
+    "features/issues/IssueDetailSheet.tsx": {
+      "kind": "hosted",
+      "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
+    },
+    "features/library-collection/FilesBody.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A file search box (role=search); a query is not a draft."
+    },
+    "features/login/LogoutPage.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Log out button posting to the server; nothing is typed."
+    },
+    "features/mcp-sources/ConnectSteps.tsx": {
+      "kind": "hosted",
+      "reason": "Both forms render inside the SidePanel of features/mcp-sources/CatalogPanel.tsx."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "reason": "The reply box in the Inbox pane keeps its draft only in component state, with no leave guard."
+    },
+    "features/slack-bind/SlackBindPage.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Link my Slack button; nothing is typed."
+    },
+    "features/wallet/reconciliation/PeriodPicker.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A custom date range filter for the report; a filter is not a draft."
+    }
+  },
+  "numbers": {
+    "features/dashboard/tileView.ts": {
+      "kind": "debt",
+      "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
+    }
   }
 }

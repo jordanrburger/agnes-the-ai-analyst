@@ -26,6 +26,7 @@ import {
 } from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
+import { humanError } from '../../api/errorMessages'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
@@ -123,7 +124,24 @@ function AdminIssuesRoute() {
       toast('Resolved #' + (done.number ?? '') + '.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
+  })
+
+  const awaiting = useMutation({
+    mutationFn: (waiting: boolean) => client.awaitingReporter(openId!, waiting),
+    onSuccess: (done, waiting) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : '#' + (done.number ?? '') + ' is back to open.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(humanError(e), 'error')
+      return refresh()
+    },
   })
 
   const unlink = useMutation({
@@ -137,7 +155,7 @@ function AdminIssuesRoute() {
       )
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
   const composer = useCommentComposer({
@@ -150,7 +168,7 @@ function AdminIssuesRoute() {
   })
 
   useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
+    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
   }, [issues.error])
 
   const rows = issues.data?.rows
@@ -221,6 +239,8 @@ function AdminIssuesRoute() {
                   resolving={resolve.isPending}
                   onUnlink={(reason) => unlink.mutate(reason)}
                   unlinking={unlink.isPending}
+                  onAwaitingReporter={(waiting) => awaiting.mutate(waiting)}
+                  awaitingReporterPending={awaiting.isPending}
                 />
               </>
             ) : null

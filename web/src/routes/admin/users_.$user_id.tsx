@@ -24,6 +24,7 @@ import {
 } from '../../features/admin-user-detail/sections'
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
 import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
+import { humanError } from '../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/users_/$user_id')({
   remountDeps: ({ params }) => params.user_id,
@@ -197,7 +198,7 @@ function AdminUserDetailRoute() {
       }
       window.location.assign(redirect)
     },
-    onError: (e: Error) => toast(`Could not open a page as them: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Could not open a page as them: ${humanError(e)}`, 'error'),
   })
 
   const menuFor = (user: AdminUser): OverflowMenuItem[] => [

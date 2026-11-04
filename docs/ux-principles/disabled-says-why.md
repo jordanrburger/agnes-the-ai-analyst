@@ -1,6 +1,6 @@
 # disabled-says-why
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A disabled action says why it is disabled — missing input, missing permission, a state that blocks it, or an operation in progress — on hover and keyboard focus, or in words beside it.
 

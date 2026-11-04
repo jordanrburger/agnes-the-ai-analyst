@@ -17,6 +17,7 @@ import {
   toolCallsTitle,
 } from './format'
 import { StatusMark } from '../../patterns/StatusMark'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const QUICK_VIEWS = [
   { id: 'all', label: 'All', patch: { only_errors: false, sort: 'started_at:desc' } },
@@ -176,7 +177,8 @@ function outcomeTitle(o: NonNullable<SessionRow['outcome']>): string {
   const bits: string[] = []
   if (o.label) bits.push(o.label)
   if (o.category) bits.push(`category: ${o.category}`)
-  if (o.confidence != null) bits.push(`confidence: ${o.confidence.toFixed(2)}`)
+  if (o.confidence != null)
+    bits.push(`confidence: ${formatNumber(o.confidence, { digits: 2, fixed: true })}`)
   if (o.decided_by) bits.push(`decided by: ${o.decided_by}`)
   bits.push(`corpus: ${o.source ?? '—'}`)
   return `${bits.join(' · ')} — open the full analysis`

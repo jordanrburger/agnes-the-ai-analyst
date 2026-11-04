@@ -6,6 +6,7 @@ import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { SpaceCuration } from './SpaceCuration'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export function SpaceSection({
   client,
@@ -199,7 +200,7 @@ export function SpaceSection({
               it.
             </Note>
           }
-          submitLabel={(count) => `Add ${count} ${count === 1 ? 'document' : 'documents'}`}
+          submitLabel={(count) => `Add ${pluralize(count, 'document')}`}
           onDismiss={() => setPickerOpen(false)}
           onSubmit={async (chosen) => {
             if (membershipDirty)

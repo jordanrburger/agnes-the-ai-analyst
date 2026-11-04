@@ -17,6 +17,7 @@ import logging
 import os
 import tempfile
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -45,6 +46,7 @@ from connectors.llm.factory import (
     vertex_config_or_none,
 )
 from connectors.llm.routing import (
+    CALL_SITE_DEFAULTS,
     CLAUDE_ONLY_WORKLOADS,
     DERIVED_CALL_SITES,
     RESOLVER_PURPOSES,
@@ -52,20 +54,22 @@ from connectors.llm.routing import (
     call_site_defaults,
     context_window,
     derived_route,
+    followed_route_key,
     follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
     resolver_purpose,
+    route_followed,
+    route_key,
     route_model,
     routing_enabled,
     tier_of,
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
-from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price_key
+from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
-from src.usage_events import collect_server_events
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -80,6 +84,7 @@ from src.usage_ask import (
     transcript_column_refusal,
     validate_select_only,
 )
+from src.usage_events import collect_server_events
 
 logger = logging.getLogger(__name__)
 
@@ -961,7 +966,7 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
-        if not follows_routes(*_split_route_key(key)) or key in RESOLVER_PURPOSES or key in DERIVED_CALL_SITES:
+        if not route_followed(key):
             codes.append("route_not_followed")
         elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
             codes.append("cascade_not_followed")
@@ -1125,6 +1130,167 @@ _SHADOW_COUNTS = (
 def _require_model_routing() -> None:
     if not routing_enabled():
         raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
+
+
+_PREVIEW_WINDOWS = ("7d", "30d")
+
+
+class LlmRoutePreviewResponse(BaseModel):
+    key: str
+    window: str
+    target: str
+    target_model: str
+    calls: int
+    ok_calls: int
+    recorded_cost_usd: float
+    recorded_cost_per_call_usd: float | None
+    estimated_cost_usd: float
+    estimated_cost_per_call_usd: float | None
+    tokens: dict[str, int]
+    cached_input_share: float | None
+    no_prompt_cache: bool
+    unpriced: bool
+    notes: list[str]
+
+
+def _preview_refusal(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": code, "message": message})
+
+
+def _estimated_cost_usd(model: str, mix: dict[str, Any]) -> float:
+    from src.observability.llm_record import TOKEN_KINDS
+
+    columns = [*TOKEN_KINDS, *(f"long_prompt_{kind}" for kind in TOKEN_KINDS)]
+    synchronous: dict[str, Any] = {column: mix[column] - mix[f"batch_{column}"] for column in columns}
+    batched: dict[str, Any] = {column: mix[f"batch_{column}"] for column in columns}
+    return aggregate_cost_usd(model=model, **synchronous, external_rates=True) + aggregate_cost_usd(
+        model=model, **batched, batch=True, external_rates=True
+    )
+
+
+@router.get("/llm-routes/preview", response_model=LlmRoutePreviewResponse)
+def llm_route_preview(
+    key: str = Query(..., max_length=200, description="workload or workload/purpose"),
+    target: str = Query(..., max_length=200, description="a tier (light, standard, heavy) or a model id"),
+    window: str = Query("30d", description="7d|30d"),
+    admin: dict = Depends(require_admin),
+    _switch: None = Depends(_require_model_routing),
+    repo: Any = Depends(_llm_calls_repo),
+):
+    """What one kind of LLM work would have cost on another model: the last ``window`` of its recorded
+    tokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the
+    target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
+    otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
+    """
+    from src.observability.llm_context import COMPLETION_PURPOSE, OWNER_ONLY_PURPOSES, WORKLOADS
+    from src.observability.llm_record import TOKEN_KINDS
+
+    if window not in _PREVIEW_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_PREVIEW_WINDOWS)}")
+    parts = key.split("/")
+    if len(parts) > 2 or any(not part.strip() for part in parts):
+        raise _preview_refusal("bad_key", "a key is a workload or workload/purpose with non-blank parts")
+    workload = parts[0].strip()
+    purpose = parts[1].strip() if len(parts) == 2 else None
+    if workload not in WORKLOADS:
+        raise _preview_refusal("unknown_workload", f"{workload!r} is not a workload an LLM call can be labelled with")
+    if not target.strip():
+        raise _preview_refusal("empty_target", "a target is a tier or a model id")
+    key = route_key(workload, purpose)
+    folded_key = route_key(workload, COMPLETION_PURPOSE)
+    if purpose in OWNER_ONLY_PURPOSES:
+        raise _preview_refusal(
+            "owner_only_purpose",
+            f"{key} is counted under {folded_key} in every aggregate, so it is not previewed on its own",
+        )
+    if not route_followed(key):
+        if key in RESOLVER_PURPOSES:
+            followed = route_key(workload, resolver_purpose(workload, purpose))
+            message = f"{key} takes its model from the route for {followed}; preview {followed} instead"
+        elif key in DERIVED_CALL_SITES:
+            message = f"{key} derives its model from the route of another call and cannot be routed itself"
+        else:
+            message = f"{key} keeps its own model and ignores routes, so a route change cannot change what it costs"
+        raise _preview_refusal("route_not_followed", message)
+
+    ai = _load_ai_config_or_none() or {}
+    target_model = resolve_target(target, ai)
+    price = resolve_price(target_model, external_rates=True)
+    since = datetime.now(UTC) - timedelta(days=_CHAT_COST_WINDOWS[window])
+    routed = {**ai, "routes": {**_string_map(ai, "routes"), key: target}}
+    moved: list[dict[str, Any]] = []
+    left_out: list[dict[str, Any]] = []
+    for row in repo.token_mix(workload=workload, since=since, long_prompt_tokens=price.long_prompt_tokens):
+        (moved if followed_route_key(workload, row["purpose"], routed) == key else left_out).append(row)
+    mix: Counter[str] = Counter()
+    for row in moved:
+        mix.update({column: value for column, value in row.items() if column != "purpose"})
+    tokens = {kind: mix[kind] for kind in TOKEN_KINDS}
+    estimated = _estimated_cost_usd(target_model, mix)
+    ok_calls = mix["ok_calls"]
+    read_input = tokens["input_tokens"] + tokens["cache_read_tokens"] + tokens["cache_creation_tokens"]
+    no_prompt_cache = not price.prompt_cache
+    unpriced = resolve_price_key(target_model, external_rates=True) is None
+
+    notes = [
+        (
+            f"An estimate: the last {window} of this work's tokens priced at {target_model}'s rates; "
+            "it assumes the same tokens on the new model."
+        )
+    ]
+    if no_prompt_cache:
+        notes.append(
+            f"{target_model} does not cache prompts, so the cache reads and cache writes are priced as "
+            "uncached input; a cheaper list price can still cost more."
+        )
+    if unpriced:
+        notes.append(
+            f"{target_model} has no price, so the estimate uses the default price of the most expensive "
+            "general model; add it to ai.prices."
+        )
+    if workload in CLAUDE_ONLY_WORKLOADS and not target_model.startswith("claude-"):
+        notes.append(f"{workload} accepts only Claude models, so a route to {target_model} would be refused.")
+    if purpose is None and left_out:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in left_out)
+        notes.append(f"Leaves out the calls of {keys}, which take their model from elsewhere.")
+    folded = [
+        route_key(workload, p) for p in sorted(OWNER_ONLY_PURPOSES) if route_key(workload, p) in CALL_SITE_DEFAULTS
+    ]
+    if purpose is None and folded and not route_followed(folded_key):
+        notes.append(
+            f"Also leaves out {', '.join(folded)}, because every aggregate counts its calls under {folded_key}."
+        )
+    borrowed = [row for row in moved if row["purpose"] != purpose]
+    if purpose is not None and borrowed:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in borrowed)
+        notes.append(f"Also prices the calls of {keys}, which take their model from {key}.")
+    if not mix["calls"]:
+        notes.append("No LLM calls recorded for this work in the window, so there is nothing to price.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.llm_routes",
+        params={"window": window, "workload": workload, "calls": mix["calls"]},
+        result="success",
+    )
+
+    return {
+        "key": key,
+        "window": window,
+        "target": target,
+        "target_model": target_model,
+        "calls": mix["calls"],
+        "ok_calls": ok_calls,
+        "recorded_cost_usd": round(mix["cost_usd"], 6),
+        "recorded_cost_per_call_usd": round(mix["cost_usd"] / ok_calls, 6) if ok_calls else None,
+        "estimated_cost_usd": round(estimated, 6),
+        "estimated_cost_per_call_usd": round(estimated / ok_calls, 6) if ok_calls else None,
+        "tokens": tokens,
+        "cached_input_share": round(tokens["cache_read_tokens"] / read_input, 4) if read_input else None,
+        "no_prompt_cache": no_prompt_cache,
+        "unpriced": unpriced,
+        "notes": notes,
+    }
 
 
 def _agent_run_shadows_repo() -> Any:

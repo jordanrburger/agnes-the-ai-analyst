@@ -36,6 +36,7 @@ import {
 } from './groups'
 import { SuperAdmins } from './SuperAdmins'
 import { groupHref, groupName } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface AccessByGroupProps {
   api: ApiClient
@@ -253,7 +254,7 @@ export function AccessByGroup({
               title: 'Access',
               meta:
                 !group.is_everyone && inherited > 0
-                  ? `and everything Everyone has (${inherited} ${inherited === 1 ? 'grant' : 'grants'})`
+                  ? `and everything Everyone has (${pluralize(inherited, 'grant')})`
                   : undefined,
               actions:
                 !group.is_everyone && inherited > 0 && everyone ? (
@@ -315,7 +316,7 @@ export function AccessByGroup({
         <ConfirmAction
           open={deleting}
           title={`Delete “${groupName(selected)}”?`}
-          body={`${membersText(selected, accountTotal)} ${loses(memberTotal(selected, accountTotal))} the ${grantCount(overview.data, selected)} ${grantCount(overview.data, selected) === 1 ? 'thing' : 'things'} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
+          body={`${membersText(selected, accountTotal)} ${loses(memberTotal(selected, accountTotal))} the ${pluralize(grantCount(overview.data, selected), 'thing')} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
           confirmLabel="Delete group"
           busyLabel="Deleting…"
           busy={busy}

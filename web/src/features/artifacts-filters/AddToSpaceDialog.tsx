@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { Note, ResourcePicker, type PickerItem } from '../../patterns'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { KEYS } from './api'
 import type { ArtifactRowData } from './types'
@@ -33,7 +34,7 @@ export function AddToSpaceDialog({
   const spaces = useQuery({ queryKey: [...KEYS.all, 'spaces'], queryFn: () => loadSpaces(api) })
   const chosenIds = new Set(artifacts.map((row) => row.id))
   const byId = new Map((spaces.data ?? []).map((space) => [space.id, space]))
-  const noun = artifacts.length === 1 ? 'it' : 'them'
+  const noun = pluralWord(artifacts.length, 'it', 'them')
   const items: PickerItem[] = (spaces.data ?? []).map((space) => ({
     id: space.id,
     kind: 'space',
@@ -41,7 +42,7 @@ export function AddToSpaceDialog({
     meta:
       space.space_member_count == null
         ? undefined
-        : `${space.space_member_count} ${space.space_member_count === 1 ? 'document' : 'documents'}`,
+        : pluralize(space.space_member_count, 'document'),
   }))
   return (
     <ResourcePicker

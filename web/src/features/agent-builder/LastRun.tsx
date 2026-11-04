@@ -1,6 +1,7 @@
 import { AppLink, StatusMark, relativeAgo } from '../../patterns'
 import { runStatus } from '../../patterns/statusWords'
 import type { AgentSchedule } from './schedules'
+import { pluralize } from '../../patterns/pluralize'
 
 const historyHref = (agentId: string, scheduleId: string) =>
   `/agents?open=${encodeURIComponent(agentId)}&schedule=${encodeURIComponent(scheduleId)}`
@@ -17,9 +18,7 @@ export function LastRun({ agentId, row, now }: { agentId: string; row: AgentSche
         {needs > 0 && (
           <>
             {' · '}
-            <strong>
-              {needs} {needs === 1 ? 'needs' : 'need'} you
-            </strong>
+            <strong>{pluralize(needs, 'needs', 'need')} you</strong>
           </>
         )}
         {' · '}

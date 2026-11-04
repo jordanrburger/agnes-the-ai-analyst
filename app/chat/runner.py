@@ -4101,6 +4101,9 @@ async def _real_agent_loop(
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
 
+    if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["extra_args"] = {"name": "Agnes chat"}
+
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
     # like the options above: an older SDK without `max_turns` runs uncapped

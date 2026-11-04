@@ -33,6 +33,7 @@ import {
   SOURCES_VISIBLE,
   UNVERIFIED_TITLE,
 } from './sources'
+import { pluralize } from '../../patterns/pluralize'
 
 export const AnswerProvenance = ({
   message,
@@ -58,7 +59,7 @@ export const AnswerProvenance = ({
     <ChatFootToggles>
       <ChatFootToggle
         icon={<Lightbulb aria-hidden />}
-        label={assumptions.length === 1 ? '1 assumption' : `${assumptions.length} assumptions`}
+        label={pluralize(assumptions.length, 'assumption')}
         note={judged > 0 ? `${judged} on own judgment` : undefined}
         noteTitle={JUDGMENT_TITLE}
         open={assumptionsOpen}
@@ -86,14 +87,9 @@ export const AnswerProvenance = ({
         },
       }
     })
-    const sourcesLabel =
-      entries.length === 0 ? '' : entries.length === 1 ? '1 source' : `${entries.length} sources`
+    const sourcesLabel = entries.length === 0 ? '' : pluralize(entries.length, 'source')
     const assumptionsLabel =
-      assumptions.length === 0
-        ? ''
-        : assumptions.length === 1
-          ? '1 assumption'
-          : `${assumptions.length} assumptions`
+      assumptions.length === 0 ? '' : pluralize(assumptions.length, 'assumption')
     const unchecked = entries.filter(({ verdict }) => verdict === 'unverified')
     const used = entries.filter(({ verdict }) => verdict === 'verified')
     const named = entries.filter(({ verdict }) => verdict === 'neutral')

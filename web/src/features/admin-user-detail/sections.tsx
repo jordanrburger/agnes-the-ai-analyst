@@ -14,7 +14,7 @@ import {
 import { ApiError } from '../../api/errors'
 import type { ViewState } from '../../patterns/StateView'
 import type { StatusTone } from '../../patterns/statusWords'
-import { plural } from '../admin-users/format'
+
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
 import type {
@@ -31,6 +31,7 @@ import type {
   UserToken,
   ViaGroup,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface Loaded<T> {
   data: T | undefined
@@ -408,7 +409,7 @@ function tableVerdict(entry: TableAccess): { label: string; tone: VerdictTone; d
       detail: policy.note ?? undefined,
     }
   const rows = policy.rows_visible
-  return { label: plural(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
+  return { label: pluralize(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
 }
 
 function VerdictWord({ verdict }: { verdict: { label: string; tone: VerdictTone } }) {
@@ -738,7 +739,7 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     {
       id: 'groups',
       title: 'Groups',
-      meta: memberships ? plural(memberships.length, 'group', 'groups') : undefined,
+      meta: memberships ? pluralize(memberships.length, 'group', 'groups') : undefined,
       body: <GroupsBody {...inputs.groups} />,
     },
     {
@@ -757,7 +758,7 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     {
       id: 'tokens',
       title: 'Access tokens',
-      meta: tokenCount == null ? undefined : plural(tokenCount, 'active token', 'active tokens'),
+      meta: tokenCount == null ? undefined : pluralize(tokenCount, 'active token', 'active tokens'),
       body: <TokensBody {...inputs.tokens} />,
     },
     {

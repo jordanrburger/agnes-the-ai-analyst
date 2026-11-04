@@ -46,7 +46,6 @@ import {
   spaceViewHints,
   listHref,
   metaLine,
-  plural,
   shareLinks,
   topicHref,
 } from './model'
@@ -60,6 +59,8 @@ import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -113,7 +114,9 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
 }
 
 const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
+  hooks.length + watching.length > 0
+    ? pluralize(hooks.length + watching.length, 'webhook')
+    : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 
@@ -287,7 +290,7 @@ export function useArtifactDetailPage(
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
-    onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
+    onError: (error) => toast(`Could not open the editor: ${humanError(error)}`, 'error'),
   })
 
   const context = page.data?.context
@@ -585,7 +588,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-tags',
           title: 'My labels',
-          meta: context.my_tags ? plural(context.my_tags.length, 'label') : 'not available',
+          meta: context.my_tags ? pluralize(context.my_tags.length, 'label') : 'not available',
           collapsible: 'open',
           body: (
             <LabelsSection
@@ -739,7 +742,7 @@ export function useArtifactDetailPage(
               {
                 id: 'access-requests',
                 title: 'Access requests',
-                meta: plural((requests.data ?? []).length, 'pending request'),
+                meta: pluralize((requests.data ?? []).length, 'pending request'),
                 collapsible: 'open' as const,
                 body: (
                   <AccessRequestsSection
@@ -758,7 +761,7 @@ export function useArtifactDetailPage(
                 title: 'Access analytics',
                 meta: [
                   artifact.readership_enabled ? 'recording on' : 'recording off',
-                  ...(reads.data ? [plural(reads.data.summary.total, 'open')] : []),
+                  ...(reads.data ? [pluralize(reads.data.summary.total, 'open')] : []),
                 ].join(' · '),
                 collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
                 body: (

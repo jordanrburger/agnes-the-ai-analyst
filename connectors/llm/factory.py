@@ -301,7 +301,7 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
-ROUTING_KEYS = ("tiers", "routes", "cascades")
+ROUTING_KEYS = ("tiers", "routes", "cascades", "prices")
 
 
 def provider_settings(ai_config: dict | None) -> dict | None:

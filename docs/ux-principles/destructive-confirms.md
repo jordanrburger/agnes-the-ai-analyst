@@ -1,6 +1,6 @@
 # destructive-confirms
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** An action that cannot be undone — delete, revoke, purge, rotate — asks first in a confirm dialog that names the object and says what is lost; an action the person can take back offers Undo in its toast instead.
 

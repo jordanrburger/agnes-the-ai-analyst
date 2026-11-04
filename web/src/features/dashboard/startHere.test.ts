@@ -42,7 +42,7 @@ describe('Home with Artifacts switched off', () => {
     const GET = vi.fn()
     const client = homeDashboardApi({ GET } as unknown as ApiClient, OFF)
     await expect(client.pins()).resolves.toEqual({ pins: [], limit: 0 })
-    await expect(client.candidates()).resolves.toEqual([])
+    await expect(client.candidates()).resolves.toEqual({ candidates: [], usage: [] })
     await expect(client.recentArtifacts()).resolves.toEqual([])
     expect(GET).not.toHaveBeenCalled()
   })
@@ -78,6 +78,10 @@ describe('Start here steps', () => {
         tasks: group('task', 'expired'),
       }),
     ).toEqual(['ask', 'calendar', 'agent', 'pin'])
+    expect(startSteps({ features: ALL_FEATURES, canAsk: true, pinned: true })).toEqual([
+      'ask',
+      'agent',
+    ])
     expect(
       startSteps({ features: OFF, canAsk: true, tasks: group('task', 'not-connected') }),
     ).toEqual(['ask', 'agent', 'linear'])

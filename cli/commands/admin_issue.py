@@ -1,4 +1,4 @@
-"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, unlink.
+"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, await-reporter, unlink.
 
 Same split as `semantic-model feedback` (any signed-in user files a report)
 vs `admin semantic feedback` (the admin works the queue): `agnes issue …`
@@ -9,6 +9,7 @@ report, across every reporter.
     admin issue show ID          GET  /api/issues/{id}
     admin issue reply ID TEXT    POST /api/issues/{id}/comments
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
+    admin issue await-reporter ID POST /api/admin/issues/{id}/awaiting-reporter
     admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
     admin issue rubric show      GET  /api/admin/issue-triage/rubric
     admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
@@ -28,7 +29,7 @@ from pathlib import Path
 import typer
 
 from cli import issue_status_filter
-from cli.client import api_get, api_post, api_put
+from cli.client import api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -189,6 +190,32 @@ def resolve(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
+
+
+@admin_issue_app.command("await-reporter")
+def await_reporter(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    undo: bool = typer.Option(False, "--undo", help="Stop waiting and reopen it"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark an open issue report as waiting on its reporter, or reopen it."""
+    resp = api_post(f"{_QUEUE_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo})
+    if resp.status_code != 200:
+        detail = error_detail_object(resp)
+        detail = detail if isinstance(detail, dict) else {}
+        if resp.status_code == 404 and detail.get("error") == "issue_not_found":
+            typer.echo(f"No issue {issue_id!r}.", err=True)
+            typer.echo("  Find it: agnes admin issue list", err=True)
+            raise typer.Exit(1)
+        if resp.status_code == 409 or (resp.status_code == 404 and detail.get("error") == "not_found"):
+            typer.echo(detail.get("message", "Could not change it."), err=True)
+            raise typer.Exit(1)
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"#{row.get('number')}: {'open' if undo else 'waiting on the reporter'}")
 
 
 @admin_issue_app.command("unlink")

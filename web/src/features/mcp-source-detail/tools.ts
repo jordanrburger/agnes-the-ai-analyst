@@ -6,6 +6,7 @@ import type {
   MCPToolSummary,
   UpdateToolRequest,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ToolMode = 'materialize' | 'passthrough' | 'skip'
 
@@ -178,8 +179,7 @@ export function saveSummary(outcome: SaveOutcome): { ok: boolean; message: strin
   const note = notes.length ? ` ${notes.join(' ')}` : ''
   if (!outcome.failures.length)
     return { ok: true, message: `Saved ${outcome.saved} tool(s).${note}` }
-  const head =
-    outcome.failures.length === 1 ? '1 tool failed:' : `${outcome.failures.length} tools failed:`
+  const head = pluralize(outcome.failures.length, 'tool failed:', 'tools failed:')
   const summary = outcome.failures.map((f) => `${f.row} — ${f.detail}`).join('; ')
   return { ok: false, message: `${head} ${summary}.${note}` }
 }

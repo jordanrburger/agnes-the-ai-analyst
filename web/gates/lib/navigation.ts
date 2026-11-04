@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 
 type Marked = Window & { agnesNavSmoke?: string }
 
-export async function setClientNavigation(page: Page, on: boolean): Promise<void> {
+export async function setClientNavigation(page: Page, on: boolean | null): Promise<void> {
   const saved = await page.request.post('/api/admin/server-config', {
     data: { sections: { instance: { client_navigation: on } } },
   })

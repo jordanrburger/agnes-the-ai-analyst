@@ -366,19 +366,21 @@ def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
     data_dir.mkdir(parents=True, exist_ok=True)
     data_dir_before = os.environ.get("DATA_DIR")
     try:
-        with _started_server(base_dir, data_dir) as handle:
-            yield handle
+        seeded = _seed_db(data_dir)
     finally:
         if data_dir_before is None:
             os.environ.pop("DATA_DIR", None)
         else:
             os.environ["DATA_DIR"] = data_dir_before
+        from src.db import close_system_db
+
+        close_system_db()
+    with _started_server(base_dir, data_dir, seeded) as handle:
+        yield handle
 
 
 @contextlib.contextmanager
-def _started_server(base_dir: Path, data_dir: Path) -> Iterator[_ServerHandle]:
-    seeded = _seed_db(data_dir)
-
+def _started_server(base_dir: Path, data_dir: Path, seeded: dict) -> Iterator[_ServerHandle]:
     listener = _listening_socket()
     url = f"http://127.0.0.1:{listener.getsockname()[1]}"
 

@@ -4,6 +4,7 @@ import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { RegistryBusyError, syncApi } from './api'
 import type { JobRecord, TableRegistryRow } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export type SyncBadgeState = 'idle' | 'running'
 
@@ -46,7 +47,7 @@ export function useSyncPage(api: ApiClient) {
       const error = e instanceof Error ? e : new Error(String(e))
       if (!mountedRef.current) return
       setLoadError(error)
-      toast('Failed to load tables: ' + error.message, 'error')
+      toast('Failed to load tables: ' + humanError(error), 'error')
     }
   }, [client])
 
@@ -159,7 +160,7 @@ export function useSyncPage(api: ApiClient) {
         await checkStatus()
       } catch (e) {
         const error = e instanceof Error ? e : new Error(String(e))
-        toast((tables ? 'Download failed: ' : 'Trigger failed: ') + error.message, 'error')
+        toast((tables ? 'Download failed: ' : 'Trigger failed: ') + humanError(error), 'error')
       } finally {
         if (!tables) triggeringRef.current = false
         if (mountedRef.current) setBusy(false)

@@ -1177,9 +1177,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_queue_list",
     "issue_reply",
     "issue_resolve",
+    "issue_await_reporter",
     "issue_unlink_external",
     "assigned_issues_list",
     "resolve_assigned_issue",
+    "assigned_issue_awaiting_reporter",
     "issue_reassign",
     "issue_mark_duplicate",
     "shared_issues_list",
@@ -1786,6 +1788,7 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "design_system_import_examples",
         "issue_queue_list",
         "issue_resolve",
+        "issue_await_reporter",
         "issue_unlink_external",
         "semantic_model_coverage",
         "semantic_layer_health",
@@ -1893,7 +1896,11 @@ ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"assigned_issues_list", "resolve_assigned_issue", "issue_reassign"}
+    {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
+)
+
+AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset(
+    {"issue_await_reporter", "assigned_issue_awaiting_reporter"}
 )
 
 PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2299,6 +2306,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         duplicates_switch_on = False
     if not duplicates_switch_on:
         hidden.add("issue_mark_duplicate")
+    try:
+        from src.issue_awaiting import awaiting_on
+
+        awaiting_switch_on = awaiting_on()
+    except Exception:  # noqa: BLE001
+        awaiting_switch_on = False
+    if not awaiting_switch_on:
+        hidden |= AWAITING_REPORTER_TOOL_NAMES
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -5525,7 +5540,7 @@ def register_foundation_tools(
         name: str | None = None,
         description: str | None = None,
     ) -> dict:
-        """Rename a Collection or rewrite its description (owner or admin only).
+        """Rename a Collection or rewrite its description (owner, or an admin on a full-surface credential).
 
         For tidying a library from chat: a collection created from a file drop
         is named after the file, and "call this one Q3 supplier contracts and
@@ -5537,7 +5552,8 @@ def register_foundation_tools(
         Omit an argument to leave that field alone; pass ``description=""`` to
         clear the description. Answers 404 when the collection does not exist
         or you cannot open it, 403 when you can open it but do not OWN it (a
-        group grant conveys reading, not renaming), 409 when the collection is
+        group grant conveys reading, not renaming, and an admin on a narrowed
+        credential such as this chat is treated like any other member), 409 when the collection is
         fed by a source connection, and 400 when neither field is given.
 
         The collection keeps its URL slug — renaming does not move
@@ -8775,7 +8791,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-                ``awaiting_customer`` is set by the support tracker and means the
+                ``awaiting_customer`` is set by the support tracker or staff and means the
                 reporter is the one being waited on; ``active`` covers it and ``open``
                 both, which is why it is the default rather than ``open``.
             limit: Max rows to return.
@@ -8926,6 +8942,31 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
+    async def issue_await_reporter(issue_id: str, waiting: bool = True) -> dict:
+        """Mark an open issue report as waiting on its reporter, or take that back (admin only).
+
+        Args:
+            issue_id: The issue id, or its number.
+            waiting: True marks it waiting and notifies the reporter and participants; false reopens it.
+
+        Mirrors ``POST /api/admin/issues/{issue_id}/awaiting-reporter`` and
+        ``agnes admin issue await-reporter``. A reply from the reporter or a
+        participant reopens it. A report the support tracker holds answers
+        ``409 externally_managed``: support sets its status there. Also
+        ``409 report_resolved``, ``409 already_awaiting``, ``409 not_awaiting``.
+        Do not retry them.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/awaiting-reporter",
+                json={"waiting": waiting},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
     async def issue_unlink_external(issue_id: str, reason: str) -> dict:
         """Release a report from the external support tracker (admin only).
 
@@ -8996,7 +9037,8 @@ def register_foundation_tools(
             until: End of the period, exclusive, ISO 8601. Default now.
             responder: Only moves to or from this responder id (``default`` is the coordinators).
             move: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
-                decline, resolve, support_resolve, support_reopen, support_follow_up).
+                decline, resolve, support_resolve, support_reopen, support_follow_up, duplicate,
+                duplicate_received, await_reporter, await_undone, reporter_replied).
             search: Only reports whose title holds every word, ignoring case and accents; ``#42`` also matches report 42.
             limit: Moves per page, at most 500.
             cursor: ``next_cursor`` of the previous page.
@@ -9065,6 +9107,29 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/issues/{_issue_ref(issue_id)}/resolve",
                 json={"resolution_note": resolution_note, "version": version},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def assigned_issue_awaiting_reporter(issue_id: str, version: int, waiting: bool = True) -> dict:
+        """Mark an issue report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
+
+        Args:
+            issue_id: The issue id, or its number.
+            version: The report's ``triage.version`` from ``get_issue``.
+            waiting: True marks it waiting and notifies the reporter and participants; false reopens it.
+
+        Mirrors ``POST /api/issues/{issue_id}/awaiting-reporter`` and ``agnes issue await-reporter``,
+        with the admin tool's refusals. ``409 changed_meanwhile`` means the report moved since it was
+        read: read it again and decide again rather than retrying with the new version.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/awaiting-reporter",
+                json={"waiting": waiting, "version": version},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

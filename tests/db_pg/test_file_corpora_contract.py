@@ -190,6 +190,22 @@ def test_soft_delete_sets_deleted_at(repo):
     assert row["updated_at"] >= row["created_at"]
 
 
+def test_retire_if_empty_refuses_a_collection_with_files(repo):
+    from src.repositories.corpus_files import CorpusFilesRepository
+    from src.repositories.corpus_files_pg import CorpusFilesPgRepository
+
+    files = CorpusFilesRepository(repo.conn) if hasattr(repo, "conn") else CorpusFilesPgRepository(repo._engine)
+    full = repo.create(name="Full", slug="retire-full", description=None, created_by="u")
+    empty = repo.create(name="Empty", slug="retire-empty", description=None, created_by="u")
+    files.add(corpus_id=full, filename="f.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None)
+
+    assert repo.retire_if_empty(full) is False
+    assert repo.get(full) is not None
+    assert repo.retire_if_empty(empty) is True
+    assert repo.get(empty) is None
+    assert repo.retire_if_empty(empty) is False
+
+
 def test_restore_clears_deleted_at(repo):
     """``restore`` is soft_delete's inverse — the SharePoint wizard re-adopts
     a scope collection it auto-deleted on untick by restoring it on re-tick

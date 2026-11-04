@@ -641,7 +641,7 @@ function byteLength(text: string): number {
 }
 
 function formatNumber(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4)))
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10_000) / 10_000)
 }
 
 function parse(text: string): Element {

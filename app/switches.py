@@ -472,6 +472,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_awaiting_reporter",
+        purpose="rollout",
+        issue=6412,
+        introduced="2026-11-03",
+        config_keys=("features", "issue_awaiting_reporter"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report as waiting on its reporter: an admin, or with issue responders on a responder of "
+            "the report, moves an open report to awaiting_customer, and the reporter and participants get the "
+            'notification "Waiting for your reply". A reply from the reporter or a participant, or the same staff '
+            "taking it back, returns it to open. Refused for a report the support tracker holds, whose status the "
+            "tracker sets. Each move and return is in the responder history. Off: the action is not offered and its "
+            "routes answer 404, and a reply leaves the status as it is. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
@@ -623,6 +644,26 @@ SWITCHES: tuple[Switch, ...] = (
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="home_usage_numbers",
+        purpose="rollout",
+        introduced="2026-11-03",
+        issue=5313,
+        config_keys=("features", "home_usage_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
+            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
+            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
+            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
+            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(
@@ -1501,6 +1542,26 @@ SWITCHES: tuple[Switch, ...] = (
             '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
             "the matching data-app-discuss chat profile). Off by default: new agent "
             "behavior on an existing managed surface, staged before every instance gets it."
+        ),
+    ),
+    Switch(
+        name="unsaved_changes_guard",
+        purpose="rollout",
+        issue=6371,
+        introduced="2026-11-03",
+        config_keys=("features", "unsaved_changes_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A dialog or side panel with something typed into it asks before Escape, a click outside "
+            "or its close button throws the input away, and asks before the browser tab closes or "
+            "reloads; Cancel, Save and the other buttons in its footer close it as before. Off: "
+            "dialogs and side panels close at once. Form pages and builders ask before leaving "
+            "either way."
         ),
     ),
     Switch(
@@ -3593,14 +3654,17 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Per-task model routing. On, each server-side LLM call takes its model from `ai.routes` by "
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
-            "reruns a failed structured answer once on a stronger model. On, an agent run on the tools runtime "
+            "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
+            "built-in price table does not know, and an admin can preview what a route change would cost on the "
+            "work's recorded tokens. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
             "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
             "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
             "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
-            "and no shadow run starts. Read on every call and every run."
+            "a model the price table does not know is priced at the default price, and no shadow run starts. "
+            "Read on every call and every run."
         ),
     ),
     Switch(
@@ -3806,17 +3870,19 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=3132,
         introduced="2026-10-22",
+        default_on_since="2026-11-04",
         config_keys=("instance", "client_navigation"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
-            "renders the server rail exactly as before. Read on every request."
+            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
+            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
+            "page renders the server rail exactly as before. Read on every request."
         ),
     ),
     Switch(
@@ -3862,6 +3928,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
             "sent, and promotions already submitted keep settling. Needs corporate memory and session "
             "analysis. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="library_upload_scan_ocr",
+        purpose="rollout",
+        issue=6418,
+        introduced="2026-11-03",
+        config_keys=("features", "library_upload_scan_ocr"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Scan OCR for files uploaded to a collection: a PDF with no text layer (page images only) is "
+            "transcribed by the vision model, with the same settings, triage and cost gate as a SharePoint "
+            "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
+            "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
+            "before. Read on every upload."
         ),
     ),
 )

@@ -19,6 +19,7 @@ import { workflowError } from './errors'
 import { WEBHOOK_TRIGGER_KEY } from './keys'
 import { pendingText, startState } from './startState'
 import type { WebhookProvider, WebhookTrigger, WorkflowShow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const PROVIDERS: { value: WebhookProvider; label: string }[] = [
   { value: 'agnes', label: 'Standard signature (a secret is made for you)' },
@@ -38,7 +39,7 @@ function whole(text: string, max: number): number | null {
 }
 
 const plural = (count: number | null | undefined, one: string, many: string) =>
-  `${count ?? 0} ${count === 1 ? one : many}`
+  pluralize(count ?? 0, one, many)
 
 const PROVIDER_WORDS: Record<string, string> = {
   agnes: 'Standard signature',

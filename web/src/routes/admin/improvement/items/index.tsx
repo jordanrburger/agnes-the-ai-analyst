@@ -37,6 +37,7 @@ import type {
   ProposalSummary,
 } from '../../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
+import { pluralize } from '../../../../patterns/pluralize'
 
 const PROPOSAL_PAGE = 200
 
@@ -73,10 +74,6 @@ export const Route = createFileRoute('/admin/improvement/items/')({
   component: ItemsRoute,
 })
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
-}
-
 function waitingIn(proposals: ProposalSummary[], domains: Domain[], names: string[]) {
   const ids = new Set(domains.filter((d) => names.includes(d.name)).map((d) => d.id))
   return proposals.filter(
@@ -109,7 +106,7 @@ function WaitingNote({
       No approved item{where} yet.{' '}
       <AppLink href={viewHref(IMPROVEMENT_PATH, { f: search.f }, undefined)}>
         {capped ? 'At least ' : ''}
-        {plural(count, 'proposal')}
+        {pluralize(count, 'proposal')}
         {where} {count === 1 && !capped ? 'is' : 'are'} waiting in Review
       </AppLink>
       .
@@ -260,7 +257,7 @@ function ItemsRoute() {
               busy={items.isFetchingNextPage}
               onLoad={() => void items.fetchNextPage()}
               label={items.isFetchNextPageError ? 'Could not load more. Try again' : undefined}
-              shown={{ count: rows.length, noun: `of ${plural(firstPage.total, 'item')}` }}
+              shown={{ count: rows.length, noun: `of ${pluralize(firstPage.total, 'item')}` }}
             />
           ) : undefined,
       }}

@@ -301,6 +301,7 @@ def test_web_requires_auth(seeded_app, two_pages, path):
     assert resp.status_code in (302, 401, 403)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_account_menu_links_the_documentation(seeded_app):
     resp = seeded_app["client"].get("/skills", headers=_auth(seeded_app["analyst_token"]))
     assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text

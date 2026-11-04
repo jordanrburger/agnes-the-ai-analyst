@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface BellCounts {
   needs_you: number
@@ -30,7 +31,7 @@ function bellLabel(needsYou: number, fresh: number, unread: number): string {
     parts.push(`${capped(needsYou)} need you`)
     if (fresh > 0) parts.push(`${capped(fresh)} new`)
   }
-  if (unread > 0) parts.push(`${unread} ${unread === 1 ? 'unread update' : 'unread updates'}`)
+  if (unread > 0) parts.push(pluralize(unread, 'unread update'))
   return parts.length ? `Inbox — ${parts.join(', ')}` : 'Inbox'
 }
 

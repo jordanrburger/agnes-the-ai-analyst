@@ -329,6 +329,7 @@ class TestRequestIsNoninteractive:
 # instead of going quiet.
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     """A paused admin renders as a non-admin, and says so."""
     c = seeded_app["client"]

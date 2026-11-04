@@ -11,7 +11,7 @@ import {
 } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { Note } from '../../patterns'
 import { startWriting } from '../artifact-editor/WorkingCopiesSection'

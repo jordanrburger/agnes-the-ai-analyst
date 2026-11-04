@@ -252,7 +252,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 
 ### rebuild() — legacy backend
 
-1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). An edit to an extract replaces the file with an edited copy (`drop_extract_tables`), because DuckDB refuses to open a file for writing while any reader has it attached.
+1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). Every edit to a collection extract, this cleanup and the `_meta` row and view a tabular upload, reingest or replace writes alike, replaces the file with an edited copy (`src/extract_edit.py`, the helper data app tables use too; the caller holds `rebuild_mutex`), because DuckDB refuses to open a file for writing while any reader has it attached, in the same process (`Unique file handle conflict`) or another one (`Could not set lock`). A WAL left by an interrupted in-place write is replayed into the copy, and the copy replaces both.
 2. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
 3. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
 4. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
@@ -661,7 +661,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `auth.allowed_domain` in `instance.yaml`. Workspace group memberships are pulled at sign-in (`source='google_sync'`; setup: [`auth-groups.md`](auth-groups.md)). Callback issues JWT cookie. |
 | `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
-| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
+| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.reset_token`; the emailed link opens `GET /auth/email/verify`, a page that creates no session, and its **Sign In** posts `POST /auth/email/verify/confirm` with the `web_csrf` pair to set the session cookie; `POST /auth/email/verify` exchanges a token for a JWT for programmatic clients. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `keboola.py` | Keboola OAuth client + stack URL configured, bound to a project (or a multi-project discovery mode) | Keboola OAuth against the stack; the access token is verified at `/tokens/verify`, and project membership, not `allowed_domain`, is the trust boundary. Separately, `app/auth/keboola_header.py` accepts an `X-StorageApi-Token` header as API auth for existing users only, behind the `keboola_token_header` switch (`auth.keboola.allow_token_header`, off by default). |
 | `sso.py` | Postgres backend + an enabled `sso_config` row with a client secret and an email-domain allowlist | Runtime-configured external Entra ID OIDC login (`/api/admin/sso/*`), read live from the database. |
 | `password.py` | Always registered | Email + password with hashed credentials. `POST /auth/password/login` is the programmatic route: the CLI and the desktop client exchange credentials for a bearer JWT there. |
@@ -717,6 +717,7 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 `POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
+`POST /auth/email/verify/confirm`,
 `POST /auth/password/login`
 
 ### Web UI (`app/web/`)
@@ -1750,7 +1751,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. The same call reads a Collections upload (`src/ingest/text_extract.py`), so a format one path can read, both can |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |

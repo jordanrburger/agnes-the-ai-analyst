@@ -16,6 +16,7 @@ import {
   planImport,
   type ImportPlan,
 } from './transfer'
+import { pluralize } from '../../patterns/pluralize'
 
 function download(filename: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/yaml' }))
@@ -133,8 +134,8 @@ export function TransferActions({
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <p className="tw:m-0">
-            {count} setting{count === 1 ? ' differs' : 's differ'} from the defaults. Download them
-            as a backup, or to set up another instance the same way with Import. Secrets and
+            {pluralize(count, 'setting differs', 'settings differ')} from the defaults. Download
+            them as a backup, or to set up another instance the same way with Import. Secrets and
             settings fixed by the server aren't included.
           </p>
           <pre
@@ -184,7 +185,7 @@ export function TransferActions({
                   ? 'Saving…'
                   : asked
                     ? 'Confirm and save'
-                    : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
+                    : `Save ${pluralize(toApply, 'change')}`}
               </Button>
             ) : (
               <Button
@@ -254,10 +255,7 @@ export function TransferActions({
               role="status"
             >
               <p className="tw:m-0">
-                <strong>
-                  {toApply} change{toApply === 1 ? '' : 's'}
-                </strong>{' '}
-                to save.
+                <strong>{pluralize(toApply, 'change')}</strong> to save.
                 {plan.same.length > 0 && ` Already the same here: ${plan.same.join(', ')}.`}
               </p>
               <ul className="tw:m-0 tw:mt-2">

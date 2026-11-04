@@ -638,17 +638,16 @@ export const ChatPage = ({
   })
 
   const feedback: SendFeedback = async (turnId, verdict, comment) => {
-    if (!chatId) return false
+    if (!chatId) throw new Error('No chat to send feedback to')
     try {
       await client.feedback(chatId, turnId, verdict, comment)
-      return true
     } catch (error: unknown) {
       toast.warning(
         errorStatus(error) === 501
           ? 'Feedback needs the Postgres app-state backend.'
           : "Couldn't send feedback.",
       )
-      return false
+      throw error
     }
   }
 
@@ -961,14 +960,10 @@ export const ChatPage = ({
                 onSelect: () => {
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
-                    (error: unknown) =>
-                      toast.error(
-                        agentStartMessage(
-                          brand,
-                          errorCode(error),
-                          error instanceof Error ? error.message : '',
-                        ),
-                      ),
+                    (error: unknown) => {
+                      const raw = error instanceof Error ? error.message : ''
+                      toast.error(agentStartMessage(brand, errorCode(error), raw))
+                    },
                   )
                 },
               },
@@ -1071,7 +1066,7 @@ export const ChatPage = ({
         <StateView state="loading" message="Loading conversation…" />
       ) : (
         <ChatLayout
-          sideOpen={
+          sideKind={
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
@@ -1079,6 +1074,8 @@ export const ChatPage = ({
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
+              ? sidePane.active
+              : null
           }
           side={
             <>
@@ -1112,7 +1109,7 @@ export const ChatPage = ({
           }
         >
           {(chatId || embeddedProfile) && (
-            <div className="tw:px-4 tw:pt-4">
+            <div className="chat-gutter tw:px-4 tw:pt-4">
               <ThreadHeader
                 title={threadHeaderTitle({
                   workflow,
@@ -1210,7 +1207,7 @@ export const ChatPage = ({
           )}
           {chatId && (
             <div
-              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden"
+              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
               style={chatColumn}
             >
               <ToolsNote
@@ -1434,7 +1431,7 @@ export const ChatPage = ({
             userMemory?.on &&
             userMemory.agent_id &&
             userMemory.auto_noted.length > 0 && (
-              <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
                 <AutoNoted
                   notes={userMemory.auto_noted}
                   agentId={userMemory.agent_id}
@@ -1443,7 +1440,7 @@ export const ChatPage = ({
               </div>
             )}
           {!showLanding && gap && gap.chatKey === chatId && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
@@ -1452,17 +1449,17 @@ export const ChatPage = ({
             </div>
           )}
           {!showLanding && nudge && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
             </div>
           )}
           {session.line && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
           {earlier && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <EarlierConversationBar
                 onBack={
                   conversation.liveSessionId
@@ -1474,7 +1471,7 @@ export const ChatPage = ({
           )}
           <VoiceCallBar voice={voiceCall} />
           {!showLanding && pendingDecisions.length > 0 && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <ChatDock label="Waiting for your answer">
                 {pendingDecisions.map((card) => (
                   <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />

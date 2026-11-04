@@ -199,6 +199,19 @@ fall through to a paid model call). Every other role/process is
 unaffected. The resolved pool settings are logged once, at engine
 creation.
 
+When a caller gives up waiting for a connection, the process logs a warning,
+`database connection wait timed out`, at most once a minute per connection pool
+(a process normally has one). It lists everything holding or waiting for a
+connection in that pool, grouped by the code that asked for it, with the oldest
+age in each group: `held` has a connection,
+`connecting` has passed the thread limit and is waiting on the pool or its
+liveness check, `waiting` has not passed the thread limit yet. The
+`connection_holds` field repeats this per connection with its thread and request
+id. Many old `held` entries from one place point at that code; many `connecting`
+entries and few `held` ones point at the database not answering, where a larger
+pool would not help. The line holds code locations and ids, never SQL or
+parameters.
+
 Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
 worker, and any thread running its own `asyncio.run` loop) share all but two
 of those connections; the last two are kept for code running on the app's
