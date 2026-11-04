@@ -1,8 +1,9 @@
-import { Button, SearchInput } from '@keboola/design'
+import { SearchInput } from '@keboola/design'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { KEYS, libraryApi } from '../library/api'
+import { KNOWLEDGE_KEYS, knowledgeApi, type KnowledgeOverview } from '../library/knowledge'
 import { entriesOf, type Entry } from '../library/types'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -36,7 +37,7 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 const RECENT = 8
 const SOURCE_SECTIONS = new Set(['data_package', 'recipe', 'files'])
 const DATA_SECTIONS = new Set(['data_package'])
-const MAP_KEY = 'knowledge-home-map'
+const MAP_KEY = 'knowledge-map-layers'
 
 const searchText = (t: Topic) =>
   [
@@ -416,7 +417,7 @@ interface MapPrefs {
   colorBy: ColorBy
   shown: string[]
 }
-const MAP_DEFAULT: MapPrefs = { colorBy: 'kind', shown: ['data'] }
+const MAP_DEFAULT: MapPrefs = { colorBy: 'kind', shown: ['data', 'loose', 'documents'] }
 
 function readPrefs(): MapPrefs {
   try {
@@ -450,6 +451,7 @@ function useMapData(
   topics: readonly Topic[],
   usedFor: ReturnType<typeof useTopics>['usedFor'],
   prefs: MapPrefs,
+  graph: KnowledgeOverview | undefined,
 ) {
   return useMemo(() => {
     const showData = prefs.shown.includes('data')
@@ -472,7 +474,6 @@ function useMapData(
     const shownTopics = topics.filter(
       (t) => showLoose || linked.has(t.id) || t.state === 'conflict',
     )
-    const ids = new Set(shownTopics.map((t) => `topic:${t.id}`))
     const groupOf = (t: Topic) =>
       prefs.colorBy === 'area'
         ? `area:${t.area ?? '—'}`
@@ -508,17 +509,38 @@ function useMapData(
     const dataGroups: KnowledgeMapGroup[] = showData
       ? [{ key: 'data', label: 'Data packages', one: 'Data package', count: packages.size }]
       : []
-    const groups =
-      prefs.colorBy === 'kind' ? [...topicGroups, ...dataGroups] : [...dataGroups, ...topicGroups]
+    const docGroups: KnowledgeMapGroup[] = []
+    if (prefs.shown.includes('documents') && graph) {
+      const byName = new Map<string, string>()
+      for (const t of shownTopics)
+        for (const name of [t.name, ...t.aliases]) byName.set(foldText(name), `topic:${t.id}`)
+      for (const n of graph.nodes) {
+        nodes.push({ ...n, id: `ent:${n.id}`, group: `ent:${n.group}` })
+        const topic = byName.get(foldText(n.label))
+        if (topic) links.push({ source: topic, target: `ent:${n.id}`, label: 'found in documents' })
+      }
+      for (const l of graph.links)
+        links.push({ ...l, source: `ent:${l.source}`, target: `ent:${l.target}` })
+      for (const g of graph.groups) {
+        const shownCount = count(`ent:${g.key}`)
+        if (shownCount > 0) docGroups.push({ ...g, key: `ent:${g.key}`, count: shownCount })
+      }
+    }
+    const groups = [
+      ...(prefs.colorBy === 'kind'
+        ? [...topicGroups, ...dataGroups]
+        : [...dataGroups, ...topicGroups]),
+      ...docGroups,
+    ]
+    const nodeIds = new Set(nodes.map((n) => n.id))
     return {
       nodes,
-      links: links.filter(
-        (l) => ids.has(l.source) && (l.target.startsWith('pkg:') || ids.has(l.target)),
-      ),
+      links: links.filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target)),
       groups,
       shown: shownTopics.length,
+      documents: nodes.length - shownTopics.length - (showData ? packages.size : 0),
     }
-  }, [topics, usedFor, prefs])
+  }, [topics, usedFor, prefs, graph])
 }
 
 export function KnowledgeMapBody({
@@ -532,7 +554,13 @@ export function KnowledgeMapBody({
   const { topics, pending, failed, usedFor } = useTopics(api, bootstrap, true)
   const [prefs, setPrefs] = useState<MapPrefs>(readPrefs)
   const narrow = useNarrow()
-  const map = useMapData(topics, usedFor, prefs)
+  const graph = useQuery({
+    queryKey: KNOWLEDGE_KEYS.overview,
+    queryFn: () => knowledgeApi(api).overview(),
+    enabled: bootstrap.switches?.knowledge === true,
+    staleTime: 60_000,
+  })
+  const map = useMapData(topics, usedFor, prefs, graph.data)
   const [full, setFull] = useState(false)
   const openNode = (id: string | null) => {
     if (!id) return
@@ -540,7 +568,8 @@ export function KnowledgeMapBody({
     else if (id.startsWith('pkg:')) {
       const name = map.nodes.find((n) => n.id === id)?.label ?? ''
       void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
-    }
+    } else if (id.startsWith('ent:'))
+      void navigate({ href: `/library?map=open&entity=${encodeURIComponent(id.slice(4))}` })
   }
   const changePrefs = (updated: MapPrefs) => {
     setPrefs(updated)
@@ -559,11 +588,9 @@ export function KnowledgeMapBody({
             : map.shown < topics.length && !prefs.shown.includes('loose')
               ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
               : `${map.shown} topics`}
+          {map.documents > 0 ? ` · ${pluralize(map.documents, 'thing')} from documents` : ''}
         </span>
         <span className="khome__maptools-actions">
-          <Button asChild variant="secondary" size="small">
-            <AppLink href="/library?map=open">People and projects</AppLink>
-          </Button>
           <DisplayMenu
             compact={narrow}
             grouping={{
@@ -581,6 +608,7 @@ export function KnowledgeMapBody({
               items: [
                 { key: 'data', label: 'Data packages' },
                 { key: 'loose', label: 'Topics that use no data' },
+                { key: 'documents', label: 'People, clients and projects from documents' },
               ],
               shown: prefs.shown,
               onChange: (shown) => changePrefs({ ...prefs, shown }),
@@ -595,7 +623,7 @@ export function KnowledgeMapBody({
       </div>
       <KnowledgeMap
         label="Map of topics and the data they use"
-        loading={pending}
+        loading={pending || (prefs.shown.includes('documents') && graph.isLoading)}
         nodes={map.nodes}
         links={map.links}
         groups={map.groups}
@@ -608,8 +636,12 @@ export function KnowledgeMapBody({
         open={full}
         onClose={() => setFull(false)}
         title="Knowledge map"
-        searchPlaceholder="Find a topic or data package"
-        meta={`${map.shown} topics`}
+        searchPlaceholder="Find a topic, person, client or project"
+        meta={
+          map.documents > 0
+            ? `${pluralize(map.shown, 'topic')} · ${pluralize(map.documents, 'thing')} from documents`
+            : pluralize(map.shown, 'topic')
+        }
         label="Map of topics and the data they use"
         nodes={map.nodes}
         links={map.links}
