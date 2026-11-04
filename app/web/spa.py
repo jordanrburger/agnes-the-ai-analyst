@@ -255,6 +255,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _app_opens_telemetry_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("app_opens_telemetry")) and data_apps_nav_enabled()
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -294,6 +300,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "app_opens_telemetry": _app_opens_telemetry_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
@@ -312,6 +319,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "app_opens_telemetry",
         "debug",
         "password_provider",
         "password_change",

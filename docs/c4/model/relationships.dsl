@@ -166,4 +166,8 @@ nativeRuntimeHost -> appsRunner "Recreates the pinned runner as part of the sele
 nativeRuntimeHost -> kaiAgent "Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback" "Docker socket"
 
 dbBackupJobs -> appState "Dumps the database and restores it into scratch databases" "Docker socket"
+hostCollector -> api "Scrapes /metrics and probes readyz and /api/health" "HTTP"
+hostCollector -> appState "Reads database-level statistics as the monitoring role" "SQL"
+hostCollector -> stateDisk "Reads the heartbeat and backup marker ages" "File"
+hostCollector -> otlpBackend "Sends metrics and masked logs" "OTLP over gRPC"
 dbBackupJobs -> stateDisk "Writes dated dumps; reads the backup settings in instance.yaml" "Filesystem"

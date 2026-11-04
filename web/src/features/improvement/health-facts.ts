@@ -7,7 +7,17 @@ export function signalsTotal(data: Pipeline): number {
 }
 
 export function healthFacts(data: Pipeline, days: number): StripFact[] {
+  const outsideGroups: StripFact[] = data.authors_outside_listed_groups
+    ? [
+        {
+          label: 'Proposals from people in no listed group',
+          value: data.authors_outside_listed_groups,
+          hint: 'Open proposals from people in none of the groups that keep their own knowledge. They can reach everyone, so add the person to a group if that is wrong.',
+        },
+      ]
+    : []
   return [
+    ...outsideGroups,
     {
       label: `Signals stored, last ${days} days`,
       value: signalsTotal(data),

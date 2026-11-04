@@ -168,7 +168,33 @@ them, while the browser pages still show an admin everything.
    AI model and records the entities it mentions. It is the one step that
    spends AI tokens on every document. It is one setting for the whole
    instance: once it is on, it runs after every crawl of every connection,
-   so turn it on while only a small scope is connected.
+   so turn it on while only a small scope is connected. To try it first, run
+   `agnes admin sharepoint facts-extract <connection-id> --doc-id <id>`: that
+   reads only the documents you name and works with the setting off.
+
+### What fact extraction reads, and what limits it
+
+- **An edit never re-reads anything by itself.** A change to the ontology or
+  the extraction prompt, or a new AI model, reaches new and changed documents.
+  Documents already read stay as they are, including when an upgrade changes
+  the default model or prompt. **Claim extraction** on the source shows how
+  many documents were read under an older version.
+- **A re-read is your choice.** **Re-read documents** on the source, or
+  `facts-extract <connection-id> --reread`, shows the document count and
+  estimated cost and starts only when you confirm. It needs **Extract facts
+  from documents** on.
+- **A pass can be skipped during a trial or re-read.** Only one can run on a
+  connection at a time, so a corpus pass that comes up during one does not run.
+  Nothing is lost: the source says a pass was skipped and how many documents are
+  waiting. The next pass reads them, or use **Run claim extraction**.
+- **Documents per fact pass** in [Instance settings](/admin/server-config)
+  limits one pass, whatever started it (1000 by default, 0 for no limit). Past
+  it the pass stops and the source shows "N documents left, limit reached". The
+  next pass picks up from there.
+- **Daily spend cap** in Instance settings stops extraction for the rest of the
+  UTC day once it has spent the amount you set, across every connection. Turn
+  it on and set an amount: on with no amount caps nothing, and the source says
+  so.
 
 ## Keeping it current
 

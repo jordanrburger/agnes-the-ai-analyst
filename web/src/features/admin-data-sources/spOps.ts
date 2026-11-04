@@ -2,6 +2,7 @@ import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 import { pluralWord } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
 export type SpRunDetail = components['schemas']['ExtractionRunDetailOut']
@@ -24,6 +25,10 @@ export interface SpStatus {
   } | null
   facts_jobs: { status?: string }[]
   facts_pending_documents: number | null
+  facts_older_version_documents: number | null
+  facts_stop: { reason?: string; limit?: number | null; documents_left?: number } | null
+  facts_pass_skipped: { by?: string } | null
+  facts_spend_cap: { status?: string; message?: string } | null
   facts_pass_running: boolean
   facts_passes_running: number | null
   facts_passes_total: number | null
@@ -61,6 +66,10 @@ export function spStatusFrom(raw: unknown): SpStatus {
     facts_job: obj(r.facts_job),
     facts_jobs: Array.isArray(r.facts_jobs) ? (r.facts_jobs as { status?: string }[]) : [],
     facts_pending_documents: num(r.facts_pending_documents),
+    facts_older_version_documents: num(r.facts_older_version_documents),
+    facts_stop: obj(r.facts_stop),
+    facts_pass_skipped: obj(r.facts_pass_skipped),
+    facts_spend_cap: obj(r.facts_spend_cap),
     facts_pass_running: r.facts_pass_running === true,
     facts_passes_running: num(r.facts_passes_running),
     facts_passes_total: num(r.facts_passes_total),
@@ -110,6 +119,8 @@ const FACTS_UNREADY: Record<string, string> = {
   'extraction.facts.enabled':
     'Node extraction is off — turn on extraction.facts.enabled in /admin/server-config (the cost switch: this pass spends model tokens per document).',
   'graph.enabled': 'The fact graph is off — turn on graph.enabled in /admin/server-config first.',
+  'extraction.facts.daily_spend_cap_usd':
+    'Claim extraction is stopped by the daily spend cap until 00:00 UTC. To go on today, raise it in /admin/server-config.',
 }
 
 export function factsUnreadyText(switchKey: string | null | undefined): string {
@@ -145,13 +156,13 @@ export function triggerText(trigger: unknown): string {
   return typeof trigger === 'string' ? (TRIGGER[trigger] ?? '') : ''
 }
 
-const count = (n: number | null | undefined) => (n ?? 0).toLocaleString()
+const count = (n: number | null | undefined) => formatNumber(n ?? 0)
 
 function etaText(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return ''
   if (seconds < 90) return `${Math.round(seconds)} s`
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`
-  return `${(seconds / 3600).toFixed(1)} h`
+  return `${formatNumber(seconds / 3600, { digits: 1, fixed: true })} h`
 }
 
 export function isFactsPhase(run: SpRun): boolean {
@@ -173,7 +184,7 @@ export function liveLine(status: SpStatus): string | null {
     `Running · ${count(done)}${expected !== null ? ` of ≈ ${count(expected)}` : ''} documents`,
   ]
   if (rate !== null && rate > 0) {
-    parts.push(`${rate.toFixed(rate < 10 ? 1 : 0)} documents/min`)
+    parts.push(`${formatNumber(rate, { digits: rate < 10 ? 1 : 0, fixed: true })} documents/min`)
     if (expected !== null && expected > done) {
       const eta = etaText(((expected - done) / rate) * 60)
       if (eta) parts.push(`about ${eta} left`)
@@ -409,8 +420,10 @@ export function factsEta(seconds: number | null): string | null {
   return hours > 0 ? `~${hours}h ${minutes}m` : `~${minutes}m`
 }
 
-export function factsLines(status: SpStatus): { text: string; warn: boolean }[] {
-  const lines: { text: string; warn: boolean }[] = []
+export function factsLines(
+  status: SpStatus,
+): { text: string; warn: boolean; settings?: boolean }[] {
+  const lines: { text: string; warn: boolean; settings?: boolean }[] = []
   const job = status.facts_job
   if (job) {
     const running = job.status === 'running'
@@ -418,6 +431,11 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
       text: `Claim extraction pass ${running ? 'running' : 'queued'} · job ${job.id ?? job.job_id ?? ''}`,
       warn: false,
     })
+  }
+  const spend = status.facts_spend_cap
+  if (spend?.message && spend.status !== 'off') {
+    const warn = spend.status !== 'under_cap'
+    lines.push({ text: spend.message, warn, settings: warn })
   }
   const limit = status.provider_limit
   if (limit) {
@@ -428,16 +446,29 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
     return lines
   }
   const n = status.facts_pending_documents
-  if (n !== null && n > 0) {
+  if (status.facts_pass_skipped && n !== null && n > 0) {
+    lines.push({
+      text: `A claim extraction pass was skipped because a ${status.facts_pass_skipped.by ?? 'pass'} was in flight. ${formatNumber(n)} ${pluralWord(n, 'document')} waiting for the next pass, or run one now.`,
+      warn: true,
+    })
+  }
+  if (status.facts_stop && n !== null && n > 0) {
+    const perPass = status.facts_stop.limit
+    lines.push({
+      text: `${formatNumber(n)} ${pluralWord(n, 'document')} left, limit reached${perPass ? ` (${formatNumber(perPass)} per pass)` : ''}. The next pass picks up from here. To read more at once, raise the limit or set it to 0.`,
+      warn: true,
+      settings: true,
+    })
+  } else if (n !== null && n > 0) {
     const parts: string[] = []
     if (status.facts_passes_total !== null && status.facts_passes_total > 1)
       parts.push(`${status.facts_passes_running ?? 0}/${status.facts_passes_total} passes running`)
     if (status.facts_docs_per_hour !== null)
-      parts.push(`${Math.round(status.facts_docs_per_hour).toLocaleString()} documents/h`)
+      parts.push(`${formatNumber(Math.round(status.facts_docs_per_hour))} documents/h`)
     const eta = factsEta(status.facts_eta_seconds)
     if (eta) parts.push(`ETA ${eta}`)
     lines.push({
-      text: `${n.toLocaleString()} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
+      text: `${formatNumber(n)} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
       warn: !status.facts_pass_running,
     })
   } else if (!job) {
@@ -460,7 +491,7 @@ export function runDiagnostics(run: SpRun | null): RunDiagnostics {
   if (throttled) {
     const waited = num(r.throttle_wait_s)
     warnings.push(
-      `Throttled — ${throttled.toLocaleString()}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
+      `Throttled — ${formatNumber(throttled)}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
     )
   }
   const ocr = str(obj<Record<string, unknown>>(r.scan_ocr)?.disabled_reason)

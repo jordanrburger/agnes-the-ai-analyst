@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 logger = logging.getLogger(__name__)
 
 # Pattern: "every 15m", "every 2h"
-INTERVAL_PATTERN = re.compile(r"^every (\d+)([mh])$")
+INTERVAL_PATTERN = re.compile(r"^every (\d{1,9})([mh])$")
 
 # Pattern: "daily 05:00", "daily 17:30", "daily 07:00,13:00,18:00"
 DAILY_PATTERN = re.compile(r"^daily ([\d:,]+)$")

@@ -1280,6 +1280,12 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_labels_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_labels"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1451,8 +1457,7 @@ def get_agent_inbound_triggers_enabled() -> bool:
     — admission is only the trigger's own HMAC signature — so an operator
     opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
     for that. While off the fire route answers ``404`` for every id, exactly
-    like an unknown trigger. The owner-facing management routes stay
-    available so triggers can be prepared before the switch is flipped.
+    like an unknown trigger, and creating a trigger answers ``403``.
 
     Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
     ``agents.inbound_triggers.enabled`` YAML > False — the

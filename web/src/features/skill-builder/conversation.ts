@@ -1,6 +1,7 @@
 import type { Draft } from './model'
-import { MAX_MD_BYTES, fmtSize, listWords } from './model'
+import { MAX_MD_BYTES, listWords } from './model'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 
 export const MAX_MSG_CHARS = 20000
 export const MAX_HISTORY = 40
@@ -85,7 +86,7 @@ export function refusalFor(file: File): string {
 export function readable(file: File): string | null {
   if (!CHAT_FILE_EXT_RE.test(file.name) && !file.type.startsWith('text/')) return refusalFor(file)
   if (file.size > MAX_CHAT_FILE_BYTES)
-    return `That file is ${fmtSize(file.size)}, over the ${fmtSize(MAX_CHAT_FILE_BYTES)} this takes. Only the first ${MAX_ATTACH_CHARS.toLocaleString()} characters of a file are read anyway — paste the part that matters instead.`
+    return `That file is ${formatBytes(file.size)}, over the ${formatBytes(MAX_CHAT_FILE_BYTES)} this takes. Only the first ${formatNumber(MAX_ATTACH_CHARS)} characters of a file are read anyway — paste the part that matters instead.`
   return null
 }
 
@@ -105,8 +106,8 @@ export function chatFileFrom(name: string, text: string): ChatFile | string {
 
 export function attachMeta(file: ChatFile): string {
   const words = file.text.split(/\s+/).filter(Boolean).length
-  if (!file.truncated) return `${words.toLocaleString()} ${pluralWord(words, 'word')}`
-  return `first ${MAX_ATTACH_CHARS.toLocaleString()} of ${file.totalChars.toLocaleString()} characters`
+  if (!file.truncated) return `${formatNumber(words)} ${pluralWord(words, 'word')}`
+  return `first ${formatNumber(MAX_ATTACH_CHARS)} of ${formatNumber(file.totalChars)} characters`
 }
 
 export const attachTranscriptLine = (file: ChatFile) =>

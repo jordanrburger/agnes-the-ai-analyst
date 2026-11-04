@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
+  InfoTip,
   KpiTiles,
   ListSearch,
   StateView,
@@ -25,15 +26,16 @@ import {
   type AdoptionUserRow,
   type AdoptionWindow,
 } from './api'
+import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
 
 const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
 export function formatCount(value: number): string {
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
+  if (value >= 1e6) return `${formatNumber(value / 1e6, { digits: 1, fixed: true })}M`
   if (value >= 1e4) return `${Math.round(value / 1e3)}k`
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}k`
+  if (value >= 1e3) return `${formatNumber(value / 1e3, { digits: 1, fixed: true })}k`
   return String(value)
 }
 
@@ -41,7 +43,7 @@ export function formatUsd(value: number | null): string {
   if (value == null) return '—'
   if (value === 0) return '$0.00'
   if (value < 0.01) return '<$0.01'
-  return `$${value.toFixed(2)}`
+  return dollars(value)
 }
 
 function useDebounced(value: string, delay: number): string {
@@ -158,7 +160,21 @@ function SkillsTable({
   )
 }
 
-function Person({ row }: { row: AdoptionUserRow }) {
+const UPLOAD_ONLY_LABEL = 'Uploads only'
+export const UPLOAD_ONLY_TIP = 'Why uploads only'
+export const UPLOAD_ONLY_HINT =
+  'This person has no session telemetry, so only the sessions they uploaded from their workspace count here. Their Codex sessions and sessions in other folders are missing.'
+
+function UploadOnlyMark() {
+  return (
+    <span className="tw:inline-flex tw:items-center tw:text-sm tw:text-muted-foreground">
+      {UPLOAD_ONLY_LABEL}
+      <InfoTip label={UPLOAD_ONLY_TIP}>{UPLOAD_ONLY_HINT}</InfoTip>
+    </span>
+  )
+}
+
+function PersonName({ row }: { row: AdoptionUserRow }) {
   if (!row.registered) {
     return <span className="tw:text-muted-foreground">{row.username || row.user_id || '—'}</span>
   }
@@ -176,7 +192,17 @@ function Person({ row }: { row: AdoptionUserRow }) {
   return row.user_id ? <a href={`/admin/adoption/users/${row.user_id}`}>{label}</a> : label
 }
 
-function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
+function Person({ row }: { row: AdoptionUserRow }) {
+  if (!row.upload_only) return <PersonName row={row} />
+  return (
+    <span className="tw:flex tw:items-center tw:gap-2">
+      <PersonName row={row} />
+      <UploadOnlyMark />
+    </span>
+  )
+}
+
+export function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
   return [
     { id: 'rank', header: '#', cell: (row) => rows.indexOf(row) + 1 },
     { id: 'person', header: 'User', cell: (row) => <Person row={row} /> },

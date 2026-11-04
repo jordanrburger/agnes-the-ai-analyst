@@ -7,8 +7,8 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'unsaved-changes'
-const KINDS = ['debt', 'hosted', 'not-a-draft']
-const DEBT_CEILING = 5
+const KINDS = ['debt', 'not-a-draft']
+const DEBT_CEILING = 0
 
 const GUARDED_HOSTS = new Set([
   'DialogShell',
@@ -74,6 +74,19 @@ export function unguardedForms(source: string): number[] {
     const inside = hosted || (tag !== null && GUARDED_HOSTS.has(tag))
     ts.forEachChild(node, (child) => visit(child, inside))
   }
+  const marked = sf.statements.some((statement) => {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression))
+      return false
+    const [host] = statement.expression.arguments
+    return (
+      ts.isIdentifier(statement.expression.expression) &&
+      statement.expression.expression.text === 'hostedIn' &&
+      host !== undefined &&
+      ts.isStringLiteral(host) &&
+      GUARDED_HOSTS.has(host.text)
+    )
+  })
+  if (marked) return []
   const unguarded: number[] = []
   for (const statement of sf.statements) {
     guarded = false
@@ -126,6 +139,15 @@ describe('unsaved-changes: detector', () => {
     ).toEqual([])
   })
 
+  it('accepts a file marked as hosted in a guarded pattern', () => {
+    expect(
+      unguardedForms("hostedIn('SidePanel')\nexport const A = () => <form onSubmit={save} />\n"),
+    ).toEqual([])
+    expect(
+      unguardedForms("hostedIn('Popover')\nexport const A = () => <form onSubmit={save} />\n"),
+    ).toEqual([2])
+  })
+
   it('accepts a file that renders LeaveGuard or blocks navigation itself', () => {
     expect(
       unguardedForms(
@@ -160,7 +182,7 @@ describe('unsaved-changes: web/src routes and features', () => {
       file in listed
         ? []
         : [
-            `${file}: <form onSubmit> at line ${lines.join(', ')} can lose what a person typed. Build it on FormPage, BuilderShell, DialogShell, SidePanel or PanelSteps, or render <LeaveGuard dirty={…} /> — see docs/ux-principles/${PRINCIPLE}.md. A form that is rendered inside one of those patterns from another file may be added to web/ux-exemptions.json as kind "hosted", a search or filter form as "not-a-draft".`,
+            `${file}: <form onSubmit> at line ${lines.join(', ')} can lose what a person typed. Build it on FormPage, BuilderShell, DialogShell, SidePanel or PanelSteps, or render <LeaveGuard dirty={…} /> — see docs/ux-principles/${PRINCIPLE}.md. A form rendered inside one of those patterns from another file says so with hostedIn('SidePanel') at the top of its file; a search or filter form goes in web/ux-exemptions.json as "not-a-draft".`,
           ],
     )
     expect(missing).toEqual([])

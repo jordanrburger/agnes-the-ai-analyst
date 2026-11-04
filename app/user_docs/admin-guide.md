@@ -441,7 +441,12 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. A row's menu has
+its owner switched on usage tracking) and whose data it reads. When **Show app
+usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
+different people and last opened for every app, for the window you pick at the top
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -451,7 +456,7 @@ tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
-`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+`agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
@@ -567,6 +572,13 @@ Mode, a new app or bot token reconnects within seconds and removing either
 turns Socket Mode off; the signing secret only verifies requests Slack sends
 to the HTTP endpoints. How often the server rechecks the saved tokens is
 `chat.slack_recheck_seconds` (default 15 seconds).
+
+If Slack has not yet confirmed the bot's identity, channel mentions ask the
+sender to resend in a few seconds instead of starting a chat. The server
+retries the identity lookup automatically; no restart is needed. Replacing
+the bot token also pauses mentions until Slack confirms the replacement
+bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
@@ -718,6 +730,16 @@ ignored:
   `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
   that does not cache prompts. A model {{ brand }} already prices cannot be
   given another price.
+- **Named providers** adds AI companies or OpenAI-compatible gateways next to
+  the one above, each named and listing the model ids it serves, for example an
+  OpenAI account for one model or a gateway in your own region. A route or tier
+  that names one of those models runs on that named provider; nothing else
+  moves. It shows while **Route AI calls by task** is on. Each named provider
+  has its own key, set with `agnes admin ai-key set --provider NAME`; it never
+  uses the instance's AI key. A named provider your instance does not use yet
+  receives customer data, so {{ brand }} asks you to confirm it as a new
+  subprocessor before it saves. A gateway's address must also be allowed by
+  whoever runs the server; until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade without a route, a cascade onto a model with no price (while
@@ -853,8 +875,10 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds at most 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up.
+- The inbox holds about 512 MiB of waiting batches. Above that the server
+  asks the client to retry a second later until the worker catches up. The
+  telemetry health report counts these requests as *Refused, inbox full*.
+  Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
@@ -958,6 +982,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  With the telemetry off notice switch on, a person who holds no telemetry
+  token is marked **Uploads only** in Users by activity and on their own
+  Adoption page: their numbers count only sessions uploaded from their
+  {{ brand }} workspace, not Codex or other folders (see
+  [Session telemetry](/documentation/session-telemetry)).
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1006,8 +1035,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
-  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
+  switch is off, Improvement has five tabs instead: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
@@ -1030,39 +1059,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-- [Issue reports](/admin/issues): problems people reported. If you turn on
-  **failure_issues** under session analysis in
-  [Instance settings](/admin/server-config), {{ brand }} also files a report
-  when the same tool keeps failing, or the assistant keeps being unable to do
-  something in the same Conversation Topic, across several people's
-  conversations. Such a report is from
-  `system:session-analysis`, links each conversation on
-  [Session analysis](/admin/session-analysis), and gets a comment when more
-  conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too. If you turn on **issue_triage**
-  in [Instance settings](/admin/server-config), you can decide which
-  reports reach that support team: `agnes admin issue rubric set` saves a
-  rubric of responders (one of your groups, or the support team) and the
-  coordinators group that takes every report nobody else does. While the
-  rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. Agnes reads each new report
-  against the responders' descriptions with your instance's AI key, and a
-  report it is unsure of, or cannot read, goes to the coordinators. The
-  model and how sure it must be are **issue_triage** settings in Instance
-  settings. Reports filed before you switched the
-  rubric on are sent as before. A report sent to the support team also
-  tells them which responder triage picked and, when one of your people
-  reassigned it there, that person's name, when they did, and when the
-  report was filed; never a reason or an email address.
-  **Issue triage** in the Issue reports menu
-  shows how many open reports each team has and how long the oldest has
-  waited, the reports still waiting for triage, and how often triage was
-  unsure or failed over the last 7 days (also `agnes admin issue
-  triage-health`). Below that, **Responder history** shows, for a period you
-  pick, how many reports each team and the support team received, passed on,
-  declined or had withdrawn, and resolved, and every move with who made it
-  and when; search the moves by report title or `#number`, and filter them by
-  team or by kind of move (also `agnes admin issue triage-history`).
+- [Issue reports](/admin/issues): problems people reported, their
+  conversation, status and who holds each one. How reports reach your teams
+  or a support team, which settings to turn on and what to agree with your
+  operator are in
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

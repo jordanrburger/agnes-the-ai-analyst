@@ -11,9 +11,10 @@ from urllib.parse import urlparse
 from .anthropic_provider import AnthropicExtractor
 from .base import StructuredExtractor
 from .openai_compat import OpenAICompatExtractor
+from .providers import PROVIDER_KINDS, PROVIDER_NAME, NamedProvider, ProviderBoundExtractor, provider_key_secret
 from .pydantic_ai_provider import PydanticAIExtractor
 from .runtime import PROVIDERS, RUNTIME_ONLY_PROVIDERS, SWITCH, ModelSpec, runtime_enabled
-from .vertex_provider import VertexExtractor, resolve_vertex_settings
+from .vertex_provider import VertexExtractor, invalid_vertex_setting, resolve_vertex_settings
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,17 @@ def page_ai_key() -> str:
         return ""
 
 
-def create_extractor(ai_config: dict) -> StructuredExtractor:
+def provider_key(name: str) -> str:
+    try:
+        from src.repositories import system_secrets_repo
+
+        return (system_secrets_repo().get(provider_key_secret(name)) or "").strip()
+    except Exception:
+        logger.warning("could not read the key of AI provider %s from the vault", name, exc_info=True)
+        return ""
+
+
+def create_extractor(ai_config: dict, *, api_key: str | None = None) -> StructuredExtractor:
     """Create a structured extractor from the ai: config section.
 
     Supports two configuration formats:
@@ -115,7 +126,7 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
     )
 
     if runtime_enabled():
-        return _create_runtime_extractor(ai_config, provider)
+        return _create_runtime_extractor(ai_config, provider, api_key=api_key)
 
     if provider in RUNTIME_ONLY_PROVIDERS:
         raise ValueError(
@@ -154,7 +165,8 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         logger.info("Creating VertexExtractor, project=%s, region=%s, model=%s", project_id, region, model)
         return VertexExtractor(project_id=project_id, region=region, model=model)
 
-    api_key = page_ai_key() or ai_config.get("api_key", "")
+    if api_key is None:
+        api_key = page_ai_key() or ai_config.get("api_key", "")
     _validate_api_key(api_key)
     model = ai_config.get("model", DEFAULT_MODEL)
 
@@ -202,9 +214,11 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         )
 
 
-def _create_runtime_extractor(ai_config: dict, provider: str | None) -> PydanticAIExtractor:
+def _create_runtime_extractor(
+    ai_config: dict, provider: str | None, *, api_key: str | None = None
+) -> PydanticAIExtractor:
     default_model = "" if provider in RUNTIME_ONLY_PROVIDERS else DEFAULT_MODEL
-    spec = _runtime_spec(ai_config, provider, ai_config.get("model") or default_model)
+    spec = _runtime_spec(ai_config, provider, ai_config.get("model") or default_model, api_key=api_key)
     if spec.provider != "openai_compat":
         return PydanticAIExtractor(spec)
     structured_output = ai_config.get("structured_output", DEFAULT_STRUCTURED_OUTPUT)
@@ -213,7 +227,7 @@ def _create_runtime_extractor(ai_config: dict, provider: str | None) -> Pydantic
     return PydanticAIExtractor(spec, structured_output=structured_output)
 
 
-def _runtime_spec(ai_config: dict, provider: str | None, model: str) -> ModelSpec:
+def _runtime_spec(ai_config: dict, provider: str | None, model: str, *, api_key: str | None = None) -> ModelSpec:
     if not provider and "anthropic_api_key" in ai_config:
         api_key = page_ai_key() or ai_config["anthropic_api_key"]
         _validate_api_key(api_key)
@@ -231,7 +245,8 @@ def _runtime_spec(ai_config: dict, provider: str | None, model: str) -> ModelSpe
         return ModelSpec("vertex", model, vertex=(project_id, region))
     if provider in RUNTIME_ONLY_PROVIDERS and not model:
         raise ValueError(f"ai.model is required when ai.provider is '{provider}'.")
-    api_key = page_ai_key() or ai_config.get("api_key", "")
+    if api_key is None:
+        api_key = page_ai_key() or ai_config.get("api_key", "")
     _validate_api_key(api_key)
     if provider != "openai_compat":
         logger.info("Creating LLM runtime model, provider=%s, model=%s", provider, model)
@@ -258,6 +273,41 @@ def runtime_model_spec(model: str, ai_config: dict | None = None) -> ModelSpec:
         raise ValueError(f"model {model!r} is served by the ai: provider, and instance.yaml has no ai: block")
     provider = cfg.get("provider") or ("anthropic" if "anthropic_api_key" not in cfg and page_ai_key() else None)
     return _runtime_spec(cfg, provider, model)
+
+
+def create_named_extractor(provider: NamedProvider, model: str) -> StructuredExtractor:
+    if not PROVIDER_NAME.fullmatch(provider.name):
+        raise ValueError(f"{provider.path} is not a valid AI provider name")
+    if provider.kind not in PROVIDER_KINDS:
+        raise ValueError(f"{provider.path}.provider must be one of {', '.join(PROVIDER_KINDS)}")
+    if provider.kind in RUNTIME_ONLY_PROVIDERS and not runtime_enabled():
+        raise ValueError(f"{provider.path} is a {provider.kind} provider, which needs the {SWITCH} switch on")
+    settings = {**provider.settings, "model": model}
+    if provider.kind == "vertex":
+        block = settings.get("vertex")
+        vertex = block if isinstance(block, dict) else {}
+        project_id = str(vertex.get("project_id") or "").strip()
+        region = str(vertex.get("region") or "").strip().lower() or "global"
+        if not project_id:
+            raise ValueError(f"{provider.path}.vertex.project_id is required")
+        bad = invalid_vertex_setting(project_id, region)
+        if bad:
+            raise ValueError(f"{provider.path}.vertex.{bad} is malformed")
+        if runtime_enabled():
+            spec = ModelSpec("vertex", model, vertex=(project_id, region), region_pinned=True)
+            return ProviderBoundExtractor(PydanticAIExtractor(spec), provider.name)
+        return ProviderBoundExtractor(
+            VertexExtractor(project_id=project_id, region=region, model=model, region_pinned=True), provider.name
+        )
+    if provider.kind == "openai_compat":
+        base_url = settings.get("base_url")
+        if not isinstance(base_url, str) or not base_url.strip():
+            raise ValueError(f"{provider.path}.base_url is required for an openai_compat provider")
+        _require_allowed_base_url(base_url, field=f"{provider.path}.base_url")
+    api_key = provider_key(provider.name)
+    if not api_key:
+        raise ValueError(f"{provider.path} has no key; set it with agnes admin ai-key set --provider {provider.name}")
+    return ProviderBoundExtractor(create_extractor(settings, api_key=api_key), provider.name)
 
 
 def _anthropic_extractor(api_key: str, model: str) -> AnthropicExtractor:
@@ -301,7 +351,7 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
-ROUTING_KEYS = ("tiers", "routes", "cascades", "prices")
+ROUTING_KEYS = ("tiers", "routes", "cascades", "prices", "providers")
 
 
 def provider_settings(ai_config: dict | None) -> dict | None:
@@ -386,9 +436,11 @@ def create_routed_extractor(
     ai_config: dict | None | _Unset = UNSET,
 ) -> StructuredExtractor:
     from .cascade import CascadeExtractor
-    from .routing import LabelledExtractor, resolve_route, routing_enabled
+    from .providers import serving_provider
+    from .routing import LabelledExtractor, resolve_route, route_key, routing_enabled, uses_named_providers
 
     ai = _load_ai_config_or_none() if isinstance(ai_config, _Unset) else ai_config
+    enabled = routing_enabled()
     decision = resolve_route(
         workload,
         purpose,
@@ -396,19 +448,33 @@ def create_routed_extractor(
         agent_model=agent_model,
         legacy_model=legacy_model,
         default_tier=default_tier,
-        enabled=routing_enabled(),
+        enabled=enabled,
     )
 
     settings = provider_settings(ai)
+    named = uses_named_providers(workload, decision.source, enabled=enabled)
 
     def build(model: str | None) -> StructuredExtractor:
         if model is None:
             return create_extractor_from_env_or_config(settings)
+        provider = serving_provider(model, ai) if named else None
+        if provider is not None:
+            return create_named_extractor(provider, model)
         return create_extractor_from_env_or_config({**settings, "model": model} if settings else None, model=model)
 
     extractor = build(None if decision.source == "default" else decision.model)
     if decision.cascade_model:
-        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+        try:
+            secondary = build(decision.cascade_model)
+        except ValueError:
+            logger.warning(
+                "the cascade model %s of %s cannot be built, so its calls run without the cascade",
+                decision.cascade_model,
+                route_key(workload, purpose),
+                exc_info=True,
+            )
+        else:
+            extractor = CascadeExtractor(extractor, secondary)
     return LabelledExtractor(extractor, decision, workload, purpose)
 
 
@@ -524,7 +590,7 @@ def create_vertex_extractor(model: str, ai_config: dict | None = None) -> Anthro
     return _vertex_extractor(project_id, region, model)
 
 
-def _require_allowed_base_url(base_url: str) -> None:
+def _require_allowed_base_url(base_url: str, *, field: str = "ai.base_url") -> None:
     """Refuse an ``ai.base_url`` whose host an operator has not allowlisted.
 
     ``ai.api_key`` is resolved from the server's environment and sent to this
@@ -549,7 +615,7 @@ def _require_allowed_base_url(base_url: str) -> None:
     if is_llm_base_url_host_allowed(base_url):
         return
     raise ValueError(
-        f"ai.base_url host is not allowlisted: {_sanitize_url(base_url)}. The resolved ai.api_key "
+        f"{field} host is not allowlisted: {_sanitize_url(base_url)}. The resolved key "
         "is sent to this host as a bearer token, so the host must be named in "
         "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment. "
         "This allowlist is default-closed: unset allows nothing."

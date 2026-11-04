@@ -16,6 +16,7 @@ import {
 import { readableFileName } from './fileName'
 import { AiBeam } from './motion'
 import './Composer.css'
+import { formatBytes } from './numberFormat'
 
 const LINE = 20
 
@@ -73,10 +74,7 @@ function extOf(name: string) {
 }
 
 export function fileSize(bytes: number | undefined) {
-  if (bytes === undefined) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return bytes === undefined ? '' : formatBytes(bytes)
 }
 
 function fileTone(item: ComposerAttachment) {

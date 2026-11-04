@@ -10,6 +10,8 @@ database.
 
 from __future__ import annotations
 
+import pytest
+
 from src.semantic_context import get_semantic_context, get_semantic_schema
 
 
@@ -111,6 +113,32 @@ class TestGetSemanticContextFull:
         assert [r["semantic_type"] for r in result["results"]] == ["dataset", "metric"]
         assert result["results"][0]["mode"] == "full"
         assert result["results"][1]["mode"] == "compact"
+
+    @pytest.mark.parametrize(
+        ("expression", "local"),
+        [
+            (
+                "SUM(IFF(a, 1, 0))",
+                {
+                    "dialect": "DUCKDB",
+                    "expression": "SUM(CASE WHEN a THEN 1 ELSE 0 END)",
+                    "translated_from": "SNOWFLAKE",
+                },
+            ),
+            ("APPROX_TOP_K(a, 3)", {"dialect": None, "expression": None}),
+        ],
+    )
+    def test_warehouse_dialect_metric_carries_its_local_expression(self, expression, local):
+        document = {
+            "name": "m",
+            "metrics": [
+                {"name": "won", "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": expression}]}}
+            ],
+        }
+        result = get_semantic_context([document], [{"semantic_type": "metric", "ids": ["won"]}])
+        entry = result["results"][0]["objects"][0]
+        assert entry["expression"]["dialects"][0] == {"dialect": "SNOWFLAKE", "expression": expression}
+        assert local.items() <= entry["local_expression"].items()
 
 
 class TestGetSemanticContextMultiModelAndUnknown:
@@ -235,9 +263,7 @@ def test_compact_metric_entries_carry_their_own_caveats():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated, applied = apply_annotations(
-        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
-    )
+    annotated, applied = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
     result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}], [applied])
     [entry] = result["results"][0]["objects"]
     assert entry["caveats"] == ["Gross only."]
@@ -247,9 +273,7 @@ def test_caveats_need_the_ids_applied_to_that_document():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated, applied = apply_annotations(
-        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
-    )
+    annotated, applied = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
     selections = [{"semantic_type": "metric"}]
     assert "caveats" not in get_semantic_context(annotated["semantic_model"], selections)["results"][0]["objects"][0]
     other = get_semantic_context(annotated["semantic_model"], selections, [["a9"]])

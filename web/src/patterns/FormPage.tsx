@@ -30,7 +30,6 @@ import { toast } from './toast'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
-import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
@@ -38,6 +37,7 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import { UrlTabs, type UrlTab } from './UrlTabs'
+import { formatBytes } from './numberFormat'
 import './patterns.css'
 
 const CodeField = lazy(() => import('./CodeField'))
@@ -394,7 +394,7 @@ function formatTypes(accept: FileAccept): string {
 
 function fileConstraints(spec: FileField): string | null {
   const types = spec.accept ? formatTypes(spec.accept) : ''
-  const size = spec.maxSize !== undefined ? formatSize(spec.maxSize) : ''
+  const size = spec.maxSize !== undefined ? formatBytes(spec.maxSize, { down: true }) : ''
   if (types && size) return `${types}, up to ${size}.`
   if (types) return `${types}.`
   if (size) return `Up to ${size}.`
@@ -405,7 +405,7 @@ function rejectionMessage(spec: FileField, rejection: FileUploadRejection): stri
   const name = rejection.file.name
   const copy: Record<FileUploadRejectionCode, string> = {
     'file-invalid-type': `${name} is not an accepted file type.`,
-    'file-too-large': `${name} is larger than ${spec.maxSize !== undefined ? formatSize(spec.maxSize) : 'the limit'}.`,
+    'file-too-large': `${name} is larger than ${spec.maxSize !== undefined ? formatBytes(spec.maxSize, { down: true }) : 'the limit'}.`,
     'file-too-small': `${name} is empty.`,
     'too-many-files': 'Choose one file.',
   }

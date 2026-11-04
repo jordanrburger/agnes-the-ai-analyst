@@ -19,7 +19,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.repositories import column_metadata_repo, glossary_repo, metric_repo
-from src.semantic.dialect import resolve_expression_any
+from src.semantic.dialect import (
+    UNKNOWN_DIALECT_METRICS_KEY,
+    LocalExpression,
+    resolve_local_expression,
+    resolve_unknown_dialect_expression,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -619,6 +624,37 @@ class ProjectionReport:
     warehouse_only: list[dict] = field(default_factory=list)
 
 
+def unknown_dialect_metrics(model: dict) -> list[dict]:
+    entries = _agnes_payload(model).get(UNKNOWN_DIALECT_METRICS_KEY) or []
+    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+
+
+def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]:
+    declared = [
+        (metric, _agnes_payload(metric), resolve_local_expression(metric.get("expression") or {}))
+        for metric in model.get("metrics") or []
+        if isinstance(metric, dict)
+    ]
+    undeclared = [
+        (entry, entry, resolve_unknown_dialect_expression(entry.get("sql"))) for entry in unknown_dialect_metrics(model)
+    ]
+    return declared + undeclared
+
+
+SERVER_SIDE_NOTE_MARKER = "not locally runnable; run server-side"
+
+
+def runs_server_side(metric_row: dict) -> bool:
+    return any(SERVER_SIDE_NOTE_MARKER in note for note in metric_row.get("notes") or [] if isinstance(note, str))
+
+
+def _translated_note(dialect: str, original: str) -> str:
+    return (
+        f"Translated from {dialect} to DuckDB for local queries; "
+        f"the source warehouse expression ({dialect}) is: {original}"
+    )
+
+
 def _synonyms_of(ai_context: Any) -> list[str]:
     """`ai_context.synonyms` — only the object form of `ai_context` carries
     them; the schema also allows a bare freeform string, which has none."""
@@ -857,23 +893,15 @@ def project_document(
                 grain_by_table[k] = grain
                 synonyms_by_table[k] = syn
 
-        for metric in model.get("metrics") or []:
+        for metric, metric_payload, resolved in _metrics_to_project(model):
             metric_name = metric.get("name")
             if not metric_name:
                 continue
-            sql, dialect_name, locally_runnable = resolve_expression_any(metric.get("expression") or {})
-            if sql is None:
+            if resolved.sql is None:
                 report.skipped.append(
                     {"kind": "metric", "name": metric_name, "reason": "no expression in any usable dialect"}
                 )
                 continue
-            # The bare aggregation fragment, before `_bind_metric` composes it
-            # into a runnable `SELECT ... FROM ...` (or a JOIN). The legacy
-            # composer stored this alongside the composed `sql` as
-            # `metric_definitions.expression`; kept here so the "Expression"
-            # block on the model list's All-metrics tab still has something to render.
-            fragment = sql
-            metric_payload = _agnes_payload(metric)
             # `dataset` is the documented binding key (docs/semantic-layer.md).
             # `table` is an alias: the Snowflake semantic-view adapter emits
             # it instead (`connectors/snowflake/semantic_ossie.py::
@@ -882,14 +910,16 @@ def project_document(
             # review), not just the generic/Keboola documents this used to be
             # exercised against.
             table_id = metric_payload.get("dataset") or metric_payload.get("table") or ""
-            if locally_runnable:
-                bound = _bind_metric(sql, table_id, binder, kb_lookups, rel_lookup)
-                if bound is None:
-                    # A binding was declared but cannot be honored — skip, as
-                    # the legacy composer does, rather than write an
-                    # unrunnable row.
-                    report.skipped.append({"kind": "metric", "name": metric_name, "reason": "unresolved_binding"})
-                    continue
+            bound = (
+                _bind_metric(resolved.sql, table_id, binder, kb_lookups, rel_lookup)
+                if resolved.locally_runnable
+                else None
+            )
+            if bound is None and resolved.locally_runnable and resolved.translated_from is None:
+                report.skipped.append({"kind": "metric", "name": metric_name, "reason": "unresolved_binding"})
+                continue
+            if bound is not None:
+                fragment = resolved.sql
                 sql, table_name, tables = bound
                 # A metric's declared `table_id` and the bound dataset's own
                 # raw `source` can spell the same registered table two
@@ -900,32 +930,19 @@ def project_document(
                 # key (TEAG-219 review) before falling back to the model's
                 # own grain/synonyms.
                 grain = grain_by_table.get(table_id, grain_by_table.get(table_name))
-                notes = [f"dataset grain: {grain}"] if grain else None
+                notes = [f"dataset grain: {grain}"] if grain else []
+                if resolved.translated_from:
+                    notes.append(_translated_note(resolved.translated_from, resolved.original or ""))
                 synonyms = synonyms_by_table.get(table_id, synonyms_by_table.get(table_name, model_synonyms or None))
             else:
-                # Only a warehouse-specific dialect was declared (SNOWFLAKE,
-                # DATABRICKS, ...). Dropping the metric would make it vanish
-                # from the catalog entirely even though the document itself
-                # carries it fine — so it still projects, verbatim, with the
-                # caveat that it cannot run through a local DuckDB query.
-                # Mirrors the notes-based marker
-                # `connectors/databricks/semantic_layer.py::build_metric_rows`
-                # already uses for the same "needs server-side execution"
-                # case (no `query_mode`/`remote` column on
-                # `metric_definitions` to carry this instead).
+                warehouse_dialect = resolved.translated_from or resolved.dialect
+                fragment = sql = resolved.original or resolved.sql
                 table_name, tables = None, None
                 notes = [
-                    f"{dialect_name} expression — not locally runnable; run server-side "
+                    f"{warehouse_dialect} expression — {SERVER_SIDE_NOTE_MARKER} "
                     "(remote query or a materialized row) on the source warehouse."
                 ]
-                report.warehouse_only.append({"kind": "metric", "name": metric_name, "dialect": dialect_name})
-                # No local bind happens on this branch, so there is no bound
-                # `table_name` to try as a second key — just the declared
-                # `table_id` (TEAG-219: this is the branch a real
-                # Snowflake-sourced metric actually takes, since the adapter
-                # emits a SNOWFLAKE-only expression). `notes` above already
-                # carries the dialect marker, not a grain note, for this
-                # branch.
+                report.warehouse_only.append({"kind": "metric", "name": metric_name, "dialect": warehouse_dialect})
                 synonyms = synonyms_by_table.get(table_id, model_synonyms or None)
             # Through the public helper, not `_scoped_id` inline: the readers
             # that map a flat row back to its document object call the same
@@ -944,7 +961,7 @@ def project_document(
                 synonyms=synonyms,
                 table_name=table_name,
                 tables=tables,
-                notes=notes,
+                notes=notes or None,
                 validation=_constraints_for(metric_name, constraints),
                 source=source,
                 source_ref=source_ref,

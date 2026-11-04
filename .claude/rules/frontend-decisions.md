@@ -462,7 +462,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D56: How does the switch to client-side navigation reach instances?
 
-**Answer:** Behind the rollout switch `spa_client_navigation` (default off). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
+**Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
 **Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
 **Source:** TEAG-493, TEAG-498
 

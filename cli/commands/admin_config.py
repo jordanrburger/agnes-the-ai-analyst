@@ -44,6 +44,10 @@ def _fail(resp) -> None:
             "Refused: only a super admin changes the server configuration while super admin mode is on.", err=True
         )
         raise typer.Exit(1)
+    if isinstance(detail, dict) and detail.get("error") == "ai_provider_needs_acknowledgement":
+        typer.echo(f"Refused: {detail.get('message')}", err=True)
+        typer.echo("Run the apply again with --acknowledge-subprocessor to save them.", err=True)
+        raise typer.Exit(1)
     msg = (
         detail
         if isinstance(detail, str)
@@ -228,6 +232,11 @@ def apply_config(
         "--confirm-widen",
         help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
     ),
+    acknowledge_subprocessor: bool = typer.Option(
+        False,
+        "--acknowledge-subprocessor",
+        help="Apply even when ai.providers adds a named provider the instance does not use yet (a new subprocessor)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a machine-readable diff (--dry-run only)"),
 ) -> None:
     """Apply a YAML file to the server-config overlay.
@@ -352,6 +361,7 @@ def apply_config(
         "confirm_danger": confirm_danger,
         "confirm_connection_change": confirm_connection_change,
         "confirm_widen": confirm_widen,
+        "acknowledge_subprocessor": acknowledge_subprocessor,
     }
     resp = api_post("/api/admin/server-config", json=payload)
     if resp.status_code != 200:
@@ -368,3 +378,5 @@ def apply_config(
         typer.echo(f"Danger-zone field(s) touched: {', '.join(touched_danger_fields)}")
     if body.get("restart_required"):
         typer.echo("Restart required for at least one section to take effect.")
+    for warning in body.get("warnings") or []:
+        typer.echo(str(warning))

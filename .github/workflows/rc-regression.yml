@@ -148,6 +148,21 @@ jobs:
           path: candidate
           persist-credentials: false
 
+      - name: Require the candidate to carry the release regression
+        id: carries
+        run: |
+          set -euo pipefail
+          missing=()
+          for path in tests/remote/shards.yaml scripts/rc/shards.py; do
+            if [ ! -f "candidate/${path}" ]; then
+              missing+=("${path}")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::the candidate's tree has no ${missing[*]}: it was cut before the release regression reached its branch, so the tests cannot run on it"
+            exit 1
+          fi
+
       - name: Check out the previous release's tests
         id: previous_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +226,7 @@ jobs:
           CONFIG: ${{ steps.config.outcome }}
           VERSION_CHECK: ${{ steps.version.outcome }}
           PREV: ${{ steps.prev.outcome }}
+          CARRIES: ${{ steps.carries.outcome }}
           PREVIOUS_CHECKOUT: ${{ steps.previous_checkout.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           PLAN: ${{ steps.plan.outcome }}
@@ -221,20 +237,27 @@ jobs:
           set -euo pipefail
           mkdir -p "${OUT}/s0"
           detail=""
+          ok=true
           check() {
             if [ "$2" != "success" ]; then
-              detail="${detail:+${detail}; }$1 ($2)"
+              ok=false
+              if [ "$2" != "skipped" ]; then
+                detail="${detail:+${detail}; }$1 ($2)"
+              fi
             fi
           }
           check "the check of the inputs and the configuration" "${CONFIG}"
           check "the check that rc-qa runs the candidate" "${VERSION_CHECK}"
           check "reading the release qa-baseline runs" "${PREV}"
+          check "the check that the candidate carries the release regression (its release branch was cut before tests/remote/shards.yaml reached it)" "${CARRIES}"
           check "checking out the previous release" "${PREVIOUS_CHECKOUT}"
           check "installing the suite" "${INSTALL}"
           check "reading the candidate's shard definition" "${PLAN}"
           check "checking that every test of the candidate is in exactly one shard" "${SHARD_CHECK}"
           check "listing the tests of the previous release" "${COLLECT}"
-          if [ -z "${detail}" ]; then ok=true; else ok=false; fi
+          if [ "${ok}" = false ] && [ -z "${detail}" ]; then
+            detail="a readiness step was skipped"
+          fi
           jq -n --argjson ok "${ok}" --arg detail "${detail}" --arg previous "${PREV_VERSION}" \
             '{ok: $ok, detail: $detail, previous_version: $previous}' > "${OUT}/s0/readiness.json"
           if [ -f candidate/tests/remote/known_issues.yaml ]; then

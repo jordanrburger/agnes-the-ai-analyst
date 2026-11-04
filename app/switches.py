@@ -522,10 +522,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5708,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "memory_decision_effects"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1322,10 +1323,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5706,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "review_status_column"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1429,6 +1431,27 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_group_scoped_knowledge",
+        purpose="rollout",
+        issue=6527,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_group_scoped_knowledge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
+            "someone in exactly one of them is scoped to that group and matched only against what that group can "
+            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
+            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
+            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts."
         ),
     ),
     Switch(
@@ -1542,6 +1565,24 @@ SWITCHES: tuple[Switch, ...] = (
             '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
             "the matching data-app-discuss chat profile). Off by default: new agent "
             "behavior on an existing managed surface, staged before every instance gets it."
+        ),
+    ),
+    Switch(
+        name="data_app_labels",
+        purpose="rollout",
+        issue=6053,
+        introduced="2026-10-30",
+        config_keys=("features", "data_app_labels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
+            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
         ),
     ),
     Switch(
@@ -2272,6 +2313,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_spend_cap",
+        purpose="rollout",
+        introduced="2026-11-04",
+        issue=6500,
+        config_keys=("extraction", "facts", "spend_cap_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A daily spend cap on fact extraction, across every SharePoint connection, set in "
+            "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
+            "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
+            "next day or until an admin raises the number. On with no number set caps nothing, and "
+            "status says so."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),
@@ -2295,7 +2356,8 @@ SWITCHES: tuple[Switch, ...] = (
             "the fact-graph surface off the pass is skipped rather than writing claims no "
             "endpoint would serve. Spreadsheets and CSVs are never sent (deterministic "
             "converters own structured data), and a re-run re-extracts only documents whose "
-            "content, model, or prompt actually changed."
+            "content changed. A model or prompt change reaches existing documents only through "
+            "a re-read an admin starts."
         ),
     ),
     Switch(
@@ -3462,6 +3524,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_off_notice",
+        purpose="rollout",
+        issue=6512,
+        introduced="2026-11-04",
+        config_keys=("features", "telemetry_off_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Telemetry off notice: a person who holds no telemetry token and none of whose sessions received "
+            "telemetry in the period shown sees on My activity that only sessions "
+            "uploaded from their Agnes workspace are counted, with `agnes telemetry enable`; Adoption marks "
+            "such people in its top users table and on their page; and `agnes update` records it so the "
+            "session-start hook tells the person once per session when telemetry is off on the machine and "
+            "the server does not require it. Off: the API fields are null, nothing is shown on the web, and "
+            "the session notice stops after the next `agnes update`. Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_source_instructions",
         purpose="rollout",
         issue=5623,
@@ -3502,6 +3586,26 @@ SWITCHES: tuple[Switch, ...] = (
             "without an account, tokens the server refuses). The receiver counts every answer whatever this "
             "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
             "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="app_opens_telemetry",
+        purpose="rollout",
+        issue=5940,
+        introduced="2026-11-02",
+        config_keys=("features", "app_opens_telemetry"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An Apps page in the Activity center (`/admin/app-usage`) lists opens, different people and last "
+            "opened per app for the window chosen at the top of the page. The optional `days` of `GET "
+            "/api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool "
+            "`admin_data_apps_usage` limit the same counts to a period only while this switch is on. "
+            "Counts exist only for apps counted by `open_counts`. Off: the page and its menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. Read on every request."
         ),
     ),
     Switch(
@@ -3601,10 +3705,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5717,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "improvement_review_counts"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3625,10 +3730,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5714,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "improvement_five_tabs"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3683,7 +3789,9 @@ SWITCHES: tuple[Switch, ...] = (
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
             "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
             "built-in price table does not know, and an admin can preview what a route change would cost on the "
-            "work's recorded tokens. On, an agent run on the tools runtime "
+            "work's recorded tokens. On, `ai.providers` adds named AI providers next to the `ai:` one, each with "
+            "the models it serves and its own key in the vault, and a routed model one of them lists runs there; "
+            "saving one the instance does not use yet needs an acknowledgement. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
@@ -3779,7 +3887,8 @@ SWITCHES: tuple[Switch, ...] = (
             "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
             "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
             "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
-            "`503` with `Retry-After: 1` only while the inbox holds more than 512 MiB of unprocessed batches. "
+            "`503` with `Retry-After: 1` while the inbox holds more than 512 MiB of unprocessed batches, or when the "
+            "database does not answer in time. "
             "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
@@ -3897,17 +4006,19 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=3132,
         introduced="2026-10-22",
+        default_on_since="2026-11-04",
         config_keys=("instance", "client_navigation"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
-            "renders the server rail exactly as before. Read on every request."
+            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
+            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
+            "page renders the server rail exactly as before. Read on every request."
         ),
     ),
     Switch(
@@ -3973,6 +4084,25 @@ SWITCHES: tuple[Switch, ...] = (
             "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
             "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
             "before. Read on every upload."
+        ),
+    ),
+    Switch(
+        name="graph_source_anchors",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-04",
+        config_keys=("graph", "source_anchors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Graph claims evidenced by a Source Record (an artifact or a table) instead of a Document: on every "
+            "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
+            "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
+            "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
         ),
     ),
 )

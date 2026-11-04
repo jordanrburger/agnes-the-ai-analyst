@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0467_home_pin_kind"
+    "0467_home_pin_kind",
+    "0468_data_app_user_tags"
   ],
-  "stamp": "0468_channel_shared_context"
+  "stamp": "0469_channel_shared_context"
 }

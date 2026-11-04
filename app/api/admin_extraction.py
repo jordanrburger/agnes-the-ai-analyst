@@ -880,6 +880,9 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     # are connection-level, not read off the run row like everything else
     # in this shape.
     "facts_pending_documents": None,
+    "facts_older_version_documents": None,
+    "facts_stop": None,
+    "facts_pass_skipped": None,
     "facts_pass_running": False,
     # TCRD-296 gap #67 — every in-flight partition (or the single legacy
     # job) of this connection's own pass, plus the throughput/ETA line
@@ -1042,6 +1045,9 @@ def _fleet_facts(
         out["usage"] = (run.get("usage") or {}).get("facts") or {}
     pending = _facts_pending_documents(connection_id)
     out["facts_pending_documents"] = pending
+    out["facts_older_version_documents"] = _facts_older_version_documents(connection_id)
+    out["facts_stop"] = _facts_stop(connection_id, pending)
+    out["facts_pass_skipped"] = _facts_pass_skipped(connection_id, pending)
     out["facts_pass_running"] = _facts_job_in_flight(connection_id) is not None
     jobs = _facts_jobs_in_flight(connection_id)
     out["facts_jobs"] = jobs
@@ -1578,6 +1584,7 @@ def fleet_extraction_runs(
         # re-enqueueing while one is active — this list is the operator
         # SIGNAL, not the enforcement.
         "conditions": _active_provider_limit_conditions(),
+        "facts_spend_cap": _facts_spend_cap(),
     }
 
 
@@ -1893,6 +1900,7 @@ def _crawl_job_in_flight(connection_id: str) -> Optional[Dict[str, Any]]:
 _FACTS_PENDING_CACHE_TTL_S = 30
 _facts_pending_cache_lock = threading.Lock()
 _facts_pending_cache: Dict[str, Tuple[float, int]] = {}
+_facts_older_version_cache: Dict[str, Tuple[float, int]] = {}
 
 
 def _facts_pending_documents(connection_id: str) -> int:
@@ -1924,6 +1932,48 @@ def _facts_pending_documents(connection_id: str) -> int:
     with _facts_pending_cache_lock:
         _facts_pending_cache[connection_id] = (time.monotonic(), value)
     return value
+
+
+def _facts_older_version_documents(connection_id: str) -> int:
+    with _facts_pending_cache_lock:
+        cached = _facts_older_version_cache.get(connection_id)
+    if cached is not None:
+        computed_at, value = cached
+        if time.monotonic() - computed_at <= _FACTS_PENDING_CACHE_TTL_S:
+            return value
+
+    from connectors.sharepoint.facts_counts import facts_document_counts
+
+    value = facts_document_counts(connection_id)[1]
+    with _facts_pending_cache_lock:
+        _facts_older_version_cache[connection_id] = (time.monotonic(), value)
+    return value
+
+
+def _facts_stop(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
+    from connectors.sharepoint.facts_extraction import load_state
+
+    stop = load_state(connection_id).get("facts_last_stop")
+    if not isinstance(stop, dict) or stop.get("reason") != "document_limit" or pending <= 0:
+        return None
+    return {"reason": stop["reason"], "limit": stop.get("limit"), "at": stop.get("at"), "documents_left": pending}
+
+
+def _facts_pass_skipped(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
+    from connectors.sharepoint.facts_pass_limits import FACTS_PASS_SKIPPED_KEY
+    from src.repositories import source_connections_repo
+
+    if pending <= 0:
+        return None
+    connection = source_connections_repo().get(connection_id) or {}
+    skipped = ((connection.get("config") or {}).get("extraction") or {}).get(FACTS_PASS_SKIPPED_KEY)
+    return skipped if isinstance(skipped, dict) else None
+
+
+def _facts_spend_cap() -> Dict[str, Any]:
+    from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
+
+    return facts_spend_cap_state()
 
 
 def _facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
@@ -2211,6 +2261,10 @@ def extraction_status(
         # a silent gap. See `maybe_continue_pass` for the auto-chain that
         # normally keeps the second one true whenever the first is > 0.
         "facts_pending_documents": facts_pending,
+        "facts_older_version_documents": _facts_older_version_documents(connection_id),
+        "facts_stop": _facts_stop(connection_id, facts_pending),
+        "facts_pass_skipped": _facts_pass_skipped(connection_id, facts_pending),
+        "facts_spend_cap": _facts_spend_cap(),
         "facts_pass_running": facts_job is not None,
         # TCRD-296 gap #67 — every in-flight partition of a fanned-out
         # pass (or the single legacy job), plus the throughput/ETA line

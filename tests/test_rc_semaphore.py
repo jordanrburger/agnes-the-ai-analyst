@@ -707,13 +707,32 @@ def test_final_cli_green_records_the_last_green_and_no_verdict_names_the_stage(t
     root = _stages(tmp_path / "unfinished", compare={"equal": False, "differing": ["engine"]})
     code, out, github_output = _run_verdict(root, tmp_path / "n", monkeypatch)
     assert code == 0
-    assert (
-        (out / "summary.md")
-        .read_text(encoding="utf-8")
-        .startswith(f"## Release regression {CANDIDATE.tag}: no verdict (S1)")
-    )
+    assert (out / "summary.md").read_text(encoding="utf-8").splitlines()[0].endswith("(S1)")
     assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=NO_VERDICT", "telemetry_status=error"]
     assert not (out / "last-green.json").exists()
+
+
+def test_final_a_candidate_not_ready_names_only_s0_and_shows_no_counts(tmp_path, monkeypatch):
+    root = tmp_path / "stages"
+    _write(root / "s0" / "readiness.json", {"ok": False, "detail": "the candidate carries no shards"})
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT" and sem.tests_did_not_run(final)
+    assert [line.split(":")[0] for line in final.unfinished] == ["S0"]
+    code, out, _ = _run_verdict(root, tmp_path / "o", monkeypatch)
+    assert code == 0
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert not any(title in summary for title in sem.FINDING_TITLE.values())
+    _, green, _ = _run_verdict(_stages(tmp_path / "green"), tmp_path / "g", monkeypatch)
+
+    def fields(directory: Path) -> list:
+        return json.loads((directory / "slack.json").read_text(encoding="utf-8"))["attachments"][0]["blocks"][0][
+            "fields"
+        ]
+
+    def counts(directory: Path) -> list[str]:
+        return [field["text"] for field in fields(directory) if field["text"].split("\n")[-1].isdigit()]
+
+    assert counts(green) and not counts(out)
 
 
 def test_final_without_the_upgrade_check_a_missing_s2_record_is_not_unfinished(tmp_path):

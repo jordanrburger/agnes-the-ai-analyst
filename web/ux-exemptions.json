@@ -114,17 +114,37 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
+    "features/marketplace-detail/page.tsx": {
+      "kind": "reversible",
+      "reason": "Remove from my agents is undone by Add to my agents on the same page."
+    },
     "features/metrics/OwnerAdmin.tsx": {
       "kind": "reversible",
       "reason": "Removes the owner assignment of a metric; the owner can be assigned again in the same panel."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "undo",
+      "reason": "Removing an inbox item hides it with an Undo toast and deletes it only once the toast is gone."
     },
     "features/notifications/RowMenu.tsx": {
       "kind": "undo",
       "reason": "Delete removes a notification and InboxPage shows a toast with Undo."
     },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "undo",
+      "reason": "Remove shows an Undo toast that restores the instruction; Unshare is an on/off toggle."
+    },
     "routes/admin/apps.tsx": {
       "kind": "delegated",
       "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
+    },
+    "routes/admin/improvement/questions.tsx": {
+      "kind": "reversible",
+      "reason": "Reopen and Unsplit undo a resolve or a split; the admin resolves or splits the question again in the same list."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "reversible",
+      "reason": "Stop delivering withdraws the approved instructions; Approve on the same section delivers them again."
     },
     "routes/admin/semantic-layer.tsx": {
       "kind": "reversible",
@@ -145,21 +165,9 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
-    },
-    "routes/workflows/$artifact_id.tsx": {
-      "kind": "delegated",
-      "reason": "Deactivate… calls useControls (features/workflows/useControls.tsx), which asks through ConfirmAction before the DELETE."
     }
   },
   "unsaved-changes": {
-    "features/agents-list/AgentsWelcome.tsx": {
-      "kind": "debt",
-      "reason": "The Describe a job brief is a multi-line draft; a guard must let the submit hand-off to the builder through."
-    },
-    "features/artifacts-filters/Views.tsx": {
-      "kind": "debt",
-      "reason": "The saved-view name and description form in the toolbar closes on Escape without asking."
-    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -176,21 +184,9 @@
       "kind": "not-a-draft",
       "reason": "One email field that adds a collaborator; nothing to lose but the address."
     },
-    "features/data-app-detail/sections.tsx": {
-      "kind": "debt",
-      "reason": "The variable or secret form and the file upload form on the data app page have no leave guard."
-    },
     "features/documentation/SearchForm.tsx": {
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
-    },
-    "features/first-time-setup/FirstTimeSetupWizard.tsx": {
-      "kind": "debt",
-      "reason": "The first-time setup wizard steps keep typed values without a leave guard."
-    },
-    "features/issues/IssueDetailSheet.tsx": {
-      "kind": "hosted",
-      "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
     },
     "features/library-collection/FilesBody.tsx": {
       "kind": "not-a-draft",
@@ -200,14 +196,6 @@
       "kind": "not-a-draft",
       "reason": "A single Log out button posting to the server; nothing is typed."
     },
-    "features/mcp-sources/ConnectSteps.tsx": {
-      "kind": "hosted",
-      "reason": "Both forms render inside the SidePanel of features/mcp-sources/CatalogPanel.tsx."
-    },
-    "features/notifications/panels/MentionPanel.tsx": {
-      "kind": "debt",
-      "reason": "The reply box in the Inbox pane keeps its draft only in component state, with no leave guard."
-    },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Link my Slack button; nothing is typed."
@@ -215,6 +203,12 @@
     "features/wallet/reconciliation/PeriodPicker.tsx": {
       "kind": "not-a-draft",
       "reason": "A custom date range filter for the report; a filter is not a draft."
+    }
+  },
+  "numbers": {
+    "features/dashboard/tileView.ts": {
+      "kind": "debt",
+      "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
     }
   }
 }

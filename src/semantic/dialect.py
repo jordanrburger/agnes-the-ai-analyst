@@ -19,6 +19,14 @@ is more dangerous than one that fails.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot.errors import ErrorLevel, SqlglotError
+
+from src.sql_gate.functions import function_allowed
+from src.sql_gate.parse import Refusal, parse_sql
+
 _PREFERRED = ("DUCKDB", "ANSI_SQL")  # DUCKDB is dormant — see module docstring
 
 
@@ -76,29 +84,89 @@ def resolve_expression_any(expression: dict) -> tuple[str | None, str | None, bo
     return None, None, False
 
 
-def count_warehouse_only_metrics(metrics: list) -> int:
-    """How many of ``metrics`` project into ``metric_definitions``
-    (``src/semantic/projection.py::project_document``, via
-    :func:`resolve_expression_any`) with only a warehouse-specific dialect
-    (SNOWFLAKE, DATABRICKS, ...) rather than DUCKDB/ANSI_SQL.
+_SQLGLOT_READERS = {"SNOWFLAKE": "snowflake", "BIGQUERY": "bigquery"}
 
-    These metrics DO appear in the metrics catalog — they are not skipped —
-    they just cannot run through a local DuckDB query and need server-side
-    (remote/materialized) execution instead, per the ``notes`` entry
-    ``project_document`` stamps on their row. Renamed from the earlier
-    ``count_dialect_skipped_metrics``: before the projector learned to
-    project a warehouse-only expression (rather than drop it), this count
-    genuinely meant "silently missing from the catalog"; it no longer does.
 
-    A metric with no expression at all is a different, pre-existing problem
-    (an incomplete document, still a genuine skip — see
-    ``ProjectionReport.skipped``) and is deliberately not counted here.
-    """
-    count = 0
-    for metric in metrics or []:
-        if not isinstance(metric, dict):
-            continue
-        sql, _dialect, locally_runnable = resolve_expression_any(metric.get("expression") or {})
-        if sql is not None and not locally_runnable:
-            count += 1
-    return count
+@dataclass(frozen=True)
+class LocalExpression:
+    sql: str | None
+    dialect: str | None
+    locally_runnable: bool
+    translated_from: str | None = None
+    original: str | None = None
+
+
+def passes_local_gate(fragment: str) -> bool:
+    from src.sql_length import max_inspected_sql_bytes
+
+    parsed = parse_sql(f"SELECT {fragment}", max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal) or parsed.catalog_listing:
+        return False
+    return all(function_allowed(f.name, f.kind) for f in parsed.functions)
+
+
+def translate_to_duckdb(fragment: str, dialect: str | None) -> str | None:
+    reader = _SQLGLOT_READERS.get(dialect or "")
+    if reader is None:
+        return None
+    try:
+        statements = sqlglot.parse(fragment, read=reader, error_level=ErrorLevel.RAISE)
+        if len(statements) != 1 or statements[0] is None:
+            return None
+        translated = statements[0].sql(dialect="duckdb", unsupported_level=ErrorLevel.RAISE, comments=False)
+    except SqlglotError:
+        return None
+    return translated if translated and passes_local_gate(translated) else None
+
+
+UNKNOWN_WAREHOUSE_DIALECT = "warehouse (unknown dialect)"
+UNKNOWN_DIALECT_METRICS_KEY = "unknown_dialect_metrics"
+
+
+def resolve_unknown_dialect_expression(sql: str | None) -> LocalExpression:
+    if not sql:
+        return LocalExpression(None, None, False)
+    if passes_local_gate(sql):
+        return LocalExpression(sql, "ANSI_SQL", True)
+    return LocalExpression(sql, UNKNOWN_WAREHOUSE_DIALECT, False)
+
+
+def _warehouse_variants(expression: dict) -> list[tuple[str, str]]:
+    return [
+        (d["dialect"], d["expression"])
+        for d in (expression or {}).get("dialects") or []
+        if isinstance(d, dict) and d.get("expression") and isinstance(d.get("dialect"), str)
+    ]
+
+
+def resolve_local_expression(expression: dict) -> LocalExpression:
+    sql, dialect, locally_runnable = resolve_expression_any(expression)
+    if sql is None or locally_runnable:
+        return LocalExpression(sql, dialect, locally_runnable)
+    for variant_dialect, variant_sql in _warehouse_variants(expression):
+        translated = translate_to_duckdb(variant_sql, variant_dialect)
+        if translated is not None:
+            return LocalExpression(translated, "DUCKDB", True, translated_from=variant_dialect, original=variant_sql)
+    return LocalExpression(sql, dialect, False)
+
+
+def count_warehouse_only_metrics(
+    metrics: list,
+    unknown_dialect_metrics: list | None = None,
+    projected_server_side: dict[str, bool] | None = None,
+) -> int:
+    projected = projected_server_side or {}
+    candidates = [
+        (metric.get("name"), resolve_local_expression(metric.get("expression") or {}))
+        for metric in metrics or []
+        if isinstance(metric, dict)
+    ] + [
+        (metric.get("name"), resolve_unknown_dialect_expression(metric.get("sql")))
+        for metric in unknown_dialect_metrics or []
+        if isinstance(metric, dict)
+    ]
+    return sum(
+        1
+        for name, resolved in candidates
+        if projected.get(name, resolved.sql is not None and not resolved.locally_runnable)
+    )

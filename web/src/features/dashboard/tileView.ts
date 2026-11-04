@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatPercent } from '../../patterns/numberFormat'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -68,19 +69,31 @@ export function formatValue(value: number, unit: string | null): string {
       notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
       maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
     }).format(value)
-  if (unit === '%') return `${value.toFixed(Number.isInteger(value) ? 0 : 1)}%`
+  if (unit === '%')
+    return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
   return new Intl.NumberFormat('en', {
     notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
     maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
   }).format(value)
 }
 
+const percentSize = (value: number, base: number) => ({
+  amount: Math.abs(((value - base) / Math.abs(base)) * 100),
+  unit: '%' as const,
+})
+
+const pointsSize = (value: number, base: number) => ({
+  amount: Math.abs(value - base),
+  unit: 'pt' as const,
+})
+
 function percent(value: number, base: number): string {
-  const pct = Math.abs(((value - base) / Math.abs(base)) * 100)
-  return `${pct.toFixed(pct < 10 ? 1 : 0)}%`
+  const pct = percentSize(value, base).amount
+  return formatPercent(pct / 100, { digits: pct < 10 ? 1 : 0, fixed: true })
 }
 
-const points = (value: number, base: number) => `${Math.abs(value - base).toFixed(1)} pt`
+const points = (value: number, base: number) =>
+  `${formatNumber(pointsSize(value, base).amount, { digits: 1, fixed: true })} pt`
 
 export function changeOf(
   value: number,
@@ -114,6 +127,7 @@ export function changeOf(
       text: movement === 'flat' ? 'On target' : `${figure} ${word} target`,
       short: shortOf(figure),
       against: 'target',
+      size: share ? pointsSize(value, base) : percentSize(value, base),
     }
   }
   const against = compare.series ? 'vs previous period' : 'vs previous'
@@ -123,6 +137,7 @@ export function changeOf(
       tone,
       text: movement === 'flat' ? `No change ${against}` : `${points(value, base)} ${against}`,
       short: shortOf(points(value, base)),
+      size: pointsSize(value, base),
     }
   if (base === 0) {
     const diff = value - base
@@ -137,6 +152,7 @@ export function changeOf(
     tone,
     text: movement === 'flat' ? `No change ${against}` : `${percent(value, base)} ${against}`,
     short: shortOf(percent(value, base)),
+    size: percentSize(value, base),
   }
 }
 
@@ -146,7 +162,7 @@ export interface TileView {
   previous?: number | null
 }
 
-export function tileView(result: QueryResult): TileView {
+export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): TileView {
   const stale = (result.stale_seconds ?? 0) > STALE_AFTER_SECONDS
   if (result.error)
     return {
@@ -154,7 +170,7 @@ export function tileView(result: QueryResult): TileView {
       state: {
         kind: 'unavailable',
         title: 'This number couldn’t be loaded',
-        message: humanFailure({ text: result.error }),
+        message: humanFailure({ text: result.error, dataMode }),
         detail: result.error,
       },
     }
@@ -273,16 +289,20 @@ const NO_ANSWER =
   /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not (connect|reach)|failed to fetch|network ?error|bad gateway|gateway/i
 const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not authori[sz]ed/i
 
-export type FailureCause = 'not_a_number' | 'no_access' | 'no_answer' | 'unknown'
+const NO_CREDENTIAL = /^\s*credential_(missing|expired)\b/
+
+export type FailureCause = 'not_a_number' | 'no_credential' | 'no_access' | 'no_answer' | 'unknown'
 
 interface FailureInput {
   code?: string
   status?: number
   text?: string
+  dataMode?: 'shared' | 'viewer'
 }
 
 export function failureCause({ code, status, text }: FailureInput): FailureCause {
   const said = `${code ?? ''} ${text ?? ''}`
+  if (NO_CREDENTIAL.test(code ?? '') || NO_CREDENTIAL.test(text ?? '')) return 'no_credential'
   if (NOT_A_NUMBER.test(said)) return 'not_a_number'
   if (status === 403 || status === 404 || NO_ACCESS.test(said)) return 'no_access'
   if (
@@ -296,16 +316,21 @@ export function failureCause({ code, status, text }: FailureInput): FailureCause
 
 const FAILURE_TEXT: Record<FailureCause, string> = {
   not_a_number: 'The query returned text where a number was expected',
+  no_credential: 'Your account isn’t connected to its data source',
   no_access: 'You no longer have access to this artifact',
   no_answer: 'The data source didn’t answer',
   unknown: 'Something went wrong running this number',
 }
 
+const DATA_ACCOUNT_NOT_CONNECTED = 'The account that fetches its data isn’t connected to the source'
+
 export function humanFailure(input: FailureInput): string {
-  return FAILURE_TEXT[failureCause(input)]
+  const cause = failureCause(input)
+  if (cause === 'no_credential' && input.dataMode === 'shared') return DATA_ACCOUNT_NOT_CONNECTED
+  return FAILURE_TEXT[cause]
 }
 
-export type FailureFix = 'retry' | 'fix_query' | 'open' | 'none'
+export type FailureFix = 'retry' | 'fix_query' | 'open' | 'connect' | 'data_account' | 'none'
 
 const OPENS_ARTIFACT = new Set(['audience_exceeded'])
 
@@ -313,6 +338,7 @@ export function failureFix(input: FailureInput): FailureFix {
   if (input.code && OPENS_ARTIFACT.has(input.code)) return 'open'
   if (input.code && BLOCKED[input.code]) return 'none'
   const cause = failureCause(input)
+  if (cause === 'no_credential') return input.dataMode === 'shared' ? 'data_account' : 'connect'
   if (cause === 'no_answer' || (cause === 'unknown' && (input.status ?? 0) >= 500)) return 'retry'
   return cause === 'no_access' ? 'none' : 'fix_query'
 }

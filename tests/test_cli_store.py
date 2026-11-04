@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import httpx
 import typer
 
 from cli.commands.my_stack import my_stack_app
@@ -118,6 +119,27 @@ def test_publish_md_posts_json(monkeypatch, tmp_path):
     assert captured["payload"]["name"] == "my-skill"
     assert "My skill" in captured["payload"]["skill_md"]
     assert "Held for automated review" in _clean(r.output)
+
+
+def test_edit_md_survives_a_transport_error_on_the_review_check(monkeypatch, tmp_path):
+    md = tmp_path / "SKILL.md"
+    md.write_text("# My skill\n\nLong enough body for the CLI test.")
+    import cli.commands.store as store_mod
+
+    def _get_json(path):
+        if path.endswith("/markdown"):
+            return {"name": "my-skill"}
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(store_mod, "api_get_json", _get_json)
+    monkeypatch.setattr(
+        store_mod,
+        "api_put_json",
+        lambda path, payload: {"id": "e1", "name": "my-skill", "version": "abc", "visibility_status": "approved"},
+    )
+
+    r = runner.invoke(store_app, ["edit-md", "e1", str(md)])
+    assert r.exit_code == 0, r.output
 
 
 def test_publish_md_accepts_agent_type(monkeypatch, tmp_path):

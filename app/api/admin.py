@@ -483,6 +483,23 @@ def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, s
 _SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
 
 
+def _named_gateway_models(current_ai: dict, patch_ai: dict) -> set[str]:
+    from app.instance_config import _deep_merge
+    from connectors.llm.providers import named_providers
+
+    current = current_ai.get("providers") if isinstance(current_ai.get("providers"), dict) else {}
+    patch = patch_ai.get("providers")
+    if "providers" in patch_ai and patch is None:
+        return set()
+    merged = _deep_merge(current, patch) if isinstance(patch, dict) else current
+    return {
+        model
+        for provider in named_providers({"providers": merged}).values()
+        if provider.kind == "openai_compat"
+        for model in provider.models
+    }
+
+
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
     patch_ai = patch_ai if isinstance(patch_ai, dict) else {}
@@ -558,6 +575,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     tier_config = {"tiers": effective_tier_models}
     effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
     effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
+    gateway_models = _named_gateway_models(current_ai, patch_ai)
 
     for kind in ("routes", "cascades"):
         entries = patch_ai.get(kind)
@@ -617,7 +635,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                     )
             if not gateway:
                 is_claude = canonical_tier is not None or target.startswith("claude-")
-                if not is_claude and not runtime_enabled():
+                if not is_claude and not runtime_enabled() and value.strip() not in gateway_models:
                     raise _ai_routing_refusal(
                         "ai_route_not_claude_runtime_off",
                         field,
@@ -689,6 +707,294 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
         if field == "features.llm_model_routing_enabled":
             message += " in the same save that turns on Route AI calls by task"
         raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
+
+
+_PROVIDER_FIELDS = frozenset({"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex"})
+
+
+def _ai_block(config: dict) -> dict:
+    ai = config.get("ai")
+    return ai if isinstance(ai, dict) else {}
+
+
+def _provider_blocks(config: dict) -> dict:
+    providers = _ai_block(config).get("providers")
+    return providers if isinstance(providers, dict) else {}
+
+
+def _has_env_ref(value: Any) -> bool:
+    if isinstance(value, str):
+        return "${" in value
+    if isinstance(value, dict):
+        return any(_has_env_ref(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_env_ref(item) for item in value)
+    return False
+
+
+def _provider_host_refusal(field: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "error": "llm_base_url_host_not_allowed",
+            "field": field,
+            "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+            "message": (
+                f"{field} names a host that is not allowlisted. The provider's key is sent there as a bearer "
+                "token, so the host must be listed in AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated "
+                "host[:port]) on the deployment, which whoever runs the server sets. This allowlist is "
+                "default-closed: unset allows nothing."
+            ),
+        },
+    )
+
+
+def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None:
+    from connectors.llm.providers import PROVIDER_KINDS, PROVIDER_NAME, SECRET_KEYS
+    from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, SWITCH
+    from connectors.llm.vertex_provider import invalid_vertex_setting
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    path = f"ai.providers.{name}"
+    if not isinstance(name, str) or not PROVIDER_NAME.fullmatch(name):
+        raise _ai_routing_refusal(
+            "ai_provider_bad_name",
+            path,
+            "a named provider's name starts with a lowercase letter and has at most 32 lowercase letters, "
+            "digits, dashes and underscores",
+        )
+    if _is_secret_key(name):
+        raise _ai_routing_refusal(
+            "ai_provider_bad_name",
+            path,
+            f"{name} reads as a secret's name (it contains one of {', '.join(_SECRET_KEY_PATTERNS)}), so the settings "
+            "page would hide the whole provider; choose another name",
+        )
+    if not isinstance(block, dict):
+        raise _ai_routing_refusal("ai_provider_invalid", path, f"{path} must be an object of provider settings")
+    for key in sorted(str(key) for key in block):
+        if key in SECRET_KEYS:
+            raise _ai_routing_refusal(
+                "ai_provider_key_in_config",
+                f"{path}.{key}",
+                f"a provider's key is never part of the configuration; set it with "
+                f"agnes admin ai-key set --provider {name}",
+            )
+        if key not in _PROVIDER_FIELDS:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.{key}",
+                f"{key} is not a provider setting; a provider takes {', '.join(sorted(_PROVIDER_FIELDS))}",
+            )
+    if _has_env_ref(block):
+        raise _ai_routing_refusal(
+            "ai_provider_key_in_config",
+            path,
+            "a provider's settings cannot reference the environment (${...}); its key lives in the vault",
+        )
+    kind = block.get("provider")
+    kind = kind.strip().lower() if isinstance(kind, str) else ""
+    if kind not in PROVIDER_KINDS:
+        raise _ai_routing_refusal(
+            "ai_provider_unknown_kind", f"{path}.provider", f"provider must be one of {', '.join(PROVIDER_KINDS)}"
+        )
+    if kind in RUNTIME_ONLY_PROVIDERS and not runtime_on:
+        raise _ai_routing_refusal(
+            "ai_provider_runtime_off", f"{path}.provider", f"a {kind} provider needs the {SWITCH} switch on"
+        )
+    models = block.get("models")
+    if (
+        not isinstance(models, list)
+        or not models
+        or any(not (isinstance(model, str) and model.strip()) for model in models)
+    ):
+        raise _ai_routing_refusal(
+            "ai_provider_incomplete", f"{path}.models", "models must list the model ids this provider serves"
+        )
+    if kind != "openai_compat":
+        for key in ("base_url", "structured_output", "verify_ssl"):
+            if key in block:
+                raise _ai_routing_refusal(
+                    "ai_provider_invalid", f"{path}.{key}", f"{key} applies to an openai_compat provider only"
+                )
+    if kind != "vertex" and "vertex" in block:
+        raise _ai_routing_refusal("ai_provider_invalid", f"{path}.vertex", "vertex applies to a vertex provider only")
+    if kind == "openai_compat":
+        base_url = block.get("base_url")
+        if not isinstance(base_url, str) or not base_url.strip():
+            raise _ai_routing_refusal(
+                "ai_provider_incomplete", f"{path}.base_url", "an openai_compat provider needs a base_url"
+            )
+        try:
+            parsed = _urlparse(base_url.strip())
+            _ = parsed.port
+        except ValueError:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid", f"{path}.base_url", "base_url is not a valid URL"
+            ) from None
+        if parsed.username or parsed.password:
+            raise _ai_routing_refusal(
+                "ai_provider_key_in_config",
+                f"{path}.base_url",
+                "a provider's base_url cannot carry a user name or password; its key lives in the vault",
+            )
+        if not is_llm_base_url_host_allowed(base_url):
+            raise _provider_host_refusal(f"{path}.base_url")
+        if block.get("structured_output", "auto") not in ("strict", "json", "auto"):
+            raise _ai_routing_refusal(
+                "ai_provider_invalid", f"{path}.structured_output", "structured_output is strict, json or auto"
+            )
+        if not isinstance(block.get("verify_ssl", True), bool):
+            raise _ai_routing_refusal("ai_provider_invalid", f"{path}.verify_ssl", "verify_ssl is true or false")
+    if kind == "vertex":
+        vertex = block.get("vertex")
+        vertex = vertex if isinstance(vertex, dict) else {}
+        extra = sorted(str(key) for key in vertex if key not in ("project_id", "region"))
+        if extra:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid",
+                f"{path}.vertex.{extra[0]}",
+                "a provider's vertex block takes project_id and region only",
+            )
+        project_id = str(vertex.get("project_id") or "").strip()
+        if not project_id:
+            raise _ai_routing_refusal(
+                "ai_provider_incomplete", f"{path}.vertex.project_id", "a vertex provider needs a project_id"
+            )
+        region = str(vertex.get("region") or "").strip().lower() or "global"
+        bad = invalid_vertex_setting(project_id, region)
+        if bad:
+            raise _ai_routing_refusal(
+                "ai_provider_incomplete", f"{path}.vertex.{bad}", f"the vertex {bad} is malformed"
+            )
+
+
+def _validate_ai_providers(before: dict, prospective: dict) -> None:
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.providers import named_providers
+    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, resolve_target, tier_of
+    from connectors.llm.runtime import runtime_enabled
+
+    before_ai, after_ai = _ai_block(before), _ai_block(prospective)
+    watched = ("providers", "routes", "cascades", "tiers")
+    if all(before_ai.get(key) == after_ai.get(key) for key in watched):
+        return
+    raw = after_ai.get("providers")
+    if raw is not None and not isinstance(raw, dict):
+        raise _ai_routing_refusal(
+            "ai_provider_invalid", "ai.providers", "ai.providers must map a provider name to its settings"
+        )
+    previous, current = _provider_blocks(before), _provider_blocks(prospective)
+    changed = {name for name, block in current.items() if block is not None and block != previous.get(name)}
+    features = prospective.get("features") if isinstance(prospective.get("features"), dict) else {}
+    runtime_key = "inprocess_llm_runtime_enabled"
+    runtime_on = coerce_flag_value(features[runtime_key], False) if runtime_key in features else runtime_enabled()
+    for name in sorted(changed, key=str):
+        _validate_provider_block(name, current[name], runtime_on=runtime_on)
+
+    providers = named_providers(after_ai)
+    owners: dict[str, list[str]] = {}
+    for provider in providers.values():
+        for model in provider.models:
+            owners.setdefault(model, []).append(provider.name)
+    for model, names in sorted(owners.items()):
+        if len(names) < 2 or not changed.intersection(names):
+            continue
+        later = max(names)
+        raise _ai_routing_refusal(
+            "ai_provider_model_duplicate",
+            f"ai.providers.{later}.models",
+            f"{model} is also listed by {', '.join(sorted(names)[:-1])}; a model id is served by one provider",
+        )
+
+    tier_config = {"tiers": after_ai.get("tiers") if isinstance(after_ai.get("tiers"), dict) else {}}
+    for kind in ("routes", "cascades"):
+        mapping = after_ai.get(kind)
+        if not isinstance(mapping, dict):
+            continue
+        before_mapping = before_ai.get(kind) if isinstance(before_ai.get(kind), dict) else {}
+        for key, value in mapping.items():
+            workload = str(key).split("/")[0].strip()
+            if workload not in CLAUDE_ONLY_WORKLOADS or not (isinstance(value, str) and value.strip()):
+                continue
+            model = resolve_target(value, tier_config)
+            names = owners.get(model, [])
+            if not names:
+                continue
+            tier = tier_of(value)
+            if value != before_mapping.get(key):
+                field = f"ai.{kind}.{key}"
+            elif changed.intersection(names):
+                field = f"ai.providers.{min(changed.intersection(names))}.models"
+            elif tier is not None and before_ai.get("tiers") != after_ai.get("tiers"):
+                field = f"ai.tiers.{tier}"
+            else:
+                continue
+            raise _ai_routing_refusal(
+                "ai_provider_claude_only_workload",
+                field,
+                f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
+                f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
+            )
+
+    released: dict[str, list[str]] = {}
+    for provider in named_providers(before_ai).values():
+        for model in provider.models:
+            if model not in owners:
+                released.setdefault(model, []).append(provider.name)
+    for kind in ("routes", "cascades"):
+        mapping = after_ai.get(kind) if released else None
+        if not isinstance(mapping, dict):
+            continue
+        for key, value in sorted(mapping.items(), key=lambda item: str(item[0])):
+            workload = str(key).split("/")[0].strip()
+            if workload in CLAUDE_ONLY_WORKLOADS or not (isinstance(value, str) and value.strip()):
+                continue
+            model = resolve_target(value, tier_config)
+            if model not in released:
+                continue
+            name = min(released[model])
+            raise _ai_routing_refusal(
+                "ai_provider_model_still_routed",
+                f"ai.providers.{name}" if current.get(name) is None else f"ai.providers.{name}.models",
+                f"ai.{kind}.{key} still sends calls to {model}, which only ai.providers.{name} served; without it "
+                "they would go to the instance's own AI provider. Change or remove that route in the same save",
+            )
+
+
+def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
+    from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
+
+    before_ai = _ai_block(before)
+    chat = before.get("chat") if isinstance(before.get("chat"), dict) else {}
+    llm = chat.get("llm") if isinstance(chat.get("llm"), dict) else {}
+    in_use = {
+        provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
+        provider_identity(str(llm.get("provider") or "anthropic").strip().lower()),
+    }
+    in_use.update(provider.identity for provider in named_providers(before_ai).values())
+    new = [
+        {"name": provider.name, "identity": provider.identity}
+        for provider in sorted(named_providers(_ai_block(prospective)).values(), key=lambda p: p.name)
+        if provider.identity not in in_use
+    ]
+    if not new or acknowledged:
+        return new
+    listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "ai_provider_needs_acknowledgement",
+            "field": "ai.providers",
+            "providers": [
+                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])} for entry in new
+            ],
+            "message": (
+                f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
+                "send customer data there, so each is a new subprocessor. Confirm to save them."
+            ),
+        },
+    )
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -3404,6 +3710,7 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             # .enqueue_facts_extraction_passes) ever enqueues at once; same
             # clamp as `concurrency` above.
             ("concurrency_passes", 1, _FACTS_CONCURRENCY_MAX),
+            ("max_documents_per_pass", 0, 10_000_000),
         ):
             value = facts.get(key)
             if value is None:
@@ -3414,6 +3721,14 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 raise HTTPException(
                     status_code=422, detail=f"extraction.facts.{key} must be between {lo} and {hi} (got {value})"
                 )
+        spend_cap = facts.get("daily_spend_cap_usd")
+        if spend_cap is not None and (
+            isinstance(spend_cap, bool)
+            or not isinstance(spend_cap, (int, float))
+            or not math.isfinite(spend_cap)
+            or spend_cap < 0
+        ):
+            raise HTTPException(status_code=422, detail="extraction.facts.daily_spend_cap_usd must be 0 or more")
         for key, allowed in (
             ("transport", ("sync", "batch")),
             ("retry_mode", ("off", "on_gate_fail", "always")),
@@ -6830,6 +7145,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the proposal's scope. Read on every call."
             ),
         },
+        "knowledge_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
+                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
+                "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,
@@ -7233,6 +7559,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rule."
             ),
         },
+        "source_anchors": {
+            "kind": "bool",
+            "default": _flag_default("graph", "source_anchors", False),
+            "hint": (
+                "Graph claims evidenced by a Source Record (an artifact or a table): on every read the source's "
+                "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
+                "and any already written are hidden from everyone, admins included."
+            ),
+        },
         "library_read_timeout_s": {
             "kind": "int",
             "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
@@ -7488,7 +7823,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
-                        "documents whose content, model, or effective prompt changed."
+                        "documents whose content changed. A model or prompt change reaches "
+                        "existing documents only through a re-read an admin starts."
+                    ),
+                },
+                "max_documents_per_pass": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": (
+                        "Most documents one facts pass reads, on every route into extraction. Past "
+                        "it the pass stops and reports what is left, and the next pass picks up "
+                        "from there. 0 = no limit. Read on every pass."
+                    ),
+                },
+                "spend_cap_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), False),
+                    "hint": (
+                        "Turns on the daily spend cap on fact extraction (the extraction_facts_spend_cap "
+                        "switch). On with no amount in daily_spend_cap_usd caps nothing."
+                    ),
+                },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": 0,
+                    "hint": (
+                        "Most fact extraction may spend in one UTC day, in US dollars, across every "
+                        "connection. Only used while extraction_facts_spend_cap is on; 0 caps "
+                        "nothing. Read on every check."
                     ),
                 },
                 "concurrency": {
@@ -7698,6 +8060,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "telemetry_off_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_off_notice", False),
+            "hint": (
+                "Telemetry off notice: a person with no telemetry token sees on My activity that only sessions "
+                "uploaded from their Agnes workspace count, Adoption marks them Uploads only, and Claude Code shows "
+                "a one-line notice at session start where telemetry is off and the server does not require it. "
+                "OFF shows none of it."
+            ),
+        },
         "telemetry_health": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_health", False),
@@ -7706,6 +8078,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the OTLP receiver refused requests, how close its slots are to the limit, how far the reports are "
                 "behind and who is covered. The receiver counts either way. OFF closes the route and hides the "
                 "page, command and tool. Needs a Postgres-backed instance."
+            ),
+        },
+        "app_opens_telemetry": {
+            "kind": "bool",
+            "default": _flag_default("features", "app_opens_telemetry", False),
+            "hint": (
+                "An Apps page in the Activity center: opens, different people and last opened per app for the "
+                "chosen window. OFF hides the page and its menu entry and ignores the period of the usage API, CLI and MCP "
+                "tool. Counts exist only for apps counted by "
+                "the open_counts switch."
             ),
         },
         "activity_skills": {
@@ -8216,7 +8598,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "improvement_five_tabs", False),
             "hint": (
                 "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
-                "health and Impact become one Health & impact page. OFF by default: the seven tabs."
+                "health and Impact become one Health & impact page. ON by default. Off: the seven tabs."
             ),
         },
         "agnes_private_everywhere": {
@@ -8261,6 +8643,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'The "Discuss in Agnes" header menu item on a data app\'s detail '
                 "page and the matching data-app-discuss chat profile. OFF by "
                 "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "data_app_labels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_labels_enabled", False),
+            "hint": (
+                "My labels on apps: the private labels Artifacts have, on an app's row in the "
+                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
             ),
         },
         "unsaved_changes_guard": {
@@ -8377,6 +8768,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answers op rebind. Takes effect on the next reply."
             ),
         },
+        "memory_group_scoped_knowledge": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
+            "hint": (
+                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
+                "reaches only that group. OFF by default. Takes effect on the next run of the improvement agent."
+            ),
+        },
         "agent_instruction_proposals": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_proposals", False),
@@ -8391,7 +8790,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "review_status_column", False),
             "hint": (
                 "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. OFF by default: separate Check and Next step columns, newest "
+                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
                 "first. Takes effect on the next page load."
             ),
         },
@@ -8419,7 +8818,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Memory review shows what each decision will do (who it reaches, what it retires, "
                 "whether checks are skipped) and records what happened (who retired an item and why, "
-                "what a proposal produced). OFF by default. Takes effect on the next page load."
+                "what a proposal produced). ON by default. Takes effect on the next page load."
             ),
         },
         "mcp_passthrough_cap": {
@@ -8548,7 +8947,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "improvement_review_counts", False),
             "hint": (
                 "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
-                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "Overview, Inbox and Improvement badge show one waiting count. ON by default. Takes effect on "
                 "the next request."
             ),
         },
@@ -8865,8 +9264,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("instance", "client_navigation", False),
             "hint": (
-                "Off by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Rollout switch for client-side navigation."
+                "On by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Off: the server draws them, as before. Rollout switch for "
+                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -9523,6 +9923,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'Price per million tokens for a model the built-in price table does not know, as "input=0.30 '
                 'output=2.50", optionally with cache_read= and cache_write=. Without cache_read the model is '
                 "treated as not caching prompts. Used while the llm_model_routing switch is on."
+            ),
+        },
+        "providers": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Named providers next to this one: per name, provider (anthropic, vertex, openai_compat; google "
+                "and openai with the in-process runtime), the model ids it serves (models), and base_url or vertex "
+                "as for the main provider. A route or tier that names one of those models runs on that provider. "
+                "Its key is set with agnes admin ai-key set --provider NAME. A named provider the instance does not "
+                "use yet is saved only once acknowledged. Used while the llm_model_routing switch is on."
             ),
         },
         "vertex": {
@@ -10345,6 +10758,13 @@ class ServerConfigUpdateRequest(BaseModel):
             "the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)"
         ),
     )
+    acknowledge_subprocessor: bool = Field(
+        default=False,
+        description=(
+            "Must be true to save named providers (ai.providers) whose company or host this instance does not use "
+            "yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
+        ),
+    )
 
 
 # Optional BQ fields whose runtime defaults are documented but which used to
@@ -11052,6 +11472,25 @@ _MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _facts_model_or_none() -> str | None:
+    try:
+        from connectors.sharepoint.facts_model import model
+
+        return model()
+    except Exception:
+        logger.debug("server config: could not resolve the facts model", exc_info=True)
+        return None
+
+
+def _facts_model_change_warnings(before: str | None) -> list[str]:
+    if before is None or before == _facts_model_or_none():
+        return []
+    from connectors.sharepoint.facts_counts import reread_notice
+
+    notice = reread_notice()
+    return [notice["message"]] if notice else []
+
+
 def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     from src.llm_pricing import unknown_claude_model_warning
 
@@ -11062,6 +11501,15 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         if warning:
             warnings.append(f"{section}.{key}: {warning}")
     return warnings
+
+
+def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from src.sharepoint_access import read_model
+    from src.source_anchors import DOCUMENT_MODE_REFUSAL
+
+    patch = sections.get("graph")
+    turned_on = isinstance(patch, dict) and bool(patch.get("source_anchors"))
+    return [f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}"] if turned_on and read_model.current() == "document" else []
 
 
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
@@ -11168,6 +11616,7 @@ def update_server_config(
     _validate_bounded_numbers_in_patch(request.sections)
     _validate_agent_review_section(request.sections)
     _validate_personal_agent_section(request.sections)
+    facts_model_before = _facts_model_or_none()
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
@@ -11278,6 +11727,10 @@ def update_server_config(
         tables_widened = _gate_bigquery_data_project(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
+        _validate_ai_providers(before, prospective)
+        subprocessors_acknowledged = _gate_new_subprocessors(
+            before, prospective, acknowledged=request.acknowledge_subprocessor
+        )
 
         # Write only the sections the user actually patched in this request.
         # Two reasons:
@@ -11349,6 +11802,7 @@ def update_server_config(
             "diff": diff,
             "diff_count": len(diff),
             **({"tables_widened": tables_widened} if tables_widened else {}),
+            **({"subprocessors_acknowledged": subprocessors_acknowledged} if subprocessors_acknowledged else {}),
         },
     )
 
@@ -11379,7 +11833,11 @@ def update_server_config(
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
         # stored value is not one, which a client's own diff cannot tell.
         "danger_fields": danger_fields,
-        "warnings": _model_id_warnings(request.sections),
+        "warnings": [
+            *_model_id_warnings(request.sections),
+            *_facts_model_change_warnings(facts_model_before),
+            *_source_anchor_warnings(request.sections),
+        ],
     }
 
 
@@ -19229,7 +19687,9 @@ def configure_instance(
         overlay: dict = {}
         if config_path.exists():
             try:
-                overlay = runtime_config_keys.normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
+                overlay = runtime_config_keys.normalize_renamed_feature_keys(
+                    yaml.safe_load(config_path.read_text()) or {}
+                )
             except Exception as e:
                 logger.exception("configure: refusing to overwrite corrupt overlay at %s", config_path)
                 raise HTTPException(

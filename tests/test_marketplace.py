@@ -1547,9 +1547,21 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     assert isinstance(body["plugin_count"], int)
 
 
-def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
-    """A ValueError from sync_one is bad-input-shaped and should be a 400,
-    not the generic 500 RuntimeError gets."""
+@pytest.mark.parametrize(
+    ("error", "status", "shown", "hidden"),
+    [
+        (ValueError("bad config value"), 400, "bad config value", "/data/"),
+        (
+            RuntimeError("git clone failed: could not create work tree dir '/data/marketplaces/bad-input-row'"),
+            502,
+            "https://example.invalid/repo.git",
+            "/data/",
+        ),
+    ],
+)
+def test_api_sync_failure_status(seeded_app, monkeypatch, error, status, shown, hidden):
+    """A ValueError from sync_one is bad-input-shaped (400); a git failure is a
+    502 that names the repository and never echoes the server's own paths."""
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
@@ -1566,14 +1578,16 @@ def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
 
     import app.api.marketplaces as marketplaces_mod
 
-    def _raise_value_error(marketplace_id):
-        raise ValueError("bad config value")
+    def _raise(marketplace_id):
+        raise error
 
-    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise_value_error)
+    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise)
 
     r = client.post("/api/marketplaces/bad-input-row/sync", headers=token_headers)
-    assert r.status_code == 400, r.text
-    assert "bad config value" in r.json()["detail"]
+    assert r.status_code == status, r.text
+    detail = r.json()["detail"]
+    assert shown in detail
+    assert hidden not in detail
 
 
 def test_api_sync_nonexistent_returns_404(seeded_app):

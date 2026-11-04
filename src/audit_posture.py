@@ -110,6 +110,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/registry/{table_id}": "update_table",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
+    "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
+    "DELETE /api/admin/ai/providers/{name}/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
@@ -714,6 +716,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
+    "PUT /api/data-apps/{slug}/labels": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
     "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
     "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
@@ -1667,6 +1670,7 @@ READ_POSTURE: dict[str, str] = {
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/ai/key": "ai.key.read",
+    "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
@@ -2028,6 +2032,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data/{table_id}/download": "data.download",
     # -- app.api.data_apps --
     "GET /api/data-apps": "exempt:ui_support",
+    "GET /api/data-apps/labels": "exempt:self",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
@@ -2434,6 +2439,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
+    "GET /admin/access/people": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
@@ -2476,6 +2482,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/issues/triage": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
+    "GET /admin/app-usage": "exempt:ui_support",
     "GET /admin/apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
@@ -3564,6 +3571,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_file_delete": "data_app.file_delete",
     "data_app_set_settings": "data_app.settings_update",
     "data_app_collaborators": "exempt:ui_support",
+    "data_app_label": "exempt:self",
     "data_app_collaborator_add": "data_app.collaborator_add",
     "data_app_collaborator_remove": "data_app.collaborator_remove",
     "data_app_secrets_list": "data_app.secrets_list",

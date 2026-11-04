@@ -36,6 +36,7 @@ import { tabOfSection } from './state'
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const PICKS = 3
 const CARD_NAMES = 5
@@ -84,8 +85,6 @@ export interface LedgerColumn {
   noun: string
   items: LedgerItem[]
 }
-
-const NUMBER = new Intl.NumberFormat('en-US')
 
 const documentsIn = (entry: Entry) => (isFolder(entry) ? entry.page.file_count : 1)
 
@@ -279,7 +278,7 @@ function SummaryCard({
       <div className="library-home__card-head">
         {look ? <KindTile kind={look.kind} tone={look.tone} size={28} /> : null}
         <span className="library-home__card-title">
-          {NUMBER.format(c.count)} {c.noun}
+          {formatNumber(c.count)} {c.noun}
           {waiting > 0 && <span className="library-home__card-wait"> · {waiting} waiting</span>}
         </span>
       </div>
@@ -312,7 +311,7 @@ function SummaryCard({
         className="library-home__card-link"
         onClick={go(c.view)}
       >
-        See all {NUMBER.format(c.rows ?? total)} in {TAB_NAME[c.view] ?? 'the Library'} →
+        See all {formatNumber(c.rows ?? total)} in {TAB_NAME[c.view] ?? 'the Library'} →
       </AppLink>
     </div>
   )
@@ -371,7 +370,7 @@ function Count({ value }: { value: number }) {
   }, [value])
   return (
     <span key={changes} className={changes > 0 ? 'library-home__count--roll' : undefined}>
-      {NUMBER.format(value)}
+      {formatNumber(value)}
     </span>
   )
 }
@@ -712,7 +711,11 @@ export function LibraryHome({
                           {usedBy(entry)}
                         </span>
                         {isAdded(entry) ? (
-                          <Button variant="invisible" block disabled>
+                          <Button
+                            variant="invisible"
+                            block
+                            disabledReason="Already in your library."
+                          >
                             <CheckIcon aria-hidden size={16} />
                             Added
                           </Button>

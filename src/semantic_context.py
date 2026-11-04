@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
+from src.semantic.dialect import resolve_local_expression
 from src.semantic.effective import caveats_of
 
 # Public API type name -> the document key that type's objects live under in
@@ -83,6 +84,27 @@ def _compact(obj: dict[str, Any], semantic_type: str, applied_ids: Collection[st
     if caveats:
         entry["caveats"] = caveats
     return entry
+
+
+def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
+    expression = metric.get("expression")
+    resolved = resolve_local_expression(expression if isinstance(expression, dict) else {})
+    if resolved.sql is None or (resolved.locally_runnable and resolved.translated_from is None):
+        return metric
+    local: dict[str, str | None]
+    if resolved.translated_from:
+        local = {"dialect": "DUCKDB", "expression": resolved.sql, "translated_from": resolved.translated_from}
+    else:
+        local = {
+            "dialect": None,
+            "expression": None,
+            "reason": f"{resolved.dialect} expression could not be translated to DuckDB; run it server-side.",
+        }
+    return {**metric, "local_expression": local}
+
+
+def _full(obj: dict[str, Any], semantic_type: str | None) -> dict[str, Any]:
+    return _with_local_expression(dict(obj)) if semantic_type == "metric" else dict(obj)
 
 
 def get_semantic_context(
@@ -152,7 +174,9 @@ def get_semantic_context(
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
                     continue
                 entry: dict[str, Any] = (
-                    dict(obj) if mode == "full" else _compact(obj, semantic_type, document_annotation_ids)
+                    _full(obj, semantic_type)
+                    if mode == "full"
+                    else _compact(obj, semantic_type, document_annotation_ids)
                 )
                 entry["model"] = model_name
                 objects.append(entry)

@@ -22,11 +22,20 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   `agnes admin ops-export run --days`.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
-  checks. They cover the same last days as the totals, so the first run sends a
+  checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
+  call counts and cost) and, for the newest 200 failed calls, the turn and session
+  each ran in, how many calls of the same purpose that turn made and how many
+  later succeeded. Turns of private conversations are left out; a failed call in
+  one keeps its id and time but loses its link to the turn. Calls for a person's own
+  memory and for standing-instruction capture are left out. They cover the same last days as the totals, so the first run sends a
   week of rows too, not the whole retention. An administrator can turn the lists
   off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The model routing snapshot**, while model routing is on: the model each tier
+  resolves to and, for each workload and purpose seen in the last 30 days or
+  configured explicitly, its model, cascade model, why it was chosen and counts of
+  format-check failures and of successful calls on the current cascade model.
 - **The name of this instance**, on every row, so rows of different instances
   stay apart.
 

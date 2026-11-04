@@ -1,6 +1,6 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
 import { Layers, Palette, Trash2 } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   ConfirmAction,
   ViewTabs,
@@ -11,6 +11,7 @@ import {
   type ViewTab,
 } from '../../patterns'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME } from '../../patterns/savedViews'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { T } from './styles'
 import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
@@ -297,6 +298,7 @@ export function ClassicViewBar({
   onCancel,
   onSubmit,
   onDelete,
+  onDirtyChange,
 }: ViewBarProps) {
   const actionButtons = actions?.open ? <ClassicViewActions actions={actions} /> : null
   if (!editing && !hasChips && !actionButtons) return null
@@ -365,6 +367,7 @@ export function ClassicViewBar({
         onCancel={onCancel}
         onSubmit={onSubmit}
         onDelete={onDelete}
+        onDirtyChange={onDirtyChange}
       />
 
       <div
@@ -389,6 +392,7 @@ function ViewHeader({
   onCancel,
   onSubmit,
   onDelete,
+  onDirtyChange,
 }: {
   editing: ViewBarEditing
   takenNames: readonly string[]
@@ -397,12 +401,20 @@ function ViewHeader({
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const initial = editing.mode === 'edit' ? editing.view : { name: '', description: undefined }
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const trimmed = name.trim()
+  const dirty =
+    trimmed !== initial.name.trim() || description.trim() !== (initial.description ?? '').trim()
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const clash =
     trimmed !== '' && trimmed.toLowerCase() !== initial.name.trim().toLowerCase()
       ? takenNames.find((n) => n.trim().toLowerCase() === trimmed.toLowerCase())
@@ -418,7 +430,14 @@ function ViewHeader({
         if (trimmed && !taken)
           onSubmit({ name: trimmed, description: description.trim() || undefined })
       }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !dirty) return
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"]')) return
+        event.stopPropagation()
+        setConfirmDiscard(true)
+      }}
     >
+      <LeaveGuard dirty={dirty} samePage />
       <span
         aria-hidden
         hidden={narrow}
@@ -506,6 +525,19 @@ function ViewHeader({
           }}
         />
       )}
+      <ConfirmAction
+        open={confirmDiscard}
+        title="Discard your changes to this view?"
+        body="The name and description you typed are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        busy={false}
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false)
+          onCancel()
+        }}
+      />
     </form>
   )
 }

@@ -506,6 +506,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "data_app_deployment_unapprove",
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
+    "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -1479,6 +1480,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/labels": (
+        "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app labels` "
+        "and an agent reads its own labels as `my_labels` on `data_apps_list`"
+    ),
     "/api/marketplace/flea/{entity_id}/edit": (
         "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
         "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
@@ -3104,6 +3109,12 @@ _EXEMPT: dict[str, str] = {
         "deliberately never MCP-exposed per the 'admin credential-provisioning "
         "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
         "through `agnes admin ai-key`"
+    ),
+    "/api/admin/ai/providers/{name}/key": (
+        "a named AI provider's key presence/set/clear (write-only vault row "
+        "ai/providers/<name>/api_key), deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --provider`"
     ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "

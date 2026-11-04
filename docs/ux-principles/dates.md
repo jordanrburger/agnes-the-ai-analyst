@@ -1,6 +1,6 @@
 # dates
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A point in time is shown relative ("5 minutes ago", "3 days ago") when it is less than 7 days old and as an absolute date in the viewer's locale and time zone otherwise, always with the local date and time to the minute, its zone named (an abbreviation or a UTC offset, as the locale gives it), and the UTC time beside it on hover (left out when the viewer's offset from UTC is zero at that moment); every absolute date uses the one format.
 

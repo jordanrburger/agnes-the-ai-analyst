@@ -15,7 +15,6 @@ import {
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
-import { formatSize } from '../../patterns/fileSize'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { DestinationView, SentView } from './ApprovalContent'
@@ -55,6 +54,7 @@ import type {
   WorkflowRunDetail,
   WorkflowShow,
 } from './types'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const POLL_MS = 4000
 
@@ -141,7 +141,7 @@ function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
             : undefined
         }
       >
-        {`Too large to show${planned.bytes === null ? '' : ` (${formatSize(planned.bytes)})`}. ${PLANNED_NOTE}`}
+        {`Too large to show${planned.bytes === null ? '' : ` (${formatBytes(planned.bytes)})`}. ${PLANNED_NOTE}`}
       </Note>
     )
   }

@@ -988,6 +988,14 @@
             "title": "Families",
             "type": "array"
           },
+          "grant_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Grant Names",
+            "type": "object"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/AccessOverviewGrant"
@@ -2883,6 +2891,17 @@
           },
           "strip": {
             "$ref": "#/components/schemas/ActivityStrip"
+          },
+          "upload_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Only"
           }
         },
         "required": [
@@ -3912,6 +3931,18 @@
             ],
             "title": "Last Deploy At"
           },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
           "last_request_at": {
             "anyOf": [
               {
@@ -4504,6 +4535,17 @@
             "title": "Apps",
             "type": "array"
           },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -4831,6 +4873,17 @@
             "title": "Tokens",
             "type": "integer"
           },
+          "upload_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Only"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -5044,6 +5097,17 @@
           "tool_errors": {
             "title": "Tool Errors",
             "type": "integer"
+          },
+          "upload_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Only"
           },
           "user_id": {
             "title": "User Id",
@@ -6499,6 +6563,142 @@
         "title": "AgentRef",
         "type": "object"
       },
+      "AgentResponseFailureDetail": {
+        "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          }
+        },
+        "title": "AgentResponseFailureDetail",
+        "type": "object"
+      },
+      "AgentResponseFailureOut": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentResponseFailureDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "title": "AgentResponseFailureOut",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -6875,6 +7075,16 @@
               }
             ],
             "title": "Report Kind"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "session_id": {
             "anyOf": [
@@ -7429,6 +7639,16 @@
             ],
             "title": "Report Kind"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session_id": {
             "anyOf": [
               {
@@ -7596,6 +7816,68 @@
           "data"
         ],
         "title": "AgentRunRecentOut",
+        "type": "object"
+      },
+      "AgentRunReviewOut": {
+        "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
+        "properties": {
+          "cost_usd": {
+            "description": "What the reviewer's calls cost; part of the run's `cost_usd`.",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model that reviewed the answer.",
+            "title": "Reviewer"
+          },
+          "revised": {
+            "description": "The delivered answer is the revision the first review asked for.",
+            "title": "Revised",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed.",
+            "enum": [
+              "reviewed",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verdicts": {
+            "description": "Each review's verdict in order: the first on the proposed answer, a second on the revised one.",
+            "items": {
+              "enum": [
+                "approve",
+                "revise"
+              ],
+              "type": "string"
+            },
+            "title": "Verdicts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "verdicts",
+          "revised",
+          "cost_usd",
+          "duration_ms"
+        ],
+        "title": "AgentRunReviewOut",
         "type": "object"
       },
       "AgentRunTranscriptOut": {
@@ -12624,6 +12906,26 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactErrorConnection": {
+        "properties": {
+          "key": {
+            "description": "The source connection to connect, as Settings \u2192 Connections names it.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "The connection's display name.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ArtifactErrorConnection",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -16322,6 +16624,17 @@
               }
             ],
             "title": "Error"
+          },
+          "error_connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactErrorConnection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
           "mode": {
             "title": "Mode",
@@ -20776,6 +21089,17 @@
             "default": false,
             "title": "Lint Only",
             "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "type": {
             "title": "Type",
@@ -35633,6 +35957,8 @@
             "title": "Description"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           }
@@ -36576,10 +36902,14 @@
       "CreateUserRequest": {
         "properties": {
           "email": {
+            "maxLength": 320,
+            "minLength": 1,
             "title": "Email",
             "type": "string"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -37847,6 +38177,20 @@
             ],
             "title": "Mem Limit"
           },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
+          },
           "my_role": {
             "enum": [
               "owner",
@@ -38352,6 +38696,98 @@
         "title": "DataAppFilesSecretsStatus",
         "type": "object"
       },
+      "DataAppLabelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "count"
+        ],
+        "title": "DataAppLabelCount",
+        "type": "object"
+      },
+      "DataAppLabelsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppLabelCount"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataAppLabelsOut",
+        "type": "object"
+      },
+      "DataAppLabelsUpdate": {
+        "properties": {
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Add",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Remove",
+            "type": "array"
+          }
+        },
+        "title": "DataAppLabelsUpdate",
+        "type": "object"
+      },
+      "DataAppLabelsUpdateOut": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "labels"
+        ],
+        "title": "DataAppLabelsUpdateOut",
+        "type": "object"
+      },
       "DataAppLastDeploymentOut": {
         "properties": {
           "finished_at": {
@@ -38616,6 +39052,20 @@
               }
             ],
             "title": "Mem Limit"
+          },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
           },
           "my_role": {
             "enum": [
@@ -49926,6 +50376,19 @@
       "FactsExtractionRunOptions": {
         "description": "Optional per-run overrides for one manual facts-extraction trigger.\nThe body itself is optional \u2014 a bare ``POST`` runs over the whole\ncorpus with the configured budget, mirroring :class:`ExtractionRunOptions`'s\n\"absent means configured\" contract for the crawl trigger.",
         "properties": {
+          "confirm_documents": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document count from the 409 answer to a reread request, sent back to start it. The run reads at most this many documents, in place of extraction.facts.max_documents_per_pass; the daily spend cap still applies.",
+            "title": "Confirm Documents"
+          },
           "doc_ids": {
             "anyOf": [
               {
@@ -49938,8 +50401,14 @@
                 "type": "null"
               }
             ],
-            "description": "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) \u2014 the 'test one document against a prompt change' path, never persisted beyond this one run.",
+            "description": "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) \u2014 the 'test one document against a prompt change' path, never persisted beyond this one run. Runs with extraction.facts.enabled off and never turns on crawl chaining; a document outside this connection's collections or scope is not read.",
             "title": "Doc Ids"
+          },
+          "reread": {
+            "default": false,
+            "description": "Read again every document extracted under an older model, prompt or ontology, plus any not read yet. Needs extraction.facts.enabled on. Sent without confirm_documents, or with a count that no longer matches, it starts nothing and answers 409 facts_reread_confirmation_required with the count and estimated cost.",
+            "title": "Reread",
+            "type": "boolean"
           },
           "timeout_s": {
             "anyOf": [
@@ -64632,6 +65101,56 @@
         "title": "LlmCostResponse",
         "type": "object"
       },
+      "LlmProviderStatus": {
+        "properties": {
+          "host_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Allowed"
+          },
+          "key_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Set"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "subprocessor": {
+            "title": "Subprocessor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "models",
+          "subprocessor",
+          "key_set",
+          "host_allowed"
+        ],
+        "title": "LlmProviderStatus",
+        "type": "object"
+      },
       "LlmRoutePreviewResponse": {
         "properties": {
           "cached_input_share": {
@@ -64770,6 +65289,17 @@
             ],
             "title": "Cascade Only Cost Per Call Usd"
           },
+          "cascade_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Provider"
+          },
           "cost_per_call_usd": {
             "anyOf": [
               {
@@ -64822,6 +65352,17 @@
           "ok_calls": {
             "title": "Ok Calls",
             "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "purpose": {
             "anyOf": [
@@ -64876,6 +65417,14 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "providers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LlmProviderStatus"
+            },
+            "default": {},
+            "title": "Providers",
+            "type": "object"
           },
           "routes": {
             "items": {
@@ -78233,6 +78782,18 @@
           "report": {
             "title": "Report",
             "type": "string"
+          },
+          "reread_notice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reread Notice"
           }
         },
         "required": [
@@ -82326,6 +82887,12 @@
       },
       "PipelineOut": {
         "properties": {
+          "authors_outside_listed_groups": {
+            "default": 0,
+            "description": "Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.",
+            "title": "Authors Outside Listed Groups",
+            "type": "integer"
+          },
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
@@ -85529,6 +86096,25 @@
           }
         },
         "title": "ProposeScheduleRequest",
+        "type": "object"
+      },
+      "ProviderKeyStatus": {
+        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ProviderKeyStatus",
         "type": "object"
       },
       "PublishFileBody": {
@@ -92989,6 +93575,16 @@
             ],
             "title": "Report Kind"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session_id": {
             "anyOf": [
               {
@@ -98971,6 +99567,12 @@
       "ServerConfigUpdateRequest": {
         "description": "Patch payload for POST /api/admin/server-config.\n\nOnly the sections listed in `_EDITABLE_SECTIONS` are accepted; anything\nelse is rejected with 400. `confirm_danger` must be true if the patch\ntouches a danger-zone section (auth.*, server.*) or changes one of the\nraw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,\nsupport, overview, custom_scripts), and `confirm_connection_change` must\nbe true to repoint a data source that already has registrations.",
         "properties": {
+          "acknowledge_subprocessor": {
+            "default": false,
+            "description": "Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
+            "title": "Acknowledge Subprocessor",
+            "type": "boolean"
+          },
           "confirm_connection_change": {
             "default": false,
             "description": "Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)",
@@ -102189,7 +102791,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.",
+            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.",
             "title": "Users"
           }
         },
@@ -108357,6 +108959,18 @@
       },
       "StatusResponse": {
         "properties": {
+          "reread_notice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reread Notice"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -127955,7 +128569,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0+2026.10.40939952668"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -129762,7 +130376,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero. ``upload_only`` is true for a person who holds no telemetry token\nand none of whose sessions received telemetry in the window,\nwhose numbers count only sessions uploaded from their Agnes workspace\n(``null`` while the telemetry off notice switch is off, and for a row with\nno account).",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
@@ -129856,7 +130470,7 @@
     },
     "/api/admin/adoption/users/{user_id}/kpis": {
       "get": {
-        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.\n\nThat key is NARROWER than the one the numbers beside it use: the adoption\nrows match ``user_id OR username`` so that legacy sessions ingested before\nthe v45 backfill (``user_id IS NULL``, username = the email local-part)\nstill count toward this person's activity. Pricing cannot follow them \u2014\nthere is no id to attribute the spend to \u2014 so a user with legacy sessions\nwould otherwise read as tokens over N sessions priced over fewer, with\nnothing on the card saying so. ``cost_unpriced_sessions`` is that\ndifference, measured with the SAME query and predicate (a second call with\nan unmatchable username isolates the id-only population), and is ``0`` for\neveryone whose sessions all carry an id. A non-zero value means\n``cost_usd`` understates the tokens next to it.",
+        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.\n\nThat key is NARROWER than the one the numbers beside it use: the adoption\nrows match ``user_id OR username`` so that legacy sessions ingested before\nthe v45 backfill (``user_id IS NULL``, username = the email local-part)\nstill count toward this person's activity. Pricing cannot follow them \u2014\nthere is no id to attribute the spend to \u2014 so a user with legacy sessions\nwould otherwise read as tokens over N sessions priced over fewer, with\nnothing on the card saying so. ``cost_unpriced_sessions`` is that\ndifference, measured with the SAME query and predicate (a second call with\nan unmatchable username isolates the id-only population), and is ``0`` for\neveryone whose sessions all carry an id. A non-zero value means\n``cost_usd`` understates the tokens next to it. ``upload_only`` is true\nwhen the person holds no telemetry token and none of their sessions\nreceived telemetry in the window (``null`` while the telemetry off\nnotice switch is off).",
         "operationId": "adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get",
         "parameters": [
           {
@@ -131065,6 +131679,193 @@
           }
         },
         "summary": "Set Ai Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/ai/providers/{name}/key": {
+      "delete": {
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Provider Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Provider Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Provider Key",
         "tags": [
           "admin"
         ]
@@ -134024,6 +134825,24 @@
       "get": {
         "operationId": "admin_data_apps_usage_api_admin_data_apps_usage_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -158369,7 +159188,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-extract": {
       "post": {
-        "description": "Admin/ops-triggered one-off run of the ``sharepoint-facts-extraction``\njob for this connection \u2014 build the fact graph over whatever this\nconnection's collections ALREADY hold, without running a crawl first\n(the operator question \"how do we get the fact graph populated with\nwhat we already have?\", which previously had no answer but \"re-run the\nwhole crawl\"). Enqueues via\n``connectors.sharepoint.facts_extraction.enqueue_facts_extraction_passes``\n(which delegates to ``run_standalone_facts_extraction`` \u2014 via\n``app/worker/kinds.py::_run_sharepoint_facts_extraction`` \u2014 one job per\npartition) with ``{\"connection_id\": connection_id}`` plus, only when\nset, ``doc_ids`` and ``timeout_s`` from an optional\n:class:`FactsExtractionRunOptions` body \u2014 the SAME \"absent means\nconfigured\" mechanics as :func:`trigger_extraction`'s\n``ExtractionRunOptions`` above.\n\n404 on an unknown/non-sharepoint connection BEFORE the facts readiness\ngate below (same ordering as :func:`trigger_extraction`). Then refuses\ncleanly \u2014 never a job that fails later in a worker \u2014 with ``409\nfacts_extraction_disabled`` when either of the stage's two switches\n(``extraction.facts.enabled``, ``graph.enabled``) is off; see\n:func:`_facts_extraction_readiness`.\n\nDeduped on the STABLE per-connection (or per-partition, TCRD-296 gap\n#67) idempotency key (:func:`_facts_extraction_idempotency_key`),\ndistinct from every other job kind's own key for the same connection \u2014\na facts-extraction trigger and a crawl trigger (or an ACL sync, or a\nsubtree sweep) can always run side by side. A backlog small enough to\nneed only ONE partition (the common case) enqueues exactly one job and\nresponds with today's shape (``job_id``, ``status``) unchanged; a\nlarger backlog fans out into several, additively reported as\n``jobs``/``partitions_total`` alongside the SAME ``job_id``/``status``\nkeys (the FIRST partition's), so an existing caller reading only those\ntwo keys keeps working. ``409 facts_extraction_already_running`` fires\nonly when EVERY partition this call would have enqueued already exists\n(queued/running) under its own key \u2014 an identical second trigger is a\npure no-op, never a partial 202.",
+        "description": "Admin/ops-triggered one-off run of the ``sharepoint-facts-extraction``\njob for this connection \u2014 build the fact graph over whatever this\nconnection's collections ALREADY hold, without running a crawl first\n(the operator question \"how do we get the fact graph populated with\nwhat we already have?\", which previously had no answer but \"re-run the\nwhole crawl\"). Enqueues via\n``connectors.sharepoint.facts_extraction.enqueue_facts_extraction_passes``\n(which delegates to ``run_standalone_facts_extraction`` \u2014 via\n``app/worker/kinds.py::_run_sharepoint_facts_extraction`` \u2014 one job per\npartition) with ``{\"connection_id\": connection_id}`` plus, only when\nset, ``doc_ids`` and ``timeout_s`` from an optional\n:class:`FactsExtractionRunOptions` body \u2014 the SAME \"absent means\nconfigured\" mechanics as :func:`trigger_extraction`'s\n``ExtractionRunOptions`` above.\n\n404 on an unknown/non-sharepoint connection BEFORE the facts readiness\ngate below (same ordering as :func:`trigger_extraction`). Then refuses\ncleanly \u2014 never a job that fails later in a worker \u2014 with ``409\nfacts_extraction_disabled`` when either of the stage's two switches\n(``extraction.facts.enabled``, ``graph.enabled``) is off; see\n:func:`_facts_extraction_readiness`. ``doc_ids`` runs with\n``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the\ndaily spend cap stops extraction. ``reread`` needs a matching\n``confirm_documents``; see :class:`FactsExtractionRunOptions`.\n\nDeduped on the STABLE per-connection (or per-partition, TCRD-296 gap\n#67) idempotency key (:func:`_facts_extraction_idempotency_key`),\ndistinct from every other job kind's own key for the same connection \u2014\na facts-extraction trigger and a crawl trigger (or an ACL sync, or a\nsubtree sweep) can always run side by side. A backlog small enough to\nneed only ONE partition (the common case) enqueues exactly one job and\nresponds with today's shape (``job_id``, ``status``) unchanged; a\nlarger backlog fans out into several, additively reported as\n``jobs``/``partitions_total`` alongside the SAME ``job_id``/``status``\nkeys (the FIRST partition's), so an existing caller reading only those\ntwo keys keeps working. ``409 facts_extraction_already_running`` fires\nonly when EVERY partition this call would have enqueued already exists\n(queued/running) under its own key \u2014 an identical second trigger is a\npure no-op, never a partial 202.",
         "operationId": "trigger_facts_extraction_api_admin_sharepoint_connections__connection_id__facts_extract_post",
         "parameters": [
           {
@@ -183257,7 +184076,7 @@
     },
     "/api/collections/{collection_id}": {
       "delete": {
-        "description": "Soft-delete a collection (owner or admin).\n\nThe creator can delete their own upload; admins can delete any. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
+        "description": "Soft-delete a collection (owner, or an admin on a full-surface credential).\n\nThe creator can delete their own upload. An admin needs a full-surface\ncredential (browser session, regular personal access token or\n``agnes init --as-admin``); on a narrowed credential (``surface='stack'``)\nanother person's collection is refused with 403 ``collection_not_owned``. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
         "operationId": "delete_collection_api_collections__collection_id__delete",
         "parameters": [
           {
@@ -183374,7 +184193,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a collection or change its description/slug (owner or admin).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
+        "description": "Rename a collection or change its description/slug (owner, or an admin\non a full-surface credential).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
         "operationId": "update_collection_api_collections__collection_id__patch",
         "parameters": [
           {
@@ -184839,6 +185658,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -185004,6 +185839,61 @@
           }
         },
         "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/labels": {
+      "get": {
+        "operationId": "list_my_app_labels_api_data_apps_labels_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -186507,6 +187397,80 @@
           }
         },
         "summary": "Mint Git Credential",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/labels": {
+      "put": {
+        "operationId": "set_my_app_labels_api_data_apps__slug__labels_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppLabelsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -203188,7 +204152,7 @@
     },
     "/api/me/stats/summary": {
       "get": {
-        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nand the time of the caller's last ``agnes push`` session upload. A\nleaderboard that names other people is audited as\n``usage.leaderboard_view``.",
+        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nthe time of the caller's last ``agnes push`` session upload, and\n``upload_only``: true when the caller holds no telemetry token and none\nof their sessions received telemetry in the period, so only\nsessions uploaded from their Agnes workspace are counted (``null`` while\nthe telemetry off notice switch is off). A leaderboard that names other\npeople is audited as ``usage.leaderboard_view``.",
         "operationId": "get_activity_summary_api_me_stats_summary_get",
         "parameters": [
           {
@@ -207479,7 +208443,7 @@
     },
     "/api/metrics/{metric_id}": {
       "get": {
-        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the\nstandard ``table_not_in_stack_message``) if it exists but the caller\nlacks access to (any of) its table(s).",
+        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403\n(``metric_not_shared_message``, naming only the metric id) if it exists\nbut the caller lacks access to (any of) its table(s).",
         "operationId": "get_metric_api_metrics__metric_id__get",
         "parameters": [
           {
@@ -209724,7 +210688,7 @@
     },
     "/api/semantic-models/builder/turn": {
       "post": {
-        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nanyone signed in: an admin's eventual Save publishes, anyone else's\nqueues for review, but drafting is not itself gated on that.",
+        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nan admin, and to anyone else signed in only while the Studio is on\n(``403 studio_disabled`` otherwise), the same gate as queueing a Save.",
         "operationId": "semantic_model_builder_turn_api_semantic_models_builder_turn_post",
         "parameters": [
           {
@@ -223362,6 +224326,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The turn failed with nothing answered, such as an engine error"
           }
         },
         "summary": "Create Agent Response",

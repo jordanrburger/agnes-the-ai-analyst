@@ -18,6 +18,7 @@ export interface MetricChange {
   text: string
   short?: string
   against?: 'previous' | 'target'
+  size?: { amount: number; unit: '%' | 'pt' }
 }
 
 export interface MetricProblem {

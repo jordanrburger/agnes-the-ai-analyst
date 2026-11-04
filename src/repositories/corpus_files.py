@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.source_anchors import not_anchor_sql
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
@@ -285,7 +287,8 @@ class CorpusFilesRepository:
         pattern = f"%{self._escape_like(q_norm)}%"
         rows = self.conn.execute(
             f"SELECT {self._SELECT} FROM corpus_files "
-            "WHERE LOWER(filename) LIKE LOWER(?) ESCAPE '\\' OR LOWER(path) LIKE LOWER(?) ESCAPE '\\' "
+            "WHERE (LOWER(filename) LIKE LOWER(?) ESCAPE '\\' OR LOWER(path) LIKE LOWER(?) ESCAPE '\\') "
+            f"AND {not_anchor_sql('corpus_id')} "
             "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?",
             [pattern, pattern, limit],
         ).fetchall()
@@ -345,7 +348,9 @@ class CorpusFilesRepository:
             return []
         where: list[str] = []
         params: list[Any] = []
-        if corpus_ids is not None:
+        if corpus_ids is None:
+            where.append(not_anchor_sql("corpus_id"))
+        else:
             scope_clauses = []
             placeholders = ", ".join("?" for _ in corpus_ids)
             if corpus_ids:

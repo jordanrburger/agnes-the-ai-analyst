@@ -16,6 +16,10 @@ classes did (`.rail-search-*`).
 
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

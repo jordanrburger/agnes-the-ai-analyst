@@ -594,7 +594,8 @@ class ChatChannelsPgRepository:
                 existing = {
                     r[0]
                     for r in conn.execute(
-                        sa.text("SELECT id FROM file_corpora WHERE id = ANY(:ids)"), {"ids": collections}
+                        sa.text("SELECT id FROM file_corpora WHERE id = ANY(:ids) AND NOT starts_with(id, 'anchor_')"),
+                        {"ids": collections},
                     ).all()
                 }
                 from src.repositories import sp_origin_repo
