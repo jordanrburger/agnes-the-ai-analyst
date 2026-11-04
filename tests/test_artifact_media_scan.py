@@ -88,6 +88,16 @@ def test_markdown_inline_html_is_scanned_and_raw_text_elements_hide_images():
         scan_markdown(open_ended)
 
 
+def test_raw_text_media_tags_link_destinations_and_raw_text_are_excluded_and_counted():
+    for tag in ("script", "textarea"):
+        found = scan_markdown(f'hello <{tag}><img src="{URI}"></{tag}>\n')
+        assert found.spans == [] and found.skipped["raw_text"] == 1
+    link = scan_markdown(f"[link]({URI})\n")
+    assert link.spans == [] and link.skipped["link_destination"] == 1
+    quoted = scan_markdown(f'hello <script>"{URI}"</script>\n')
+    assert quoted.spans == [] and quoted.skipped["raw_text"] == 1
+
+
 def test_unclosed_image_starts_do_not_blow_up_and_the_media_cap_is_checked_while_scanning():
     flood = "![a " * 40000 + f"![x]({URI})"
     assert len(scan_markdown(flood).spans) <= 1

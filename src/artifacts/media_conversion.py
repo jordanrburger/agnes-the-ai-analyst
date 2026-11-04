@@ -400,16 +400,19 @@ class MediaConverter:
         if plan.occurrences == 0:
             repo = _repo()
             with repo.engine.begin() as conn:
-                repo.store(
+                self._guard_receipt(conn, actor, artifact_id)
+                self._remember(
                     conn,
                     artifact_id,
-                    ref.canonical_id,
+                    ref,
                     token,
                     None,
-                    converted=0,
-                    uploaded=0,
-                    skipped=dict(plan.skipped),
-                    inline_bytes_removed=0,
+                    {
+                        "converted": 0,
+                        "uploaded": 0,
+                        "skipped": dict(plan.skipped),
+                        "inline_bytes_removed": 0,
+                    },
                 )
             record = repo.get(ref.canonical_id, token)
             if record is None:
@@ -440,6 +443,32 @@ class MediaConverter:
             raise StorageFailed("The conversion receipt was not recorded")
         return self._answer(artifact_id, ref, record, replayed=False)
 
+    def _guard_receipt(self, conn: Any, actor: Any, artifact_id: str) -> None:
+        from app.artifacts.knowledge import enabled
+        from src import request_memo
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        request_memo.clear()
+        current = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+        if current is None or current.get("status") == "trashed" or not enabled():
+            raise NotFound("Artifact not found")
+        self.artifacts._refuse_if_finalized(current)
+        ArtifactContentAccess(self.artifacts).require_edit(actor, current)
+
+    @staticmethod
+    def _remember(conn: Any, artifact_id: str, ref: Any, token: str, number: int | None, receipt: dict) -> None:
+        from src.repositories.artifact_media_conversions_pg import ReceiptConflict
+
+        try:
+            _repo().store(conn, artifact_id, ref.canonical_id, token, number, **receipt)
+        except ReceiptConflict as exc:
+            raise ArtifactError(
+                "publish_in_progress",
+                409,
+                "Another request with this idempotency_key already recorded a result",
+                hint="retry with the same idempotency_key",
+            ) from exc
+
     def _publish(
         self,
         actor: Any,
@@ -455,7 +484,7 @@ class MediaConverter:
         receipt: dict,
     ) -> dict:
         def remember(conn: Any, published_id: str, number: int) -> None:
-            _repo().store(conn, published_id, ref.canonical_id, token, number, **receipt)
+            self._remember(conn, published_id, ref, token, number, receipt)
 
         content: dict[str, Any] = {"markdown": text} if kind == "markdown" else {"html": text}
         if companion is not None:
@@ -505,6 +534,8 @@ class MediaConverter:
             ArtifactContentAccess(self.artifacts).require_edit(actor, current)
             try:
                 remember(conn, published_id, number)
+            except ArtifactError:
+                raise
             except Exception as exc:
                 raise InvalidState(
                     "the conversion receipt could not be recorded; nothing was published",

@@ -638,3 +638,60 @@ def test_a_base_ahead_of_the_newest_revision_is_a_conflict_not_a_validation_erro
     assert refused.value.code == "base_not_head" and refused.value.status == 409
     assert refused.value.extra["head_version"] == 1
     assert _assets(aid) == 0 and _live_count(aid, page) == 1
+
+
+@KINDS
+def test_a_conflicting_noop_receipt_stops_the_conversion_before_it_publishes(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    from src.artifacts.media_conversion import MediaConverter
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid, page = _setup(c, tok, kind, _doc(_png(190)))
+    _limits(monkeypatch, max_asset_bytes=10)
+    first = _convert(aid, page)
+    assert first["published_version"] is None
+    _limits(monkeypatch, max_asset_bytes=10_000_000)
+
+    real = MediaConverter._replay
+    calls: list[int] = []
+
+    def blind_once(self, *args, **kwargs):
+        calls.append(1)
+        return None if len(calls) == 1 else real(self, *args, **kwargs)
+
+    monkeypatch.setattr(MediaConverter, "_replay", blind_once)
+    second = _convert(aid, page)
+
+    assert second["published_version"] is None and second["replayed"] is True
+    assert _live_count(aid, page) == 1 and _receipts(aid) == 1
+
+
+@KINDS
+def test_a_noop_receipt_is_not_written_after_the_editor_lost_access_mid_operation(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    from src.artifacts.media_conversion import MediaConverter
+    from src.repositories import artifacts_repo, users_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid, page = _setup(c, tok, kind, _doc(_png(191)))
+    users_repo().create(id="editor1", email="editor@test.com", name="Editor")
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"editor1": "manage"}, actor_id="analyst1")
+    _limits(monkeypatch, max_asset_bytes=10)
+    real = MediaConverter._plan
+
+    def revoke_after_plan(self, *args, **kwargs):
+        out = real(self, *args, **kwargs)
+        with repo.engine.begin() as conn:
+            repo.replace_user_grants(conn, aid, {}, actor_id="analyst1")
+        return out
+
+    monkeypatch.setattr(MediaConverter, "_plan", revoke_after_plan)
+    with pytest.raises(ArtifactError) as refused:
+        _convert(aid, page, actor={"id": "editor1", "agent_id": None})
+
+    assert refused.value.status in {403, 404}
+    assert _receipts(aid) == 0 and _live_count(aid, page) == 1

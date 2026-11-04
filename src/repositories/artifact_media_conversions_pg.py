@@ -7,6 +7,10 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 
+class ReceiptConflict(Exception):
+    pass
+
+
 class ArtifactMediaConversionsPgRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
@@ -24,11 +28,11 @@ class ArtifactMediaConversionsPgRepository:
         skipped: dict[str, int],
         inline_bytes_removed: int,
     ) -> None:
-        conn.execute(
+        inserted = conn.execute(
             sa.text(
                 "INSERT INTO artifact_media_conversions (artifact_id, page_id, publish_token, revision, converted, "
                 "uploaded, skipped, inline_bytes_removed) VALUES (:artifact, :page, :token, :revision, :converted, "
-                ":uploaded, CAST(:skipped AS jsonb), :removed) ON CONFLICT DO NOTHING"
+                ":uploaded, CAST(:skipped AS jsonb), :removed) ON CONFLICT DO NOTHING RETURNING page_id"
             ),
             {
                 "artifact": artifact_id,
@@ -40,7 +44,15 @@ class ArtifactMediaConversionsPgRepository:
                 "skipped": json.dumps(skipped, sort_keys=True),
                 "removed": inline_bytes_removed,
             },
-        )
+        ).first()
+        if inserted is not None:
+            return
+        existing = conn.execute(
+            sa.text("SELECT revision FROM artifact_media_conversions WHERE page_id = :page AND publish_token = :token"),
+            {"page": page_id, "token": publish_token},
+        ).first()
+        if existing is None or existing[0] != revision:
+            raise ReceiptConflict(publish_token)
 
     def get(self, page_id: str, publish_token: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:

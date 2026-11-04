@@ -355,10 +355,11 @@ def _code_spans(text: str, blocks: list[tuple[int, int]], starts: list[int]) -> 
     return spans
 
 
-def _inline_state(tokens: list) -> tuple[Counter, Counter, Counter]:
+def _inline_state(tokens: list, result: Scan) -> tuple[Counter, Counter, Counter, Counter]:
     rendered: Counter = Counter()
     excluded: Counter = Counter()
     tags: Counter = Counter()
+    excluded_tags: Counter = Counter()
     for token in tokens:
         if token.type != "inline":
             continue
@@ -376,14 +377,21 @@ def _inline_state(tokens: list) -> tuple[Counter, Counter, Counter]:
                 elif found.group(1) and name == open_name:
                     open_name = None
                 if _MEDIA_OPEN.match(child.content):
-                    tags[child.content] += 1
+                    (excluded_tags if open_name else tags)[child.content] += 1
+            elif child.type == "text":
+                if open_name:
+                    _count_excluded(result, "raw_text", child.content)
+            elif child.type == "link_open":
+                target = child.attrGet("href")
+                if isinstance(target, str) and _is_data(target):
+                    result.skipped["link_destination"] += 1
             elif child.type == "image":
                 source = child.attrGet("src")
                 if isinstance(source, str) and _is_data(source):
                     (excluded if open_name else rendered)[source] += 1
         if open_name is not None:
             raise NotConvertible(f"<{open_name}> that is never closed")
-    return rendered, excluded, tags
+    return rendered, excluded, tags, excluded_tags
 
 
 def scan_markdown(text: str, limit: int | None = None) -> Scan:
@@ -425,7 +433,7 @@ def scan_markdown(text: str, limit: int | None = None) -> Scan:
     def inside(index: int) -> bool:
         return _in_ranges(masked, mask_starts, index)
 
-    rendered, excluded, rendered_tags = _inline_state(tokens)
+    rendered, excluded, rendered_tags, excluded_tags = _inline_state(tokens, result)
 
     candidates: list[Span] = []
     budget = _WORK_BUDGET
@@ -490,7 +498,11 @@ def scan_markdown(text: str, limit: int | None = None) -> Scan:
                 raise TooManyMedia
     seen_tags = Counter(text[begin:end] for begin, _, _, end in raw)
     for begin, name, attributes, end in raw:
-        if seen_tags[text[begin:end]] == rendered_tags.get(text[begin:end], 0):
+        key = text[begin:end]
+        if not rendered_tags.get(key, 0) and excluded_tags.get(key, 0) and seen_tags[key] == excluded_tags[key]:
+            if any(value is not None and _is_data(value) for _, value, _, _ in attributes):
+                result.skipped["raw_text"] += 1
+        elif seen_tags[key] == rendered_tags.get(key, 0):
             _collect(name, attributes, result, limit)
         elif any(value is not None and _is_data(value) for _, value, _, _ in attributes):
             result.skipped["ambiguous"] += 1
