@@ -495,9 +495,9 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one) and `GET /api/v2/schema/{table_id}`
-with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line.
+unregistered one), and `GET /api/v2/schema/{table_id}` and
+`GET /api/v2/sample/{table_id}` with the MCP `schema` and `describe` tools and
+`agnes schema` (403 "not in your stack", 404 not found) draw the same line.
 
 Collections do not. A collection's slug is built from its name, and a folder
 is often named after a client, so confirming that a slug exists can disclose
