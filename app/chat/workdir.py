@@ -1041,6 +1041,9 @@ class WorkdirManager:
         claude_md_path.write_text(claude_md, encoding="utf-8")
         marker.write_text("", encoding="utf-8")
 
+    def sync_session_uploads(self, session_dir: Path, user_email: str, chat_id: str) -> None:
+        self._sync_visible_uploads(session_dir, self.user_workspace(user_email), user_email, chat_id)
+
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
