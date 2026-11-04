@@ -15,6 +15,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
+from src.session_telemetry.inbox import MAX_PENDING_BYTES
 from src.session_telemetry.ledger import (
     BUCKET_UPPER_MS,
     FLUSH_INTERVAL_SECONDS,
@@ -39,6 +40,7 @@ HOT_UTILISATION = 0.6
 HOT_WAIT_MS = 1000
 HOT_MINUTES = 3
 BEHIND_JOBS_SECONDS = 120
+INBOX_FILLING_SHARE = 0.5
 LISTED_PEOPLE = 20
 LISTED_IDENTITIES = 10
 LISTED_TOKENS = 30
@@ -393,6 +395,30 @@ def _plural(count: int, one: str, many: str) -> str:
     return f"{count:,} {one if count == 1 else many}"
 
 
+def _megabytes(size: int) -> str:
+    return f"{size / (1024 * 1024):,.0f} MB"
+
+
+def _waited(seconds: int) -> str:
+    return f"{seconds // 60:,} min" if seconds >= 60 else f"{seconds} s"
+
+
+def _inbox_backlog(inbox: dict[str, Any]) -> dict[str, Any] | None:
+    waiting = int(inbox.get("pending_rows") or 0)
+    size = int(inbox.get("pending_bytes") or 0)
+    waited = int(inbox.get("oldest_pending_age_seconds") or 0)
+    if not waiting or (size < INBOX_FILLING_SHARE * MAX_PENDING_BYTES and waited < BEHIND_JOBS_SECONDS):
+        return None
+    return {
+        "count": waiting,
+        "sentence": (
+            f"{_plural(waiting, 'stored batch waits', 'stored batches wait')} to be processed, "
+            f"{_megabytes(size)} of the {_megabytes(MAX_PENDING_BYTES)} inbox, and the oldest has waited "
+            f"{_waited(waited)}, so the reports are that far behind. At the cap the receiver refuses every batch."
+        ),
+    }
+
+
 def _percent(part: int, whole: int) -> str:
     if not whole:
         return "0 %"
@@ -406,12 +432,13 @@ def verdict(
     headroom: dict[str, Any],
     freshness: dict[str, Any],
     rejected: dict[str, Any],
-    inbox_failed: dict[str, int],
+    inbox: dict[str, Any],
     reprojecting: bool,
 ) -> dict[str, Any]:
     total = sum(totals.values())
     refused = sum(totals.get(name, 0) for name in REFUSED_OUTCOMES)
-    processing = _processing_evidence(inbox_failed)
+    processing = _processing_evidence(inbox["failed"])
+    backlog = _inbox_backlog(inbox)
     unprocessed = sum(processing.values())
     turned_away = rejected["identified_requests"]
     hot = headroom["hot_minutes"]
@@ -426,6 +453,14 @@ def verdict(
         for name, text in PROCESSING_EVIDENCE.items()
         if processing.get(name)
     )
+    if backlog:
+        evidence.append(
+            {
+                "code": "inbox_backlog",
+                "count": backlog["count"],
+                "text": "Stored batches the worker has not processed yet, so their events are not in the reports",
+            }
+        )
     if turned_away:
         evidence.append(
             {
@@ -467,7 +502,7 @@ def verdict(
         evidence.append({"code": "no_requests", "count": 0, "text": "No requests were counted in this period"})
     if unprocessed or refused or turned_away:
         state = "missing_events" if unprocessed else "refusing"
-        sentences = []
+        sentences = [backlog["sentence"]] if backlog else []
         if unprocessed:
             sentences.append(
                 f"{_plural(unprocessed, 'stored batch', 'stored batches')} could not be processed and "
@@ -486,9 +521,14 @@ def verdict(
             if unprocessed
             else "Clients retry a refused request, so this is not the same as lost data. "
         ) + "Missing events are not measured yet."
-    elif hot >= HOT_MINUTES or freshness["behind"]:
+    elif hot >= HOT_MINUTES or freshness["behind"] or backlog:
         state = "near_limit"
-        headline = "The receiver is close to its limit." if hot >= HOT_MINUTES else "Reports are running behind."
+        if backlog:
+            headline = backlog["sentence"]
+        elif hot >= HOT_MINUTES:
+            headline = "The receiver is close to its limit."
+        else:
+            headline = "Reports are running behind."
         detail = "Nothing was refused in this period. Missing events are not measured yet."
     else:
         state = "ok"
@@ -552,7 +592,7 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
             headroom,
             freshness,
             coverage["rejected"],
-            otlp_inbox_repo().status()["failed"],
+            otlp_inbox_repo().status(),
             jobs["reprojecting"],
         ),
         "requests": {

@@ -131,6 +131,14 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
     signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
     assert _post(client, signal, body, telemetry_token).status_code == 200
     assert _post(client, "logs", b"\xff\x00junk", telemetry_token).status_code == 200
+    with engine.begin() as conn:
+        conn.execute(sa.text("update otlp_inbox set received_at = received_at - interval '10 minutes'"))
+    assert ledger.flush() is True
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    waiting = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()["verdict"]
+    assert waiting["state"] == "near_limit"
+    assert [(e["code"], e["count"]) for e in waiting["evidence"]] == [("inbox_backlog", 2)]
+    assert "2 stored batches wait" in waiting["headline"]
     assert otlp_inbox_drain.drain_once() == 2
 
     assert ledger.flush() is True
@@ -139,7 +147,6 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
         ("logs", "processed"): 1,
         ("logs", "processing_undecodable"): 1,
     }
-    admin = {"Authorization": f"Bearer {admin_token}"}
     report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
     assert report["requests"]["total"] == 2 and report["requests"]["refused"] == 0
     assert {o["outcome"]: o["requests"] for o in report["requests"]["by_outcome"]} == {"accepted": 2}
