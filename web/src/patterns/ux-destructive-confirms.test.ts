@@ -132,7 +132,7 @@ function baseName(expr: ts.Expression): string | undefined {
   return undefined
 }
 
-function identifiersIn(node: ts.Node, into: Set<string>): void {
+function identifiersIn(node: ts.Node, into: Set<string>, methods: Set<string>): void {
   const root =
     ts.isJsxExpression(node) && node.expression
       ? node.expression
@@ -144,7 +144,7 @@ function identifiersIn(node: ts.Node, into: Set<string>): void {
     if (ts.isCallExpression(child)) {
       const name = baseName(child.expression)
       if (name) into.add(name)
-      if (ts.isPropertyAccessExpression(child.expression)) into.add(child.expression.name.text)
+      if (ts.isPropertyAccessExpression(child.expression)) methods.add(child.expression.name.text)
     }
     ts.forEachChild(child, visit)
   }
@@ -154,6 +154,7 @@ function identifiersIn(node: ts.Node, into: Set<string>): void {
 function confirmRoots(sf: ts.SourceFile): { attrs: ts.Node[]; reachable: Set<string> } {
   const attrs: ts.Node[] = []
   const declarations = new Map<string, ts.Node[]>()
+  const methodCalls = new Map<string, ts.Node[]>()
   const visit = (node: ts.Node): void => {
     const head = ts.isJsxElement(node)
       ? node.openingElement
@@ -166,21 +167,45 @@ function confirmRoots(sf: ts.SourceFile): { attrs: ts.Node[]; reachable: Set<str
           attrs.push(attr.initializer)
     const name = ts.isJsxAttribute(node) ? node.name.getText(sf) : nameOf(node)
     if (name) declarations.set(name, [...(declarations.get(name) ?? []), node])
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      methodCalls.set(method, [...(methodCalls.get(method) ?? []), node])
+    }
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  const reachable = new Set<string>()
-  for (const attr of attrs) identifiersIn(attr, reachable)
-  for (let grew = true; grew;) {
-    grew = false
-    for (const name of [...reachable])
-      for (const decl of declarations.get(name) ?? []) {
-        const before = reachable.size
-        identifiersIn(decl, reachable)
-        if (reachable.size > before) grew = true
-      }
+  const close = (
+    trusted: Set<string> | undefined,
+  ): { names: Set<string>; methods: Set<string> } => {
+    const names = new Set<string>()
+    const methods = new Set<string>()
+    for (const attr of attrs) identifiersIn(attr, names, methods)
+    for (let grew = true; grew;) {
+      grew = false
+      const follow = [...names, ...[...methods].filter((m) => !trusted || trusted.has(m))]
+      for (const name of follow)
+        for (const decl of declarations.get(name) ?? []) {
+          const before = names.size + methods.size
+          identifiersIn(decl, names, methods)
+          if (names.size + methods.size > before) grew = true
+        }
+    }
+    return { names, methods }
   }
-  return { attrs, reachable }
+  const strict = close(new Set())
+  const within = (node: ts.Node): boolean => {
+    for (let up: ts.Node | undefined = node; up; up = up.parent) {
+      if (attrs.includes(up)) return true
+      const name = nameOf(up)
+      if (name && strict.names.has(name)) return true
+    }
+    return false
+  }
+  const trusted = new Set(
+    [...close(undefined).methods].filter((m) => (methodCalls.get(m) ?? []).every(within)),
+  )
+  const { names } = close(trusted)
+  return { attrs, reachable: new Set([...names, ...trusted]) }
 }
 
 export function triggers(
@@ -314,6 +339,19 @@ export const make = (api: A) => ({ drop: (id: string) => wrap(api.DELETE('/api/x
   return <ConfirmAction onConfirm={() => run.mutate(asking)} />
 }`
     expect(triggers(source, imported)).toEqual([])
+  })
+
+  it('does not trust a method name that is also called outside a confirm', () => {
+    const imported = [{ names: [], destructive: new Set(['discard']) }]
+    const source = `function useActs() {
+  const acts = [{ label: 'Discard', submit: () => client.discard(id) }]
+  const run = useMutation({ mutationFn: (act) => act.submit() })
+  return <>
+    <ConfirmAction onConfirm={() => run.mutate(asking)} />
+    <Button onClick={() => acts[0].submit()}>Discard now</Button>
+  </>
+}`
+    expect(triggers(source, imported)).toEqual(['discard'])
   })
 
   it('follows onConfirm through the handler and mutation it calls', () => {
