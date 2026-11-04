@@ -654,6 +654,17 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   color: var(--ds-accent-danger-ink);
 }
 
+.pattern-menu__labelled {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pattern-menu__reason {
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
 .index-page .data-table tbody td {
   vertical-align: middle;
 }

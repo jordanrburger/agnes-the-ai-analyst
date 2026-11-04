@@ -549,6 +549,7 @@ function toolActions(tool: MCPToolSummary, ctx: SourceSectionsContext): RowActio
     actions.push({
       label: ctx.tools.busyToolId === tool.tool_id ? 'Materializing…' : 'Materialize now',
       disabled: !tool.enabled || ctx.tools.busyToolId === tool.tool_id,
+      disabledReason: tool.enabled ? undefined : 'Enable the tool first.',
       onClick: () => ctx.tools.onMaterialize(tool),
     })
   }
