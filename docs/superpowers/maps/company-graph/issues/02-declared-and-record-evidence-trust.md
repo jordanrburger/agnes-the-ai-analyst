@@ -49,6 +49,10 @@ a trashed page's claims and writes them again if the page is restored, which cos
 the page's keywords and text. An entity ID the agent passed would have to be stored with the page's version to survive
 this.
 
+Page keywords exist only on `rnd` so far: `artifact_page_versions.keywords`, from migration `0475_artifact_page_metadata`.
+Until that reaches `main`, the match covers only keywords on an artifact's head version. After that, a subpage with no
+keywords gets no links. Text alone doesn't start a match, because that brings back the namesake problem above.
+
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
 come from the record route with no author trust and no tokens. They are rare, though:
