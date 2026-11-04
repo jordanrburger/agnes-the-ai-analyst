@@ -2271,6 +2271,68 @@ fi
 chown agnes-applier:agnes-applier /opt/agnes/.env
 chmod 0600 /opt/agnes/.env
 
+%{ if otel_collector_enabled ~}
+OTELCOL_UID=950
+OTELCOL_DEB="otelcol-contrib_${otel_collector_version}_linux_amd64.deb"
+OTLP_TOKEN_VALUE=$(gcloud secrets versions access latest --secret=${otel_collector_token_secret} 2>/dev/null || echo "")
+case "$OTLP_TOKEN_VALUE" in
+    *[!A-Za-z0-9._~+/=-]*) OTLP_TOKEN_VALUE=""; echo "WARNING: OTLP token secret '${otel_collector_token_secret}' holds characters a bearer token cannot contain — the OpenTelemetry Collector is not configured this boot" >&2 ;;
+esac
+if [ -z "$OTLP_TOKEN_VALUE" ]; then
+    echo "WARNING: OTLP token secret '${otel_collector_token_secret}' is unreadable or empty — the OpenTelemetry Collector is not configured this boot" >&2
+else
+    if ! getent group otelcol-contrib >/dev/null 2>&1; then
+        groupadd --system --gid "$OTELCOL_UID" otelcol-contrib 2>/dev/null \
+        || groupadd --system otelcol-contrib 2>/dev/null \
+        || echo "WARNING: could not pre-create the otelcol-contrib group" >&2
+    fi
+    if ! id -u otelcol-contrib >/dev/null 2>&1; then
+        useradd --system --no-create-home --home-dir /var/lib/otelcol-contrib --shell /usr/sbin/nologin \
+                --uid "$OTELCOL_UID" --gid otelcol-contrib otelcol-contrib 2>/dev/null \
+        || useradd --system --no-create-home --home-dir /var/lib/otelcol-contrib --shell /usr/sbin/nologin \
+                --gid otelcol-contrib otelcol-contrib 2>/dev/null \
+        || echo "WARNING: could not pre-create the otelcol-contrib user — the package's postinst will create it instead, unpinned" >&2
+    fi
+
+    mkdir -p /etc/otelcol-contrib /etc/systemd/system/otelcol-contrib.service.d /var/lib/otelcol-contrib/storage
+    chown otelcol-contrib:otelcol-contrib /var/lib/otelcol-contrib /var/lib/otelcol-contrib/storage 2>/dev/null || true
+    chmod 0750 /var/lib/otelcol-contrib/storage 2>/dev/null || true
+
+    _otel_tmp=$(mktemp)
+    if printf '%s' "${otel_collector_config_b64}" | base64 -d > "$_otel_tmp" 2>/dev/null; then
+        install -o root -g otelcol-contrib -m 0640 "$_otel_tmp" /etc/otelcol-contrib/config.yaml \
+            || echo "WARNING: could not install the OpenTelemetry Collector config" >&2
+    else
+        echo "WARNING: could not decode the OpenTelemetry Collector config" >&2
+    fi
+    rm -f "$_otel_tmp"
+
+    ( umask 077; printf 'OTLP_TOKEN=%s\n' "$OTLP_TOKEN_VALUE" > /etc/otelcol-contrib/otlp.env ) \
+        || echo "WARNING: could not write the OTLP token file — the collector cannot authenticate" >&2
+    printf '[Service]\nEnvironment=PG_PASSWORD=unset\nEnvironmentFile=/etc/otelcol-contrib/otlp.env\nEnvironmentFile=-/etc/otelcol-contrib/pg.env\nSupplementaryGroups=docker systemd-journal adm\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n' \
+        > /etc/systemd/system/otelcol-contrib.service.d/agnes.conf \
+        || echo "WARNING: could not write the OpenTelemetry Collector service drop-in" >&2
+
+    if [ "$(dpkg-query -W -f='$${Version}' otelcol-contrib 2>/dev/null || true)" != "${otel_collector_version}" ]; then
+        echo "installing the OpenTelemetry Collector ${otel_collector_version}..."
+        _otel_dir=$(mktemp -d)
+        (
+            cd "$_otel_dir" \
+            && curl --connect-timeout 10 --max-time 120 -fsSL -o "$OTELCOL_DEB" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${otel_collector_version}/$OTELCOL_DEB" \
+            && echo "${otel_collector_deb_sha256}  $OTELCOL_DEB" | sha256sum -c - >/dev/null \
+            && DEBIAN_FRONTEND=noninteractive dpkg --force-confold --force-confdef -i "$OTELCOL_DEB" >/dev/null
+        ) || echo "WARNING: OpenTelemetry Collector ${otel_collector_version} install failed — OTLP monitoring unavailable this boot" >&2
+        rm -rf "$_otel_dir"
+    fi
+
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable otelcol-contrib >/dev/null 2>&1 || true
+    systemctl restart otelcol-contrib >/dev/null 2>&1 \
+        || echo "WARNING: the OpenTelemetry Collector did not start — inspect 'systemctl status otelcol-contrib'" >&2
+fi
+unset OTLP_TOKEN_VALUE
+%{ endif ~}
+
 # --- 5. Start Agnes ---
 COMPOSE_PROFILES_ARG=""
 if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then

@@ -1,0 +1,123 @@
+# 02 — Does the verbatim gate apply to declared and record evidence, and how do we stop declared claims poisoning the graph?
+
+Type: research
+Status: resolved
+Blocked by: 01
+
+## Question
+
+Spec §8's gate checks a quote against document chunks or stored identity strings. An
+anchor has no chunks. What does "verbatim" mean for a record, and for an author's
+declaration?
+
+Decide:
+
+- What a quote is on each route (a stored field of the record? the artifact's own text?).
+- How author-declared claims are labelled, on every surface.
+- How to contain a bad author. Today only admins can ingest. Declared claims let any
+  approved publisher attach claims to an existing entity, and the latest document date
+  wins an attribute (spec §4), so one artifact could overwrite a value other people read.
+- Prompt injection through a published artifact, where the content is author-controlled
+  and later reaches an agent as a quote.
+- Artifacts with viewer-mode live data, where each reader sees different content. Only
+  static content can be evidence.
+- Copies: an artifact built from a restricted document (#4063, ninth case).
+
+## Answer
+
+**Recommendation: ship the declared route, but second and in a narrow form.** A declared
+claim can only say "this artifact is about that entity". It carries no attributes, and it
+cannot connect two other entities. This is a recommendation; the scope limit is Jordan's
+call, because his example was "entities and connections".
+
+Some connections need no declaring. An artifact's data queries already name the tables it
+reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
+come from the record route with no author trust and no tokens. They are rare, though:
+[ticket 11](11-source-readers-for-remaining-kinds.md) found them on 16 of 989 artifacts on the
+internal instance. So they do not replace this route. Ticket 11 also proposes a cheaper
+candidate, matching existing keywords against an entity list.
+
+### What was read
+
+Spec §4, §7.2, §8 to §8.4; `src/artifacts/agent_access.py` (`fence_untrusted`, `agent_text`);
+`src/mcp_tooling.py` (`protect_knowledge_content`); `graph_claims` and `graph_search` in
+`app/api/mcp/foundation_tools.py`; `app/api/graph.py` (ingest gate);
+`src/artifacts/viewer_authors.py`; `src/knowledge_directive_scan.py`;
+`docs/corporate-memory-v2.md`; `docs/artifacts.md`. Nothing here was run. No attack was
+attempted.
+
+### What the gate proves
+
+The gate proves a quote appears in the source. It does not prove the statement is true
+(spec §8, limit 1). For a declaration the limit is sharper: the author wrote both the text
+and the quote, so passing proves only that the artifact says it. The gate still matters,
+because it stops a claim that no reader of the artifact could see or check.
+
+### Quote and label per route
+
+| Route | Quote | Gate | Label |
+|---|---|---|---|
+| Record | A whole field value Agnes read itself, such as a metric's description. | Equality against the server-read field, as in §8.2. Never a substring, never a value supplied on the wire. The §8.4 floor applies. | `record` |
+| Declared, artifact | A span of that version's text, extracted on the server (`agent_text`). | Substring against that text, at publish, plus the §8.4 floor. A failure rejects the claim and the publish still succeeds. | `declared by <publisher>`, plus the agent when one published |
+| Memory | The statement of an active item. | Equality against the current revision. | `memory`, with its existing review state |
+| Extracted | As today. | As today. | `extracted` |
+
+The label needs no new column, because the anchor's collection gives the kind. Each claim
+payload should carry it on REST, CLI, MCP and the web page (rule 8), with the word agreed in
+`GLOSSARY.md` (rule 17).
+
+Memory entries should be written when an item becomes active, not at capture, so a claim
+inherits the review an item has passed. Retiring the item removes them (ticket 09).
+
+### Containing a bad author
+
+Publishing an artifact has no admin gate, while `POST /api/graph/ingest` is
+`require_admin`. So this route is a real widening, and limits have to replace the gate:
+
+| Risk | Limit |
+|---|---|
+| One artifact overwrites a value others read. Latest `document_date` wins an attribute, and the author would control both. | No attributes on declared claims. The date comes from the server's version timestamp. |
+| A false statement about two other entities ("A is owned by B"). | Only edges rooted at the artifact's own node. Entity-to-entity waits, and if it comes, it follows the approved-author pattern: `version_author_approved`, checked on every read. |
+| Inventing types, or flooding the graph. | Types must exist in the published ontology, using the same off-ontology rejection as extraction. A cap per version and per publisher per day. |
+| Learning that a restricted entity exists from how a declaration resolves. | The publish response never says whether a name matched an existing entity. Rejections are counted, not itemised. |
+| A declaration reaching more people than the content does. | None added. Under ticket 01 a claim is readable exactly when the artifact is, so a declaration discloses nothing the artifact does not already show. |
+| A name reaching a reader from someone else's artifact. | Ticket 01 condition 3: names follow the file. |
+| Viewer-mode live data, where readers see different rows. | Quotes must be in the version's static text, and a value that only appears after a query cannot pass. |
+| Hidden HTML text used as evidence no reader sees. `text_of_html` removes only script and style content, so text hidden by CSS passes the gate, and a server cannot reliably tell what CSS hides. | Accepted for this narrow form: the worst result is a false "about" edge, seen only by that artifact's readers. Entity-to-entity claims must not rest on HTML text. |
+| Copies of restricted documents (#4063). | No new exposure, for the reason above, but the gap stays open and the author stays responsible. |
+
+**Undo needs no review queue.** A `wrong` correction removes one subject, deleting an anchor
+removes one artifact's claims by the existing cascade, and turning off the rollout switch
+drops the arm so every declared claim is hidden with no data change. Per-claim human review
+is deliberately not proposed: it would not be read at any volume.
+
+### Prompt injection: a gap that exists today
+
+`graph_claims` returns `compact_listing(...)`, with no `untrusted` flag and no fence around
+quotes. Knowledge search and file reads do mark theirs (`protect_knowledge_content`), and
+artifact reads use `fence_untrusted`. In `foundation_tools.py` every call to the protect helper
+sits before the first graph tool. So a poisoned document can already place instructions in a
+quote that an agent reads unmarked. This comes from reading the code; no such attack was run.
+
+Fix this first, whatever happens to the declared route: mark every graph tool result as
+untrusted, and fence quotes, names and attribute values. Treat record text the same way, since
+metric descriptions and plugin metadata are authored too (rule 6).
+
+The directive scan is not enough on its own. By its own docstring it is a signal, not a gate,
+and it is tuned for precision. Use it to reject a flagged declared quote, since no person
+reviews these, and rely on the marking for the rest. Graph facts are not distributed (spec §2),
+so declared text never reaches `.claude/rules` through the graph.
+
+### Preconditions
+
+1. Ticket 01's conditions, including #4341.
+2. Graph tool results marked untrusted.
+3. Ticket 08 on token cost. A person publishing has no agent, so declarations only come from
+   agents, and each costs output tokens. Those people still get the record route.
+
+### What this does not settle
+
+- Whether declared claims are worth their tokens. That depends on ticket 07 and on Test B.
+- A false "about" edge is still possible. It is low harm, reaches only the artifact's readers and
+  carries a label, but it can skew any ranking built on edge counts.
+- The caps' numbers, which belong to ticket 08.

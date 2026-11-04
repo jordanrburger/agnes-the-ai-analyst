@@ -626,6 +626,7 @@ resolution order, the cascade and the refusals.
 | Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
 
 ### Session analysis (conversation facet extraction)
 

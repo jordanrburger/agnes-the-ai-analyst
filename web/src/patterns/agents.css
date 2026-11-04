@@ -1277,21 +1277,6 @@
   padding: 0;
   list-style: none;
 }
-.agent-panel-run__facts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 16px;
-  margin: 0;
-}
-.agent-panel-run__facts > div {
-  display: contents;
-}
-.agent-panel-run__facts dt {
-  color: var(--ds-text-muted);
-}
-.agent-panel-run__facts dd {
-  margin: 0;
-}
 .agent-panel-about__instructions {
   white-space: pre-wrap;
 }

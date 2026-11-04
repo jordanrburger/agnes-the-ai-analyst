@@ -151,6 +151,7 @@ export const AssistantMessage = ({
                 key={segment.key}
                 text={live ? segment.text : linkArtifactIds(segment.text, claims)}
                 streaming={live && index === segments.length - 1}
+                rawSvg
               />
             )
           })}

@@ -1374,7 +1374,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
 
-With the `improvement_five_tabs` switch on (TEAG-956) the strip is five tabs:
+Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
 Conflicts is Review filtered on the Resolve conflict action, with an Items
 involved column from the proposal's `conflict_items`; Health & impact is

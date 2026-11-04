@@ -128,16 +128,19 @@ granted package that carries the table and the command that adds it.
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
 
-## Check before you tell someone: Simulate a person
+## Check before you tell someone: Access by person
 
-Open [People](/admin/users) and pick the person. Their page walks their
-groups, the grants those groups hold and each tier (**Effective access** and
-**What their Library shows**). It shows exactly what they get and names what
-is **not** shared with them. This is the fastest way to answer "why can't Maria see the
-revenue package?"
+Open [Access by person](/admin/access/people) and pick the person. The panel
+lists the groups they are in and everything those groups let them use, with
+the group each one comes through. This is the fastest way to answer "why
+can't Maria see the revenue package?" Their own page on
+[People](/admin/users) goes further (**Effective access** and **What their
+Library shows**): it names what is **not** shared with them and what each
+table shows them.
 
-To go one step further, **View a page as them** opens {{ brand }} with that
-person's access, read-only, behind a banner with an exit button. Admin
+To go one step further, **View as them** opens {{ brand }} with that
+person's access, read-only, behind a banner with an exit button. Exiting
+brings you back to the same person on Access. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
 Starting and stopping the view is recorded in the [Audit log](/admin/activity),

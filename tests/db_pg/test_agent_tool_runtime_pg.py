@@ -363,6 +363,16 @@ def test_a_reviewed_run_is_revised_once_and_delivers_only_the_revised_answer(env
     assert "two tables" not in (message.content or "")
     calls = llm_calls_repo().list_calls(session_id=body["session_id"])
     assert sorted(c["purpose"] for c in calls if c["workload"] == "agent_review") == ["run_review", "run_review"]
+    listed = _run(env, agent)["review"]
+    assert (listed["status"], listed["verdicts"], listed["revised"]) == ("reviewed", ["revise", "approve"], True)
+    assert "three tables" not in json.dumps(listed)
+    routing_off = env.client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"llm_model_routing_enabled": False}}},
+        headers=_auth(env.admin),
+    )
+    assert routing_off.status_code == 200, routing_off.text
+    assert _run(env, agent)["review"] is None
 
 
 def test_a_reviewer_that_cannot_answer_leaves_the_answer_delivered_unreviewed(env, monkeypatch):

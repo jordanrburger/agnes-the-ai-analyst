@@ -635,6 +635,21 @@ routes are unaffected, because the stamping middleware is
 connections read the contextvar default (elevated). Each case fails toward
 the historical behavior and none can grant a non-admin anything.
 
+Artifacts follow the same rule. On a `surface='stack'` credential an admin has
+no Admin level on an artifact (`app/artifacts/access.py::admin_sees_every_artifact`,
+which `effective_level`, the list and the facets all ask): they reach what they
+own, what is shared with them or their groups, and what is open to everyone. Someone
+else's private artifact answers `404` on the API, the CLI and every MCP tool, and
+`view=instance` answers `403 admin_required`. The same credential cannot share
+that artifact, answer its access requests, list everyone's watches on it, or
+change its reach. A chat about an artifact is refused at the door by the same
+test even from a browser session (`sandbox_read_level`), because the chat's agent
+reads under the sandbox's stack credential and could not open it. `require_admin`
+routes stay available to a stack credential as everywhere else: this keeps agents
+and tools from reaching private content on an admin's behalf, it does not contain
+the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
+Admin level.
+
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants

@@ -12,11 +12,11 @@ Every command runs from a checkout of this repository with its virtualenv active
   `tests/fixtures/eval/outfitters/`. No customer data, prompt, rubric or workbook is used, referenced or loaded.
 - **No secret goes into a file.** A key lives in the shell as an environment variable, and commands name only the
   variable (`--api-key-env`).
-- **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call and
-  stops at `--max-usd`. Paid runs go to Jordan through the brain coordinator first. `--provider scripted` replaces
+- **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
+  `--max-usd` refuses a run whose estimate is over it, but it is not a hard cap (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator first. `--provider scripted` replaces
   the judge only: the answers still come from the stack, so a run is free only on a stack whose chat engine is the
-  model-free stub (`services/kai_engine_stub`). On a stack with a real model, any spend the stack reports stops a
-  `--max-usd 0` run before its next call.
+  model-free stub (`services/kai_engine_stub`). On a stack with a real model, spend the stack reports is read when an arm
+  ends, so a `--max-usd 0` run can spend through a whole arm before it stops.
 
 ## The fixture
 
@@ -56,11 +56,11 @@ run in order; each is a separate decision about spend.
 
 | Step | Command | Model calls | Cost |
 |---|---|---|---|
-| 1. Company build | `run_eval build-company` | ontology once, then every document | $0.09 on `outfitters-3`, about $0.30 estimated, once per lock version |
+| 1. Company build | `run_eval build-company` | ontology once, then every document | $0.09 for the pinned build, about $0.30 estimated, once per build |
 | 2. Pin the build | `run_eval pin-build`, then commit | none | free |
 | 3. Load the build on a fresh stack | `run_eval load-build` | none | free |
 | 4. Extraction score | `run_eval score-build` | none | free |
-| 5. Test B | `run_eval check --tier comparison --kind graph` | 510 answers plus the judges | about $34 estimated |
+| 5. Test B | `run_eval check --tier comparison --kind graph` | 546 answers plus the judges | $36.51 estimated; about $63 projected from the first paid probe's $0.109 per answer and about 5 active hours |
 
 **Step 1.** It provisions the company's users and groups, uploads each document into the collection for its audience
 with that group's grant, and scopes the eval agent to those collections. Without that scope the agent reads nothing even
@@ -91,7 +91,7 @@ value that appears only in held-out facts. The manifest records the input docume
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval pin-build --lock tests/fixtures/eval/outfitters/protocol.lock \
-  --build tests/fixtures/eval/outfitters/saved_build --version outfitters-3
+  --build tests/fixtures/eval/outfitters/saved_build --version outfitters-5
 ```
 
 **Step 3.** Later runs start here, for free.
@@ -123,6 +123,19 @@ the verdict. The rule is in the lock (`thresholds.graph_tool_use.min_candidate_s
 - If the graph-off arm called a graph tool, the arms are not distinct and the status is `unverified` (`arms_not_distinct`).
 - If graph-on got a non-empty graph result in under 25% of its answers, the finding is `graph_rarely_used`, and the
   verdict carries the caveat that no difference means the agent did not use the graph.
+
+**Store-crossing cases.** The first real build gave every store two ids, one document saying `store:harbor-street` and
+another `store:harbor-street-store`, so stocking edges and a store's lead, rating and region can land on different
+nodes. The six `join/stocked-product-store-*` cases need both sides to answer. The generator chooses them from
+`facts.jsonl` and the split alone, never from a build:
+
+- The product is stocked by exactly one store across all of `facts.jsonl`, so the question names one store.
+- The stocking fact and the answer fact are both held out, and they come from different documents.
+- Each store uses one product, the first by id, for each of operations lead, review rating and region.
+
+They reach only three stores, because the other nine have no such product or no such held-out answer, so they are not
+independent evidence. The verdict pools them with the other graph cases, so read them by `case_id` in `answers.jsonl`.
+They are not in the regression set, so `regression.yaml` and Test A do not change.
 
 ### What Test B cannot show
 
@@ -164,4 +177,10 @@ A paid run names its judge credential and a cap:
   runs only on approval.
 - `--kind` names the change; `run_eval check --help` lists the kinds.
 - The run writes `result.json`, `summary.md` and `answers.jsonl` to `--out`, and exits 0 only on `verified`.
-- A run stopped by its cap prints the command that resumes it.
+- **`--max-usd` is not a hard cap.** Before a run, it refuses an estimate over the cap. During an arm, it counts the lock's
+  estimate per answer, and real cost is read only when the arm ends, so an arm whose answers cost more than the estimate
+  can pass the cap before anything stops it.
+- **A stopped run has no resume.** Answers and grades are written only when the run finishes, so a run stopped by its cap
+  or killed leaves no `result.json` or `answers.jsonl`. The command it prints after `resume with:` starts again from zero,
+  and the money already spent stays spent. A proposal check does cache a finished baseline arm; a comparison check caches
+  nothing.

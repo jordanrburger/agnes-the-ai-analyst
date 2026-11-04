@@ -19,12 +19,16 @@ here; that skill covers the document mechanics.
 
 ## The one economic fact that shapes every decision
 
-**Adding an attribute is free. Adding a type is not.**
+**An edit never re-reads anything by itself. Applying a new type to documents
+already read is a priced choice.**
 
-A new attribute on an existing type is picked up on the next document that
-happens to be processed — nothing is re-read. A new *entity or relationship
-type* means the extraction pass never looked for it, so every document must
-be read again: a full LLM pass over the whole corpus, priced per document.
+Any ontology edit, a new attribute or a new *entity or relationship type*,
+reaches new and changed documents on the next pass, and documents already read
+stay as they are. Those documents never looked for a new type, so to find it
+in them an admin starts a re-read: `agnes admin sharepoint facts-extract
+<connection-id> --reread`, or **Re-read documents** on the source. It shows the
+document count and estimated cost first, and it is a full LLM pass over those
+documents, priced per document.
 
 Everything below follows from that asymmetry. Get the type set right while
 the corpus is small and a mistake costs an afternoon; after the first full
@@ -173,6 +177,6 @@ Before the first full run, confirm:
   list of nouns and verbs;
 - the cost of the full run is known and approved by whoever pays it.
 
-After the freeze, attribute additions continue freely. A new type is a
-re-extraction: price it, schedule it, and batch several together rather than
-adding them one at a time.
+After the freeze, attribute additions continue freely. For a new type to
+reach documents already read, an admin starts a re-read: price it, schedule it,
+and batch several together rather than adding them one at a time.

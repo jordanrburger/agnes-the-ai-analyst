@@ -439,7 +439,7 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
         raise HTTPException(status_code=404, detail="resource_not_found")
     if (
         owner != user["id"]
-        and not _admin_shares_for_others(user)
+        and not _admin_reaches_share(resource_type, user)
         and not _is_data_app_collaborator(resource_type, resource_id, user)
     ):
         raise HTTPException(status_code=404, detail="resource_not_found")
@@ -447,6 +447,16 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
 
 def _admin_shares_for_others(user: dict) -> bool:
     return is_user_admin(user["id"]) and user_reaches_private_content(user["id"])
+
+
+def _admin_reaches_share(resource_type: str, user: dict) -> bool:
+    return _admin_shares_artifact(user) if resource_type == "artifact" else _admin_shares_for_others(user)
+
+
+def _admin_shares_artifact(user: dict) -> bool:
+    from app.auth.elevation import admin_reach
+
+    return admin_reach(user, rolling_out=True) and user_reaches_private_content(user["id"])
 
 
 def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
@@ -910,7 +920,7 @@ def _validate_and_write_artifact_shares(
         # request waited cannot write grants (PR #2969 review, round 3).
         admin = is_user_admin(user["id"])
     owner_id = artifact.get("owner_user_id")
-    if owner_id != user["id"] and not (admin and user_reaches_private_content(user["id"])):
+    if owner_id != user["id"] and not (admin and _admin_shares_artifact(user)):
         raise HTTPException(status_code=404, detail="resource_not_found")
     if artifact.get("status") == "trashed":
         # A trashed artifact's grants would only take effect on restore
@@ -1064,7 +1074,7 @@ def add_artifact_user_grant(
         artifact = repo.get(artifact_id)
         if artifact is None:
             raise HTTPException(status_code=404, detail="resource_not_found")
-        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not _admin_shares_for_others(actor):
+        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not _admin_shares_artifact(actor):
             raise HTTPException(status_code=404, detail="resource_not_found")
         if artifact.get("status") == "trashed":
             raise HTTPException(status_code=409, detail="artifact_trashed")

@@ -48,7 +48,7 @@ DOC = {
                 },
                 {
                     "name": "wh_only",
-                    "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "TRY_CAST(x AS NUMBER)"}]},
+                    "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "APPROX_TOP_K(x, 3)"}]},
                 },
             ],
         }
@@ -72,7 +72,7 @@ def test_warehouse_only_metric_projects_with_a_note(system_db):
 
     row = metric_repo().get("git/repo-a/retail/wh_only")
     assert row is not None
-    assert row["sql"] == "TRY_CAST(x AS NUMBER)"
+    assert row["sql"] == "APPROX_TOP_K(x, 3)"
     notes = row["notes"] or []
     assert any("SNOWFLAKE" in n for n in notes)
 

@@ -9598,6 +9598,14 @@ class ChatManager:
                 "answer": None,
                 "message": "Only one delegation is allowed per turn.",
             }
+        if is_blank_message(message):
+            return {
+                "status": "denied",
+                "reason": "message_empty",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": "Type a message to send.",
+            }
         # Marked BEFORE the RBAC/budget checks below: a structurally valid
         # request consumes the turn's one delegation regardless of whether
         # the target turns out to be runnable — see the docstring.
@@ -12171,6 +12179,7 @@ SENDER_LIMIT_REASONS = frozenset(
         "rate_limit_exceeded",
         "companion_access_revoked",
         "message_too_long",
+        "message_empty",
         "agent_access_revoked",
         "topic_closed",
     }
@@ -12180,8 +12189,12 @@ SENDER_LIMIT_REASONS = frozenset(
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
 SENDER_LIMIT_FRAME_KINDS = frozenset(
-    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long", "message_empty"}
 )
+
+
+def is_blank_message(text: str) -> bool:
+    return not text.replace("\ufeff", "").strip()
 
 
 class CompanionTurnRefused(RuntimeError):
@@ -12374,6 +12387,10 @@ async def enforce_sender_limits(
     """
     from app.instance_config import chat_message_max_chars
 
+    if text is not None and is_blank_message(text):
+        if on_limit is not None:
+            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
+        raise RuntimeError("message_empty")
     max_chars = chat_message_max_chars()
     if text is not None and len(text) > max_chars:
         if on_limit is not None:
