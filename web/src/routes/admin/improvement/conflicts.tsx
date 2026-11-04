@@ -40,8 +40,9 @@ function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
 
 export const Route = createFileRoute('/admin/improvement/conflicts')({
   validateSearch,
-  beforeLoad: ({ context, search }) => {
+  beforeLoad: ({ context, search: routed }) => {
     if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
     throw redirect({
       to: '/admin/improvement',
       search: {

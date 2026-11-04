@@ -44,8 +44,9 @@ function validateSearch(raw: Record<string, unknown>) {
 
 export const Route = createFileRoute('/admin/improvement/impact')({
   validateSearch,
-  beforeLoad: ({ context, search }) => {
+  beforeLoad: ({ context, search: routed }) => {
     if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
     throw redirect({
       to: '/admin/improvement/health',
       search: {
