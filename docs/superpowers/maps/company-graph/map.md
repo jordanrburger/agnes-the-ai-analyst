@@ -48,12 +48,17 @@ each artifact publishes its entities and connections as part of publishing.
     ontology moved out of its plan on 3 Nov, so they are decided here (tickets 03,
     05). Ask it directly for evidence. Its state file holds customer names and
     figures that must not reach this repository.
+  - That coordinator also owns the question and the measure for exact answers from the graph, while this map owns
+    the tool build (ticket 14). Ownership was relayed from Jordan's ruling through the Company brain coordinator.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
+- **Tickets 14 and 15 wait on evidence.** Ticket 14 is the exact-answers tool, and it isn't sized until the Knowledge
+  Graph Coordinator's measure reports. Ticket 15 is attributes on relationships and number types, and it waits on ticket
+  14's results.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
