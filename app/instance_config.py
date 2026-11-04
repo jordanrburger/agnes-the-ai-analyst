@@ -1298,6 +1298,12 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
+def get_mutation_success_toast_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("mutation_success_toast"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 

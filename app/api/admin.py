@@ -8623,6 +8623,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "mutation_success_toast": {
+            "kind": "bool",
+            "default": _flag_default("features", "mutation_success_toast", False),
+            "hint": (
+                "An action whose success the page declares (saving a session annotation, starting a "
+                "cache warmup) confirms with a short success message. OFF: no message, as before."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
