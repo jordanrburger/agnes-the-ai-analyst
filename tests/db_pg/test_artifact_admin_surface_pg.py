@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 import uuid
+from datetime import timedelta
 
 import pytest
 from fastapi.routing import APIRoute
@@ -45,10 +47,40 @@ def _admin_pat(surface: str) -> dict:
     return _auth(token)
 
 
-def _chat_jwt() -> dict:
+def _issued_token(claims: dict) -> dict:
     from app.auth.jwt import create_access_token
+    from src.repositories import oauth_clients_repo
 
-    return _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat"}))
+    token = create_access_token(
+        "admin1",
+        "admin@test.com",
+        expires_delta=timedelta(hours=1),
+        token_id=uuid.uuid4().hex,
+        typ="session",
+        extra_claims=claims,
+    )
+    oauth_clients_repo().save_access_token(
+        token=token,
+        client_id="test-connector",
+        scopes=[],
+        expires_at=int(time.time()) + 3600,
+        subject="admin1",
+    )
+    return _auth(token)
+
+
+def _connector_token() -> dict:
+    return _issued_token({"scope": "mcp-oauth"})
+
+
+def _kai_engine_token() -> dict:
+    return _issued_token({"scope": "mcp-oauth", "chat_session_id": "session-1"})
+
+
+def _closed_sandbox_token() -> dict:
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+
+    return _issued_token({"scope": "chat", "chat_session_id": "session-2", ADMIN_GATE_CLOSED_CLAIM: True})
 
 
 @pytest.fixture
@@ -72,7 +104,11 @@ def env(state_backend, seeded_app_both):
     }
 
 
-@pytest.mark.parametrize("credential", [lambda: _admin_pat("stack"), _chat_jwt], ids=["stack_pat", "chat_jwt"])
+@pytest.mark.parametrize(
+    "credential",
+    [lambda: _admin_pat("stack"), _connector_token, _kai_engine_token, _closed_sandbox_token],
+    ids=["stack_pat", "connector", "kai_engine", "closed_sandbox"],
+)
 def test_stack_admin_cannot_read_or_change_someone_elses_private_artifact(env, credential):
     client, artifact_id = env["client"], env["artifact"]["id"]
     stack = credential()

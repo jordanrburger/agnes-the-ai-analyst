@@ -1434,6 +1434,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_group_scoped_knowledge",
+        purpose="rollout",
+        issue=6527,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_group_scoped_knowledge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
+            "someone in exactly one of them is scoped to that group and matched only against what that group can "
+            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
+            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
+            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
         name="memory_check_early_stop",
         purpose="rollout",
         issue=5924,
@@ -3723,7 +3744,9 @@ SWITCHES: tuple[Switch, ...] = (
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
             "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
             "built-in price table does not know, and an admin can preview what a route change would cost on the "
-            "work's recorded tokens. On, an agent run on the tools runtime "
+            "work's recorded tokens. On, `ai.providers` adds named AI providers next to the `ai:` one, each with "
+            "the models it serves and its own key in the vault, and a routed model one of them lists runs there; "
+            "saving one the instance does not use yet needs an acknowledgement. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "

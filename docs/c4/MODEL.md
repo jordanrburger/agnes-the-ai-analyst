@@ -2768,6 +2768,9 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - → `anthropic` Anthropic API — Structured extraction [HTTPS]
   - → `vertex` Google Vertex AI — Claude on Vertex with application default credentials [HTTPS]
   - → `openaiCompat` OpenAI-compatible endpoint — Structured output with progressive fallback [HTTPS]
+  - → `geminiApi` Google Gemini API — Gemini models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `openaiApi` OpenAI API — OpenAI models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `appState` App state — Reads the AI key and each named provider's key from system_secrets [SQL]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Base-URL host allowlist [in-process]
   - → `apiLlmObservability` LLM observability and cost — One trace per call [in-process]
 - Used by:
@@ -3284,6 +3287,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
+  - ← `wkLlmClient` LLM extraction client — Reads the AI key and each named provider's key from system_secrets [SQL]
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
@@ -3757,8 +3761,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
-- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
-- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
+- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
+- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.

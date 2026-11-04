@@ -3070,6 +3070,12 @@ _EXEMPT: dict[str, str] = {
         "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
         "through `agnes admin ai-key`"
     ),
+    "/api/admin/ai/providers/{name}/key": (
+        "a named AI provider's key presence/set/clear (write-only vault row "
+        "ai/providers/<name>/api_key), deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --provider`"
+    ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
         "/admin/server-config page, a formatted view of audit rows the "

@@ -62552,6 +62552,56 @@
         "title": "LlmCostResponse",
         "type": "object"
       },
+      "LlmProviderStatus": {
+        "properties": {
+          "host_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Allowed"
+          },
+          "key_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Set"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "subprocessor": {
+            "title": "Subprocessor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "models",
+          "subprocessor",
+          "key_set",
+          "host_allowed"
+        ],
+        "title": "LlmProviderStatus",
+        "type": "object"
+      },
       "LlmRoutePreviewResponse": {
         "properties": {
           "cached_input_share": {
@@ -62690,6 +62740,17 @@
             ],
             "title": "Cascade Only Cost Per Call Usd"
           },
+          "cascade_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Provider"
+          },
           "cost_per_call_usd": {
             "anyOf": [
               {
@@ -62742,6 +62803,17 @@
           "ok_calls": {
             "title": "Ok Calls",
             "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "purpose": {
             "anyOf": [
@@ -62796,6 +62868,14 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "providers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LlmProviderStatus"
+            },
+            "default": {},
+            "title": "Providers",
+            "type": "object"
           },
           "routes": {
             "items": {
@@ -79957,6 +80037,12 @@
       },
       "PipelineOut": {
         "properties": {
+          "authors_outside_listed_groups": {
+            "default": 0,
+            "description": "Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.",
+            "title": "Authors Outside Listed Groups",
+            "type": "integer"
+          },
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
@@ -83145,6 +83231,25 @@
           }
         },
         "title": "ProposeScheduleRequest",
+        "type": "object"
+      },
+      "ProviderKeyStatus": {
+        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ProviderKeyStatus",
         "type": "object"
       },
       "PublishFileBody": {
@@ -96020,6 +96125,12 @@
       "ServerConfigUpdateRequest": {
         "description": "Patch payload for POST /api/admin/server-config.\n\nOnly the sections listed in `_EDITABLE_SECTIONS` are accepted; anything\nelse is rejected with 400. `confirm_danger` must be true if the patch\ntouches a danger-zone section (auth.*, server.*) or changes one of the\nraw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,\nsupport, overview, custom_scripts), and `confirm_connection_change` must\nbe true to repoint a data source that already has registrations.",
         "properties": {
+          "acknowledge_subprocessor": {
+            "default": false,
+            "description": "Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
+            "title": "Acknowledge Subprocessor",
+            "type": "boolean"
+          },
           "confirm_connection_change": {
             "default": false,
             "description": "Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)",
@@ -127331,6 +127442,193 @@
           }
         },
         "summary": "Set Ai Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/ai/providers/{name}/key": {
+      "delete": {
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Provider Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Provider Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Provider Key",
         "tags": [
           "admin"
         ]
