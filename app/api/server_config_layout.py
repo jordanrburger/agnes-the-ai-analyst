@@ -3734,6 +3734,76 @@ FIELDS: dict[str, _Field] = {
         "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
         "Read at each turn; an agent's pinned model determines its effort.",
     },
+    "chat.copilot.background_run_budget_usd": {
+        "label": "Copilot background run budget",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "USD",
+        "control": "money",
+        "help": "Observed-spend limit for one conversation background run. Must be positive and finite. "
+        "Read at admission and dispatch; smaller agent and conversation limits still apply. "
+        "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
+    },
+    "chat.copilot.routing.max_changes": {
+        "label": "Copilot tier changes per turn",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most accepted model-tier requests in one turn, from 1 to 32. Read on every provider attempt.",
+    },
+    "chat.copilot.routing.light.model": {
+        "label": "Copilot light model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.light.reasoning_effort": {
+        "label": "Copilot light reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.standard.model": {
+        "label": "Copilot standard model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.standard.reasoning_effort": {
+        "label": "Copilot standard reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.heavy.model": {
+        "label": "Copilot heavy model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.heavy.reasoning_effort": {
+        "label": "Copilot heavy reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
     "access_policies.native_preview_enabled": {
         "label": "Preview policies on BigQuery",
         "area": "access",
@@ -5170,6 +5240,16 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "features.agent_schedule_result_posts": {
+        "label": "Post scheduled results in the agent conversation",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "Post each successful scheduled result once into the owner's main conversation without another "
+        "model call. Needs agent profiles, conversations and topics. Paused agents wait until resumed. "
+        "Off by default; queued deliveries wait while off.",
     },
     "autonomous_agent.task_max_attempts": {
         "label": "Attempts per agent task",

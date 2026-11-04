@@ -1021,10 +1021,7 @@ def _agent_run_cards(
             issue.append(found[0] if found else None)
         return issue[0]
 
-    from app.api.agent_runtime import AGENT_RUN_CANCEL_SWITCH
-    from app.switches import switch_value
-
-    cancel_enabled = bool(switch_value(AGENT_RUN_CANCEL_SWITCH))
+    cancel_enabled = agent_run_cancel.enabled()
     task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
     for row in rows:

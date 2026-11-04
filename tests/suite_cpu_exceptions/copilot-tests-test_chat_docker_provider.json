@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_chat_docker_provider.py",
+  "exception": "security"
+}

@@ -23,6 +23,8 @@
 ### Fixed
 
 - Owners can read the status of newly started background tasks.
+- Background run cards show Stop whenever the selected harness supports cancelling that run, including when older standalone switches are off.
+- Instance settings include the Copilot model tiers, background budget and scheduled-result delivery controls.
 - New conversations no longer get stuck after their first message when background work is enabled.
 - Copilot sandbox startup can reuse the exact preinstalled CLI package after checking its installed files, including in login shells, while retaining offline installation for older or mismatched images.
 - Sandbox image updates refresh their host build helpers and verify their private base image before application publication.

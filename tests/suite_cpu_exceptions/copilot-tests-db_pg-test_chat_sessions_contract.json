@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_chat_sessions_contract.py",
+  "exception": "frozen_pair_contract"
+}
