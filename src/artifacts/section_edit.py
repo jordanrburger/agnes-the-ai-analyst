@@ -331,7 +331,7 @@ class SectionEditor:
                 key,
                 hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
                 expected,
-                {name: "<omitted>" if value is OMITTED else value for name, value in sorted(fields.items())},
+                {name: None if value is OMITTED else [value] for name, value in sorted(fields.items())},
             ],
             sort_keys=True,
         )

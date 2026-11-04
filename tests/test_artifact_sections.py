@@ -181,3 +181,11 @@ def test_a_changed_intro_keeps_the_child_ids_and_a_changed_child_changes_the_par
     edited_child = _ids("# P\nintro\n## C\nkid changed\n", original, revision=2)[2]
     assert _by_heading(edited_child, "P")[0]["id"] == _by_heading(original, "P")[0]["id"]
     assert _by_heading(edited_child, "P")[0]["sha256"] != _by_heading(original, "P")[0]["sha256"]
+
+
+def test_an_omitted_field_and_its_literal_placeholder_are_different_operations():
+    from src.artifacts.section_edit import OMITTED, SectionEditor
+
+    make = lambda value: SectionEditor._token("a", "p", "s", "k", "# A\n", "h", summary=value)
+    assert make(OMITTED) != make("<omitted>")
+    assert make(OMITTED) != make(None)
