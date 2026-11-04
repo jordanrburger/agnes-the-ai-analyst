@@ -417,7 +417,7 @@ def grant_artifact_access_to_members(channel: dict) -> list[str]:
 
 def _revoke_on_trashed_artifact(artifact_id: str, user_id: str, previous_level: str | None, owner: dict) -> Any:
     from app.api.sharing import _artifact_reach_lock
-    from src.artifacts.events import record_share_events
+    from src.artifacts.events import enqueue_sequencer, record_share_events
     from src.repositories import artifacts_repo
 
     repo = artifacts_repo()
@@ -429,6 +429,7 @@ def _revoke_on_trashed_artifact(artifact_id: str, user_id: str, previous_level: 
             diff = repo.replace_user_grants(conn, artifact_id, end_state, actor_id=owner["id"])
             record_share_events(conn, artifact_id, diff, owner)
             repo.bump_share_generation(conn, artifact_id)
+    enqueue_sequencer()
     return diff
 
 
