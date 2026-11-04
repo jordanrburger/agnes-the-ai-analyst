@@ -5,3 +5,5 @@
   longer links this product's private repository, and marketplace descriptions,
   connection hints and semantic layer definitions drop relative and
   switched-off links the same way.
+  Documentation pages now also show a link to Apps or Certified queries as
+  text while those pages are switched off.

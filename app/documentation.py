@@ -447,6 +447,8 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 #: every key is a live route and every gate is in FEATURE_GATES.
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
+    "/apps": "data_apps",
+    "/certified-queries": "metric_governance",
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
