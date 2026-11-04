@@ -200,7 +200,8 @@ security fix, a copy or text change, a refactor, internal tooling, CI, tests,
 dev skills and agents, documentation, a performance change without a behaviour
 change, and an additive low-risk improvement to an existing capability (it adds
 a field, a link or a clearer message and removes or changes nothing a user,
-caller or test relies on); record it as `Not needed: additive, <reason>`.
+caller or test relies on). Such an improvement is filed as a Task, not a
+Feature, with `## Feature switch` set to `Not needed: additive, <reason>`.
 Otherwise, when in doubt, it is a feature.
 
 For a feature, pick the switch:
