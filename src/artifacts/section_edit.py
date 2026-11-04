@@ -341,6 +341,44 @@ class SectionEditor:
         replayed = self._replay(artifact_id, ref, token, section_id)
         if replayed is not None:
             return replayed
+        try:
+            return self._replace_once(
+                actor,
+                artifact_id,
+                ref,
+                section_id,
+                expected_sha256,
+                markdown,
+                base_version,
+                note,
+                title,
+                summary,
+                keywords,
+                token,
+            )
+        except ArtifactError as exc:
+            if exc.code not in {"section_conflict", "publish_in_progress"}:
+                raise
+            replayed = self._replay(artifact_id, ref, token, section_id)
+            if replayed is None:
+                raise
+            return replayed
+
+    def _replace_once(
+        self,
+        actor: Any,
+        artifact_id: str,
+        ref: Any,
+        section_id: str,
+        expected_sha256: str,
+        markdown: str,
+        base_version: int,
+        note: str | None,
+        title: Any,
+        summary: Any,
+        keywords: Any,
+        token: str,
+    ) -> dict:
         last: dict | None = None
         for _ in range(ATTEMPTS):
             live, newest = self._newest(artifact_id, ref)
