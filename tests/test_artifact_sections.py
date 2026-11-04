@@ -184,8 +184,9 @@ def test_a_changed_intro_keeps_the_child_ids_and_a_changed_child_changes_the_par
 
 
 def test_an_omitted_field_and_its_literal_placeholder_are_different_operations():
-    from src.artifacts.section_edit import OMITTED, SectionEditor
+    from src.artifacts import section_edit as module
 
-    make = lambda value: SectionEditor._token("a", "p", "s", "k", "# A\n", "h", summary=value)
+    make = lambda value: module.SectionEditor._token("a", "p", "s", "k", "# A\n", "h", {"summary": value})
+    OMITTED = module.OMITTED
     assert make(OMITTED) != make("<omitted>")
     assert make(OMITTED) != make(None)
