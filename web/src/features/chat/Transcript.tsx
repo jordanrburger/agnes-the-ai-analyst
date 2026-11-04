@@ -149,7 +149,9 @@ export const Transcript = ({
     if (!wasAnswering.current || state.turnInFlight) return
     wasAnswering.current = false
     const el = ref.current
-    if (!atBottom || !el) return
+    const last = state.items[state.items.length - 1]
+    const endsOnAnswer = last?.kind === 'message' && last.message.role === 'assistant'
+    if (!atBottom || !el || !endsOnAnswer) return
     const answers = el.querySelectorAll<HTMLElement>('[data-answer]')
     reveal(answers[answers.length - 1] ?? null)
   })

@@ -7,12 +7,15 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const held = useRef(false)
+  const revealedAt = useRef<number | null>(null)
 
   const onScroll = useCallback(() => {
     const el = ref.current
     if (!el) return
     const near = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX
-    if (near) held.current = false
+    const ownScroll = revealedAt.current !== null && Math.abs(el.scrollTop - revealedAt.current) <= 1
+    if (near && !ownScroll) held.current = false
+    if (!ownScroll) revealedAt.current = null
     setAtBottom(near)
   }, [])
 
@@ -20,6 +23,7 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     const el = ref.current
     if (!el) return
     held.current = false
+    revealedAt.current = null
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setAtBottom(true)
   }, [])
@@ -31,6 +35,7 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     if (offset >= 0) return false
     held.current = true
     el.scrollTop += offset - REVEAL_MARGIN_PX
+    revealedAt.current = el.scrollTop
     setAtBottom(false)
     return true
   }, [])
