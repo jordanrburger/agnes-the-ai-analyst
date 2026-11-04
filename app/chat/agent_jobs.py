@@ -32,11 +32,12 @@ def job_channel(job_id: str) -> str:
     return f"agent-job:{job_id}"
 
 
-def durable_runs_enabled() -> bool:
+def durable_runs_enabled(config: Any = None) -> bool:
     try:
+        from app.chat.copilot_policy import selected_copilot
         from app.switches import switch_value
 
-        if not switch_value(DURABLE_RUNS_SWITCH):
+        if not switch_value(DURABLE_RUNS_SWITCH) and not selected_copilot(config):
             return False
         from src.repositories import use_pg
 
@@ -98,11 +99,22 @@ def deliveries_for(job: Mapping[str, Any], status: str) -> list[dict[str, Any]]:
     relay = relay_destination(dict(job), worker_status)
     if relay is not None:
         deliveries.append(relay)
+    from app.chat.copilot_background_runs import delivery_for
+
+    background = delivery_for(job["id"])
+    if background is not None:
+        deliveries.append(background)
     return deliveries
 
 
 def after_terminal(job_id: str) -> None:
     agent_job_turns.admission.release(job_id)
+    try:
+        from app.chat.copilot_background_runs import wake_result_delivery
+
+        wake_result_delivery(job_id)
+    except Exception:
+        logger.warning("agent job %s: background delivery wakeup failed (non-fatal)", job_id, exc_info=True)
     try:
         from app.services.agent_attention_notify import notify_for_job
 

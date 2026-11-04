@@ -35,6 +35,13 @@ CONTROL_CANCEL_TEARDOWN = "cancel_teardown"
 _WORKER_STATUS = {"done": "completed", "failed": "failed"}
 
 
+def enabled(config: Any = None) -> bool:
+    from app.chat.copilot_policy import selected_copilot
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_run_cancel") or selected_copilot(config))
+
+
 def teardown_deadline_seconds() -> float:
     from app.instance_config import get_value
 
@@ -229,6 +236,9 @@ def request_turn_cancel(chat_id: str, turn_ids: list[str], user_id: str) -> list
     decisions: list[dict[str, Any]] = []
     for turn_id in dict.fromkeys(turn_ids):
         request = repo.request_stop(chat_id, turn_id, user_id)
+        from app.chat.copilot_background_runs import cancel_children
+
+        cancel_children(chat_id, turn_id, user_id)
         decision: dict[str, Any] = {"turn_id": turn_id, "state": request.state, "signal": None}
         if request.state == CHAT_STOP_REQUESTED:
             try:

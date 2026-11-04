@@ -62,7 +62,7 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
     tags "Infrastructure"
 }
 
-sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
     tags "Ephemeral"
 }
 
@@ -90,7 +90,7 @@ analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in a
     tags "Datastore"
 }
 
-stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge and data-app repositories." "Filesystem" {
+stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge data-app repositories and a private immutable CLI wheel cache." "Filesystem" {
     tags "Datastore"
 }
 

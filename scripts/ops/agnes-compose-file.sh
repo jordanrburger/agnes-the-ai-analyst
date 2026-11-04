@@ -414,6 +414,8 @@ Caddyfile
 static/maintenance.html
 scripts/ops/agnes-compose-file.sh
 scripts/ops/agnes-chat-runtime-reconcile.py
+scripts/ops/agnes-chat-sandbox-image.sh
+scripts/ops/agnes-native-runtime-bundle.py
 LIST
 }
 

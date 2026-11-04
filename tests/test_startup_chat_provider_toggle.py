@@ -80,7 +80,9 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     assert body.count('%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}') == 2
     # ... but NOT the app-level data-apps switch: enabling one feature must not
     # surface the other. A docker-chat VM writes the two sidecar keys only.
-    docker_env = body.index('%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}"))
+    docker_env = body.index(
+        '%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}")
+    )
     endif = body.index("%{ endif ~}", docker_env)
     block = body[docker_env:endif]
     assert "APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN" in block
@@ -280,10 +282,40 @@ def test_non_docker_providers_get_no_internal_url_line(tmp_path, provider):
     assert out == "LINE="
 
 
-def test_the_rendered_docker_boot_script_is_valid_bash():
+@pytest.mark.parametrize(
+    "helper",
+    [
+        pytest.param(None, id="rendered-boot-syntax"),
+        pytest.param("agnes-chat-sandbox-image.sh", id="sandbox-builder-refresh"),
+        pytest.param("agnes-native-runtime-bundle.py", id="bundle-loader-refresh"),
+    ],
+)
+def test_docker_boot_bash_boundary_and_native_builder_refresh(tmp_path, helper):
     bash = shutil.which("bash")
     if not bash:
         pytest.skip("bash unavailable")
-    rendered = _render(chat_provider="docker")
-    proc = subprocess.run([bash, "-n"], input=rendered, capture_output=True, text=True, check=False)
+    if helper is None:
+        command = [bash, "-n"]
+        rendered = _render(chat_provider="docker")
+    else:
+        if not shutil.which("sha256sum"):
+            pytest.skip("needs coreutils sha256sum")
+        resolver = Path("scripts/ops/agnes-compose-file.sh").resolve()
+        target = tmp_path / "scripts/ops" / helper
+        target.parent.mkdir(parents=True)
+        target.write_text("original builder")
+        command = [
+            bash,
+            "-c",
+            '. "$1"; agnes_config_hash "$2"; printf %s "updated builder" > "$3"; agnes_config_hash "$2"',
+            "_",
+            str(resolver),
+            str(tmp_path),
+            str(target),
+        ]
+        rendered = None
+    proc = subprocess.run(command, input=rendered, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+    if helper is not None:
+        before, after = proc.stdout.splitlines()
+        assert before != after

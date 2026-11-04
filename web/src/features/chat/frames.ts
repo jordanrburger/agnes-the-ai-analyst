@@ -4,6 +4,7 @@ export type UserMsgWire = UserMsgFrame & { reply_to_run_id?: string }
 
 const SERVER_FRAME_TYPES = {
   ready: true,
+  admission_ready: true,
   runner_ready: true,
   pong: true,
   full_refresh: true,
@@ -12,6 +13,7 @@ const SERVER_FRAME_TYPES = {
   user_msg: true,
   user_message_ack: true,
   user_message_nack: true,
+  steer_result: true,
   error: true,
   token: true,
   activity: true,
@@ -41,12 +43,14 @@ const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
 
 const CONTROL_FRAME_TYPES: ReadonlySet<string> = new Set([
   'ready',
+  'admission_ready',
   'runner_ready',
   'full_refresh',
   'pong',
   'user_message_ack',
   'user_message_nack',
   'cancel_result',
+  'steer_result',
 ])
 
 const isServerFrame = (value: unknown): value is ServerFrame =>

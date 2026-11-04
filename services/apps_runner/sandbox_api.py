@@ -235,6 +235,7 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
 
     daemon = False
     image_present = False
+    contract_version = None
     detail = ""
     try:
         _api()._docker().ping()
@@ -246,14 +247,24 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
             detail = "no sandbox image configured (chat.docker_image)"
         else:
             try:
-                _api()._docker().images.get(image)
+                sandbox_image = _api()._docker().images.get(image)
+                labels = getattr(sandbox_image, "labels", None)
+                raw_contract = labels.get("agnes.chat-sandbox.contract") if isinstance(labels, dict) else None
+                if isinstance(raw_contract, str) and len(raw_contract) <= 9 and raw_contract.isdecimal():
+                    contract_version = int(raw_contract)
                 image_present = True
                 detail = "docker sandbox runner ready"
             except docker.errors.ImageNotFound:
                 detail = f"sandbox image {image} not present on the Docker host — build it first"
             except Exception as exc:  # noqa: BLE001
                 detail = f"docker image lookup failed: {exc}"
-    return {"ok": daemon and image_present, "daemon": daemon, "image": image_present, "detail": detail}
+    return {
+        "ok": daemon and image_present,
+        "daemon": daemon,
+        "image": image_present,
+        "contract_version": contract_version,
+        "detail": detail,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +325,7 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
                 raise HTTPException(status_code=409, detail="sandbox_network_conflict")
             old.remove(force=True)
         pids_limit = int(spec.get("pids_limit") or 0)
-        client.containers.run(
+        created = client.containers.run(
             image,
             name=name,
             detach=True,
@@ -335,7 +346,7 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             security_opt=["no-new-privileges:true"],
             extra_hosts={"host.docker.internal": "host-gateway"},
         )
-    return {"status": "started"}
+    return {"status": "started", "container_id": str(created.id)}
 
 
 @router.post("/{name}/pause")
@@ -367,10 +378,22 @@ def sandbox_rm(
     SIGKILL after the grace) so a runner that installed a handler can flush;
     the default force-removes immediately.
     """
-    _guard(name, x_runner_token)
-    c = _api()._container(name)
+    _api()._check_token(x_runner_token)
+    expected = (payload or {}).get("expected_container_id")
+    confined_name = name
+    if expected is not None:
+        if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None or name != expected:
+            raise HTTPException(status_code=400, detail="bad_container_identity")
+        expected_name = (payload or {}).get("expected_sandbox_name")
+        if not isinstance(expected_name, str):
+            raise HTTPException(status_code=400, detail="bad_sandbox_name")
+        confined_name = expected_name
+    _guard(confined_name, x_runner_token)
+    c = _api()._container(expected if expected is not None else name)
     if c is None:
         return {"status": "absent"}
+    if expected is not None and (str(c.id) != expected or c.name != confined_name):
+        raise HTTPException(status_code=409, detail="sandbox_identity_mismatch")
     grace = float((payload or {}).get("grace_sec") or 0)
     if grace > 0:
         try:
@@ -389,13 +412,13 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
     _guard(name, x_runner_token)
     c = _api()._container(name)
     if c is None:
-        return {"container": "absent", "exit_code": None}
+        return {"container": "absent", "exit_code": None, "container_id": None}
     state = _state(c)
     exit_code = None
     if state == "stopped":
         raw = ((c.attrs or {}).get("State") or {}).get("ExitCode")
         exit_code = int(raw) if raw is not None else None
-    return {"container": state, "exit_code": exit_code}
+    return {"container": state, "exit_code": exit_code, "container_id": str(c.id)}
 
 
 @router.get("")

@@ -309,7 +309,7 @@ def run_close_terms(
     report_kind, headline = report_for(
         run_status, unredacted_summary, extract_run_report(answer_text) if run_status == "succeeded" else None
     )
-    return run_status, {
+    fields: dict[str, Any] = {
         "summary": summary,
         "report_kind": report_kind,
         "headline": None if private else headline,
@@ -325,6 +325,15 @@ def run_close_terms(
         "tokens_cache_creation": usage.get("cache_creation"),
         "cost_usd": cost,
     }
+    if run_status == "succeeded" and (job.get("payload_json") or {}).get("origin") == "schedule":
+        from app.chat.scheduled_results import scheduled_result_posts_enabled
+
+        try:
+            if scheduled_result_posts_enabled():
+                fields["schedule_result_post"] = {"v": 1}
+        except Exception:
+            logger.warning("scheduled result publication could not be enabled for job %s", job.get("id"), exc_info=True)
+    return run_status, fields
 
 
 def reconcile_run_with_job(job_id: str) -> None:

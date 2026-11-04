@@ -15,6 +15,8 @@ import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
 import { scheduleProposalOf } from './scheduleProposalResult'
+import { createdAgentOf } from './createdAgentResult'
+import { CreatedAgentLink } from './CreatedAgentLink'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { ArtifactsApi } from './artifactsApi'
@@ -58,6 +60,7 @@ export const AssistantMessage = ({
   citations,
   paneErrored,
   pinToHome,
+  onRunDetails,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -75,6 +78,7 @@ export const AssistantMessage = ({
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
+  onRunDetails?: () => void
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -122,6 +126,8 @@ export const AssistantMessage = ({
               createdAt={message.createdAt}
               copyText={copyText}
               question={question}
+              canMakeAgent={!message.producerRunId}
+              onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
@@ -170,6 +176,10 @@ export const AssistantMessage = ({
                   ]
                 : []
             })}
+          {steps.flatMap((part) => {
+            const agent = createdAgentOf(part)
+            return agent ? [<CreatedAgentLink key={part.tool_use_id} agent={agent} />] : []
+          })}
           {scheduleProposals &&
             steps.flatMap((part) => {
               const proposal = scheduleProposalOf(part)

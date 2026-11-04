@@ -63,9 +63,19 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
 
 
 @pytest.mark.parametrize(
-    "key", ["artifact_editor_assistant", "artifact_editor_diagrams", "artifact_editor_message_routing"]
+    "key",
+    [
+        "artifact_editor_assistant",
+        "artifact_editor_diagrams",
+        "artifact_editor_message_routing",
+        "copilot_harness",
+        "copilot_model_routing",
+        "copilot_fast_conversation",
+        "copilot_conversation_prewarm",
+        "copilot_conversation_background_runs",
+    ],
 )
-def test_a_folded_editor_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
+def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
     path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"features": {key: True}}))

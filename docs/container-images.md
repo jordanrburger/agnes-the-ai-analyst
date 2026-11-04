@@ -12,6 +12,7 @@ rule.
 | Registry | Holds | Filled by |
 |---|---|---|
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python` | The immutable multi-platform Python base used by the native chat sandbox | `release.yml` verifies or mirrors the exact index and its Linux AMD64/ARM64 children before publishing the app image |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
@@ -53,6 +54,17 @@ registry it is pulled from, in this order of preference:
    pull request when the referenced tag or digest is missing there. Adding
    that workflow is part of the pull request that introduces the image.
 
+The native chat sandbox uses the private Python index pinned in its Dockerfile.
+With the five Artifact Registry variables configured, the application release
+mirrors that entire immutable upstream index and verifies its platform images
+before publishing the application that references it. An
+existing private image must pass the same identity checks; an authentication or
+ambiguous registry error cannot be treated as absence. This is automatic release
+delivery, not a manual copy. Without that configuration, the workflow reports
+that private-base delivery is unavailable. An on-prem build can set
+`AGNES_SANDBOX_BASE_IMAGE` to its own available private image as a Docker build
+argument; this does not add a runtime setting. The operator supplies that image.
+
 The pull request description names which mechanism covers each image it adds
 or bumps.
 
@@ -90,7 +102,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
 | Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
-| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
+| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
 | CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |

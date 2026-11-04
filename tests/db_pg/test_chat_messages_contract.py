@@ -55,6 +55,9 @@ class _PgChatFacade:
     def append_message(self, **kwargs):
         return self._messages.append_message(**kwargs)
 
+    def update_steering_outcome(self, *args, **kwargs):
+        return self._messages.update_steering_outcome(*args, **kwargs)
+
     def list_for_sessions(self, session_ids):
         return self._messages.list_for_sessions(session_ids)
 
@@ -365,3 +368,27 @@ def test_turn_has_message_vouches_only_for_the_turns_own_messages(repo, request)
     assert repo.turn_has_message(s.id, "t1", mine.id) is on_postgres
     assert repo.turn_has_message(s.id, "t1", other.id) is False
     assert repo.turn_has_message("", "t1", mine.id) is False
+
+
+@pytest.mark.parametrize("terminal", ["delivered", "rejected"])
+def test_steering_outcome_is_scoped_and_terminal_ack_cannot_regress(repo, terminal):
+    from app.chat.steering_state import steering_of, steering_parts
+
+    session = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    message = repo.append_message(
+        session_id=session.id, role="user", content="Use euros", parts=steering_parts("Use euros", "turn-1", "amend-1")
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "foreign-turn", "amend-1", "rejected") is None
+    assert repo.update_steering_outcome("foreign-session", message.id, "turn-1", "amend-1", "delivered") is None
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"]
+        == "unconfirmed"
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", terminal)["status"] == terminal
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"] == terminal
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "rejected")["status"] == terminal
+    stored = repo.list_messages(session.id)[0]
+    assert stored.content == "Use euros" and stored.parts[0]["text"] == "Use euros"
+    assert steering_of(stored).status == terminal

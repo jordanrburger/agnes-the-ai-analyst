@@ -66,8 +66,80 @@ def _live_schedule(pg_engine_at_head, sid="sch_1", *, agent="ag_1"):
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
     _live_agent(pg_engine_at_head, agent)
-    AgentSchedulesPgRepository(pg_engine_at_head).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
+    AgentSchedulesPgRepository(pg_engine_at_head).create(
+        id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p"
+    )
     return sid
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "enabled", "expected"),
+    [
+        ("schedule", "succeeded", True, 1),
+        ("schedule", "succeeded", False, 0),
+        ("schedule", "failed", True, 0),
+        ("schedule", "cancelled", True, 0),
+        ("api", "succeeded", True, 0),
+    ],
+)
+def test_scheduled_result_job_is_created_only_with_the_winning_eligible_close(
+    repo, pg_engine_at_head, monkeypatch, kind, status, enabled, expected
+):
+    import json
+
+    import sqlalchemy as sa
+
+    from app import switches
+    from app.chat.agent_run_close import run_close_terms
+    from src import repositories
+
+    monkeypatch.setattr(repositories, "use_pg", lambda: True)
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: (
+            enabled
+            if name == "agent_schedule_result_posts"
+            else name in {"agent_profiles", "agent_conversations", "agent_topics"}
+        ),
+    )
+    run_id = _open(repo, kind=kind)
+    _, fields = run_close_terms(
+        {"id": "source-job", "payload_json": {"origin": kind}}, "completed", result={"answer": "Saved result"}
+    )
+    assert repo.close_run(run_id, status, **fields)
+    assert not repo.close_run(run_id, status, **fields)
+    with pg_engine_at_head.connect() as conn:
+        jobs = (
+            conn.execute(
+                sa.text(
+                    "SELECT kind, payload_json, idempotency_key FROM jobs WHERE kind = 'agent-schedule-result-post'"
+                )
+            )
+            .mappings()
+            .all()
+        )
+    assert len(jobs) == expected
+    if expected:
+        assert {**dict(jobs[0]), "payload_json": json.loads(jobs[0]["payload_json"])} == {
+            "kind": "agent-schedule-result-post",
+            "payload_json": {"run_id": run_id},
+            "idempotency_key": f"agent-schedule-result-post:{run_id}",
+        }
+
+
+def test_scheduled_result_job_and_terminal_run_roll_back_together(repo, pg_engine_at_head):
+    import sqlalchemy as sa
+
+    run_id = _open(repo)
+    with pytest.raises(RuntimeError, match="abort result publication"), pg_engine_at_head.begin() as conn:
+        assert agent_runs_pg.close_run_row_on(conn, run_id, "succeeded", schedule_result_post={"v": 1})
+        raise RuntimeError("abort result publication")
+    assert repo.get(run_id)["status"] == "queued"
+    with pg_engine_at_head.connect() as conn:
+        assert (
+            conn.execute(sa.text("SELECT COUNT(*) FROM jobs WHERE kind = 'agent-schedule-result-post'")).scalar() == 0
+        )
 
 
 class TestOpeningARun:
@@ -607,7 +679,11 @@ class TestNewestAskingRunPerSchedule:
         import sqlalchemy as sa
 
         with pg_engine_at_head.begin() as c:
-            c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
+            c.execute(
+                sa.text(
+                    "INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"
+                )
+            )
             for sid in ("s_old", "s_burst"):
                 c.execute(
                     sa.text(
@@ -1050,7 +1126,9 @@ class TestMergingAnOutcome:
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
         _open(repo, "run_1")
-        repo.close_run("run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables")
+        repo.close_run(
+            "run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables"
+        )
         row = repo.get("run_1")
         assert (row["report_kind"], row["headline"]) == ("findings", "Two tables")
 

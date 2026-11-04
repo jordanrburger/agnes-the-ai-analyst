@@ -1555,13 +1555,14 @@ class RunViewer:
 
 
 def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
     agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    config = getattr(request.app.state, "chat_config", None) if request is not None else None
     return RunViewer(
         user_id=user["id"],
         is_admin=is_admin,
-        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        cancel_enabled=enabled(config),
         agent_credential=agent_credential,
     )
 
@@ -1782,7 +1783,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent", "agnes-tools"] | None = None
+    engine: Literal["claude-code", "copilot", "kai-agent", "agnes-tools"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None
@@ -2778,13 +2779,13 @@ async def cancel_agent_run(
     `payments` lists what the run's turn bought: `paid` (settled),
     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
     amounts are shown to the person who funded them and to an Admin, counts
-    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
-    switch is off; `501` on a DuckDB app-state instance.
+    to everyone else. `409 feature_disabled` when run cancellation is disabled
+    and Docker Copilot is not selected; `501` on a DuckDB app-state instance.
     """
     runs = agent_runs_repo()
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
-    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
+    if not enabled(getattr(request.app.state, "chat_config", None)):
         raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
     audit = {"run_id": run_id}
     if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:

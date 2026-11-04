@@ -61,7 +61,22 @@ if ! docker cp "$EXTRACT_CID:$CTX_PATH/." "$TMP_CTX/" 2>/dev/null || [ ! -f "$TM
     exit 1
 fi
 
+CLI_ARGS=()
+if [ -f "$TMP_CTX/cli_artifact.py" ]; then
+    mkdir "$TMP_CTX/.application-dist"
+    docker cp "$EXTRACT_CID:/app/dist/." "$TMP_CTX/.application-dist/" 2>/dev/null || true
+    CLI_METADATA=$(python3 "$TMP_CTX/cli_artifact.py" prepare "$TMP_CTX/.application-dist" "$TMP_CTX/cli-wheel") || exit 1
+    rm -rf "$TMP_CTX/.application-dist"
+    if [ "$CLI_METADATA" != "null" ]; then
+        CLI_SHA=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["sha256"])' "$CLI_METADATA") || exit 1
+        CLI_NAME=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["filename"])' "$CLI_METADATA") || exit 1
+        CLI_VERSION=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$CLI_METADATA") || exit 1
+        CLI_ARGS=(--build-arg "AGNES_CLI_WHEEL_SHA256=$CLI_SHA" --build-arg "AGNES_CLI_WHEEL_FILENAME=$CLI_NAME" --build-arg "AGNES_CLI_WHEEL_VERSION=$CLI_VERSION")
+    fi
+fi
+
 WANT=$(context_fingerprint "$TMP_CTX")
+CLI_ARGS+=(--label "$LABEL=$WANT")
 HAVE=$(docker image inspect -f "{{ index .Config.Labels \"$LABEL\" }}" "$SANDBOX_TAG" 2>/dev/null) || HAVE=""
 if [ "$WANT" = "$HAVE" ]; then
     echo "chat sandbox image $SANDBOX_TAG is current ($WANT)"
@@ -69,7 +84,7 @@ if [ "$WANT" = "$HAVE" ]; then
 fi
 
 echo "building chat sandbox image $SANDBOX_TAG from $APP_IMAGE ($CTX_PATH)"
-if ! docker build --label "$LABEL=$WANT" -t "$SANDBOX_TAG" "$TMP_CTX"; then
+if ! docker build "${CLI_ARGS[@]}" -t "$SANDBOX_TAG" "$TMP_CTX"; then
     echo "ERROR: chat sandbox image build failed — chat.provider=docker will refuse to start" >&2
     exit 1
 fi

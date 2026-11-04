@@ -1353,7 +1353,9 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
+        agent = (
+            agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
+        )
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
@@ -2565,6 +2567,12 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     return run_agent_job_deliveries(payload)
 
 
+def _run_agent_schedule_result_post(payload: dict) -> Any:
+    from app.worker.kinds_agent_schedule_result_post import run_agent_schedule_result_post
+
+    return run_agent_schedule_result_post(payload)
+
+
 def _run_agent_run(payload: dict, claim: ClaimContext) -> Any:
     from app.worker.kinds_agent_run import start_agent_run
 
@@ -2633,7 +2641,6 @@ def _run_ops_export(payload: dict) -> dict:
         days=int(days) if days else None,
         trigger=str(payload.get("trigger") or "scheduler"),
     )
-
 
 
 def _run_product_events_prune(payload: dict) -> dict:
@@ -3309,6 +3316,16 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-schedule-result-post",
+            handler=_run_agent_schedule_result_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+            transient_retry_in_seconds=30,
         )
     )
     register_kind(

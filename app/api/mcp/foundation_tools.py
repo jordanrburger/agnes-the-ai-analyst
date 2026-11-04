@@ -485,6 +485,8 @@ SERVER_INSTRUCTIONS = (
     "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
     "Use `catalog` first to discover available tables, then `schema` to "
     "understand columns, `describe` for sample rows, and `query` to run SQL. "
+    'Find named data packages or Collections with `library_list(tab="knowledge", query=...)`, '
+    "then confirm their returned kind and id with `library_show`. "
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
@@ -963,6 +965,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_set",
     "my_schedule_delete",
     "my_task_start",
+    "create_agent_from_conversation",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -2182,9 +2185,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_versions",
         }
     try:
-        from app.switches import switch_value
+        from app.chat.agent_run_cancel import enabled as run_cancel_enabled
 
-        run_cancel_on = bool(switch_value("agent_run_cancel"))
+        run_cancel_on = run_cancel_enabled()
     except Exception:  # noqa: BLE001
         run_cancel_on = False
     if not run_cancel_on:
@@ -2204,12 +2207,19 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start"))
+        hidden.update(
+            ("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start")
+        )
     from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
     from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
     if not chief_of_staff_enabled():
         hidden.update(CHIEF_OF_STAFF_TOOLS)
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+
+    if not chief_of_staff_enabled() or not conversations_enabled() or not get_agent_profiles_enabled():
+        hidden.add("create_agent_from_conversation")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -4502,6 +4512,56 @@ def register_foundation_tools(
                     denied[key] = detail[key]
         return denied
 
+    @tool(read_only=False, idempotent=True)
+    async def create_agent_from_conversation(
+        key: str,
+        name: str,
+        instructions: str,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        description: str = "",
+        role: str = "",
+        tone: str = "",
+        template_entity_id: str = "",
+    ) -> dict:
+        """Create the named, lasting agent the person asks for in this live web conversation. Resolve
+        named knowledge with `library_list(tab="knowledge", query=...)`, select the requested resource
+        kind, and confirm its returned kind, id and name with `library_show(kind=..., item_id=...)`.
+        Pass only confirmed ids in `knowledge`; a requested data package requires `kind="data_package"`,
+        never a Collection.
+
+        Use only for an explicit request to create an agent. `instructions` describes its continuing
+        responsibility; `name` is its display name. Choose a short stable `key` for this creation and
+        reuse it on retry. Pass specific knowledge, plugin and connection ids the person may use;
+        omitted lists give it no resources. A template supplies defaults through `template_entity_id`.
+        The server derives the owner from the verified human turn, checks each resource against that
+        person's access and this session's current scope, and saves a ready agent with selected scope
+        and its lasting conversation. You cannot give the new agent resources this session cannot use.
+        Return the agent's name and `url` so the person can continue with it. This creates no schedule
+        or unattended approvals. Scheduled, delegated, co-session and non-human turns are refused.
+
+        Mirrors ``POST /api/v1/conversational-agents``.
+        """
+        payload: dict[str, Any] = {"key": key, "name": name, "instructions": instructions}
+        for field, value in (("knowledge", knowledge), ("plugins", plugins), ("connections", connections)):
+            if value is not None:
+                payload[field] = value
+        for field, value in (
+            ("description", description),
+            ("role", role),
+            ("tone", tone),
+            ("template_entity_id", template_entity_id),
+        ):
+            if value.strip():
+                payload[field] = value
+        status, data = await _wallet_call("POST", "/api/v1/conversational-agents", json_body=payload)
+        if status in (200, 201):
+            return {"status": "created" if data.get("created") else "existing", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
     @tool(read_only=True)
     async def my_settings_get() -> dict:
         """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.
@@ -6478,7 +6538,10 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
-        """Everything you can draw on, grouped as the Library groups it.
+        """Everything you can draw on, grouped as the Library groups it. Find named data packages or
+        Collections with `tab="knowledge"` and `query`, preserve each row's `kind` and `id`, then confirm
+        its exact name with `library_show(kind=..., item_id=...)`. Data packages use `kind="data_package"`
+        and Collections use `kind="files"`; never substitute a Collection for a requested data package.
 
         The unified view across governed data, documents, memory, recipes,
         apps, skills and plugins (agent templates live on Agents, see
@@ -10805,7 +10868,7 @@ def register_foundation_tools(
         further purchases are refused at once) or ``already_cancelled``.
         ``409 run_already_finished`` when it finished on its own first,
         ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
-        the ``agent_run_cancel`` switch is off. ``payments`` lists what the run
+        run cancellation is disabled and Docker Copilot is not selected. ``payments`` lists what the run
         bought: paid, remaining exposure (signed, not settled), reserved,
         refused.
 

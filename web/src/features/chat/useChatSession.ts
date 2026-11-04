@@ -33,6 +33,7 @@ import {
 import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
+import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
   emptyTranscript,
@@ -45,12 +46,14 @@ import { readPending, settleAgainstRows, updatePending, writePending } from './p
 import { NO_EXTRAS, redirectToSignIn, stashDraftForSignIn, type SignInExtras } from './signIn'
 import {
   createChatStream,
+  isRuntimeReadyFrame,
   type ChatStream,
   type OpenSocket,
+  type PreparedConnection,
   type StreamPhase,
   type StreamStatus,
 } from './stream'
-import { transcriptReducer } from './transcriptReducer'
+import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   stopEntries,
@@ -65,6 +68,7 @@ import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
 export interface StatusLine {
   text: string
   tone: NoticeTone
+  origin?: 'startup'
 }
 
 export type ToolsSnapshot = Pick<
@@ -85,6 +89,8 @@ export interface ChatSessionOptions {
   newestFirst: boolean | null
   embeddedAgent: string | null
   agentConversations?: boolean
+  conversationPrewarm?: boolean
+  backgroundRuns?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -99,6 +105,15 @@ export interface ChatSessionOptions {
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
+}
+
+interface PreparedSession {
+  agent: string | undefined
+  memoryOff: boolean
+  claimed: boolean
+  promise: Promise<CreatedSession>
+  connection: PreparedConnection | null
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 export interface ChatSession {
@@ -120,7 +135,12 @@ export interface ChatSession {
   resend: (clientMsgId: string) => string
   discard: (clientMsgId: string) => void
   stop: () => void
+  canSteer: boolean
+  steeringPending: boolean
+  steer: (text: string) => boolean
   prewarm: () => void
+  invalidatePreparation: () => void
+  preparationPending: boolean
   decide: (requestId: string, decision: 'allow' | 'deny') => void
   answer: (requestId: string, answers: Record<string, string>) => void
   dismissQuestion: (requestId: string) => void
@@ -129,6 +149,7 @@ export interface ChatSession {
 const HISTORY_RETRY_MS = 3000
 const BUSY_RETRY_MS = 2000
 const PREWARM_GAP_MS = 20_000
+const PREPARATION_TTL_MS = 50_000
 const TURN_STATE_DEFER_MS = 2000
 
 const historyKey = (chatId: string) => ['chat', 'history', chatId] as const
@@ -175,7 +196,11 @@ const hasSending = (state: TranscriptState) =>
 const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   if (status.phase === 'readOnly') return undefined
   if (status.message)
-    return { text: status.message, tone: status.phase === 'failed' ? 'error' : 'info' }
+    return {
+      text: status.message,
+      tone: status.phase === 'failed' ? 'error' : 'info',
+      ...(status.phase === 'starting' ? { origin: 'startup' as const } : {}),
+    }
   return status.phase === 'open' ? null : undefined
 }
 
@@ -199,6 +224,8 @@ export const useChatSession = ({
   newestFirst,
   embeddedAgent,
   agentConversations = false,
+  conversationPrewarm = false,
+  backgroundRuns = false,
   journeys,
   onCreated,
   onLeave,
@@ -216,18 +243,32 @@ export const useChatSession = ({
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
+  const landing = useMemo(() => landingApi(api), [api])
+  const prepared = useRef<PreparedSession | null>(null)
   const submitExtras = useRef(new Map<string, TakenAttachments>())
   const submitContext = useRef(new Map<string, ComposerContext>())
+  const streamRef = useRef<ChatStream | null>(null)
+  const stopCandidates = useRef<{ chatId: string; ids: string[] } | null>(null)
   const creating = useRef<Promise<string> | null>(null)
   const queryClient = useQueryClient()
   const [state, dispatch] = useReducer(transcriptReducer, emptyTranscript)
   const [phase, setPhase] = useState<StreamPhase>('idle')
+  const [preparationPending, setPreparationPending] = useState(false)
+  const preparationEpoch = useRef(0)
+  const preparationTarget = useRef<string | null>(null)
+  const preparationExpired = useRef(false)
+  const preparationTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [line, setLine] = useState<StatusLine | null>(null)
   const [loading, setLoading] = useState(chatId !== null)
   const [revalidating, setRevalidating] = useState(false)
   const [topNotice, setTopNotice] = useState<ChatNotice | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [toolsNotes, setToolsNotes] = useState<Readonly<Record<string, ToolsSnapshot>>>({})
+  const [steeringCapability, setSteeringCapability] = useState({ chatId, supported: false })
+  const [steeringPending, setSteeringPending] = useState(false)
+  const steering = useRef<{ chatId: string; id: string; text: string; persisted: boolean } | null>(
+    null,
+  )
   const live = useRef({
     state,
     brand,
@@ -237,6 +278,8 @@ export const useChatSession = ({
     newestFirst,
     embeddedAgent,
     agentConversations,
+    conversationPrewarm,
+    backgroundRuns,
     journeys,
     onCreated,
     onLeave,
@@ -273,6 +316,8 @@ export const useChatSession = ({
       newestFirst,
       embeddedAgent,
       agentConversations,
+      conversationPrewarm,
+      backgroundRuns,
       journeys,
       onCreated,
       onLeave,
@@ -341,6 +386,34 @@ export const useChatSession = ({
   const applyHistory = useCallback(
     (id: string, page: HistoryPage) => {
       if (live.current.chatId !== id) return
+      stopCandidates.current = { chatId: id, ids: stopProofCandidates(page.messages) }
+      const admitted = new Set(
+        readPending(id)
+          .filter((submit) => submit.admission)
+          .map((submit) => submit.id),
+      )
+      const own = page.messages.filter(
+        (row) =>
+          row.role === 'user' &&
+          (!row.sender_email ||
+            row.sender_email === live.current.viewerEmail ||
+            (!!row.client_msg_id && admitted.has(row.client_msg_id))),
+      )
+      streamRef.current?.noteAccepted(
+        id,
+        own.flatMap((row) =>
+          row.client_msg_id && row.turn_id
+            ? [{ clientMsgId: row.client_msg_id, turnId: row.turn_id }]
+            : [],
+        ),
+      )
+      updatePending(id, (submits) => settleAgainstRows(submits, own, live.current.viewerEmail))
+      for (const row of own) {
+        if (row.client_msg_id) {
+          submitExtras.current.delete(row.client_msg_id)
+          submitContext.current.delete(row.client_msg_id)
+        }
+      }
       const print = historyFingerprint(page.messages)
       queryClient.setQueryData(historyKey(id), page)
       if (print !== fingerprint.current) {
@@ -358,7 +431,11 @@ export const useChatSession = ({
         const page = await live.current.client.messages(id, live.current.newestFirst === true)
         if (live.current.chatId !== id) return true
         if (historyFingerprint(page.messages) === fingerprint.current) return true
-        if (live.current.state.turnInFlight || hasSending(live.current.state)) return false
+        if (live.current.state.turnInFlight || hasSending(live.current.state)) {
+          if (live.current.backgroundRuns)
+            dispatch({ type: 'canonicalPosts', messages: page.messages })
+          return false
+        }
         applyHistory(id, page)
         return true
       } catch (error: unknown) {
@@ -520,15 +597,28 @@ export const useChatSession = ({
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurnOutcome: (turn) => {
-        const copy = turn.stop ? null : TURN_OUTCOME_COPY[turn.state]
+        const copy = turn.stop || turn.state === 'stopped' ? null : TURN_OUTCOME_COPY[turn.state]
         if (copy) setLine({ text: copy, tone: 'info' })
       },
-      onStopTurns: (turns) => noteStops(stopEntries(turns)),
+      onStopTurns: (turns, id) => {
+        if (live.current.chatId !== id) return
+        noteStops(stopEntries(turns))
+        dispatch({ type: 'turnStatus', turns })
+      },
     })
 
     const stream: ChatStream = createChatStream({
       openSocket,
-      mintTicket: (id) => live.current.client.ticket(id, watcher.trackedIds(id)),
+      mintTicket: (id) =>
+        live.current.client.ticket(
+          id,
+          [
+            ...new Set([
+              ...watcher.trackedIds(id),
+              ...(stopCandidates.current?.chatId === id ? stopCandidates.current.ids : []),
+            ]),
+          ].slice(0, 20),
+        ),
       cancelTurns: (id, turnIds) => live.current.client.cancel(id, turnIds),
       turnStatus: (id, turnIds) => live.current.client.status(id, turnIds),
       trackedTurnIds: (id) => watcher.trackedIds(id),
@@ -547,9 +637,25 @@ export const useChatSession = ({
         )
       },
       onStatus: (status) => {
+        if (status.phase === 'closed' || status.phase === 'failed' || status.phase === 'readOnly') {
+          setPreparationPending(false)
+          if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+          preparationTimer.current = null
+          setLine((previous) => (previous?.origin === 'startup' ? null : previous))
+        }
         setPhase(status.phase)
-        const next = lineFor(status)
+        const next =
+          preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
         if (next !== undefined) setLine(next)
+      },
+      onAdmitting: (clientMsgId) => {
+        const id = live.current.chatId
+        if (id)
+          updatePending(id, (submits) =>
+            submits.map((submit) =>
+              submit.id === clientMsgId ? { ...submit, admission: true } : submit,
+            ),
+          )
       },
       onUndelivered: (submits, note) => {
         const id = live.current.chatId
@@ -591,11 +697,21 @@ export const useChatSession = ({
     return { stream, watcher }
   })
 
+  streamRef.current = stream
+
   const onFrame = (frame: ServerFrame) => {
     const id = live.current.chatId
     switch (frame.type) {
       case 'ready':
       case 'runner_ready':
+        if (frame.type === 'ready' && typeof frame.steering_supported === 'boolean') {
+          setSteeringCapability({ chatId: id, supported: frame.steering_supported })
+        }
+        if (!isRuntimeReadyFrame(frame)) break
+        preparationExpired.current = false
+        setPreparationPending(false)
+        if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+        preparationTimer.current = null
         watcher.stop()
         if (
           recheck.current &&
@@ -609,6 +725,34 @@ export const useChatSession = ({
           void reconcile(id)
         }
         break
+      case 'steer_result': {
+        const pending = steering.current
+        if (!pending || pending.chatId !== id || pending.id !== frame.client_msg_id) break
+        if (frame.message_id) pending.persisted = true
+        if (frame.status === 'requested') {
+          setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
+          break
+        }
+        setSteeringPending(false)
+        if (frame.status === 'delivered') {
+          setLine({ text: 'Update delivered to the current answer', tone: 'info' })
+        } else {
+          if (!pending.persisted && frame.status === 'rejected') {
+            live.current.onRestoreDraft(pending.text)
+          }
+          setLine({
+            text:
+              frame.reason === 'too_late'
+                ? 'The answer already finished. Send your change as a follow-up.'
+                : frame.status === 'unconfirmed'
+                  ? 'Update not confirmed. Check the answer before sending it again.'
+                  : 'Could not update this answer. Send your change as a follow-up.',
+            tone: 'warn',
+          })
+        }
+        if (frame.status !== 'unconfirmed') steering.current = null
+        break
+      }
       case 'token':
         if (frame.text.trim()) live.current.journeys.mark('chat_first_token')
         break
@@ -642,6 +786,14 @@ export const useChatSession = ({
         live.current.journeys.cancel('chat_first_token')
         break
       case 'done':
+        if (steering.current?.chatId === id) {
+          setSteeringPending(false)
+          steering.current = null
+          setLine({
+            text: 'Update not confirmed. Check the answer before sending it again.',
+            tone: 'warn',
+          })
+        }
         live.current.journeys.end('chat_first_token')
         void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
         document.dispatchEvent(new CustomEvent('agnes:turn-end'))
@@ -666,7 +818,8 @@ export const useChatSession = ({
       ])
       if (frame.stop === 'confirmed') watcher.untrack(id, frame.turn_id)
     } else {
-      const copy = frame.outcome ? TURN_OUTCOME_COPY[frame.outcome] : undefined
+      const copy =
+        frame.outcome && frame.outcome !== 'stopped' ? TURN_OUTCOME_COPY[frame.outcome] : undefined
       if (copy) setLine({ text: copy, tone: 'info' })
     }
     const attempt = () => {
@@ -687,6 +840,26 @@ export const useChatSession = ({
   })
 
   useEffect(() => () => stream.close(), [stream])
+
+  useEffect(() => {
+    const onBackgroundResult = (event: Event) => {
+      const id = live.current.chatId
+      if (
+        !live.current.backgroundRuns ||
+        !id ||
+        !(event instanceof CustomEvent) ||
+        event.detail?.chat_id !== id
+      )
+        return
+      void reconcile(id)
+      void queryClient.invalidateQueries({
+        queryKey: ['chat', 'agent-runs'],
+        predicate: (query) => query.queryKey[3] === id,
+      })
+    }
+    window.addEventListener('agnes:background-result-ready', onBackgroundResult)
+    return () => window.removeEventListener('agnes:background-result-ready', onBackgroundResult)
+  }, [queryClient, reconcile])
 
   useEffect(() => {
     const onVisibility = () => watcher.visibilityChanged()
@@ -820,6 +993,46 @@ export const useChatSession = ({
     (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
   >(() => {})
 
+  const releasePrepared = useCallback(() => {
+    preparationEpoch.current += 1
+    preparationTarget.current = null
+    preparationExpired.current = false
+    setPreparationPending(false)
+    if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+    preparationTimer.current = null
+    const unused = prepared.current
+    prepared.current = null
+    if (!unused || unused.claimed) return
+    if (unused.timer !== null) clearTimeout(unused.timer)
+    unused.connection?.close()
+    void unused.promise.then((row) => landing.release(row.id)).catch(() => {})
+  }, [landing])
+
+  useEffect(() => releasePrepared, [releasePrepared])
+
+  useEffect(() => {
+    if (chatId !== null && chatId !== preparationTarget.current) releasePrepared()
+  }, [chatId, releasePrepared])
+
+  const beginPreparation = useCallback(
+    (id: string | null) => {
+      const epoch = ++preparationEpoch.current
+      preparationTarget.current = id
+      preparationExpired.current = false
+      setPreparationPending(id === null || !stream.isRuntimeReady(id))
+      if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+      preparationTimer.current = setTimeout(() => {
+        preparationTimer.current = null
+        if (epoch !== preparationEpoch.current) return
+        preparationExpired.current = true
+        setPreparationPending(false)
+        setLine((previous) => (previous?.origin === 'startup' ? null : previous))
+      }, PREPARATION_TTL_MS)
+      return epoch
+    },
+    [stream],
+  )
+
   const createChat = useCallback(async (): Promise<string> => {
     const agent = fallbackAgent.current ?? live.current.pickedAgent() ?? undefined
     if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
@@ -833,17 +1046,31 @@ export const useChatSession = ({
         return mainId
       }
     }
-    const session = await live.current.client.create(agent, !agent && live.current.memoryOff())
+    const memoryOff = !agent && live.current.memoryOff()
+    let warm = prepared.current
+    if (warm && (warm.agent !== agent || warm.memoryOff !== memoryOff)) {
+      releasePrepared()
+      warm = null
+    }
+    if (warm) {
+      warm.claimed = true
+      if (warm.timer !== null) clearTimeout(warm.timer)
+      prepared.current = null
+    }
+    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
     fallbackAgent.current = null
     const id = session.id
+    if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
+    if (warm) preparationTarget.current = id
     created.current = id
     live.current.chatId = id
     setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
     live.current.journeys.end('chat_new')
     live.current.onCreated(id)
-    await stream.open(id, session.ws_url)
+    if (!warm?.connection?.adopt())
+      await stream.open(id, warm?.connection ? undefined : session.ws_url)
     return id
-  }, [stream])
+  }, [stream, releasePrepared, beginPreparation])
 
   const ensureChat = useCallback((): Promise<string> => {
     const known = live.current.chatId
@@ -1018,6 +1245,58 @@ export const useChatSession = ({
 
   const stop = useCallback(() => stream.stop(), [stream])
 
+  useEffect(() => {
+    steering.current = null
+    setSteeringPending(false)
+  }, [chatId])
+
+  const executingTurn = state.items.find(
+    (item) =>
+      item.kind === 'message' && item.message.role === 'assistant' && item.message.streaming,
+  )
+  const steeringTurnId =
+    executingTurn?.kind === 'message' ? executingTurn.message.turnId : undefined
+  const canSteer =
+    steeringCapability.chatId === chatId &&
+    steeringCapability.supported &&
+    state.turnInFlight &&
+    phase === 'open' &&
+    !!steeringTurnId &&
+    !state.readOnly
+  const steer = useCallback(
+    (text: string) => {
+      const id = live.current.chatId
+      if (!id || !canSteer || !steeringTurnId || steeringPending || !text.trim()) return false
+      const clientMsgId = newClientMsgId()
+      if (
+        !stream.sendFrame({
+          type: 'steer',
+          turn_id: steeringTurnId,
+          text,
+          client_msg_id: clientMsgId,
+        })
+      ) {
+        setLine({
+          text: 'Connection lost. Wait for chat to reconnect, then try the update again.',
+          tone: 'warn',
+        })
+        return false
+      }
+      steering.current = { chatId: id, id: clientMsgId, text, persisted: false }
+      setSteeringPending(true)
+      setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
+      dispatch({
+        type: 'steer',
+        clientMsgId,
+        turnId: steeringTurnId,
+        text,
+        at: new Date().toISOString(),
+      })
+      return true
+    },
+    [canSteer, steeringTurnId, steeringPending, stream],
+  )
+
   const sendDecisionFrame = useCallback(
     (requestId: string, frame: ClientFrame, offline: string) => {
       if (!stream.sendFrame(frame)) {
@@ -1067,10 +1346,57 @@ export const useChatSession = ({
 
   const prewarm = useCallback(() => {
     const id = live.current.chatId
-    if (!id || live.current.state.readOnly) return
+    if (live.current.state.readOnly) return
+    if (!id) {
+      if (!live.current.conversationPrewarm || live.current.embeddedAgent || creating.current)
+        return
+      const agent = live.current.pickedAgent() ?? undefined
+      const memoryOff = !agent && live.current.memoryOff()
+      if (
+        prepared.current &&
+        (prepared.current.agent !== agent || prepared.current.memoryOff !== memoryOff)
+      )
+        releasePrepared()
+      if (prepared.current) return
+      const epoch = beginPreparation(null)
+      const warm: PreparedSession = {
+        agent,
+        memoryOff,
+        claimed: false,
+        promise: live.current.client.create(agent, memoryOff),
+        connection: null,
+        timer: null,
+      }
+      prepared.current = warm
+      warm.timer = setTimeout(() => {
+        if (prepared.current === warm && !warm.claimed) releasePrepared()
+      }, PREPARATION_TTL_MS)
+      void warm.promise
+        .then((row) => {
+          if (prepared.current === warm && !warm.claimed) {
+            preparationTarget.current = row.id
+            warm.connection = stream.preconnect(row.id, row.ws_url)
+            void warm.connection.runtimeReady.then(() => {
+              if (epoch !== preparationEpoch.current) return
+              setPreparationPending(false)
+              if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+              preparationTimer.current = null
+            })
+            prewarmed.current.set(row.id, Date.now())
+            return live.current.client.prepare(row.id).catch(() => {
+              prewarmed.current.delete(row.id)
+            })
+          }
+        })
+        .catch(() => {
+          if (prepared.current === warm) releasePrepared()
+        })
+      return
+    }
     const last = prewarmed.current.get(id) ?? 0
     if (Date.now() - last < PREWARM_GAP_MS) return
     prewarmed.current.set(id, Date.now())
+    if (live.current.conversationPrewarm) beginPreparation(id)
     live.current.client.prepare(id).catch((error: unknown) => {
       if (errorCode(error) === 'session_plugins_changed') {
         dispatch({
@@ -1081,7 +1407,12 @@ export const useChatSession = ({
       }
       prewarmed.current.delete(id)
     })
-  }, [])
+  }, [releasePrepared, stream, beginPreparation])
+
+  useEffect(() => {
+    if (conversationPrewarm && !embeddedAgent) prewarm()
+    else releasePrepared()
+  }, [conversationPrewarm, chatId, embeddedAgent, prewarm, releasePrepared])
 
   const localExchange = useCallback((text: string, reply: string) => {
     const clientMsgId = newClientMsgId()
@@ -1118,7 +1449,12 @@ export const useChatSession = ({
     resend,
     discard,
     stop,
+    canSteer,
+    steeringPending,
+    steer,
     prewarm,
+    invalidatePreparation: releasePrepared,
+    preparationPending,
     decide,
     answer,
     dismissQuestion,

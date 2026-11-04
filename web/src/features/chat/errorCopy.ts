@@ -37,11 +37,13 @@ export const SESSION_READ_ONLY_COPY =
   "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
 
 export const RECONNECT_FAILED_COPY =
-  'Could not get back to this conversation. Send your message again, or reload the page.'
+  'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
 
 export const QUIESCE_COPY: Readonly<Record<string, string>> = {
   chat_turn_quiescing: 'Finishing the interrupted answer…',
   chat_owned_elsewhere: 'Reconnecting to the server that runs this conversation…',
+  takeover_deferred: 'Reconnecting to the server that runs this conversation…',
+  server_upgrading: 'Connection interrupted. Reconnecting…',
 }
 
 export interface ErrorCopyOptions {

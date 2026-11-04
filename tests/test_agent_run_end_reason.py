@@ -45,6 +45,10 @@ def _row(status="succeeded", error_code=None, end_detail=None, **over):
         (_row("cancelled", "cancelled_by_user"), "cancelled"),
         (_row("cancelled", "session_purged"), "cancelled"),
         (_row("failed", "wait_exhausted"), "timed_out"),
+        (_row("failed", end_detail=_detail(engine="copilot", local_cause="idle_timeout")), "timed_out"),
+        (_row("succeeded", end_detail=_detail(engine="copilot", local_cause="tool_call_budget")), "budget_exhausted"),
+        (_row("failed", end_detail=_detail(engine="copilot", local_cause="max_turns")), "max_turns"),
+        (_row("failed", end_detail=_detail(engine="copilot", local_cause="model_policy_violation")), "refused"),
         (_row("failed", "run_budget_exhausted"), "budget_exhausted"),
         (_row("failed", "budget_exhausted", end_detail=_detail(local_cause="budget_exhausted")), "budget_exhausted"),
         (_row("succeeded", end_detail=_detail(local_cause="run_budget_exhausted")), "budget_exhausted"),
@@ -185,6 +189,45 @@ def test_coerce_drops_unknown_keys_and_content():
         "sandbox_restarts",
     }
     assert "private" not in json.dumps(out)
+
+
+def test_copilot_diagnostics_retains_only_bounded_numeric_metadata_privately():
+    raw = _detail(
+        engine="copilot",
+        copilot_diagnostics={
+            "runner_origin_ns": 123456789,
+            "runner_pid": 42,
+            "wheel_wait_ms": 0,
+            "sdk_start_ms": 17.25,
+            "mcp_agnes_tools_count": 12,
+            "maintenance_failures": 2,
+            "maintenance_cancellations": 1,
+            "maintenance_uncertainties": 3,
+            "executor_retired": 1,
+            "maintenance_attempt_id": "private-native-id",
+            "session_open_ms": -1,
+            "workspace_wait_ms": float("nan"),
+            "relay_start_ms": float("inf"),
+            "runner_ready_ms": True,
+            "mcp_foundation_tools_count": 100001,
+            "session_list_ms": "private context",
+            "messages": "private context",
+        },
+    )
+    out = coerce_end_detail(raw)
+    assert out["copilot_diagnostics"] == {
+        "runner_origin_ns": 123456789,
+        "runner_pid": 42,
+        "wheel_wait_ms": 0,
+        "sdk_start_ms": 17.25,
+        "mcp_agnes_tools_count": 12,
+        "maintenance_failures": 2,
+        "maintenance_cancellations": 1,
+        "maintenance_uncertainties": 3,
+        "executor_retired": 1,
+    }
+    assert "copilot_diagnostics" not in public_end_detail(out)
+    assert "copilot_diagnostics" not in coerce_end_detail({**raw, "engine": "claude-code"})
 
 
 def test_coerce_maps_out_of_vocabulary_values_to_other_and_clamps_numbers():

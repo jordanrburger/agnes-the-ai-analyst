@@ -552,6 +552,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
+    "POST /api/v1/conversational-agents": "agent.create",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
     "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
@@ -594,6 +595,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v2/metadata-cache/refresh": "metadata_cache.refresh_table",
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
+    "POST /api/broker/copilot-background": "agent.background_run.request",
     "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
@@ -3201,6 +3203,7 @@ JOB_POSTURE: dict[str, str] = {
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
+    "agent-schedule-result-post": "agent.thread.post",
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
     "voice-call-post": "job.run",
@@ -3474,6 +3477,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
+    "create_agent_from_conversation": "agent.create",
     "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

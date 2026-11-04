@@ -66,14 +66,14 @@ async def _raw_request(port: int, request: bytes) -> bytes:
     return data
 
 
-def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
+def _relay_roundtrip(request: bytes, *, tickets: dict | None = None, status: int = 200):
     captured: list = []
 
     async def _run():
         r = Relay(server_url="http://agnes:8000")
         r.set_tickets(**(tickets or {"main": "TOKMAIN", "mcp": "TOKMCP", "foundation_mcp": "TOKFOUND"}))
         port = await r.start()
-        r._client = _scripted_upstream(captured)
+        r._client = _scripted_upstream(captured, status=status)
         try:
             return await _raw_request(port, request)
         finally:
@@ -82,13 +82,22 @@ def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
     return asyncio.run(_run()), captured
 
 
-def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
-    body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}', 200, id="tools"),
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"server/discover"}', 200, id="discovery"),
+        pytest.param(b'{"jsonrpc":"2.0","method":"notifications/initialized"}', 202, id="notification"),
+    ],
+)
+def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only(body, status):
     response, captured = _relay_roundtrip(
         b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer sdk-dummy\r\n"
-        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body,
+        status=status,
     )
-    assert response.startswith(b"HTTP/1.1 200")
+    assert response.startswith(f"HTTP/1.1 {status}".encode())
+    assert b"\r\nConnection: close\r\n" in response
     assert len(captured) == 1
     call = captured[0]
     assert call["method"] == "POST"
@@ -113,6 +122,7 @@ def test_relay_refuses_every_foundation_path_but_the_exact_one(path):
     response, captured = _relay_roundtrip(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{{}}".encode())
     assert captured == [], "nothing may reach the broker on a non-exact foundation path"
     assert not response.startswith(b"HTTP/1.1 200")
+    assert b"\r\nConnection: close\r\n" in response
 
 
 def test_relay_without_a_foundation_ticket_fails_closed():
@@ -121,6 +131,7 @@ def test_relay_without_a_foundation_ticket_fails_closed():
         tickets={"main": "TOKMAIN", "mcp": "TOKMCP"},
     )
     assert response.startswith(b"HTTP/1.1 503")
+    assert b"\r\nConnection: close\r\n" in response
     assert captured == []
 
 
@@ -251,8 +262,6 @@ def _ticket(session_id: str, scope: str) -> dict:
     return {"Authorization": f"Bearer {ticket_repo().mint(session_id, scope, ttl_seconds=300)}"}
 
 
-
-
 @pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm", "kai_mcp", "kai_session", "kai_otlp"])
 def test_no_other_scope_opens_the_foundation_route(seeded_app, scope):
     session_id = _native_session()
@@ -288,15 +297,11 @@ def test_a_foundation_ticket_opens_no_other_broker_route(seeded_app, path, body)
     assert resp.status_code != 200
 
 
-
-
 def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
     session_id = _native_session()
     headers = _ticket(session_id, "foundation_mcp")
     for path in ("/api/me", "/api/catalog", "/api/mcp/http/"):
         assert seeded_app["client"].get(path, headers=headers).status_code in (401, 403, 404, 405), path
-
-
 
 
 @pytest.fixture
@@ -443,8 +448,6 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-
-
 def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
     from app.api import sandbox_foundation as foundation
 
@@ -457,10 +460,9 @@ def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_
     refused = client.get(admin_route, headers={"Authorization": f"Bearer {token}"})
     assert refused.status_code == 403
     from app.api import kai as kai_mod
+
     kai_token = kai_mod._mint_mcp_access_token(session_id)
     assert client.get(admin_route, headers={"Authorization": f"Bearer {kai_token}"}).status_code == 200
-
-
 
 
 def _make_user():

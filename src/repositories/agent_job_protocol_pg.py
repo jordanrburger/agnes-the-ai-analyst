@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -239,6 +240,23 @@ def _decode_delivery(row: Any) -> dict[str, Any]:
     return d
 
 
+class AgentJobRoutingClaim:
+    def __init__(self, conn: Connection, transaction: Any, snapshot: dict[str, Any]) -> None:
+        self._conn: Connection | None = conn
+        self._transaction = transaction
+        self._release_lock = threading.Lock()
+        self.snapshot = snapshot
+
+    def release(self) -> None:
+        with self._release_lock:
+            conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                self._transaction.rollback()
+            finally:
+                conn.close()
+
+
 class AgentJobProtocolPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -361,6 +379,102 @@ class AgentJobProtocolPgRepository:
         )
         return rows[0] if rows else None
 
+    def hold_routing_turn(
+        self,
+        chat_id: str,
+        turn_id: str,
+        agent_id: str,
+        owner_gateway: str,
+        *,
+        expected_generation: int | None = None,
+    ) -> AgentJobRoutingClaim | None:
+        from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
+
+        conn = self._engine.connect()
+        transaction = None
+        retained = False
+        try:
+            transaction = conn.begin()
+            conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
+            conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
+            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
+            _lock_chat(conn, chat_id)
+            job_id = conn.execute(
+                sa.text("SELECT job_id FROM agent_job_bindings WHERE chat_id = :chat AND turn_id = :turn"),
+                {"chat": chat_id, "turn": turn_id},
+            ).scalar()
+            if job_id is None:
+                return None
+            job = _lock_job(conn, job_id)
+            binding = _lock_binding(conn, job_id)
+            if (
+                job is None
+                or binding is None
+                or job["kind"] != DURABLE_AGENT_JOB_KIND
+                or job["status"] != "running"
+                or binding["chat_id"] != chat_id
+                or binding["turn_id"] != turn_id
+                or binding["owner_gateway"] != owner_gateway
+                or binding["state"] not in (DISPATCHING, RUNNING)
+                or (expected_generation is not None and binding["generation"] != expected_generation)
+                or binding["run_id"] is None
+            ):
+                return None
+            lock_agent_shared_on(conn, agent_id)
+            run = lock_run_on(conn, binding["run_id"])
+            if (
+                run is None
+                or run["job_id"] != job_id
+                or run["session_id"] != chat_id
+                or run["turn_id"] != turn_id
+                or run["agent_id"] != agent_id
+                or run["status"] not in ("queued", "running")
+                or run["cancel_requested_at"] is not None
+                or is_paused_on(conn, agent_id)
+                or conn.execute(
+                    sa.text("SELECT 1 FROM agent_turn_outcomes WHERE chat_id = :chat AND turn_id = :turn"),
+                    {"chat": chat_id, "turn": turn_id},
+                ).first()
+                is not None
+            ):
+                return None
+            now = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            if binding["state"] == DISPATCHING:
+                live_lease = (
+                    job["lease_token"] is not None
+                    and job["lease_expires_at"] is not None
+                    and job["lease_expires_at"] > now
+                )
+            else:
+                live_lease = (
+                    binding["owner_lease_expires_at"] is not None
+                    and binding["owner_lease_expires_at"] > now
+                    and binding["lease_token"] is not None
+                    and binding["lease_token"] == job["lease_token"]
+                    and job["leased_by"] == gateway_worker_id(owner_gateway)
+                )
+            if not live_lease:
+                return None
+            snapshot = {
+                "job_id": job_id,
+                "run_id": binding["run_id"],
+                "chat_id": chat_id,
+                "turn_id": turn_id,
+                "generation": binding["generation"],
+                "state": binding["state"],
+                "owner_gateway": owner_gateway,
+                "agent_id": agent_id,
+            }
+            retained = True
+            return AgentJobRoutingClaim(conn, transaction, snapshot)
+        finally:
+            if not retained:
+                try:
+                    if transaction is not None:
+                        transaction.rollback()
+                finally:
+                    conn.close()
+
     def get_open_binding_for_chat(self, chat_id: str) -> dict[str, Any] | None:
         rows = self._select(
             """SELECT * FROM agent_job_bindings
@@ -395,6 +509,9 @@ class AgentJobProtocolPgRepository:
     ) -> int | None:
         refused: RunDispatchRefused | None = None
         with self._engine.begin() as conn:
+            from src.repositories.copilot_background_runs_pg import lock_job_root_on
+
+            lock_job_root_on(conn, job_id)
             _lock_chat(conn, chat_id)
             job = _lock_job(conn, job_id)
             if job is None or job["status"] != "running" or job["lease_token"] != lease_token:
@@ -879,6 +996,9 @@ class AgentJobProtocolPgRepository:
     ) -> dict[str, Any]:
         now = _now()
         with self._engine.begin() as conn:
+            from src.repositories.copilot_background_runs_pg import lock_job_root_on
+
+            lock_job_root_on(conn, job_id)
             job, binding = _enter(conn, job_id)
             run = lock_run_on(conn, run_id)
             if run is None or binding is None or binding["run_id"] != run_id:
@@ -887,28 +1007,29 @@ class AgentJobProtocolPgRepository:
             if state is None:
                 set_cancel_flag_on(conn, run_id, user_id, now)
                 state = CANCEL_REQUESTED
-                if (
-                    job is not None
-                    and job["status"] in ("queued", "running")
-                    and binding["state"] == NOT_STARTED
-                    and run["dispatched_at"] is None
-                ):
-                    self._finalize_decided(
-                        conn,
-                        job,
-                        binding,
-                        None,
-                        "failed",
-                        result=None,
-                        error=NOT_DISPATCHED_ERROR,
-                        outcome=OUTCOME_FAILED,
-                        run_status=None,
-                        run_fields=None,
-                        deliveries=(),
-                        deliveries_for=deliveries_for,
-                    )
-                    confirm_cancel_on(conn, run_id, now)
-                    state = CANCEL_STOPPED
+            if (
+                state == CANCEL_REQUESTED
+                and job is not None
+                and job["status"] in ("queued", "running")
+                and binding["state"] == NOT_STARTED
+                and run["dispatched_at"] is None
+            ):
+                self._finalize_decided(
+                    conn,
+                    job,
+                    binding,
+                    None,
+                    "failed",
+                    result=None,
+                    error=NOT_DISPATCHED_ERROR,
+                    outcome=OUTCOME_FAILED,
+                    run_status=None,
+                    run_fields=None,
+                    deliveries=(),
+                    deliveries_for=deliveries_for,
+                )
+                confirm_cancel_on(conn, run_id, now)
+                state = CANCEL_STOPPED
             return cancel_view_on(conn, run_id, state)
 
     @staticmethod

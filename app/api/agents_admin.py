@@ -23,6 +23,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -819,9 +820,7 @@ def _validate_run_review(run_review: str | None, current: str | None) -> None:
     if run_review is None:
         return
     if run_review not in _RUN_REVIEW_VALUES:
-        raise _err(
-            400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'"
-        )
+        raise _err(400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'")
     if run_review != RUN_REVIEW_OFF and run_review != current and not routing_enabled():
         if not use_pg():
             raise RequiresPostgresBackend("agents.run_review")
@@ -1074,6 +1073,17 @@ async def create_agent(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    return await run_in_threadpool(create_agent_profile, payload, user, conn)
+
+
+def create_agent_profile(
+    payload: CreateAgentRequest,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    validate_scope: Callable[[list[str], list[str], list[str]], None] | None = None,
+    apply_template_presets: bool = True,
+):
     prefill: dict[str, Any] = {}
     presets: dict[str, Any] = {}
     if payload.template_entity_id:
@@ -1082,7 +1092,11 @@ async def create_agent(
         from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
         prefill = _template_prefill(payload.template_entity_id, user)
-        if payload.template_entity_id.startswith(BUILTIN_PREFIX) and chief_of_staff_enabled():
+        if (
+            apply_template_presets
+            and payload.template_entity_id.startswith(BUILTIN_PREFIX)
+            and chief_of_staff_enabled()
+        ):
             presets = (load_builtin(payload.template_entity_id[len(BUILTIN_PREFIX) :]) or {}).get("presets") or {}
     from app.agent_template_presets import apply_presets, merged_connections, merged_sign_in_modes, plan_presets
 
@@ -1145,6 +1159,9 @@ async def create_agent(
     _validate_runtime(runtime, None)
     run_review = RUN_REVIEW_OFF if payload.run_review is None else payload.run_review
     _validate_run_review(run_review, None)
+
+    if validate_scope is not None:
+        validate_scope(payload.knowledge or [], payload.plugins or [], connections or [])
 
     from app.agent_avatar import new_agent_id
 
@@ -1572,7 +1589,7 @@ class AgentsIndexResponse(BaseModel):
     is_admin: bool = False
     run_cancel_enabled: bool = Field(
         default=False,
-        description="Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).",
+        description="Whether a running agent run can be stopped on this instance.",
     )
 
 
@@ -1749,9 +1766,9 @@ def agents_index(
     schedules that need the owner) and whether this caller can chat with them."""
     from app.api.chat import chat_is_available
     from app.auth.access import can_access
+    from app.chat.agent_run_cancel import enabled as run_cancel_enabled
     from app.services.agent_activity import run_health_for_agents, run_states_for_owner
     from app.services.agent_ingredients import knowledge_source_names_for
-    from app.switches import switch_value
 
     is_admin = is_user_admin(user["id"])
     clock = _PhaseClock() if is_admin else None
@@ -1777,7 +1794,7 @@ def agents_index(
             chat_enabled=chat_enabled,
             can_chat=can_chat,
             is_admin=is_admin,
-            run_cancel_enabled=bool(switch_value("agent_run_cancel")),
+            run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
         )
         _lap("build")
     finally:
@@ -2928,9 +2945,7 @@ _SCOPE_MOVE_REFUSALS = {
 }
 
 
-def _scope_move_refused(
-    actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused
-) -> HTTPException:
+def _scope_move_refused(actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused) -> HTTPException:
     log_safe(
         user_id=actor,
         action=f"agent.memory.{action}",
@@ -3379,7 +3394,9 @@ def _require_promotion() -> None:
     if not _promotion_on():
         raise _err(404, "promotion_unavailable", "Suggesting a note for everyone is not turned on on this instance")
     if not organization_capture_available():
-        raise _err(501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance")
+        raise _err(
+            501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance"
+        )
 
 
 @router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)

@@ -1,5 +1,5 @@
 import { chatColumn, useLookNext } from '../../patterns'
-import { Badge, ModeChip, PromptInput } from '@keboola/design'
+import { Badge, Button, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
@@ -26,7 +26,11 @@ export interface ComposerProps {
   onValueChange: (value: string) => void
   onSend: (text: string) => void
   onStop: () => void
+  onSteer?: (text: string) => boolean
+  steeringPending?: boolean
   onFocus: () => void
+  quietPreparation?: boolean
+  preparationPending?: boolean
   onEscape: () => void
   textareaRef: RefObject<HTMLTextAreaElement | null>
   streaming: boolean
@@ -72,7 +76,11 @@ export const Composer = ({
   onValueChange,
   onSend,
   onStop,
+  onSteer,
+  steeringPending = false,
   onFocus,
+  quietPreparation = false,
+  preparationPending = false,
   onEscape,
   textareaRef,
   streaming,
@@ -119,7 +127,12 @@ export const Composer = ({
         if (event.key === 'Escape') onEscape()
       }}
     >
-      <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
+      <AiBeam
+        active={quietPreparation ? preparationPending && !locked : streaming}
+        ready={!quietPreparation && !streaming && (focused || value.length > 0)}
+        quiet={quietPreparation}
+        radius={26}
+      >
         <PromptInput
           sendIcon={next ? 'arrow-up' : undefined}
           value={value}
@@ -189,6 +202,38 @@ export const Composer = ({
           autoFocus
         />
       </AiBeam>
+      {streaming && onSteer && !waitingOn && (
+        <Button
+          variant="invisible"
+          size="small"
+          disabled={steeringPending}
+          disabledReason={
+            readOnly
+              ? 'This conversation is read-only'
+              : paused
+                ? 'Resume the agent before updating its answer'
+                : attachments.count > 0 || hasContext
+                  ? 'Send attachments and selected context as a follow-up'
+                  : !value.trim()
+                    ? 'Write a change to the current answer first'
+                    : undefined
+          }
+          title={
+            steeringPending
+              ? 'Waiting for the agent to confirm the update'
+              : attachments.count > 0 || hasContext
+                ? 'Send attachments and selected context as a follow-up'
+                : !value.trim()
+                  ? 'Write a change to the current answer first'
+                  : 'Send this change to the current answer; Send queues a follow-up'
+          }
+          onClick={() => {
+            if (onSteer(value)) onValueChange('')
+          }}
+        >
+          Update current answer
+        </Button>
+      )}
       {hint && (
         <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
           {hint}

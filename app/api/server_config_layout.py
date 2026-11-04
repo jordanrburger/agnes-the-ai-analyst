@@ -3696,6 +3696,44 @@ FIELDS: dict[str, _Field] = {
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
     },
+    "chat.harness": {
+        "label": "Sandbox chat engine",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. "
+        "Selecting Copilot enables its conversation and background-work capabilities on Postgres. Needs a restart.",
+    },
+    "chat.copilot.conversation.model": {
+        "label": "Copilot conversation model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for interactive Copilot conversations. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.conversation.reasoning_effort": {
+        "label": "Copilot conversation reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for interactive Copilot conversations: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.work.model": {
+        "label": "Copilot work model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for unattended and delegated Copilot work. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.work.reasoning_effort": {
+        "label": "Copilot work reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
     "access_policies.native_preview_enabled": {
         "label": "Preview policies on BigQuery",
         "area": "access",
@@ -4646,6 +4684,14 @@ FIELDS: dict[str, _Field] = {
         },
         "control": "radio",
         "essential": 32,
+    },
+    "features.chat_early_admission": {
+        "label": "Save questions while chat starts",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Saves web questions as queued before the runner is ready. Needs Postgres and durable chat turns. "
+        "Turning it off prevents new early admissions; questions already saved still drain or settle.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",

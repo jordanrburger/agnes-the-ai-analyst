@@ -6,19 +6,14 @@
 # then set `chat.docker_image` in instance.yaml. See README.md here and
 # docs/cloud-chat.md → "Docker provider (self-hosted)".
 #
-# Base: `python:3.13-slim`. What the runner actually depends on is a Debian
-# userland with python3 + pip installing into /usr/local, which this gives
-# directly.
-#
 # NOT baked in (deliberate trade-offs):
 #   - `app/chat/runner.py` — staged per spawn (as a plain host write into the
 #     bind-mounted session dir, so runner changes need no image rebuild).
-#   - the `agnes` CLI wheel — staged per spawn from the server's own build so
-#     the in-sandbox CLI version always matches the running server exactly.
 #   - the user workspace — bind-mounted, not copied.
 #   - firewall rules — egress policy is the Docker network
 #     (`chat.docker_egress_mode`) plus the workspace PreToolUse hook.
-FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
+ARG AGNES_SANDBOX_BASE_IMAGE=europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python:3.13-slim-bf44cdfcb76c@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
+FROM ${AGNES_SANDBOX_BASE_IMAGE}
 
 # Marks the filesystem contract below. Bump when the contract changes so an
 # operator can tell a stale image from a current one:
@@ -49,7 +44,8 @@ FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765
 # `.docx` an agent authored with `python-docx` could not be converted for a
 # visual check the same way a `.pptx` can. An image still reporting "6" or
 # earlier has no Writer/Calc component and such a check silently fails.
-LABEL agnes.chat-sandbox.contract="9"
+LABEL agnes.chat-sandbox.contract="11"
+LABEL agnes.chat-sandbox.contract-note="v11: optional exact application CLI artifact identity avoids redundant bootstrap installation"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
@@ -96,11 +92,6 @@ RUN apt-get update \
 
 RUN npm install -g @anthropic-ai/claude-code@2.1.286
 
-# claude-agent-sdk + the agnes CLI's *runtime dependency closure* — NOT the
-# agnes package itself (staged per spawn, see above). cli/main.py imports every
-# command module eagerly, so a missing dep breaks the whole `agnes` binary, not
-# one subcommand. Keep in sync with the CLI-relevant entries of
-# [project.dependencies] in pyproject.toml.
 #
 # `matplotlib` is the one entry here that the CLI never imports. It is baked in
 # because the agent is asked to draw charts and had no way to obtain it: under
@@ -127,6 +118,7 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.286
 # chain lever this image must not hand a plugin author.
 RUN pip install --no-cache-dir \
     "claude-agent-sdk>=0.2.163,<0.3.0" \
+    "github-copilot-sdk==1.0.28" \
     "mcp>=2.3.0,<3" \
     "duckdb>=1.5.2" \
     "httpx>=0.27.0" \
@@ -143,6 +135,10 @@ RUN pip install --no-cache-dir \
     "python-pptx>=1.0" \
     "python-docx>=1.1" \
     "openpyxl>=3.1"
+
+RUN COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot python -m copilot download-runtime \
+    && ln -s "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime \
+    && chmod -R a+rX /opt/agnes-copilot
 
 # --- Filesystem contract ----------------------------------------------------
 # ChatManager pins the sandbox env (app/chat/manager.py::_spawn_runner):
@@ -164,6 +160,19 @@ RUN useradd --create-home --shell /bin/bash --uid 1000 user \
     && mkdir -p /work \
     && chmod 0777 /work /home/user \
     && chmod -R a+rwX "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" /usr/local/bin
+
+COPY cli_artifact.py /opt/agnes-cli/cli_artifact.py
+COPY cli_profile.sh /etc/profile.d/agnes-cli.sh
+COPY cli-wheel/ /tmp/agnes-cli-build/
+ARG AGNES_CLI_WHEEL_SHA256=""
+ARG AGNES_CLI_WHEEL_FILENAME=""
+ARG AGNES_CLI_WHEEL_VERSION=""
+RUN python3 -m venv --copies --without-pip --system-site-packages /opt/agnes-cli/venv \
+    && PATH="/opt/agnes-cli/venv/bin:$PATH" /opt/agnes-cli/venv/bin/python /opt/agnes-cli/cli_artifact.py install /tmp/agnes-cli-build "$AGNES_CLI_WHEEL_SHA256" \
+    && rm -rf /tmp/agnes-cli-build
+LABEL agnes.cli-wheel.sha256="$AGNES_CLI_WHEEL_SHA256" \
+    agnes.cli-wheel.filename="$AGNES_CLI_WHEEL_FILENAME" \
+    agnes.cli-wheel.version="$AGNES_CLI_WHEEL_VERSION"
 
 # Fallback only — the provider always passes an explicit non-root `user`.
 USER user

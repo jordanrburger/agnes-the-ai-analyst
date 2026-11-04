@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -293,6 +294,340 @@ def test_post_receipt_makes_a_retry_idempotent_and_refuses_a_changed_payload(wor
     with pytest.raises(OperationKeyConflict):
         post("different", fingerprint="f2")
     assert repo.get_thread(topic.id).message_count == 1
+
+
+@pytest.mark.parametrize("earlier_post", [None, "progress", "identical"])
+def test_scheduled_result_retries_coalesce_only_the_identical_explicit_result(world, monkeypatch, earlier_post):
+    from src.repositories import agent_conversation_repo, agent_runs_repo, chat_message_repo
+
+    repo = agent_conversation_repo()
+    source = _producer_session(world.agent_id, email=OWNER)
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(source.id)
+    content = "Completed sales: 400 USD."
+    prior = None
+    if earlier_post:
+        prior = repo.post_to_thread(
+            producer_id=f"run:{run_id}",
+            operation_key="a" * 64,
+            fingerprint="explicit-fingerprint",
+            from_session_id=source.id,
+            user_email=OWNER,
+            agent_id=world.agent_id,
+            content=content if earlier_post == "identical" else "Checking the metric.",
+            topic_id=None,
+            new_topic_title=None,
+            new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+            new_main_session_id="",
+            topic_limit=20,
+            max_posts_per_run=20,
+        )
+    assert runs.close_run(run_id, "succeeded")
+
+    def deliver(_):
+        with repo.engine.begin() as conn:
+            return repo.post_scheduled_result_on(
+                conn,
+                run_id=run_id,
+                content=content,
+                fingerprint="terminal-fingerprint",
+                new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+            )
+
+    with pytest.raises(RuntimeError, match="after publication"), repo.engine.begin() as conn:
+        repo.post_scheduled_result_on(
+            conn,
+            run_id=run_id,
+            content=content,
+            fingerprint="terminal-fingerprint",
+            new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        )
+        raise RuntimeError("after publication")
+    before = repo.get_main(OWNER, world.agent_id)
+    if prior is None:
+        assert before is None
+    else:
+        assert before.thread_agent_post_seq == 1
+        assert repo.unseen_agent_posts(before.id)[0].parts is None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(deliver, range(8)))
+    assert len({result.message_id for result in results}) == 1
+    assert sum(not result.replayed for result in results) == 1
+    main = repo.get_main(OWNER, world.agent_id)
+    expected_seq = 2 if earlier_post == "progress" else 1
+    assert main.thread_agent_post_seq == expected_seq
+    posts = repo.unseen_agent_posts(main.id)
+    assert len(posts) == expected_seq
+    final = posts[-1]
+    assert final.content == content
+    assert final.parts == [{"type": "text", "text": content, "scheduled_run_result": {"v": 1, "run_id": run_id}}]
+    if earlier_post == "identical":
+        assert final.id == prior.message_id
+        assert final.client_msg_id == f"agent_post:run:{run_id}:" + "a" * 64
+    else:
+        assert final.client_msg_id == f"agent_post:run:{run_id}:schedule-result-v1"
+    with repo.engine.connect() as conn:
+        receipts = (
+            conn.execute(
+                sa.text(
+                    "SELECT producer_key, message_id, seq FROM agent_thread_post_receipts WHERE producer_id = :producer"
+                ),
+                {"producer": f"run:{run_id}"},
+            )
+            .mappings()
+            .all()
+        )
+    terminal = next(row for row in receipts if row["producer_key"] == f"run:{run_id}:schedule-result-v1")
+    assert terminal["message_id"] == final.id and terminal["seq"] == expected_seq
+    assert len(receipts) == (2 if earlier_post else 1)
+    from app.chat.persistence import ChatRepository
+    from src.duckdb_conn import _open_duckdb
+
+    background = chat_message_repo().append_message(
+        session_id=main.id,
+        role="assistant",
+        content="US completed sales: 200 USD.",
+        client_msg_id=f"agent_post:run:{run_id}:background-result-v1",
+        parts=[
+            {
+                "type": "text",
+                "text": "US completed sales: 200 USD.",
+                "background_run_result": {"v": 1, "run_id": run_id},
+            }
+        ],
+    )
+    forged = []
+    for marker_field in ("scheduled_run_result", "background_run_result"):
+        marker_run_id = f"{run_id}_{marker_field}"
+        for index, (role, client_key, marker, part_type) in enumerate(
+            [
+                ("user", f"agent_post:run:{marker_run_id}:user", {"v": 1, "run_id": marker_run_id}, "text"),
+                ("assistant", f"submit-other-{marker_field}", {"v": 1, "run_id": marker_run_id}, "text"),
+                (
+                    "assistant",
+                    f"agent_post:run:run_other:result-{marker_field}",
+                    {"v": 1, "run_id": marker_run_id},
+                    "text",
+                ),
+                ("assistant", None, {"v": 1, "run_id": marker_run_id}, "text"),
+                ("assistant", f"agent_post:run:{marker_run_id}:bool", {"v": True, "run_id": marker_run_id}, "text"),
+                ("assistant", f"agent_post:run:{marker_run_id}:unknown", {"v": 2, "run_id": marker_run_id}, "text"),
+                (
+                    "assistant",
+                    f"agent_post:run:run_../unsafe:result-{marker_field}",
+                    {"v": 1, "run_id": "run_../unsafe"},
+                    "text",
+                ),
+                ("assistant", f"agent_post:run:{marker_run_id}:tool", {"v": 1, "run_id": marker_run_id}, "tool"),
+                ("assistant", f"agent_post:run:{marker_run_id}:", {"v": 1, "run_id": marker_run_id}, "text"),
+            ]
+            + (
+                [
+                    (
+                        "assistant",
+                        f"agent_post:run:{marker_run_id}:schedule-result-v1",
+                        {"v": 1, "run_id": marker_run_id},
+                        "text",
+                    )
+                ]
+                if marker_field == "background_run_result"
+                else []
+            )
+        ):
+            part = {"type": part_type, "text": f"diagnostic-{index}", "retained_metadata": "kept"}
+            if part_type == "tool":
+                part.update(tool_use_id="synthetic-tool", tool="catalog", state="output-available", result="verified")
+            message = chat_message_repo().append_message(
+                session_id=main.id,
+                role=role,
+                content=f"diagnostic-{index}",
+                client_msg_id=client_key,
+                parts=[{**part, marker_field: marker}],
+            )
+            forged.append((message.id, part))
+    with _open_duckdb(":memory:") as temporary, monkeypatch.context() as patch:
+        patch.setattr(world.client.app.state, "chat_repo", ChatRepository(temporary), raising=False)
+        response = world.client.get(
+            f"/api/chat/sessions/{main.id}/messages",
+            params={"direction": "backward", "limit": 50},
+            headers=_auth(world.owner_token),
+        )
+    assert response.status_code == 200
+    delivered = next(row for row in response.json()["messages"] if row["id"] == final.id)
+    assert delivered["parts"] == final.parts
+    assert delivered["client_msg_id"] is None
+    by_id = {row["id"]: row for row in response.json()["messages"]}
+    assert by_id[background.id]["parts"] == background.parts
+    assert by_id[background.id]["client_msg_id"] is None
+    for message_id, part in forged:
+        assert by_id[message_id]["parts"] == [part]
+
+
+def _completed_scheduled_result(world, *, review=None, content="Sales: 400 USD."):
+    from src.repositories import agent_runs_repo, chat_message_repo
+
+    source = _producer_session(world.agent_id, email=OWNER)
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(source.id)
+    with runs._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_runs SET turn_id = 'scheduled-turn' WHERE id = :id"), {"id": run_id})
+    runs.record_end_facts(
+        session_id=source.id,
+        turn_id="scheduled-turn",
+        run_id=run_id,
+        compactions=None,
+        end_detail={
+            "v": 1,
+            "engine": "copilot",
+            "turn_id": "scheduled-turn",
+            "final": True,
+            "terminal_observed": True,
+            "terminal_reason": "completed",
+            **({"review": review} if review is not None else {}),
+        },
+    )
+    chat_message_repo().append_message(
+        session_id=source.id, role="assistant", content=content, turn_id="scheduled-turn"
+    )
+    assert runs.close_run(run_id, "succeeded")
+    return source, run_id
+
+
+@pytest.mark.parametrize("long_result", [False, True])
+def test_scheduled_result_worker_defers_live_switch_and_pause_then_posts_saved_final_once(
+    world, topics_on, monkeypatch, long_result
+):
+    from app import switches
+    from app.chat import tool_runtime
+    from app.worker.kinds_agent_schedule_result_post import run_agent_schedule_result_post
+    from app.worker.registry import Deferred
+    from src.repositories import agent_conversation_repo, agent_pauses_repo
+
+    enabled = False
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: (
+            enabled and name in {"agent_profiles", "agent_conversations", "agent_topics", "agent_schedule_result_posts"}
+        ),
+    )
+    source, run_id = _completed_scheduled_result(
+        world,
+        review={"status": "reviewed", "verdicts": [{"verdict": "approve"}]},
+        content="Sales: 400 USD."
+        + ("x" * 8100 if long_result else "")
+        + "\n```run_report\n{}\n```\n```next_actions\n[]\n```",
+    )
+    monkeypatch.setattr(tool_runtime, "reviews_run", lambda *a, **k: True)
+    repo = agent_conversation_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_sessions SET private_since = now(), knowledge_repository_touched_at = now() WHERE id = :id"
+            ),
+            {"id": source.id},
+        )
+    assert isinstance(run_agent_schedule_result_post({"run_id": run_id}), Deferred)
+    assert repo.get_main(OWNER, world.agent_id) is None
+    enabled = True
+    agent_pauses_repo().pause(world.agent_id, "owner1")
+    assert isinstance(run_agent_schedule_result_post({"run_id": run_id}), Deferred)
+    agent_pauses_repo().resume(world.agent_id)
+    first = run_agent_schedule_result_post({"run_id": run_id})
+    again = run_agent_schedule_result_post({"run_id": run_id})
+    assert first["message_id"] == again["message_id"] and again["replayed"] is True
+    main = repo.get_main(OWNER, world.agent_id)
+    assert main.thread_agent_post_seq == 1
+    assert main.private_since is not None and main.knowledge_repository_touched_at is not None
+    posted = repo.unseen_agent_posts(main.id)
+    assert len(posted) == 1
+    if long_result:
+        assert len(posted[0].content) <= 8000 and posted[0].content.startswith("Sales: 400 USD.")
+        assert posted[0].content.endswith(f"[Read the full result](/chat?session={source.id})")
+    else:
+        assert posted[0].content == "Sales: 400 USD."
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "owner",
+        "transferred_owner",
+        "chat_grant",
+        "cancel",
+        "source_audience",
+        "task",
+        "review",
+        "required_review",
+        "interrupted",
+    ],
+)
+def test_scheduled_result_refuses_ineligible_completed_runs_without_a_canonical_effect(
+    world, topics_on, monkeypatch, refusal
+):
+    from app.chat import tool_runtime
+    from app.chat.scheduled_results import post_scheduled_result
+    from src.repositories import agent_conversation_repo, users_repo
+    from src.repositories.agent_conversations_pg import ScheduledResultNotEligible
+
+    review = {"status": "reviewed", "verdicts": [{"verdict": "revise"}]} if refusal == "review" else None
+    source, run_id = _completed_scheduled_result(world, review=review)
+    repo = agent_conversation_repo()
+    if refusal == "owner":
+        users_repo().update("owner1", active=False)
+    elif refusal == "required_review":
+        monkeypatch.setattr(tool_runtime, "reviews_run", lambda *a, **k: True)
+    elif refusal == "task":
+        from datetime import UTC, datetime
+
+        from src.repositories.agent_tasks_pg import bind_run_on, create_on
+
+        topic = _new_topic(repo, world.agent_id, email=OWNER)
+        now = datetime.now(UTC)
+        with repo.engine.begin() as conn:
+            create_on(
+                conn,
+                task_id="task-scheduled",
+                agent_id=world.agent_id,
+                owner_user_id="owner1",
+                subject_id="subject",
+                subject_label="Subject",
+                topic_session_id=topic.id,
+                origin_prompt="task",
+                state="running",
+                now=now,
+            )
+            bind_run_on(conn, run_id=run_id, task_id="task-scheduled", generation=1, now=now)
+    else:
+        statements = {
+            "transferred_owner": "UPDATE agents SET owner_user_id = 'grantee1' WHERE id = :agent_id",
+            "chat_grant": "DELETE FROM resource_grants WHERE resource_type = 'chat'",
+            "cancel": "UPDATE agent_runs SET cancel_requested_at = now() WHERE id = :run_id",
+            "source_audience": "UPDATE chat_sessions SET user_email = 'grantee@test.com' WHERE id = :source_id",
+            "interrupted": "UPDATE agent_runs SET end_detail = CAST(:detail AS JSON) WHERE id = :run_id",
+        }
+        if refusal in statements:
+            with repo.engine.begin() as conn:
+                conn.execute(
+                    sa.text(statements[refusal]),
+                    {
+                        "run_id": run_id,
+                        "agent_id": world.agent_id,
+                        "source_id": source.id,
+                        "detail": json.dumps(
+                            {"v": 1, "final": True, "terminal_observed": True, "terminal_reason": "aborted_tools"}
+                        ),
+                    },
+                )
+    before = repo.get_main(OWNER, world.agent_id)
+    with pytest.raises(ScheduledResultNotEligible):
+        post_scheduled_result(run_id)
+    after = repo.get_main(OWNER, world.agent_id)
+    assert ((after.id, after.thread_agent_post_seq) if after else None) == (
+        (before.id, before.thread_agent_post_seq) if before else None
+    )
+    with repo.engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM agent_thread_post_receipts")).scalar() == 0
 
 
 def test_a_run_cannot_post_more_than_its_limit_and_new_topic_posts_are_limited_atomically(world):
@@ -714,6 +1049,41 @@ def _thread_texts(session_id):
                 {"s": session_id},
             )
         ]
+
+
+@pytest.mark.parametrize(("announcement_failure", "slack_configured"), [(False, False), (True, True)])
+def test_scheduled_result_stays_one_in_app_message_without_slack_delivery_or_fallback_notes(
+    world, autonomous_on, slack_sends, monkeypatch, announcement_failure, slack_configured
+):
+    from app import notifications, switches
+    from app.chat.agent_notify import sweep
+    from app.worker.kinds_agent_schedule_result_post import run_agent_schedule_result_post
+    from src.artifacts import watches
+    from src.repositories import agent_conversation_repo
+
+    current = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in {"agent_profiles", "agent_schedule_result_posts"} else current(name),
+    )
+    if not slack_configured:
+        monkeypatch.setattr(watches, "slack_token", lambda: "")
+    if announcement_failure:
+
+        def unavailable(*args, **kwargs):
+            raise RuntimeError("in-app transport unavailable")
+
+        monkeypatch.setattr(notifications, "coordination", lambda: SimpleNamespace(publish=unavailable))
+    _, run_id = _completed_scheduled_result(world)
+    result = run_agent_schedule_result_post({"run_id": run_id})
+    swept = sweep()
+
+    main = agent_conversation_repo().get_main(OWNER, world.agent_id)
+    assert main.thread_agent_post_seq == 1
+    assert _thread_texts(main.id) == ["Sales: 400 USD."]
+    assert result["status"] == "posted" and result["replayed"] is False
+    assert swept == {} and _outbox_rows() == [] and slack_sends.calls == []
 
 
 def test_unattended_post_shows_sources_and_queues_one_slack_link_per_run_and_thread(world, autonomous_on):

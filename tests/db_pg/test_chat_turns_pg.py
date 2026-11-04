@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import sqlalchemy as sa
 
@@ -328,6 +330,12 @@ def test_two_gateways_racing_recovery_produce_one_set_of_rows(repo, engine, chat
     loser = repo.recover(chat_id, B, second, "sbx-1", first, verified=True, reason="owner_lost")
     assert len(winner) == 1 and loser is None
     assert len(_assistant_rows(engine, chat_id)) == 1
+    session = ChatSessionPgRepository(engine).get_session(chat_id)
+    assert (session.message_count, session.archived, session.last_message_at) == (
+        1,
+        False,
+        _assistant_rows(engine, chat_id)[0].created_at,
+    )
 
 
 def test_turns_of_a_newer_generation_than_the_one_recovered_are_left_alone(repo, engine, chat_id):
@@ -556,3 +564,797 @@ def test_a_requested_turn_is_listed_even_behind_more_pending_turns_than_the_limi
     listed = repo.list_turns(chat_id, ["finished"], limit=50)
     assert "finished" in [t["turn_id"] for t in listed]
     assert len(listed) == 50
+
+
+@pytest.fixture
+def admission_actor(engine):
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('admit-user', 'u@x'), ('peer-user', 'peer@x')"))
+    return "admit-user"
+
+
+def _admit(repo, chat_id, client_id, *, content="question", actor="admit-user", email="u@x", **overrides):
+    import hashlib
+    from datetime import UTC, datetime, timedelta
+
+    options = {
+        "sender_email": email,
+        "actor_user_id": actor,
+        "client_msg_id": client_id,
+        "content": content,
+        "request_digest": hashlib.sha256(content.encode()).hexdigest(),
+        "admission_payload": {},
+        "start_deadline_at": datetime.now(UTC) + timedelta(seconds=120),
+        "max_pending": 8,
+        "concurrency_limit": 3,
+    }
+    options.update(overrides)
+    return repo.admit_user_turn(chat_id, **options)
+
+
+def test_pending_admission_is_atomic_idempotent_and_never_claims_another_actor_receipt(
+    repo, engine, chat_id, admission_actor
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET archived = TRUE WHERE id = :chat"), {"chat": chat_id})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: _admit(repo, chat_id, "same-submit"), range(8)))
+    first = next(result for result in results if result.status == "accepted")
+    assert {result.status for result in results} == {"accepted", "duplicate"}
+    assert {(result.message_id, result.turn_id, result.seq) for result in results} == {
+        (first.message_id, first.turn_id, 1)
+    }
+    row = repo.get_turn(chat_id, first.turn_id)
+    assert (row["exec_state"], row["generation"], row["sandbox_id"], row["user_message_id"]) == (
+        "pending",
+        None,
+        None,
+        first.message_id,
+    )
+    assert repo.open_turn_sandboxes(chat_id, 1) == repo.find_abandoned(chat_id, 1) == []
+    recomposed = _admit(
+        repo,
+        chat_id,
+        "same-submit",
+        content="question with a fresh context fence",
+        request_digest=row["admission_payload"]["request_digest"],
+    )
+    assert (recomposed.status, recomposed.turn_id, recomposed.message_id) == (
+        "duplicate",
+        first.turn_id,
+        first.message_id,
+    )
+    assert _assistant_rows(engine, chat_id)[0].content == "question"
+    assert len(_assistant_rows(engine, chat_id)) == 1
+    assert _admit(repo, chat_id, "same-submit", content="different").status == "conflict"
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
+                "VALUES ('peer-seat', :chat, 'peer@x', 'peer-user', 'participant')"
+            ),
+            {"chat": chat_id},
+        )
+    conflict = _admit(repo, chat_id, "same-submit", actor="peer-user", email="peer@x")
+    assert (conflict.status, conflict.message_id, conflict.turn_id) == ("conflict", None, None)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION reject_pending_admission() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                "BEGIN IF NEW.admission_payload->'dispatch' ? 'response_format' THEN "
+                "RAISE EXCEPTION 'synthetic rollback'; END IF; RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER reject_pending_admission BEFORE INSERT ON chat_turns "
+                "FOR EACH ROW EXECUTE FUNCTION reject_pending_admission()"
+            )
+        )
+    try:
+        with pytest.raises(sa.exc.DBAPIError):
+            _admit(repo, chat_id, "rollback-submit", admission_payload={"response_format": {"type": "json_object"}})
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text("DROP TRIGGER reject_pending_admission ON chat_turns"))
+            conn.execute(sa.text("DROP FUNCTION reject_pending_admission()"))
+    assert [message.id for message in _assistant_rows(engine, chat_id)] == [first.message_id]
+    assert repo.get_admission_by_client_id(chat_id, "rollback-submit", "u@x") is None
+    legacy = ChatMessagePgRepository(engine).append_message(
+        session_id=chat_id, role="user", content="legacy", sender_email="u@x", client_msg_id="legacy-submit"
+    )
+    duplicate = _admit(repo, chat_id, "legacy-submit", content="legacy")
+    assert (duplicate.status, duplicate.message_id, duplicate.turn_id) == ("duplicate", legacy.id, None)
+    assert [turn["turn_id"] for turn in repo.list_pending_turns(chat_id)] == [first.turn_id]
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_messages WHERE id = :message"), {"message": first.message_id})
+    deleted = _admit(repo, chat_id, "same-submit")
+    assert (deleted.status, deleted.turn_id, deleted.message_id, deleted.exec_state, deleted.outcome) == (
+        "duplicate",
+        first.turn_id,
+        None,
+        "ended",
+        "not_answered",
+    )
+    assert repo.get_turn(chat_id, first.turn_id)["outcome_reason"] == "message_missing"
+    assert repo.list_pending_turns(chat_id) == []
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET exec_at = now() - interval '31 days' WHERE turn_id = :turn"),
+            {"turn": first.turn_id},
+        )
+    repo.purge_ended(30)
+    assert _admit(repo, chat_id, "same-submit") == deleted
+    assert repo.list_pending_turns(chat_id) == []
+
+
+def test_pending_stop_and_claim_share_one_dispatch_boundary_with_fifo_and_expiry(
+    repo, engine, chat_id, admission_actor
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ChatSessionPgRepository(engine).set_sandbox_ref(chat_id, sandbox_id="sbx-1", runner_pid=1)
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+
+    def claim(turn_id, **kwargs):
+        return repo.claim_pending_for_dispatch(
+            chat_id,
+            turn_id,
+            gateway=A,
+            generation=generation,
+            sandbox_id="sbx-1",
+            actor_user_id=admission_actor,
+            **kwargs,
+        )
+
+    stopped = _admit(repo, chat_id, "stop-first")
+    assert repo.request_stop(chat_id, stopped.turn_id, admission_actor).state == "stopped"
+    assert claim(stopped.turn_id).status == "stopped"
+    row = repo.get_turn(chat_id, stopped.turn_id)
+    assert (row["outcome"], row["evidence_source"], row["stop_confirm_source"]) == (
+        "stopped",
+        "not_submitted",
+        "not_submitted",
+    )
+    assert row["stop_requested_at"] and row["stop_confirmed_at"]
+    stop_requested = _admit(repo, chat_id, "recorded-stop")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at = now() WHERE turn_id = :turn"),
+            {"turn": stop_requested.turn_id},
+        )
+    assert claim(stop_requested.turn_id).status == "stopped"
+    assert repo.get_turn(chat_id, stop_requested.turn_id)["evidence_source"] == "not_submitted"
+    first = _admit(repo, chat_id, "head")
+    second = _admit(repo, chat_id, "second")
+    assert claim(second.turn_id).status == "not_head"
+    assert claim(first.turn_id).status == "claimed"
+    assert claim(first.turn_id).status == "not_pending"
+    assert claim(second.turn_id).status == "not_head"
+    assert repo.mark_delivered(chat_id, first.turn_id, A, generation)
+    assert claim(second.turn_id, refusal_reason="agent_access_revoked").status == "refused"
+    assert repo.get_turn(chat_id, second.turn_id)["evidence_source"] == "not_submitted"
+    expiring = _admit(repo, chat_id, "expired")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_turns SET admission_payload = jsonb_set(admission_payload, '{start_deadline_at}', "
+                "to_jsonb('2020-01-01T00:00:00+00:00'::text)) WHERE turn_id = :turn"
+            ),
+            {"turn": expiring.turn_id},
+        )
+    assert claim(expiring.turn_id).status == "expired"
+    assert repo.get_turn(chat_id, expiring.turn_id)["outcome_reason"] == "runner_not_ready"
+    revoked = _admit(repo, chat_id, "revoked-at-dispatch")
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :actor"), {"actor": admission_actor})
+    assert claim(revoked.turn_id).status == "refused"
+    assert repo.get_turn(chat_id, revoked.turn_id)["outcome_reason"] == "actor_access_revoked"
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = TRUE WHERE id = :actor"), {"actor": admission_actor})
+    racing = _admit(repo, chat_id, "race")
+    frames = []
+
+    def dispatch():
+        result = claim(racing.turn_id)
+        if result.status == "claimed":
+            frames.append(result.turn_id)
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dispatching = pool.submit(dispatch)
+        cancelling = pool.submit(repo.request_stop, chat_id, racing.turn_id, admission_actor)
+        result, stop = dispatching.result(), cancelling.result()
+    assert (result.status, stop.state, frames) in [
+        ("claimed", "requested", [racing.turn_id]),
+        ("stopped", "stopped", []),
+    ]
+    assert _admit(repo, chat_id, "race").turn_id == racing.turn_id
+    waiting = _admit(repo, chat_id, "takeover")
+    _expire(engine, chat_id)
+    successor = repo.acquire_owner(chat_id, B, LEASE)
+    assert (
+        repo.claim_pending_for_dispatch(
+            chat_id, waiting.turn_id, gateway=B, generation=successor, sandbox_id="sbx-1", actor_user_id=admission_actor
+        ).status
+        == "not_head"
+    )
+    assert repo.get_turn(chat_id, waiting.turn_id)["exec_state"] == "pending"
+
+
+def test_admission_caps_count_conversations_and_share_sequence_allocation_with_legacy_reserve(
+    repo, engine, chat_id, admission_actor
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(_admit, repo, chat_id, "mixed")
+        legacy = pool.submit(_reserve, repo, chat_id, "legacy-turn", A, generation)
+        accepted, reserved = pending.result(), legacy.result()
+    assert sorted([accepted.seq, reserved.seq]) == [1, 2]
+    another = _admit(repo, chat_id, "another", concurrency_limit=1)
+    assert another.status == "accepted"
+    other_chat = ChatSessionPgRepository(engine).create_session(user_email="u@x", surface=Surface.WEB).id
+    assert _admit(repo, other_chat, "capped", concurrency_limit=1).status == "concurrency_cap"
+    assert _admit(repo, chat_id, "full", max_pending=2).status == "queue_full"
+    page = repo.list_pending_chats()
+    assert page.chat_ids == [chat_id]
+    assert page.cursor is not None
+    assert repo.list_pending_chats(after=page.cursor).chat_ids == []
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :actor"), {"actor": admission_actor})
+    refused = _admit(repo, other_chat, "revoked")
+    assert (refused.status, refused.message_id, refused.turn_id) == ("refused", None, None)
+
+
+def test_accepted_retry_and_answer_finalization_use_the_same_lock_order(repo, engine, chat_id, admission_actor):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests._wait import wait_until
+
+    ChatSessionPgRepository(engine).set_sandbox_ref(chat_id, sandbox_id="sbx-1", runner_pid=1)
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    admitted = _admit(repo, chat_id, "retry-after-ack-loss")
+    assert (
+        repo.claim_pending_for_dispatch(
+            chat_id,
+            admitted.turn_id,
+            gateway=A,
+            generation=generation,
+            sandbox_id="sbx-1",
+            actor_user_id=admission_actor,
+        ).status
+        == "claimed"
+    )
+    assert repo.mark_delivered(chat_id, admitted.turn_id, A, generation)
+    finalizer_at_insert = threading.Event()
+    release_finalizer = threading.Event()
+    threads = {}
+    duplicate_pid = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        identity = threading.get_ident()
+        if identity == threads.get("duplicate") and not duplicate_pid:
+            duplicate_pid.append(conn.connection.driver_connection.info.backend_pid)
+        if identity == threads.get("finalizer") and statement.startswith("INSERT INTO chat_messages "):
+            finalizer_at_insert.set()
+            assert release_finalizer.wait(5)
+
+    def finalize():
+        threads["finalizer"] = threading.get_ident()
+        return repo.finalize_outcome(
+            chat_id, admitted.turn_id, A, generation, outcome="completed", reason=None, message=_message()
+        )
+
+    def duplicate():
+        threads["duplicate"] = threading.get_ident()
+        return _admit(repo, chat_id, "retry-after-ack-loss")
+
+    def duplicate_waits_for_turn():
+        if not duplicate_pid:
+            return False
+        with engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": duplicate_pid[0]}
+            ).scalar_one()
+
+    sa.event.listen(engine, "before_cursor_execute", observe)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            finalizing = pool.submit(finalize)
+            try:
+                assert finalizer_at_insert.wait(5)
+                retrying = pool.submit(duplicate)
+                assert wait_until(duplicate_waits_for_turn)
+            finally:
+                release_finalizer.set()
+            finalized = finalizing.result(timeout=5)
+            receipt = retrying.result(timeout=5)
+    finally:
+        release_finalizer.set()
+        sa.event.remove(engine, "before_cursor_execute", observe)
+    assert finalized.status == FINALIZE_APPLIED
+    assert (receipt.status, receipt.turn_id, receipt.message_id, receipt.outcome) == (
+        "duplicate",
+        admitted.turn_id,
+        admitted.message_id,
+        "completed",
+    )
+    messages = _assistant_rows(engine, chat_id)
+    assert [(message.role, message.content) for message in messages] == [("user", "question"), ("assistant", "answer")]
+    assert ChatSessionPgRepository(engine).get_session(chat_id).message_count == 2
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :actor"), {"actor": admission_actor})
+    revoked = _admit(repo, chat_id, "retry-after-ack-loss")
+    assert (revoked.status, revoked.turn_id, revoked.message_id) == ("refused", None, None)
+
+
+@pytest.fixture
+def pending_manager(tmp_path, monkeypatch, pg_engine_at_head):
+    from app import instance_config
+    from app.chat.persistence import ChatRepository
+    from app.coordination.factory import reset_coordination_for_tests
+    from src import db_pg
+    from src.duckdb_conn import _open_duckdb
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+    from tests.db_pg._schema_replay import url_string
+    from tests.test_chat_durable_turns import VerifyingProvider, _manager
+
+    monkeypatch.setenv("DATABASE_URL", url_string(pg_engine_at_head))
+    monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "runtime-data"))
+    settings = {"features": {"chat_durable_turns": True, "chat_early_admission": True}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    db_pg.dispose()
+    reset_coordination_for_tests()
+    conn = _open_duckdb(":memory:")
+    group = user_groups_repo().create("Pending readers")
+    resource_grants_repo().create(group["id"], "chat", "chat")
+    users_repo().create("pending-owner", "pending@example.com", "Pending owner")
+    user_group_members_repo().add_member("pending-owner", group["id"], "manual")
+
+    class GatedProvider(VerifyingProvider):
+        def __init__(self):
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def spawn(self, **kwargs):
+            self.entered.set()
+            await self.release.wait()
+            return await super().spawn(**kwargs)
+
+    provider = GatedProvider()
+    mgr = _manager(tmp_path, provider, ChatRepository(conn))
+    monkeypatch.setattr(mgr, "_maybe_start_auto_title", lambda live: None)
+    try:
+        yield mgr, provider, settings
+    finally:
+        conn.close()
+        db_pg.dispose()
+
+
+@pytest.mark.parametrize("mode", ["dispatch", "stop", "revoke", "notice_failure"])
+def test_managed_admission_survives_boot_and_only_the_claimed_question_reaches_stdin(pending_manager, mode):
+    from app.chat.early_admission import request_digest
+    from src.repositories import chat_turns_repo, users_repo
+    from tests.test_chat_durable_turns import _stop, _user_msgs
+
+    mgr, provider, settings = pending_manager
+    turns = chat_turns_repo()
+    if mode == "notice_failure":
+        broadcast = mgr._broadcast
+
+        async def interrupted_notice(live, frame):
+            if frame["type"] == "turn_state":
+                raise OSError("controlled notice delivery failure")
+            await broadcast(live, frame)
+
+        mgr._broadcast = interrupted_notice
+
+    async def run():
+        session = await mgr.create_session(user_email="pending@example.com", surface=Surface.WEB)
+        accepted = await mgr.admit_user_message(
+            session.id,
+            "synthetic queued question",
+            sender_email="pending@example.com",
+            client_msg_id="pending-one",
+            request_digest=request_digest("synthetic queued question", {}),
+            dispatch_options={},
+        )
+        assert accepted.status == "accepted"
+        assert session.id not in mgr._live and provider.spawned == []
+        assert turns.get_turn(session.id, accepted.turn_id)["exec_state"] == "pending"
+        from app.chat.runtime_handoff import history_messages
+
+        assert history_messages(mgr._repo, session) == []
+        mgr.schedule_pending_dispatch(session.id)
+        mgr.schedule_pending_dispatch(session.id)
+        try:
+            await asyncio.wait_for(provider.entered.wait(), 5)
+            assert turns.get_turn(session.id, accepted.turn_id)["exec_state"] == "pending"
+            if mode == "stop":
+                assert turns.request_stop(session.id, accepted.turn_id, "pending-owner").state == "stopped"
+                await mgr.publish_admitted_turn_state(session.id, accepted.turn_id)
+            elif mode == "revoke":
+                users_repo().update("pending-owner", active=False)
+            settings["features"]["chat_early_admission"] = False
+            provider.release.set()
+            await asyncio.wait_for(mgr._pending_dispatch_tasks[session.id], 5)
+            row = turns.get_turn(session.id, accepted.turn_id)
+            assert len(provider.spawned) == 1
+            frames = _user_msgs(provider.spawned[0])
+            if mode in ("dispatch", "notice_failure"):
+                assert len(frames) == 1 and frames[0]["turn_id"] == accepted.turn_id
+                assert "synthetic queued question" in frames[0]["text"]
+                assert row["exec_state"] == "delivered"
+                assert row["user_message_id"] == accepted.message_id
+                assert [m.id for m in history_messages(mgr._repo, session)] == [accepted.message_id]
+                await mgr._redeliver_pending_question(mgr._live[session.id])
+                assert _user_msgs(provider.spawned[0]) == frames
+            else:
+                assert frames == []
+                assert (row["exec_state"], row["evidence_source"]) == ("ended", "not_submitted")
+                assert row["outcome"] == ("stopped" if mode == "stop" else "not_answered")
+                assert history_messages(mgr._repo, session) == []
+            assert len([m for m in mgr._repo.list_messages(session.id) if m.role == "user"]) == 1
+        finally:
+            provider.release.set()
+            await mgr.shutdown(budget_s=5)
+            await _stop(mgr, provider)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("phase", ["before_claim", "after_claim_before_drain"])
+def test_pending_gateway_recovery_never_replays_an_already_claimed_question(
+    pending_manager, tmp_path, monkeypatch, phase
+):
+    import json
+
+    from app.chat import routing
+    from app.chat.early_admission import request_digest
+    from app.chat.runtime_handoff import history_messages
+    from src.repositories import chat_turns_repo
+    from tests.chat_fakes import FakeHandle, _wait_until
+    from tests.test_chat_durable_turns import _crash, _manager, _stop, _user_msgs
+
+    first, provider, _settings = pending_manager
+    gateway = {"id": "before-gateway"}
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: gateway["id"])
+    turns = chat_turns_repo()
+    written = asyncio.Event()
+    release_drain = asyncio.Event()
+    ordinary_spawn = provider.spawn
+
+    class HeldDrain(FakeHandle):
+        @property
+        def stdin(self):
+            outer = self
+
+            class Writer:
+                def write(self, data):
+                    outer._stdin_buf.append(data)
+                    if json.loads(data).get("type") == "user_msg":
+                        written.set()
+
+                async def drain(self):
+                    if written.is_set():
+                        await release_drain.wait()
+
+            return Writer()
+
+    async def spawn(**kwargs):
+        if phase == "after_claim_before_drain" and not provider.spawned:
+            handle = HeldDrain()
+            handle.sandbox_id = "held-before-drain"
+            provider.spawned.append(handle)
+            return handle
+        return await ordinary_spawn(**kwargs)
+
+    provider.spawn = spawn
+
+    async def run():
+        second = None
+        session = await first.create_session(user_email="pending@example.com", surface=Surface.WEB)
+        accepted = await first.admit_user_message(
+            session.id,
+            "first admitted question",
+            sender_email="pending@example.com",
+            client_msg_id="handoff-one",
+            request_digest=request_digest("first admitted question", {}),
+            dispatch_options={},
+        )
+        first.schedule_pending_dispatch(session.id)
+        try:
+            if phase == "before_claim":
+                await asyncio.wait_for(provider.entered.wait(), 5)
+            else:
+                await asyncio.wait_for(written.wait(), 5)
+                assert turns.get_turn(session.id, accepted.turn_id)["exec_state"] == "reserved"
+            next_question = await first.admit_user_message(
+                session.id,
+                "second admitted question",
+                sender_email="pending@example.com",
+                client_msg_id="handoff-two",
+                request_digest=request_digest("second admitted question", {}),
+                dispatch_options={},
+            )
+            first._pending_dispatch_poll.cancel()
+            first._pending_dispatch_tasks[session.id].cancel()
+            await asyncio.gather(
+                first._pending_dispatch_poll, first._pending_dispatch_tasks[session.id], return_exceptions=True
+            )
+            for live in first._live.values():
+                _crash(live)
+            first._live.clear()
+            old_generation = turns.get_owner(session.id)["generation"]
+            gateway["id"] = "after-gateway"
+            second = _manager(tmp_path / "successor", provider, first._repo)
+            await second._dispatch_pending_chat(session.id)
+            assert turns.get_owner(session.id)["generation"] == old_generation
+            assert session.id not in second._live
+            _expire(turns._engine, session.id)
+            routing.release_session(session.id, "before-gateway")
+            provider.release.set()
+            second.start_idle_reaper()
+            assert await _wait_until(
+                lambda: any(
+                    frame["turn_id"] == next_question.turn_id
+                    for handle in provider.spawned
+                    for frame in _user_msgs(handle)
+                ),
+                timeout=8,
+            )
+            dispatch = second._pending_dispatch_tasks.get(session.id)
+            if dispatch is not None:
+                await asyncio.wait_for(dispatch, 5)
+            frames = [frame for handle in provider.spawned for frame in _user_msgs(handle)]
+            assert [frame["turn_id"] for frame in frames] == [accepted.turn_id, next_question.turn_id]
+            latest = second._live[session.id]
+            owner = turns.get_owner(session.id)
+            assert owner["owner_gateway"] == "after-gateway" and owner["generation"] > old_generation
+            if phase == "after_claim_before_drain":
+                assert [frame["turn_id"] for frame in _user_msgs(latest.handle)] == [next_question.turn_id]
+                assert turns.get_turn(session.id, accepted.turn_id)["outcome"] == "interrupted"
+            assert turns.get_turn(session.id, next_question.turn_id)["exec_state"] == "delivered"
+            await second._redeliver_pending_question(latest)
+            assert [frame["turn_id"] for handle in provider.spawned for frame in _user_msgs(handle)] == [
+                accepted.turn_id,
+                next_question.turn_id,
+            ]
+            assert {message.id for message in history_messages(first._repo, session)} >= {
+                accepted.message_id,
+                next_question.message_id,
+            }
+        finally:
+            provider.release.set()
+            release_drain.set()
+            if second is not None:
+                await second.shutdown(budget_s=5)
+                await _stop(second, provider)
+            await first.shutdown(budget_s=5)
+            await _stop(first, provider)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("refusal", ["runner_not_ready", "admission_disabled"])
+def test_saved_pending_deadline_or_withdrawn_prerequisite_settles_without_boot(
+    pending_manager, pg_engine_at_head, refusal
+):
+    from app.chat.durable_turns import turn_snapshot
+    from app.chat.early_admission import request_digest
+    from src.repositories import chat_turns_repo
+
+    mgr, provider, settings = pending_manager
+    turns = chat_turns_repo()
+
+    async def run():
+        session = await mgr.create_session(user_email="pending@example.com", surface=Surface.WEB)
+        accepted = await mgr.admit_user_message(
+            session.id,
+            "question that cannot start",
+            sender_email="pending@example.com",
+            client_msg_id="cannot-start",
+            request_digest=request_digest("question that cannot start", {}),
+            dispatch_options={},
+        )
+        if refusal == "runner_not_ready":
+            with pg_engine_at_head.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_turns SET admission_payload = jsonb_set(admission_payload, "
+                        "'{start_deadline_at}', to_jsonb((now() - interval '1 second')::text)) WHERE turn_id = :turn"
+                    ),
+                    {"turn": accepted.turn_id},
+                )
+        else:
+            settings["features"]["chat_durable_turns"] = False
+        try:
+            mgr.schedule_pending_dispatch(session.id)
+            await asyncio.wait_for(mgr._pending_dispatch_tasks[session.id], 5)
+            assert provider.spawned == [] and not provider.entered.is_set()
+            row = turns.get_turn(session.id, accepted.turn_id)
+            assert (row["outcome"], row["outcome_reason"], row["evidence_source"]) == (
+                "not_answered",
+                refusal,
+                "not_submitted",
+            )
+            snapshot = turn_snapshot(session.id, [accepted.turn_id])
+            assert snapshot.tracked and snapshot.records[0]["state"] == "not_answered"
+        finally:
+            await mgr.shutdown(budget_s=5)
+
+    asyncio.run(run())
+
+
+def test_restore_history_excludes_admission_committed_while_the_transcript_is_read(pending_manager, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.early_admission import request_digest
+    from app.chat.runtime_handoff import history_messages
+    from src.repositories import chat_turns_repo
+
+    mgr, _provider, _settings = pending_manager
+    session = mgr._repo.create_session(user_email="pending@example.com", surface=Surface.WEB)
+    mgr._repo.append_message(session_id=session.id, role="assistant", content="earlier answer")
+    original = mgr._repo.list_messages
+    accepted = []
+
+    def concurrent_page(*args, **kwargs):
+        if not accepted:
+            accepted.append(
+                chat_turns_repo().admit_user_turn(
+                    session.id,
+                    sender_email="pending@example.com",
+                    actor_user_id="pending-owner",
+                    client_msg_id="during-restore",
+                    content="pending question must not seed history",
+                    request_digest=request_digest("pending question must not seed history", {}),
+                    admission_payload={},
+                    start_deadline_at=datetime.now(UTC) + timedelta(seconds=120),
+                    max_pending=8,
+                    concurrency_limit=5,
+                )
+            )
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mgr._repo, "list_messages", concurrent_page)
+    restored = history_messages(mgr._repo, session)
+    assert accepted[0].status == "accepted"
+    assert [message.content for message in restored] == ["earlier answer"]
+    assert mgr._provider.spawned == []
+
+
+def test_cancellation_during_pending_claim_owns_the_unknown_commit_and_settles_no_input(
+    pending_manager, pg_engine_at_head
+):
+    import threading
+
+    from app.chat.early_admission import request_digest
+    from src.repositories import chat_turns_repo
+    from tests.test_chat_durable_turns import _stop, _user_msgs
+
+    mgr, provider, _settings = pending_manager
+    entered, release = threading.Event(), threading.Event()
+    turns = chat_turns_repo()
+
+    def gate(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("UPDATE chat_turns SET exec_state = 'reserved'"):
+            entered.set()
+            assert release.wait(5)
+
+    async def run():
+        session = await mgr.create_session(user_email="pending@example.com", surface=Surface.WEB)
+        accepted = await mgr.admit_user_message(
+            session.id,
+            "never submitted",
+            sender_email="pending@example.com",
+            client_msg_id="claim-cancel",
+            request_digest=request_digest("never submitted", {}),
+            dispatch_options={},
+        )
+        sa.event.listen(turns._engine, "before_cursor_execute", gate)
+        provider.release.set()
+        mgr.schedule_pending_dispatch(session.id)
+        dispatch = mgr._pending_dispatch_tasks[session.id]
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            dispatch.cancel()
+            progressed = asyncio.Event()
+            asyncio.get_running_loop().call_soon(progressed.set)
+            await progressed.wait()
+            assert not dispatch.done() and mgr._durable._pending_claims
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await dispatch
+            row = turns.get_turn(session.id, accepted.turn_id)
+            assert (row["exec_state"], row["outcome"], row["evidence_source"]) == (
+                "ended",
+                "not_answered",
+                "not_submitted",
+            )
+            assert len(provider.spawned) == 1 and _user_msgs(provider.spawned[0]) == []
+        finally:
+            release.set()
+            sa.event.remove(turns._engine, "before_cursor_execute", gate)
+            await mgr.shutdown(budget_s=5)
+            await _stop(mgr, provider)
+
+    asyncio.run(run())
+
+
+def test_pending_scan_passes_blocked_prefix_and_reaches_ready_chats_beyond_its_first_page(pending_manager, monkeypatch):
+    import threading
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat import manager as manager_module
+    from app.chat.early_admission import request_digest
+    from src.repositories import chat_turns_repo
+    from tests.test_chat_durable_turns import _stop, _user_msgs
+
+    mgr, provider, _settings = pending_manager
+    turns = chat_turns_repo()
+    ready = {}
+    for index in range(101):
+        chat = mgr._repo.create_session(
+            user_email="pending@example.com", surface=Surface.WEB, session_id=f"chat_fair_{index:03d}"
+        )
+        accepted = turns.admit_user_turn(
+            chat.id,
+            sender_email="pending@example.com",
+            actor_user_id="pending-owner",
+            client_msg_id="fair-submit",
+            content=f"fair question {index}",
+            request_digest=request_digest(f"fair question {index}", {}),
+            admission_payload={},
+            start_deadline_at=datetime.now(UTC) + timedelta(seconds=120),
+            max_pending=8,
+            concurrency_limit=None,
+        )
+        assert accepted.status == "accepted"
+        if index in (8, 100):
+            ready[chat.id] = accepted.turn_id
+        else:
+            assert turns.acquire_owner(chat.id, "foreign-gateway", 600) is not None
+    paused, release = threading.Event(), threading.Event()
+    scans = []
+    original = type(turns).list_pending_chats
+
+    def bounded_scan(self, *args, **kwargs):
+        scans.append(1)
+        if len(scans) == 4:
+            paused.set()
+            assert release.wait(10)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(turns), "list_pending_chats", bounded_scan)
+    monkeypatch.setattr(manager_module, "_INBOUND_POLL_INTERVAL_SEC", 0)
+
+    async def run():
+        mgr._start_pending_dispatcher()
+        try:
+            assert await asyncio.to_thread(paused.wait, 10)
+            provider.release.set()
+            pending = list(mgr._pending_dispatch_tasks.values())
+            if pending:
+                await asyncio.wait_for(asyncio.gather(*pending), 5)
+            assert set(ready) <= set(mgr._live)
+            frames = [frame for handle in provider.spawned for frame in _user_msgs(handle)]
+            assert {frame["turn_id"] for frame in frames} == set(ready.values())
+            assert len(frames) == 2 and len(provider.spawned) == 2
+            assert all(
+                turns.get_turn(chat_id, turn_id)["exec_state"] == "delivered" for chat_id, turn_id in ready.items()
+            )
+        finally:
+            release.set()
+            provider.release.set()
+            await mgr.shutdown(budget_s=5)
+            await _stop(mgr, provider)
+
+    asyncio.run(run())

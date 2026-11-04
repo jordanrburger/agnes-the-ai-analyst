@@ -18,7 +18,7 @@ conftest.py so the same assertions run against both DuckDB and Postgres.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -310,6 +310,240 @@ def test_cost_breakdown_sums_completion_timing(sessions, messages):
     assert row["llm_ttfb_ms"] == 1000
     assert row["timing_recorded_messages"] == 2
     assert row["messages"] == 3
+
+
+@pytest.mark.parametrize("observed", [2, 1, 0])
+def test_routed_cost_counts_each_surviving_turn_once_and_never_reprices(sessions, messages, engine, observed):
+    from src.chat_cost import build_payload
+    from src.repositories.llm_calls_pg import LlmCallsPgRepository
+    from tests.db_pg.test_llm_calls_pg import _routing_intent, _row
+
+    session = sessions.create_session(user_email="routing@test.com", surface=Surface.WEB)
+    other = sessions.create_session(user_email="other@test.com", surface=Surface.WEB)
+    calls = [
+        _row(session_id=session.id, turn_id="same", model=model) for model in ("claude-haiku-5-5", "claude-opus-5-5")
+    ]
+    for call, cost in zip(calls, (0.125, 0.875)):
+        call["cost_usd"] = cost
+        _routing_intent(engine, session.id, "same", call["id"])
+    ledger = LlmCallsPgRepository(engine)
+    ledger.insert_batch(calls[:observed])
+    for sid, turn in ((session.id, "same"), (session.id, "same"), (other.id, "same")):
+        messages.append_message(
+            session_id=sid,
+            turn_id=turn,
+            role="assistant",
+            content="answer",
+            model="mixed",
+            tokens_in=1_000_000,
+            tokens_out=1_000_000,
+            cache_read_tokens=0,
+            cache_creation_tokens=0,
+        )
+    old = messages.append_message(session_id=session.id, turn_id="old", role="assistant", content="old", model="mixed")
+    _routing_intent(engine, session.id, "old", "missing-old")
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_messages SET created_at = :ts WHERE id = :id"),
+            {"id": old.id, "ts": cutoff - timedelta(days=2)},
+        )
+    payload = build_payload(
+        messages.cost_breakdown(since=cutoff, user_email="routing@test.com"), window="1d", since=cutoff
+    )
+    assert payload["totals"]["messages"] == 1
+    assert payload["totals"]["input_tokens"] == observed * 100
+    assert payload["totals"]["cost_usd"] == ({2: 1.0, 1: 0.125, 0: None}[observed])
+    assert payload["totals"]["cost_complete"] is (observed == 2)
+    assert payload["sessions"][0]["cost_source"] == "call_ledger"
+    assert payload["sessions"][0]["priced_as"] is None
+    assert payload["sessions"][0]["cost_accounting"] == ({2: "recorded", 1: "partial", 0: "unavailable"}[observed])
+    assert payload["sessions"][0]["timing_accounting"] == ({2: "recorded", 1: "partial", 0: "unavailable"}[observed])
+    from app.api.chat_models import ChatCost
+
+    assert ChatCost.model_validate(payload).totals.cost_usd == payload["totals"]["cost_usd"]
+    from src.conversation_export import _routed_export_calls, build_conversation_record
+
+    exported_messages = [{"role": "assistant", "turn_id": "same", "model": "claude-haiku-5-5", "tokens_in": 2_000_000}]
+    exported_calls = _routed_export_calls(
+        ledger, session.id, exported_messages, ledger.totals_for_sessions([session.id]).get(session.id)
+    )
+    exported = build_conversation_record(
+        {"id": session.id}, exported_messages, exported_calls, [], [], content_mode="full"
+    )
+    assert exported["total_cost"] == ({2: 1.0, 1: 0.125, 0: None}[observed])
+    assert exported["cost_status"] == ({2: "ledger", 1: "partial", 0: "unavailable"}[observed])
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_messages WHERE session_id = :sid"), {"sid": session.id})
+    assert messages.cost_breakdown(session_id=session.id, limit=None) == []
+
+
+@pytest.mark.parametrize("latencies", [(7, 7), (7, None), (None, None)])
+def test_routed_cost_includes_unselected_utility_calls_and_ledger_timing(
+    sessions, messages, engine, monkeypatch, latencies
+):
+    from src import db_pg
+    from src.chat_cost import build_payload
+    from src.conversation_export import _routed_export_calls, build_conversation_record
+    from src.repositories.llm_calls_pg import LlmCallsPgRepository
+    from src.routed_usage import routed_turn_usage
+    from tests.db_pg.test_llm_calls_pg import _routing_intent, _row
+
+    monkeypatch.setenv("AGNES_DB_URL", str(engine.url))
+    db_pg.dispose()
+    session = sessions.create_session(user_email="utility@test.com", surface=Surface.WEB)
+    legacy_session = sessions.create_session(user_email="legacy@test.com", surface=Surface.WEB)
+    provider = _row(session_id=session.id, turn_id="utility", model="claude-sonnet-5-5")
+    utility = _row(session_id=session.id, turn_id="utility", model="claude-opus-5-5", purpose="compaction")
+    provider.update(cost_usd=0.17, latency_ms=latencies[0])
+    utility.update(cost_usd=0.83, latency_ms=latencies[1])
+    _routing_intent(engine, session.id, "utility", provider["id"])
+    ledger = LlmCallsPgRepository(engine)
+    ledger.insert_batch(
+        [provider, utility, _row(session_id=legacy_session.id, turn_id="utility", purpose="compaction")]
+    )
+    messages.append_message(
+        session_id=session.id,
+        turn_id="utility",
+        role="assistant",
+        content="answer",
+        model="claude-sonnet-5-5",
+        tokens_in=2_000_000,
+        llm_calls=1 if latencies[0] is None else None,
+        llm_duration_ms=1000 if latencies[0] is None else None,
+    )
+    try:
+        usage = routed_turn_usage(session.id, "utility")
+        assert usage["cost_usd"] == 1.0
+        assert usage["cost_complete"] is False
+        assert usage["model"] == "routed"
+        assert set(usage["models"]) == {"claude-sonnet-5-5", "claude-opus-5-5"}
+        assert usage["expected_call_ids"] == [provider["id"]]
+        assert set(usage["observed_call_ids"]) == {provider["id"], utility["id"]}
+        assert usage["usage"]["input_tokens"] == 200
+        assert usage["usage"]["llm_calls"] == 2
+        assert routed_turn_usage(legacy_session.id, "utility") is None
+        payload = build_payload(messages.cost_breakdown(session_id=session.id, limit=None), window="all", since=None)
+        row = payload["sessions"][0]
+        assert row["cost_usd"] == 1.0
+        assert row["cost_accounting"] == "partial"
+        assert row["llm_duration_ms"] == sum(latency or 0 for latency in latencies)
+        assert row["timing_accounting"] == ("unavailable" if latencies == (None, None) else "partial")
+        assert row["avg_completion_ms"] == (None if latencies == (None, None) else 7)
+        assert payload["totals"]["avg_completion_ms"] == row["avg_completion_ms"]
+        exported_messages = [{"role": "assistant", "turn_id": "utility", "model": "routed", "tokens_in": 2_000_000}]
+        exported = build_conversation_record(
+            {"id": session.id},
+            exported_messages,
+            _routed_export_calls(
+                ledger, session.id, exported_messages, ledger.totals_for_sessions([session.id])[session.id]
+            ),
+            [],
+            [],
+            content_mode="full",
+        )
+        assert exported["total_cost"] == 1.0
+        assert exported["cost_status"] == "partial"
+    finally:
+        db_pg.dispose()
+
+
+@pytest.mark.pg_only
+@pytest.mark.parametrize("accounting", ["unavailable", "partial", "recorded"])
+def test_cost_cli_formats_real_endpoint_accounting(seeded_app_both, monkeypatch, accounting):
+    import contextlib
+    import json
+
+    from fastapi.testclient import TestClient
+
+    import cli.client
+    from app.chat.persistence import ChatRepository
+    from cli.commands import admin_usage
+    from cli.main import app as cli_app
+    from src.db_pg import get_engine
+    from src.duckdb_conn import _open_duckdb
+    from src.repositories import (
+        chat_message_repo,
+        chat_session_repo,
+        llm_calls_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+    from tests._cli import CliRunner
+    from tests.db_pg.test_llm_calls_pg import _routing_intent, _row
+
+    http = seeded_app_both["client"]
+    group = user_groups_repo().create("Cost readers")
+    resource_grants_repo().create(group["id"], "chat", "chat")
+    user_group_members_repo().add_member("analyst1", group["id"], "manual")
+    session = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    if accounting != "recorded":
+        _routing_intent(get_engine(), session.id, "missing", "unobserved-call")
+        chat_message_repo().append_message(
+            session_id=session.id, turn_id="missing", role="assistant", content="partial", model="routed"
+        )
+    if accounting != "unavailable":
+        rows = [
+            _row(session_id=session.id, turn_id="recorded", model=model)
+            for model in ("claude-haiku-5-5", "claude-opus-5-5")
+        ]
+        for row, cost in zip(rows, (0.005, 0.0075)):
+            row["cost_usd"] = cost
+            _routing_intent(get_engine(), session.id, "recorded", row["id"])
+        llm_calls_repo().insert_batch(rows)
+        chat_message_repo().append_message(
+            session_id=session.id, turn_id="recorded", role="assistant", content="answer", model="mixed"
+        )
+    conn = _open_duckdb(":memory:")
+    http.app.state.chat_repo = ChatRepository(conn)
+    token = seeded_app_both["analyst_token"]
+    clients = []
+
+    def transport_client(timeout=30.0):
+        client = TestClient(http.app, base_url="http://testserver", headers={"Authorization": f"Bearer {token}"})
+        clients.append(client)
+        return client
+
+    @contextlib.contextmanager
+    def transport_context(timeout=30.0):
+        with contextlib.closing(transport_client(timeout)) as client:
+            yield client
+
+    monkeypatch.setattr(cli.client, "get_client", transport_context)
+    monkeypatch.setattr(admin_usage, "get_client", transport_client)
+    runner = CliRunner()
+    try:
+        outputs = []
+        for args, path, params, token_key in (
+            (["chat", "cost", session.id], f"/api/chat/sessions/{session.id}/cost", {"window": "all"}, "analyst_token"),
+            (
+                ["admin", "telemetry", "chat-cost"],
+                "/api/admin/telemetry/chat-cost",
+                {"window": "all", "limit": 20},
+                "admin_token",
+            ),
+        ):
+            token = seeded_app_both[token_key]
+            reference = http.get(path, params=params, headers={"Authorization": f"Bearer {token}"})
+            assert reference.status_code == 200, reference.text
+            text = runner.invoke(cli_app, [*args, "--window", "all"])
+            outputs.append(text)
+            raw = runner.invoke(cli_app, [*args, "--window", "all", "--json"])
+            assert raw.exit_code == 0, repr(raw.exception)
+            assert json.loads(raw.output) == reference.json()
+        assert [result.exit_code for result in outputs] == [0, 0], [repr(result.exception) for result in outputs]
+        for result in outputs:
+            if accounting != "recorded":
+                assert "unavailable" in result.output
+                assert "$0.0000" not in result.output
+            if accounting != "unavailable":
+                assert "$0.0125" in result.output
+            assert ("partial" in result.output) is (accounting == "partial")
+    finally:
+        for client in clients:
+            client.close()
+        conn.close()
 
 
 def test_list_messages_and_after_id(sessions, messages):
@@ -872,11 +1106,6 @@ def test_sandbox_ref_roundtrip_after_messages(_chat_env):
 
 
 def test_relay_protocol_version_roundtrip(_chat_env):
-    """Tier 1 restart-invariant sandbox reuse: ``set_sandbox_ref`` stamps
-    ``relay_protocol_version`` with ``RELAY_PROTOCOL_VERSION`` on both
-    backends, and ``clear_sandbox_ref`` clears it back to NULL alongside
-    the other three sandbox columns. A brand-new session starts with NULL
-    (unknown/legacy)."""
     from app.chat.types import RELAY_PROTOCOL_VERSION
 
     repo = _chat_env
@@ -884,6 +1113,8 @@ def test_relay_protocol_version_roundtrip(_chat_env):
     assert repo.get_session(s.id).relay_protocol_version is None
 
     repo.set_sandbox_ref(s.id, sandbox_id="sbx_relay", runner_pid=42)
+    assert repo.get_session(s.id).relay_protocol_version is None
+    assert repo.confirm_runner_protocol(s.id, sandbox_id="sbx_relay", runner_pid=42, version=RELAY_PROTOCOL_VERSION)
     got = repo.get_session(s.id)
     assert got.relay_protocol_version == RELAY_PROTOCOL_VERSION
 

@@ -243,9 +243,16 @@ def test_sanitize_drops_first_party_only_betas():
     assert dropped == ("advisor-tool-2026-03-01",)
 
 
-def test_sanitize_keeps_vertex_supported_betas():
-    kept, dropped = bv.sanitize_beta_header("interleaved-thinking-2025-05-14, context-1m-2025-08-07")
-    assert kept == "interleaved-thinking-2025-05-14, context-1m-2025-08-07"
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("interleaved-thinking-2025-05-14, context-1m-2025-08-07", id="existing-thinking-and-context"),
+        pytest.param("thinking-binding-controls-2026-08-01", id="copilot-preserved-thinking"),
+    ],
+)
+def test_sanitize_keeps_vertex_supported_betas(value):
+    kept, dropped = bv.sanitize_beta_header(value)
+    assert kept == value
     assert dropped == ()
 
 

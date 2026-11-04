@@ -559,7 +559,17 @@ def test_list_under_kai_agent_with_a_sandbox_still_reaches_the_engine(
     def _handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"entries": [{"name": "report.txt", "path": "report.txt", "type": "file", "size": 5}]},
+            json={
+                "entries": [
+                    {"name": "report.txt", "path": "report.txt", "type": "file", "size": 5},
+                    {
+                        "name": "events.jsonl",
+                        "path": ".agnes-runtime/copilot/session-state/conversation/events.jsonl",
+                        "type": "file",
+                        "size": 12,
+                    },
+                ]
+            },
         )
 
     monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
@@ -1224,44 +1234,71 @@ def test_thumb_releases_its_permit_after_every_outcome(
 
 @pytest.mark.parametrize(
     "relative",
-    ["native-session.sqlite3", "native-session.sqlite3-wal", "native-session.sqlite3-shm", "skills/example/SKILL.md"],
+    [
+        ".agnes/native-session.sqlite3",
+        ".agnes/native-session.sqlite3-wal",
+        ".agnes/native-session.sqlite3-shm",
+        ".agnes/skills/example/SKILL.md",
+        ".agnes-runtime/copilot/session-state/conversation/events.jsonl",
+    ],
 )
 def test_native_runtime_state_is_not_a_deliverable(client: TestClient, session_dir: Path, relative: str) -> None:
-    private = session_dir / ".agnes" / relative
+    private = session_dir / relative
     private.parent.mkdir(parents=True, exist_ok=True)
     private.write_bytes(b"private runtime state")
     output = session_dir / "outputs" / "report.csv"
     output.parent.mkdir()
     output.write_bytes(b"value\n7\n")
+    ordinary = session_dir / ".personal-notes.txt"
+    ordinary.write_bytes(b"user notes")
     base = f"/api/chat/sessions/{CHAT_ID}/files"
 
+    for route in ("download", "preview", "raw"):
+        assert client.get(f"{base}/{route}", params={"path": relative}).status_code == 404
+    for route in ("save-artefact", "publish"):
+        assert client.post(f"{base}/{route}", json={"path": relative}).status_code == 404
     listed = client.get(base)
     assert listed.status_code == 200
-    assert {entry["path"] for entry in listed.json()["files"]} == {"outputs/report.csv"}
-    for route in ("download", "preview", "raw"):
-        assert client.get(f"{base}/{route}", params={"path": f".agnes/{relative}"}).status_code == 404
-    for route in ("save-artefact", "publish"):
-        assert client.post(f"{base}/{route}", json={"path": f".agnes/{relative}"}).status_code == 404
+    assert {entry["path"] for entry in listed.json()["files"]} == {"outputs/report.csv", ".personal-notes.txt"}
     assert client.get(f"{base}/download", params={"path": "outputs/report.csv"}).content == output.read_bytes()
+    assert client.get(f"{base}/download", params={"path": ordinary.name}).content == ordinary.read_bytes()
     assert private.read_bytes() == b"private runtime state"
 
 
-def test_native_runtime_state_cannot_be_exposed_through_aliases(client: TestClient, session_dir: Path) -> None:
-    private = session_dir / ".agnes" / "skills" / "example" / "SKILL.md"
+@pytest.mark.parametrize(
+    ("root", "relative"),
+    [
+        (".agnes", "skills/example/SKILL.md"),
+        (".agnes-runtime", "copilot/session-state/conversation/events.jsonl"),
+    ],
+)
+@pytest.mark.parametrize("location", ["session", "workspace", "linked-root"])
+def test_native_runtime_state_cannot_be_exposed_through_aliases(
+    client: TestClient, session_dir: Path, root: str, relative: str, location: str
+) -> None:
+    workspace = (session_dir / ".claude").resolve().parent
+    private_root = workspace / root if location == "workspace" else session_dir / root
+    if location == "linked-root":
+        private_root = workspace / "runtime-state"
+        (session_dir / root).symlink_to(private_root, target_is_directory=True)
+    private = private_root / relative
     private.parent.mkdir(parents=True)
     private.write_bytes(b"private runtime instructions")
-    (session_dir / "state-alias").symlink_to(session_dir / ".agnes", target_is_directory=True)
+    (session_dir / "state-alias").symlink_to(private_root, target_is_directory=True)
     (session_dir / "export.md").symlink_to(private)
+    ordinary = session_dir / "notes.txt"
+    ordinary.write_bytes(b"user notes")
     base = f"/api/chat/sessions/{CHAT_ID}/files"
 
-    listed = client.get(base)
-    assert listed.status_code == 200
-    assert listed.json()["files"] == []
-    for path in ("state-alias/skills/example/SKILL.md", "export.md"):
+    for path in (f"state-alias/{relative}", "export.md"):
         for route in ("download", "preview"):
             assert client.get(f"{base}/{route}", params={"path": path}).status_code == 404
         for route in ("save-artefact", "publish"):
             assert client.post(f"{base}/{route}", json={"path": path}).status_code == 404
+    listed = client.get(base)
+    assert listed.status_code == 200
+    assert {entry["path"] for entry in listed.json()["files"]} == {ordinary.name}
+    assert client.get(f"{base}/download", params={"path": ordinary.name}).content == ordinary.read_bytes()
     assert private.read_bytes() == b"private runtime instructions"
 
 

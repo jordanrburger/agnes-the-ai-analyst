@@ -46,7 +46,17 @@ def deliver_watch_relay(delivery: dict[str, Any]) -> str:
     )
 
 
-ADAPTERS: dict[str, Adapter] = {"webhook": deliver_webhook, "watch_relay": deliver_watch_relay}
+def deliver_background_topic(delivery: dict[str, Any]) -> str:
+    from app.chat.copilot_background_runs import deliver_result
+
+    return deliver_result(delivery)
+
+
+ADAPTERS: dict[str, Adapter] = {
+    "webhook": deliver_webhook,
+    "watch_relay": deliver_watch_relay,
+    "background_topic": deliver_background_topic,
+}
 
 
 def run_agent_job_deliveries(

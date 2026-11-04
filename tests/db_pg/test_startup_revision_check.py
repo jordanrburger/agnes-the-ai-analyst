@@ -671,3 +671,118 @@ def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_und
     head, _prev = _head_and_prev()
     with pg_under_app.connect() as conn:
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
+@pytest.mark.parametrize("stranded", ["0465_chat_early_admission", "0466_copilot_background_runs"])
+def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_ancestors(
+    pg_under_app, stranded, caplog
+):
+    import json
+
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.environment import EnvironmentContext
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0463_agent_exchanges")
+    script = ScriptDirectory.from_config(cfg)
+    branch_revisions = ["0464_ops_turn_outcomes", "0470_chat_early_admission"]
+    if stranded == "0466_copilot_background_runs":
+        branch_revisions.append("0471_copilot_background_runs")
+    with pg_under_app.begin() as conn:
+        context = MigrationContext.configure(conn, environment_context=EnvironmentContext(cfg, script))
+        with Operations.context(context):
+            for revision_id in branch_revisions:
+                script.get_revision(revision_id).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('repair-user', 'repair@example.com')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface) "
+                "VALUES ('repair-chat', 'repair@example.com', 'web')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_messages (id, session_id, role, content) "
+                "VALUES ('repair-message', 'repair-chat', 'user', 'Continue this work')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, user_email, exec_state, "
+                "user_message_id, admission_payload) VALUES ('repair-chat', 'repair-pending', 1, NULL, "
+                "'repair@example.com', 'pending', 'repair-message', CAST(:payload AS jsonb))"
+            ),
+            {
+                "payload": json.dumps(
+                    {
+                        "v": 1,
+                        "actor_user_id": "repair-user",
+                        "request_digest": "a" * 64,
+                        "dispatch": {"text": "Continue this work"},
+                        "start_deadline_at": "2099-01-01T00:00:00+00:00",
+                        "client_msg_id": "repair-client-message",
+                    }
+                )
+            },
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO jobs (id, kind, payload_json, created_at) "
+                "VALUES ('repair-job', 'background_work', :payload, now())"
+            ),
+            {"payload": json.dumps({"goal": "finish"})},
+        )
+        preserved = ["users", "chat_sessions", "chat_messages", "chat_turns", "jobs"]
+        if stranded == "0466_copilot_background_runs":
+            conn.execute(
+                sa.text(
+                    "INSERT INTO copilot_background_runs (job_id, run_id, parent_session_id, parent_turn_id, "
+                    "actor_user_id, agent_id, invocation_id, goal_digest, owner_gateway, owner_generation, "
+                    "sandbox_id, runner_pid, limits, session_ids, updates) VALUES ('repair-job', 'repair-run', "
+                    "'repair-chat', 'repair-parent-turn', 'repair-user', 'repair-agent', 'repair-invocation', "
+                    ":digest, 'repair-gateway', 7, 'repair-sandbox', 123, '{}', "
+                    "CAST(:sessions AS jsonb), CAST(:updates AS jsonb))"
+                ),
+                {
+                    "digest": "b" * 64,
+                    "sessions": json.dumps(["repair-chat"]),
+                    "updates": json.dumps([{"message": "Working"}]),
+                },
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_job_deliveries (id, job_id, event_id, destination_type, destination_id, "
+                    "payload_json, next_attempt_at) VALUES ('repair-delivery', 'repair-job', 'repair-event', "
+                    "'background_topic', 'repair-chat', '{}', now())"
+                )
+            )
+            preserved.extend(["copilot_background_runs", "agent_job_deliveries"])
+        before = {
+            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
+        }
+
+    ensure_pg_at_head()
+    ensure_pg_at_head()
+
+    with pg_under_app.connect() as conn:
+        after = {
+            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
+        }
+    assert after == before
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("copilot_background_runs")
+    assert inspector.has_table("artifact_spaces")
+    assert not inspector.has_table("artifact_collections")
+    assert inspector.has_table("data_app_user_tags")
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
+    assert "kind" in {c["name"] for c in inspector.get_columns("home_pins")}
+    assert "route_hop" in {c["name"] for c in inspector.get_columns("llm_calls")}
+    assert _current_revision(pg_under_app) == script.get_current_head()
+    assert "looks already applied" not in caplog.text

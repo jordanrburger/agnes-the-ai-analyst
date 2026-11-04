@@ -270,6 +270,13 @@ session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
 
+A durable session renews its exact gateway and owner generation before
+checking the paused runner's protocol or choosing a replacement. An expired
+lease can be renewed while that owner still holds the row. A successor
+owner fences the local session; a database failure or cancellation leaves
+the existing runner references intact. Cancellation settles the owned
+database operation before releasing the resume lock.
+
 **Silent sockets.** A socket can stay `OPEN` in the browser after the path to
 the server has gone (a half-open TCP connection after a network change or a
 laptop sleep), so no `close` event ever starts that reconnect. The page sends
@@ -283,6 +290,13 @@ waiting for its `user_message_ack`, mean the socket is alive but the page
 missed the turn's end. Either way the page drops the socket and runs the
 ordinary reconnect, whose ticket, `ready` frame and history check bring the
 transcript and the working state back in line.
+
+Temporary ticket failures (network errors and HTTP 502/503/504), deferred
+ownership takeover and repeated abnormal socket closes use the bounded
+two-minute recovery window. A `ready` frame or heartbeat response resets the
+retry budget. Recovery never replays accepted questions. Late engine errors
+are associated with the active turn, so a connection error after completion
+cannot turn a saved successful answer into a failed answer.
 
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
@@ -342,7 +356,13 @@ compose recreate stops the app first.
 
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
-drains): pausing N sandboxes is N round-trips, and overrunning the
+drains). The deadline starts before owned workspace preparation is settled.
+Shutdown first refuses new preparation, cancels its waiters and waits for
+started preparation workers to finish, so they cannot keep writing files or
+using repositories after teardown. A synchronous worker cannot be forcibly
+cancelled; a blocked filesystem or database operation can therefore extend
+this settlement beyond the nominal budget. Session draining then uses only
+the time remaining. Pausing N sandboxes is N round-trips, and overrunning the
 container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
 Sessions the budget does not reach are left exactly as a hard stop would
 leave them — a pause-mode row still carries its sandbox refs, so the next
@@ -368,13 +388,32 @@ against `APPROVED_HARNESSES` at boot (unknown explicit values refuse
 chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
-instead of crashing). `claude-code` (the claude-agent-sdk CLI) is the
-only production harness; the platform deliberately leans on its
-ecosystem — skills, marketplace re-serving, hooks — so a second adapter
-is a when-needed decision, not a roadmap item. The seam exists so that
-decision doesn't require an architecture change. (The seam governs the
-native sandbox runner, i.e. the `docker` provider; the kai-agent engine
-owns its own agent loop.)
+instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
+`copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
+with model requests still passing through the Agnes broker. Select
+`chat.provider: docker` and `chat.harness: copilot` to enable its conversation
+capabilities together. Copilot requires Postgres with its durable-turn and
+agent-job schema, plus sandbox contract `10` or newer; startup refuses an
+unsupported selection. See
+[the sandbox image contract](#keep-the-sandbox-image-fresh-docker-provider).
+The seam governs the native sandbox runner on the `docker` provider; the
+kai-agent engine owns its own agent loop.
+
+Provider and harness selection require a restart. A running manager keeps
+its loaded `ChatConfig` until restart, even when an admin has saved another
+selection. Workers without a local manager load the same writable overlay;
+coordinate gateway and worker adoption. Model pins, caller authority,
+protocol readiness and budgets remain current at their existing boundaries.
+
+The former `copilot_harness`, `copilot_model_routing`,
+`copilot_fast_conversation`, `copilot_conversation_prewarm` and
+`copilot_conversation_background_runs` rollout settings are retired and
+ignored. Selected Copilot supplies the required effective durable turns,
+early admission, durable agent jobs and run Stop behavior. Their general
+`chat_durable_turns`, `chat_early_admission`, `agent_job_durable_runs` and
+`agent_run_cancel` switches retain their independent behavior for other
+harnesses. The foundation tool-delivery setting remains independent and is
+never enabled by selecting Copilot.
 
 ### Marketplace plugins in a chat session
 
@@ -1508,12 +1547,12 @@ refusal kind), so a reload shows the run-budget notice under the partial
 answer; like any failed turn's row, it is finalized as interrupted and sends
 no away-reply notification. What a caller of
 `POST /api/v1/agents/{slug}/responses` gets follows the
-`agent_job_durable_runs` switch. With it on, every agent run (synchronous or
-`background: true`) is a durable `agent_run` job whose turn is bound to the
+effective durable-job policy (`agent_job_durable_runs` or selected
+Docker/Copilot). With it on, every agent run (synchronous or `background: true`) is a durable `agent_run` job whose turn is bound to the
 job, and a budget-refused turn fails with `run_budget_exhausted` and no
 answer, text or not: a synchronous call answers
-`502 {code: "run_budget_exhausted"}`. With it off (the default), the turn is
-collected by `run_one_shot`, and a turn that wrote no text fails with
+`502 {code: "run_budget_exhausted"}`. Without durable jobs (the default for
+other harnesses), the turn is collected by `run_one_shot`, and a turn that wrote no text fails with
 `run_budget_exhausted` (a synchronous call answers `502`, the run is
 `failed`) while a turn that wrote text first returns that text as its answer
 (`200`, the run `succeeded`), as for every failed turn that wrote text on that
@@ -1906,8 +1945,8 @@ answer `501` and every enforcement point runs with the instance defaults.
 recommendation for Scout Runs). It sets how long one agent API, schedule or
 trigger run waits on the `agent_response` job path, and only while
 `scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
-(`agent_job_durable_runs` on) has no wall-clock limit of its own, so the
-setting does not shorten it. Three other clocks still apply to a long run and
+(`agent_job_durable_runs` or selected Docker/Copilot) has no wall-clock limit
+of its own, so the setting does not shorten it. Three other clocks still apply to a long run and
 are not changed by it: the runner's per-turn idle limit
 (`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
 should print progress), the per-turn tool-call budget
@@ -2283,10 +2322,280 @@ release that accepts it): the `agnes mcp` stdio server is written against the
 2.x SDK, so on an older image it fails to import and the agent again runs
 without any Agnes tool. Contract `9` requires `claude-agent-sdk` 0.2.163 or
 newer (the runner relies on its hooks and task-stop API) and a Node.js release
-the pinned Claude CLI accepts. After upgrading Agnes,
+the pinned Claude CLI accepts. Contract `10` adds the pinned Copilot SDK
+and its verified native runtime, downloaded while building the image so a
+chat's first message needs no runtime download. Select it with
+`chat.harness: copilot` on the Docker provider; no additional Copilot rollout
+switches are needed. The existing broker,
+approval and question gates remain in control; executor history stays on
+the session mount and independent SDK memory and cross-session search are
+disabled. Model and reasoning-effort settings under `chat.copilot` remain
+live. An agent's pinned model takes precedence over automatic model choice.
+
+With Docker/Copilot selected, an unpinned adaptive task starts on the light
+Model Tier and can request standard or heavy before harder reasoning, then
+return to light for routine work. The internal `request_model_tier` tool
+selects a tier for the next provider request within the same native turn;
+it neither starts another user turn nor repeats a completed business tool.
+It adds no separate classifier inference. The default tier settings under
+`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high.
+All requests retain adaptive thinking and the native message history,
+including opaque signed thinking blocks. An explicit agent model disables
+automatic choice. The maximum number of accepted tier requests is eight
+per turn by default; requests from the same provider round choose the
+strongest tier, and a later round can downgrade. Routing state resets on
+the next turn and Stop.
+
+The model-selection instructions follow workspace and restore context.
+They require heavy/verification before general invariants, proofs,
+counterexamples, edge-case validity or independent correctness review,
+even for small read-only tasks. The stronger response must deliver its
+public conclusion and limitations before returning to light/routine for
+mechanical queries or formatting. Ordinary lookups and regional totals
+remain light. An unavailable escalation leaves the critical conclusion
+unverified. These are model instructions, not a deterministic classifier;
+actual selection and response records establish which model performed a
+step. They do not change scope, pins or approval requirements.
+
+Automatic routing requires Postgres, durable turns and a confirmed
+generation-3 Copilot runner. Routing hints grant no authority: the broker
+checks the current session, runner references, owner generation, live agent
+pin, pause and budgets before dispatch. Interactive turns use their durable
+turn; unattended turns use their actual agent-job claim in its dispatch or
+running phase, including lease, cancellation and outcome checks. Each
+physical inference attempt commits a `copilot.model_selected` audit intent
+with its own call ID before dispatch; an audit failure refuses the call.
+The request body is fenced against owner or runner replacement while it is
+sent, with a bounded write timeout; those locks are released before waiting
+for provider response headers. Cancellation waits for owned database work
+to settle before releasing the corresponding local lock.
+
+The broker reads tier settings and authority afresh on each attempt.
+Changing the selected harness requires coordinated restart and retains the
+existing executor retirement and continuity checks. Earlier work is not
+resent. Cost readouts join the actual call ledger by
+session and turn and never price mixed-model totals at the last model.
+Missing intents, calls or prices are reported as partial or unavailable;
+see [chat cost](observability.md#chat-cost--measured-not-modelled).
+
+Copilot preserves monthly and run-budget refusals through a broker-owned
+diagnostic response header before the native runtime reduces them to a
+generic HTTP error. Only a marked refusal for the same active root request
+can name the budget; ordinary rate limits retain their original error. The refusal
+is reset with the turn, and a later confirmed Stop keeps its stopped outcome.
+Successful SSE responses remain streamed without inspection or buffering.
+
+A fresh native Copilot Web runner prepares its SDK session and MCP tool
+metadata while it waits for the first question. This happens after scoped
+broker tickets and an actual runner readiness report. The bridge remains
+inactive: model requests, business tools and user-input requests are denied
+until a validated user message begins a turn. API and unattended turns
+initialize the executor for their actual turn. Preparation overlaps time spent composing;
+it does not guarantee an immediate answer when Send follows page opening.
+The staged local CLI wheel installs without consulting a package index or
+checking for a newer pip release; dependency installation remains disabled.
+
+Sandbox contract `11` can include the exact application wheel at image build.
+Both image builders bind its bytes to their build identity. For a Copilot
+spawn, the gateway selects one wheel snapshot for the runner's expected hash
+and the ordinary upload. The runner skips installation only when the
+read-only installed-artifact record, distribution, entry point and installed
+file hashes agree. Login shells retain the isolated CLI path only when that
+verified environment is active. The baked package stays isolated from legacy
+and unmatched startup paths. Missing or mismatched identity keeps the bounded offline
+installer; an expected-hash startup refuses absent or incorrect wheel bytes
+and failed reinstallation instead of importing a stale package. Upload and
+context staging still complete before dispatch;
+preinstallation grants no earlier model or tool access. Manual dependency-only
+images remain supported, and the bundle verifier retains older contracts.
+
+Selected fixed lightweight Copilot Docker starts can mount their captured
+CLI wheel as one read-only file instead of uploading the full package for
+each sandbox. The gateway verifies its bytes and original filename and
+publishes it atomically beneath `DATA_DIR/native_runtime/cli_wheels`.
+The Docker handle records the exact mounted identity; without a matching
+receipt the ordinary upload remains in use. Current conversation history
+and context are still staged before `.ready`. The runner independently
+checks the installed package and retains its hash-checked offline fallback.
+This cache contains package bytes, never workspace data or permissions.
+
+Each distinct wheel digest and filename remains on disk, about 24 MB for
+the current package; there is no automatic pruning or total cache bound.
+Unsafe cache permissions retain the upload path. Wheel capture, hashing,
+verification and first publication occur before `provider_spawn_begin`:
+include them in total cold-start timing. A shorter boot-file interval
+alone does not establish a faster start.
+
+With Artifact Registry delivery configured, application releases verify the
+sandbox's immutable Python base in the private registry before publication.
+Host upgrades refresh both sandbox image helpers
+from that same application image before comparing build context fingerprints.
+An application upgrade alone does not replace already running sandbox containers;
+new containers must use the rebuilt image and pass the installed-artifact check.
+
+Internal Copilot diagnostics retain bounded numeric startup timings and
+request-envelope sizes. Startup measurements available at the runner's
+readiness report accompany its existing audit; later executor preparation
+measurements remain in private run end details. Model-selection audits record
+serialized JSON byte counts and item counts, without storing request content.
+These measurements are not billed token counts, first public text, or an
+additional readiness attestation. Gateway preparation timings use the existing
+chat timing trace; intervals without a recorded boundary remain unknown.
+
+With Postgres early admission enabled on native Copilot sessions, personal
+workspace preparation runs in owned workers so the gateway can receive a
+question while files and context are being prepared. A per-user gate
+serializes materialization across interactive and unattended sessions;
+inline preparation also waits on it after the switch is turned off. Profile,
+context and preview inputs are captured before the worker starts. The
+worker returns prepared paths and metadata; sandbox creation, tickets and
+publication stay on the event loop after shutdown and ownership checks.
+On a row-based resume, marketplace validation and workspace preparation
+finish before acquiring the resumed handle. Cancellation keeps ownership
+until started preparation has settled and does not start a runner afterward.
+This ownership covers these preparation bundles, not every older
+asynchronous staging callback in the sandbox lifecycle.
+
+For a fresh managed single-user Web session using the Docker Copilot harness,
+this gated path can omit the unused personal marketplace export. The session
+receives its own current scoped marketplace, with a mandatory refresh and
+fingerprint check before spawn. Workspace initialization, feature skills and
+corporate memory still reconcile; other workspace callers keep their existing
+export behavior. Bounded startup trace points distinguish these steps.
+
+Each actual question revalidates the live model pin, agent context and scope,
+and current workspace instructions before activation. A changed pin uses the
+SDK's model-selection API; changed instructions or scope reopen the session
+with current options. Resuming a native journal always disables continuation
+of unfinished work. Stop and EOF remain effective while preparation is
+blocked; cancelled questions cannot activate after readiness. The existing
+sandbox pause and shutdown lifecycle releases an idle executor.
+
+Native root-idle and automatic history maintenance have separate settlement
+boundaries. Public tokens can stream while maintenance runs; final answer and
+run frames wait for observed completion or confirmed cleanup. Maintenance
+failure preserves completed answer text and is recorded separately. Stop and
+shutdown drain this work under fixed deadlines. An uncertain executor is
+closed before finalization and replaced before queued questions can execute;
+resuming its journal never continues unfinished work. Unconfirmed cleanup
+prevents further dispatch through that executor.
+
+When the logical model has a long-prompt pricing threshold, economic history
+maintenance can lower the native background trigger without shrinking its
+prompt, output or combined context limits. Current Haiku 5.5 targets 64,000
+tokens, including automatic sessions during stronger routed steps. The
+fraction comes from actual session metadata; missing metadata or fixed
+instructions and tools already above the target retain the native default.
+Initial preparation may need one additional full resume to apply the fraction.
+Fresh sessions receive their stable session ID as a name so the native runtime
+persists them before the first turn and can reopen them during preparation.
+Unrelated pinned models explicitly restore the default trigger. This is a
+steady-state cost policy, not a hard billing ceiling: legacy catch-up and
+failed maintenance can incur long-prompt calls, and native and billed token
+counts differ.
+
+The persisted `chat_sessions.relay_protocol_version` is the native runner
+compatibility generation, including control frames and terminal-result
+semantics. Generation `2` covers idle preparation and explicit stopped-turn
+outcomes; generation `3` adds the internal model-choice tool and routing
+capability. Saving sandbox references does not prove the loaded version: only
+an actual runner readiness report confirms the exact current handle. Fresh
+replacement resets proof even when the container name and PID are reused;
+ordinary reuse preserves confirmed proof. Postgres confirmation also checks
+the current durable gateway owner and generation. Unknown or generation-1
+native runners are retired and recreated through normal recovery, preserving
+the session workspace, saved messages, output and native journal. A
+generation-2 runner is also recreated before automatic routing can use it.
+A confirmed current-generation runner can resume across an ordinary
+application restart.
+
+With Docker/Copilot selected, a new eligible private Agent Topic
+owned by the agent's owner can select fixed Haiku 5.5/low execution. Explicit
+model pins and shared, delegated or unattended contexts are excluded. Selection
+requires Postgres durable turns and early admission; an already saved first
+pending question does not make the Topic ineligible. The executor keeps the
+same policy for later questions, ticket renewal and history maintenance.
+It cannot request inline model tiers; demanding work can use the separately
+bounded background path described below. Selection makes no first-response
+latency guarantee.
+
+When foundation HTTP is available, the fixed executor starts with nine core
+tool definitions generated from the foundation registry and a metadata-search
+tool. It opens its existing scoped MCP relay connection only when needed.
+Discovery fetches the current permitted catalog and registers concrete tools;
+each action retains its canonical name, original invocation, approval and
+limits. Metadata search does not grant permission to invoke its results.
+Cold resume refreshes the catalog rather than trusting workspace schemas.
+The transport has one owned lifetime and closes before Stop or retirement
+can report a settled final boundary. Ordinary executors and configurations
+without foundation HTTP retain their existing MCP setup.
+
+The packaged core definitions are checked with
+`python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs
+during development or building, without importing the server inside a chat.
+
+This path negotiates protocol `4`. Stored value `0` means that this contract
+was selected and its exact initial sandbox references were published atomically
+under the current owner and generation, but readiness is still unconfirmed.
+It never authorizes a model request. Only the actual matching protocol-4
+readiness report, confirmed under the current owner, generation and non-quiescing
+executor references, makes the dedicated model ticket usable. Ordinary model
+tickets cannot authorize a pending or confirmed fixed-policy executor. Ordinary
+API and MCP tickets are released on the same ordered stdin stream before
+preparation and question delivery; they are separate from the model ticket.
+
+Native requests retain their adaptive format. After validating the original
+body and current authority, the broker changes only the physical thinking mode
+to disabled. It preserves messages, tool results, instructions, output limits,
+temperature and effort. Unknown thinking directives, historical thinking blocks
+and per-message output overrides are refused. Every paid dispatch retains the
+owner, reference, Stop, pin, access and budget checks and records the actual
+model and usage.
+
+Changing an incompatible pin, flag or scope cannot switch that executor's
+physical policy in place. Pending and confirmed protocol-4 references require
+verified termination before replacement, including recovery and takeover.
+Retirement commits an ownership- and reference-matched quiesce intent before
+remote teardown and removes the captured immutable container identity.
+Timeout or cancellation retains that intent, so neither a successor nor a late
+readiness frame can revive the old executor while removal is uncertain.
+Successful retirement continues in the same Topic with its saved history;
+it does not require the user to create a new Topic. Cold segment renewal uses
+the same ownership and exact-reference retirement fence.
+Unconfirmed cleanup preserves the references and refuses another role. A
+candidate that was never published can dispose only its own immutable container
+identity. Ordinary legacy unknown references and confirmed protocol-2/3 behavior
+retain their existing lifecycle.
+Providers that own their executor and credentials use their existing
+lifecycle rather than this native compatibility generation. Readiness
+attestation fields are internal and are removed before client broadcast.
+
+Fresh native installation keeps a returned handle owned until its conditional
+reference write commits, including while waiting for the local protocol lock.
+Cancellation waits for owned cleanup and any reference write to settle;
+cleanup clears only references that installation wrote. Tracked tasks participate in
+the existing shutdown drain. Durable Postgres ownership remains locked across
+installation and cleanup, so a previous gateway cannot remove a candidate
+already adopted by a successor. A released or expired owner row permits the
+legacy lifecycle; a live owner still requires its exact gateway and generation.
+
+The Docker sidecar returns an immutable `container_id` from the existing
+sandbox `up` and `status` operations. Handles capture it, and handle cleanup
+addresses `rm` by that immutable ID, with the expected sandbox name in the
+body; the sidecar verifies name confinement and removes that ID. Older
+sidecars reject the ID address instead of ignoring an unknown body field.
+Reusing a conversation's container name therefore cannot make
+an old handle remove its replacement. The gateway checks for this capability
+before creating a sandbox. A sidecar without it is refused before startup;
+missing identity never enables destructive name-based handle cleanup. Deploy
+the gateway and `apps-runner` together. The production compose overlay pins
+both services to the same Agnes image repository and tag; any deployment with
+a sidecar override must upgrade both before relying on this contract.
+
+After upgrading Agnes,
 rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `9`:
+— and confirm the contract label reads `11`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -2302,10 +2611,50 @@ persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
 
+## Saved questions during startup
+
+Early admission requires Postgres and durable turns. It is enabled by
+selected Docker/Copilot or the independent default-off
+`features.chat_early_admission` switch for other harnesses. A compatible Web
+client can save its question before the runner is ready. The canonical user message and its pending turn
+commit together; the private acknowledgement means saved and queued, with the
+same message and turn IDs used for execution. A legacy duplicate is saved
+history and never creates new work.
+
+The gateway reads the pending ledger at startup, after a local wake or an
+inbound hint, and on a bounded two-second fallback poll. At most eight chat
+bootstraps run concurrently. Scans page through at most 100 pending rows at a
+time using the pending index, retain each page until its chat IDs have been
+visited, then advance rather than retrying a blocked prefix. A sweep keeps a
+fixed time boundary so new arrivals cannot prevent it wrapping fairly.
+Hints contain no question or dispatch authority. Only the current durable
+owner may claim pending turns, in sequence, after current actor, resource,
+profile, plugin and execution-policy checks. Startup may be retried only
+while the question is still pending and before its persisted start deadline.
+Once reserved, a question is never returned to pending or automatically
+replayed after an uncertain write.
+
+An exact Stop that wins before the dispatch claim records verified
+`not_submitted` and sends no user frame to the runner. Expired startup or
+withdrawn access keeps the saved question and records a terminal outcome.
+Pending and proven-not-submitted questions are excluded from restore seeds;
+ledger-managed questions bypass legacy unanswered-question redelivery.
+History remains visible to the person. Claim commits remain owned through
+cancellation, and startup/dispatch tasks participate in the gateway drain.
+
+When early admission is no longer effectively enabled, new early admissions
+are rejected while saved questions continue through their existing lifecycle.
+Withdrawing durable turns instead settles pending questions without starting a runner; exact managed receipts
+remain available for status and Stop. Deploy the pending-aware repository,
+gateway ingress, lifecycle and client together before enabling admission.
+Disable and drain or settle pending questions before rolling back to code
+that does not understand this lifecycle.
+
 ## Durable turns
 
-`features.chat_durable_turns` (default off, Postgres only, live) makes a web
-chat turn a recorded thing instead of an in-memory one. See
+On Postgres, selected Docker/Copilot or the independent
+`features.chat_durable_turns` switch (default off, live) makes a web chat turn
+a recorded thing instead of an in-memory one. See
 [`feature-flags.md`](feature-flags.md).
 
 - **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an
@@ -2453,3 +2802,105 @@ additional registry transfer and host disk space. SDK import checks in the build
 are not a workload or migration rehearsal. Deploy the same digest through those
 checks before changing an instance's provider, and retain that compatible image
 when handing conversations back to the previous provider.
+
+### Conversation preparation and background work
+
+The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
+chats and main agent conversations, alongside topics. Existing adaptive sessions
+are not converted into a fixed role. Ownership, privacy, model-pin,
+audience, profile and durable-turn checks still apply on every turn.
+
+Eligible selected Copilot conversations can create one owned empty
+conversation on deliberate opening and prepare its Docker executor
+before Send. Preparation is tracked and deduplicated, admits no model turn
+and never delays saving a question. Agent and personal-memory choices stay
+editable until Send; changing them or leaving cleans up unused empty work.
+A failed executor preparation retains the owned conversation for normal Send.
+The browser also establishes its governed WebSocket before Send and adopts
+that exact connection on the first question. Until then, its frames stay
+hidden and only heartbeat traffic is sent. A failed handshake uses a fresh
+ticket on Send. Unused preparation expires after 50 seconds, closing the
+socket before releasing the empty conversation; agent or memory changes
+invalidate the candidate immediately, including a late creation response.
+Verified retirement remains mandatory before replacing a fixed executor.
+Conversation preparation and ordinary runner startup use a thin pulsing
+outline on the message field, without a banner, glow, prefix slot or layout
+shift. Only typed startup progress moves into the outline; reconnect notices,
+errors and actionable messages remain visible. The preparation request clears
+on Send, release or settlement; a `202` response is not evidence that the native
+executor has finished preparing. Reduced motion uses a static outline, hidden
+tabs pause its pulse, and preparation does not disable the composer.
+
+The selected Copilot background-work path requires Postgres durable turns
+and durable agent jobs. A confirmed fixed conversation can
+admit one same-profile background run per initiating turn, with at most one
+nonterminal run per conversation and no child recursion. The native
+`agnes_background_run` and `agnes_background_update` tools accept only a
+task instruction. Their invocation and captured turn identities are added
+outside model arguments; the internal `/api/broker/copilot-background`
+route derives the actor, profile, parent, destination and authority from
+the current main-scoped ticket and stored rows.
+
+The worker uses the existing durable agent-job queue and fixed Opus 5.5/high
+policy before API automatic-light or tools-runtime dispatch. A PG-only
+lineage receipt preserves admission deduplication after terminal cleanup,
+retains retry-session identities for cost floors and binds result delivery.
+It retains the original parent identifier after permanent chat deletion.
+A missing parent refuses queued dispatch and later model calls instead of
+letting a retained job fall back to an ordinary worker. Active workers keep
+their identity for cancellation, and results have no replacement destination.
+The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
+smaller admitted, profile, remaining root and instance limits win. A later
+increase cannot enlarge an admitted run. The deadline is at most ten
+minutes or the stricter existing job limit. These are observed-spend
+limits, not advance invoice reservations; delayed or incomplete usage
+retains its uncertainty. Physical calls carry their validated job ID.
+
+Root conversation locks precede child runner/job claims. Parent Stop
+durably selects its original child before signalling cancellation, and
+confirmation waits for verified child teardown. Normal foreground
+completion leaves the worker running. Direct run Stop keeps the original
+run identity and cannot select a newer foreground turn.
+
+Task updates persist before wake-up. Queued updates join the dispatch
+snapshot; active updates use the existing runtime transport under a
+separate bound-job authority check. The public human-turn gate is not
+relaxed. Delivery attempts are claimed before writing; uncertain writes
+are not blindly replayed. Requested, delivered, rejected and unconfirmed
+states remain readable after reload. Delivery confirms receipt, not that
+the model applied the instruction.
+
+The terminal outbox uses one stable canonical-result key and the original
+private ordinary/main/topic destination. This bound append does not grant
+public posting permission. Closed or ineligible destinations are not
+redirected. Result posts carry no duplicate token accounting and can merge
+into the transcript during another active answer without changing its
+Stop target. Run details retain update receipts after canonical delivery;
+unscheduled runs have no Run again action.
+
+After terminal commit, an eligible background job immediately enqueues the
+existing delivery worker with a per-job active idempotency key. The minute
+sweep still recovers missed wakeups. After the canonical append commits,
+the worker rechecks the active owner and current audience and publishes a
+content-free `background_result_ready` notice on the owner's existing
+status stream. The browser reconciles only the currently open conversation
+and invalidates its run cards. During an answer this uses the canonical-post
+merge, preserving the active answer and Stop target. A missed notice falls
+back to existing history/run polling; it never creates a model turn.
+
+Fast model admission emits numeric `chat_timing_v1` records with
+`kind="copilot_broker"`: ticket verification, route/body, budget, credential,
+planned authority and physical authority phases. These contain identifiers
+and bounded monotonic durations, without prompts, bodies, headers or tokens.
+Use them with end-to-end Send/DOM timing; they do not measure user-visible
+meaningfulness or establish first-response latency on their own.
+
+Fixed conversations also emit gateway `copilot_pending_dispatch` and
+`copilot_delivery` records for queued dispatch, locks, current authority,
+context preparation and stdin delivery. Their native `copilot_turn` records
+cover session options, conditional revalidation, SDK Send and request-handler
+entry. Collect the latter from the exact owned executor's stderr alongside
+gateway logs, joining by chat and turn identifiers. Native tracking retains
+at most 32 turns and 32 stage points. Request-handler counters count entries,
+including token-count requests, rather than paid model calls; reconcile usage
+through the physical ledger. Missing boundaries remain unknown.

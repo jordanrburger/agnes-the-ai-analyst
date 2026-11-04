@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import re
 import secrets
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +25,7 @@ EVIDENCE_UNVERIFIED = "unverified"
 EVIDENCE_VERIFIED = "verified"
 
 EXEC_RESERVED = "reserved"
+EXEC_PENDING = "pending"
 EXEC_DELIVERED = "delivered"
 EXEC_AMBIGUOUS = "ambiguous"
 EXEC_ENDED = "ended"
@@ -34,6 +38,7 @@ RESERVATION_UNTRACKED = "untracked"
 RESERVATION_OPEN_TURN = "open_turn"
 RESERVATION_FENCED = "fenced"
 RESERVATION_QUIESCING = "quiescing"
+RESERVATION_CONCURRENCY_CAP = "concurrency_cap"
 
 STOP_REQUESTED = "requested"
 STOP_STOPPED = "stopped"
@@ -52,6 +57,23 @@ REASON_STOPPED_BY_USER = "stopped_by_user"
 REASON_STOPPED_WITH_PREVIOUS = "stopped_with_previous"
 
 _DISPATCH_STATEMENT_TIMEOUT_MS = 2000
+ADMISSION_MAX_BYTES = 16384
+ADMISSION_MAX_PENDING = 8
+ADMISSION_START_SECONDS = 120
+ADMISSION_DISPATCH_KEYS = frozenset({"response_format", "artifacts", "selection", "reply_to_run_id", "about"})
+PENDING_REFUSAL_REASONS = frozenset(
+    {
+        "agent_access_revoked",
+        "companion_access_revoked",
+        "session_plugins_changed",
+        "topic_closed",
+        "actor_access_revoked",
+        "job_session_busy",
+        "runner_not_ready",
+        "message_missing",
+        "admission_disabled",
+    }
+)
 
 _LEASE = "(CAST(:lease AS double precision) * interval '1 second')"
 
@@ -76,6 +98,97 @@ def _hold(conn: sa.engine.Connection, chat_id: str, owner: str, generation: int)
         {"chat_id": chat_id, "owner": owner, "generation": generation},
     ).first()
     return row is not None
+
+
+def _admission_locks(conn: sa.engine.Connection, chat_id: str, sender_email: str) -> None:
+    for key in (f"chat-admission-actor:{sender_email.strip().casefold()}", f"chat-turn-seq:{chat_id}"):
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+def _admission_actor(conn: sa.engine.Connection, chat_id: str, actor_user_id: str) -> str | None:
+    session = (
+        conn.execute(
+            sa.text(
+                "SELECT user_email, surface, thread_closed_at, private_since, channel_thread_id FROM chat_sessions "
+                "WHERE id = :chat_id FOR UPDATE"
+            ),
+            {"chat_id": chat_id},
+        )
+        .mappings()
+        .first()
+    )
+    user = (
+        conn.execute(sa.text("SELECT email, active FROM users WHERE id = :actor FOR SHARE"), {"actor": actor_user_id})
+        .mappings()
+        .first()
+    )
+    if session is None or user is None or not user["active"] or session["surface"] != "web":
+        return None
+    if session["thread_closed_at"] is not None or session["channel_thread_id"] is not None:
+        return None
+    if str(session["user_email"]).casefold() == str(user["email"]).casefold():
+        return str(user["email"])
+    if session["private_since"] is not None:
+        return None
+    participant = conn.execute(
+        sa.text(
+            "SELECT 1 FROM chat_session_participants WHERE session_id = :chat_id AND user_id = :actor "
+            "AND lower(user_email) = lower(:email) AND left_at IS NULL FOR SHARE"
+        ),
+        {"chat_id": chat_id, "actor": actor_user_id, "email": user["email"]},
+    ).first()
+    return str(user["email"]) if participant is not None else None
+
+
+def _admission_capacity(
+    conn: sa.engine.Connection,
+    chat_id: str,
+    sender_email: str,
+    limit: int | None,
+    other_active_chat_ids: tuple[str, ...],
+) -> bool:
+    if limit is None or limit <= 0:
+        return True
+    rows = (
+        conn.execute(
+            sa.text(
+                "SELECT DISTINCT chat_id FROM chat_turns WHERE lower(user_email) = lower(:email) "
+                "AND exec_state IN ('pending', 'reserved', 'delivered', 'ambiguous')"
+            ),
+            {"email": sender_email},
+        )
+        .scalars()
+        .all()
+    )
+    active = set(rows) | set(other_active_chat_ids)
+    return chat_id in active or len(active) < limit
+
+
+def _stop_pending_on(conn: sa.engine.Connection, chat_id: str, turn_id: str, user_id: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE chat_turns SET exec_state = 'ended', exec_at = now(), outcome = 'stopped', "
+            "outcome_reason = :reason, outcome_at = now(), evidence = 'verified', "
+            "evidence_source = 'not_submitted', evidence_at = now(), "
+            "stop_requested_at = COALESCE(stop_requested_at, now()), "
+            "stop_requested_by = COALESCE(stop_requested_by, :actor), "
+            "stop_confirmed_at = now(), stop_confirm_source = 'not_submitted' "
+            "WHERE chat_id = :chat_id AND turn_id = :turn_id"
+        ),
+        {"chat_id": chat_id, "turn_id": turn_id, "actor": user_id, "reason": REASON_STOPPED_BY_USER},
+    )
+
+
+def _settle_pending_on(conn: sa.engine.Connection, chat_id: str, turn_id: str, reason: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE chat_turns SET exec_state = 'ended', exec_at = now(), outcome = 'not_answered', "
+            "outcome_reason = :reason, outcome_at = now(), evidence = 'verified', "
+            "evidence_source = 'not_submitted', evidence_at = now() "
+            "WHERE chat_id = :chat_id AND turn_id = :turn_id AND exec_state = 'pending' AND outcome IS NULL"
+        ),
+        {"chat_id": chat_id, "turn_id": turn_id, "reason": reason},
+    )
 
 
 def _rank(column: str) -> str:
@@ -136,6 +249,34 @@ class Reservation:
     seq: int | None = None
 
 
+@dataclass(frozen=True)
+class PendingChatPage:
+    chat_ids: list[str]
+    cursor: tuple[datetime, str, int] | None
+
+
+@dataclass(frozen=True)
+class Admission:
+    status: str
+    turn_id: str | None = None
+    message_id: str | None = None
+    seq: int | None = None
+    exec_state: str | None = None
+    outcome: str | None = None
+
+
+@dataclass(frozen=True)
+class PendingClaim:
+    status: str
+    turn_id: str | None = None
+    message_id: str | None = None
+    sender_email: str | None = None
+    content: str | None = None
+    admission_payload: dict[str, Any] | None = None
+    seq: int | None = None
+    outcome_reason: str | None = None
+
+
 FINALIZE_APPLIED = "applied"
 FINALIZE_ALREADY = "already"
 FINALIZE_FENCED = "fenced"
@@ -182,6 +323,393 @@ def _interrupted_tool_calls(reason: str) -> list[dict]:
 class ChatTurnsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
+
+    def admit_user_turn(
+        self,
+        chat_id: str,
+        *,
+        sender_email: str,
+        actor_user_id: str,
+        client_msg_id: str,
+        content: str,
+        request_digest: str,
+        admission_payload: dict[str, Any],
+        start_deadline_at: datetime,
+        max_pending: int,
+        concurrency_limit: int | None,
+        other_active_chat_ids: tuple[str, ...] = (),
+    ) -> Admission:
+        now = datetime.now(UTC)
+        if (
+            not isinstance(client_msg_id, str)
+            or not 1 <= len(client_msg_id) <= 128
+            or not client_msg_id.strip()
+            or not isinstance(actor_user_id, str)
+            or not 1 <= len(actor_user_id) <= 128
+            or not isinstance(content, str)
+            or not 1 <= len(content) <= 200000
+            or not isinstance(request_digest, str)
+            or re.fullmatch(r"[0-9a-f]{64}", request_digest) is None
+            or not isinstance(admission_payload, dict)
+            or not admission_payload.keys() <= ADMISSION_DISPATCH_KEYS
+            or not isinstance(start_deadline_at, datetime)
+            or start_deadline_at.utcoffset() is None
+            or isinstance(max_pending, bool)
+            or not 1 <= max_pending <= ADMISSION_MAX_PENDING
+        ):
+            return Admission("refused")
+        envelope = {
+            "v": 1,
+            "actor_user_id": actor_user_id,
+            "client_msg_id": client_msg_id,
+            "request_digest": request_digest,
+            "dispatch": admission_payload,
+            "start_deadline_at": start_deadline_at.astimezone(UTC).isoformat(),
+        }
+        try:
+            encoded = json.dumps(envelope, allow_nan=False)
+        except (TypeError, ValueError):
+            return Admission("refused")
+        if len(encoded.encode()) > ADMISSION_MAX_BYTES:
+            return Admission("refused")
+        with self._engine.begin() as conn:
+            _bound(conn)
+            _admission_locks(conn, chat_id, sender_email)
+            existing = (
+                conn.execute(
+                    sa.text(
+                        "SELECT t.* FROM chat_turns t WHERE t.chat_id = :chat_id "
+                        "AND t.admission_payload->>'client_msg_id' = :client_id FOR UPDATE OF t"
+                    ),
+                    {"chat_id": chat_id, "client_id": client_msg_id},
+                )
+                .mappings()
+                .first()
+            )
+            actor_email = _admission_actor(conn, chat_id, actor_user_id)
+            if actor_email is None or actor_email.casefold() != sender_email.casefold():
+                return Admission("refused")
+            if existing is not None:
+                receipt = existing["admission_payload"]
+                if receipt["actor_user_id"] != actor_user_id or receipt["request_digest"] != request_digest:
+                    return Admission("conflict")
+                if existing["user_message_id"] is None and existing["exec_state"] == EXEC_PENDING:
+                    _settle_pending_on(conn, chat_id, existing["turn_id"], "message_missing")
+                    return Admission(
+                        "duplicate", existing["turn_id"], None, int(existing["seq"]), EXEC_ENDED, "not_answered"
+                    )
+                return Admission(
+                    "duplicate",
+                    existing["turn_id"],
+                    existing["user_message_id"],
+                    int(existing["seq"]),
+                    existing["exec_state"],
+                    existing["outcome"],
+                )
+            legacy = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, role, content, COALESCE(sender_email, (SELECT user_email FROM chat_sessions "
+                        "WHERE id = :chat_id)) AS sender_email, turn_id FROM chat_messages "
+                        "WHERE session_id = :chat_id AND client_msg_id = :client_id FOR SHARE"
+                    ),
+                    {"chat_id": chat_id, "client_id": client_msg_id},
+                )
+                .mappings()
+                .first()
+            )
+            if legacy is not None:
+                if (
+                    legacy["role"] != "user"
+                    or legacy["content"] != content
+                    or str(legacy["sender_email"] or "").casefold() != actor_email.casefold()
+                ):
+                    return Admission("conflict")
+                return Admission("duplicate", legacy["turn_id"], legacy["id"])
+            if not 0 < (start_deadline_at - now).total_seconds() <= ADMISSION_START_SECONDS:
+                return Admission("refused")
+            queued = conn.execute(
+                sa.text("SELECT count(*) FROM chat_turns WHERE chat_id = :chat_id AND exec_state = 'pending'"),
+                {"chat_id": chat_id},
+            ).scalar_one()
+            if queued >= max_pending:
+                return Admission("queue_full")
+            if not _admission_capacity(conn, chat_id, actor_email, concurrency_limit, other_active_chat_ids):
+                return Admission("concurrency_cap")
+            seq = int(
+                conn.execute(
+                    sa.text("SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_turns WHERE chat_id = :chat_id"),
+                    {"chat_id": chat_id},
+                ).scalar_one()
+            )
+            turn_id, message_id = str(uuid.uuid4()), _gen_id("msg")
+            insert_message_on(
+                conn,
+                msg_id=message_id,
+                now=now,
+                session_id=chat_id,
+                role="user",
+                content=content,
+                tool_calls=None,
+                parts=None,
+                tokens_in=None,
+                tokens_out=None,
+                cache_read_tokens=None,
+                cache_creation_tokens=None,
+                llm_calls=None,
+                llm_duration_ms=None,
+                llm_ttfb_ms=None,
+                model=None,
+                sender_email=actor_email,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, sandbox_id, user_email, "
+                    "exec_state, user_message_id, admission_payload) "
+                    "VALUES (:chat_id, :turn_id, :seq, NULL, NULL, :email, 'pending', :message_id, CAST(:payload AS jsonb))"
+                ),
+                {
+                    "chat_id": chat_id,
+                    "turn_id": turn_id,
+                    "seq": seq,
+                    "email": actor_email,
+                    "message_id": message_id,
+                    "payload": encoded,
+                },
+            )
+            conn.execute(sa.text("UPDATE chat_sessions SET archived = FALSE WHERE id = :chat_id"), {"chat_id": chat_id})
+            return Admission("accepted", turn_id, message_id, seq, EXEC_PENDING)
+
+    def get_admission_by_client_id(self, chat_id: str, client_msg_id: str, sender_email: str) -> Admission | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT turn_id, user_message_id, seq, exec_state, outcome FROM chat_turns "
+                        "WHERE chat_id = :chat_id AND admission_payload->>'client_msg_id' = :client_id "
+                        "AND lower(user_email) = lower(:email)"
+                    ),
+                    {"chat_id": chat_id, "client_id": client_msg_id, "email": sender_email},
+                )
+                .mappings()
+                .first()
+            )
+        return (
+            Admission(
+                "duplicate", row["turn_id"], row["user_message_id"], int(row["seq"]), row["exec_state"], row["outcome"]
+            )
+            if row
+            else None
+        )
+
+    def list_pending_chats(
+        self,
+        limit: int = 100,
+        *,
+        after: tuple[datetime, str, int] | None = None,
+        before: datetime | None = None,
+    ) -> PendingChatPage:
+        conditions = ""
+        parameters: dict[str, Any] = {"limit": max(1, min(limit, 100))}
+        if after is not None:
+            conditions += " AND (created_at, chat_id, seq) > (:after_created, :after_chat, :after_seq)"
+            parameters.update(after_created=after[0], after_chat=after[1], after_seq=after[2])
+        if before is not None:
+            conditions += " AND created_at <= :before"
+            parameters["before"] = before
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT chat_id, created_at, seq FROM chat_turns WHERE exec_state = 'pending' "
+                        "AND outcome IS NULL" + conditions + " ORDER BY created_at, chat_id, seq LIMIT :limit"
+                    ),
+                    parameters,
+                )
+                .mappings()
+                .all()
+            )
+        cursor = (rows[-1]["created_at"], str(rows[-1]["chat_id"]), int(rows[-1]["seq"])) if rows else None
+        return PendingChatPage(list(dict.fromkeys(str(row["chat_id"]) for row in rows)), cursor)
+
+    def list_pending_turns(self, chat_id: str, limit: int = ADMISSION_MAX_PENDING) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT turn_id, seq, user_email, user_message_id, admission_payload, created_at FROM chat_turns "
+                        "WHERE chat_id = :chat_id AND exec_state = 'pending' AND outcome IS NULL ORDER BY seq LIMIT :limit"
+                    ),
+                    {"chat_id": chat_id, "limit": max(1, min(limit, ADMISSION_MAX_PENDING))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def managed_user_message_ids(self, chat_id: str) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_message_id FROM chat_turns WHERE chat_id = :chat_id AND admission_payload IS NOT NULL "
+                        "AND user_message_id IS NOT NULL AND (exec_state = 'pending' OR evidence_source = 'not_submitted')"
+                    ),
+                    {"chat_id": chat_id},
+                )
+                .scalars()
+                .all()
+            )
+        return set(rows)
+
+    def settle_pending(self, chat_id: str, turn_id: str, *, actor_user_id: str, reason: str) -> bool:
+        if reason not in PENDING_REFUSAL_REASONS:
+            raise ValueError("Unsupported pending turn refusal")
+        with self._engine.begin() as conn:
+            _bound(conn)
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT exec_state, admission_payload FROM chat_turns WHERE chat_id = :chat_id "
+                        "AND turn_id = :turn_id FOR UPDATE"
+                    ),
+                    {"chat_id": chat_id, "turn_id": turn_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                row is None
+                or row["exec_state"] != EXEC_PENDING
+                or row["admission_payload"]["actor_user_id"] != actor_user_id
+            ):
+                return False
+            _settle_pending_on(conn, chat_id, turn_id, reason)
+        return True
+
+    def claim_pending_for_dispatch(
+        self,
+        chat_id: str,
+        turn_id: str,
+        *,
+        gateway: str,
+        generation: int,
+        sandbox_id: str,
+        actor_user_id: str,
+        refusal_reason: str | None = None,
+    ) -> PendingClaim:
+        if refusal_reason is not None and refusal_reason not in PENDING_REFUSAL_REASONS:
+            raise ValueError("Unsupported pending turn refusal")
+        with self._engine.begin() as conn:
+            _bound(conn)
+            email = conn.execute(
+                sa.text("SELECT user_email FROM chat_turns WHERE chat_id = :chat_id AND turn_id = :turn_id"),
+                {"chat_id": chat_id, "turn_id": turn_id},
+            ).scalar_one_or_none()
+            if email is None:
+                return PendingClaim("not_pending")
+            _admission_locks(conn, chat_id, str(email))
+            owner = (
+                conn.execute(
+                    sa.text(
+                        "SELECT owner_gateway, generation, lease_expires_at > now() AS live, quiesce_generation "
+                        "FROM chat_owner WHERE chat_id = :chat_id FOR UPDATE"
+                    ),
+                    {"chat_id": chat_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                owner is None
+                or owner["owner_gateway"] != gateway
+                or owner["generation"] != generation
+                or not owner["live"]
+            ):
+                return PendingClaim("fenced")
+            if owner["quiesce_generation"] is not None:
+                return PendingClaim("quiescing")
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_turns WHERE chat_id = :chat_id AND turn_id = :turn_id FOR UPDATE"),
+                    {"chat_id": chat_id, "turn_id": turn_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                row is None
+                or row["admission_payload"] is None
+                or row["admission_payload"]["actor_user_id"] != actor_user_id
+            ):
+                return PendingClaim("refused")
+            if row["exec_state"] != EXEC_PENDING or row["outcome"] is not None:
+                return PendingClaim("stopped" if row["outcome"] == OUTCOME_STOPPED else "not_pending")
+            if row["stop_requested_at"] is not None:
+                _stop_pending_on(conn, chat_id, turn_id, actor_user_id)
+                return PendingClaim("stopped")
+            blocked = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM chat_turns WHERE chat_id = :chat_id AND turn_id <> :turn_id AND ("
+                    "(exec_state IN ('reserved', 'delivered', 'ambiguous') AND generation IS DISTINCT FROM :generation) "
+                    "OR (seq < :seq AND (exec_state IN ('pending', 'reserved', 'ambiguous')))) LIMIT 1"
+                ),
+                {"chat_id": chat_id, "turn_id": turn_id, "generation": generation, "seq": row["seq"]},
+            ).first()
+            if blocked is not None:
+                return PendingClaim("not_head")
+            session_sandbox = conn.execute(
+                sa.text("SELECT sandbox_id FROM chat_sessions WHERE id = :chat_id FOR UPDATE"),
+                {"chat_id": chat_id},
+            ).scalar_one_or_none()
+            if not sandbox_id or session_sandbox != sandbox_id:
+                return PendingClaim("fenced")
+            actor_email = _admission_actor(conn, chat_id, actor_user_id)
+            message = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_messages WHERE id = :message_id FOR SHARE"),
+                    {"message_id": row["user_message_id"]},
+                )
+                .mappings()
+                .first()
+            )
+            reason = refusal_reason
+            if reason is None and (actor_email is None or actor_email.casefold() != str(row["user_email"]).casefold()):
+                reason = "actor_access_revoked"
+            elif reason is None and (
+                message is None
+                or message["session_id"] != chat_id
+                or message["role"] != "user"
+                or message["turn_id"] != turn_id
+                or str(message["sender_email"] or "").casefold() != str(actor_email).casefold()
+            ):
+                reason = "message_missing"
+            expired = datetime.fromisoformat(row["admission_payload"]["start_deadline_at"]) <= datetime.now(UTC)
+            if reason is not None or expired:
+                reason = reason or "runner_not_ready"
+                _settle_pending_on(conn, chat_id, turn_id, reason)
+                return PendingClaim(
+                    "expired" if expired and reason == "runner_not_ready" else "refused", outcome_reason=reason
+                )
+            assert message is not None
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_turns SET exec_state = 'reserved', generation = :generation, sandbox_id = :sandbox_id "
+                    "WHERE chat_id = :chat_id AND turn_id = :turn_id AND exec_state = 'pending' AND outcome IS NULL"
+                ),
+                {"chat_id": chat_id, "turn_id": turn_id, "generation": generation, "sandbox_id": sandbox_id},
+            )
+            return PendingClaim(
+                "claimed",
+                turn_id,
+                row["user_message_id"],
+                str(row["user_email"]),
+                str(message["content"]),
+                dict(row["admission_payload"]),
+                int(row["seq"]),
+            )
 
     def acquire_owner(self, chat_id: str, gateway: str, lease_seconds: float) -> int | None:
         with self._engine.begin() as conn:
@@ -325,8 +853,11 @@ class ChatTurnsPgRepository:
         return StopQuiesce(True)
 
     def request_stop(self, chat_id: str, turn_id: str, user_id: str) -> StopRequest:
+        from src.repositories.copilot_background_runs_pg import children_pending_on, lock_root_on, mark_parent_stop_on
+
         with self._engine.begin() as conn:
             _bound(conn)
+            lock_root_on(conn, chat_id)
             turn = (
                 conn.execute(
                     sa.text(
@@ -342,9 +873,14 @@ class ChatTurnsPgRepository:
             )
             if turn is None:
                 return StopRequest(STOP_NOT_FOUND)
+            if turn["outcome"] is None or turn["stop_requested_at"] is not None:
+                mark_parent_stop_on(conn, chat_id, turn_id, user_id)
+            if turn["exec_state"] == EXEC_PENDING and turn["outcome"] is None:
+                _stop_pending_on(conn, chat_id, turn_id, user_id)
+                return StopRequest(STOP_STOPPED, True)
             if turn["stop_requested_at"] is not None:
                 if turn["stop_confirmed_at"] is not None:
-                    return StopRequest(STOP_STOPPED)
+                    return StopRequest(STOP_REQUESTED if children_pending_on(conn, chat_id, turn_id) else STOP_STOPPED)
                 exhausted = int(turn["stop_signal_attempts"]) >= MAX_STOP_ATTEMPTS or bool(turn["expired"])
                 if not exhausted:
                     return StopRequest(STOP_REQUESTED)
@@ -383,9 +919,12 @@ class ChatTurnsPgRepository:
                 set_cancel_flag_on(conn, run_id, user_id, now)
                 if proven:
                     confirm_cancel_on(conn, run_id, now)
-        return StopRequest(STOP_STOPPED if proven else STOP_REQUESTED, True, run_id)
+            children_pending = children_pending_on(conn, chat_id, turn_id)
+        return StopRequest(STOP_STOPPED if proven and not children_pending else STOP_REQUESTED, True, run_id)
 
     def stop_state(self, chat_id: str, turn_id: str) -> str | None:
+        from src.repositories.copilot_background_runs_pg import children_pending_on
+
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -395,9 +934,10 @@ class ChatTurnsPgRepository:
                 ),
                 {"chat_id": chat_id, "turn_id": turn_id, "expiry": STOP_EXPIRY_SECONDS},
             ).first()
+            children_pending = children_pending_on(conn, chat_id, turn_id)
         if row is None or row.stop_requested_at is None:
             return None
-        if row.stop_confirmed_at is not None:
+        if row.stop_confirmed_at is not None and not children_pending:
             return STOP_STATE_CONFIRMED
         exhausted = row.stop_signal_attempts >= MAX_STOP_ATTEMPTS or bool(row.expired)
         return STOP_STATE_UNCONFIRMED if exhausted else STOP_STATE_REQUESTED
@@ -483,9 +1023,13 @@ class ChatTurnsPgRepository:
         sandbox_id: str | None,
         user_email: str,
         lease_seconds: float,
+        *,
+        concurrency_limit: int | None = None,
+        other_active_chat_ids: tuple[str, ...] = (),
     ) -> Reservation:
         with self._engine.begin() as conn:
             _bound(conn, _DISPATCH_STATEMENT_TIMEOUT_MS)
+            _admission_locks(conn, chat_id, user_email)
             owner = (
                 conn.execute(
                     sa.text(
@@ -531,6 +1075,8 @@ class ChatTurnsPgRepository:
                 "user_email": user_email,
             }
             if existing is None:
+                if not _admission_capacity(conn, chat_id, user_email, concurrency_limit, other_active_chat_ids):
+                    return Reservation(RESERVATION_CONCURRENCY_CAP)
                 conn.execute(
                     sa.text(
                         "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, sandbox_id, user_email) "
@@ -649,9 +1195,7 @@ class ChatTurnsPgRepository:
                 _confirm_run_flag(conn, chat_id, turn_id)
         return row is not None
 
-    def record_late_evidence(
-        self, chat_id: str, turn_id: str, *, evidence: str, evidence_source: str
-    ) -> bool:
+    def record_late_evidence(self, chat_id: str, turn_id: str, *, evidence: str, evidence_source: str) -> bool:
         level = EVIDENCE_VERIFIED if evidence == EVIDENCE_VERIFIED else EVIDENCE_UNVERIFIED
         with self._engine.begin() as conn:
             _bound(conn)
@@ -700,7 +1244,7 @@ class ChatTurnsPgRepository:
                 .mappings()
                 .first()
             )
-            if turn is None or int(turn["generation"]) != generation:
+            if turn is None or turn["generation"] is None or int(turn["generation"]) != generation:
                 return Finalized(FINALIZE_UNTRACKED)
             if turn["outcome"] is not None:
                 return Finalized(FINALIZE_ALREADY, turn["assistant_message_id"])
@@ -739,7 +1283,7 @@ class ChatTurnsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT sandbox_id, MAX(generation) AS max_generation, MIN(seq) AS first_seq "
-                        "FROM chat_turns WHERE chat_id = :chat_id AND generation < :generation "
+                        "FROM chat_turns WHERE chat_id = :chat_id AND generation < :generation AND exec_state <> 'pending' "
                         "AND (exec_state NOT IN ('ended', 'quiesced') OR outcome IS NULL) "
                         "GROUP BY sandbox_id ORDER BY MIN(seq)"
                     ),
@@ -756,7 +1300,7 @@ class ChatTurnsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT sandbox_id, MAX(generation) AS max_generation, MIN(seq) AS first_seq "
-                        "FROM chat_turns WHERE chat_id = :chat_id AND generation <= :generation "
+                        "FROM chat_turns WHERE chat_id = :chat_id AND generation <= :generation AND exec_state <> 'pending' "
                         "AND (exec_state NOT IN ('ended', 'quiesced') OR outcome IS NULL) "
                         "GROUP BY sandbox_id ORDER BY MIN(seq)"
                     ),
@@ -814,7 +1358,7 @@ class ChatTurnsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT turn_id, exec_state, outcome FROM chat_turns "
-                        "WHERE chat_id = :chat_id AND generation <= :max_generation "
+                        "WHERE chat_id = :chat_id AND generation <= :max_generation AND exec_state <> 'pending' "
                         "AND sandbox_id IS NOT DISTINCT FROM :sandbox_id AND (exec_state <> 'ended' OR outcome IS NULL) "
                         "ORDER BY seq FOR UPDATE"
                     ),
@@ -922,6 +1466,8 @@ class ChatTurnsPgRepository:
         return recovered
 
     def list_turns(self, chat_id: str, turn_ids: list[str], limit: int = 50) -> list[dict[str, Any]]:
+        from src.repositories.copilot_background_runs_pg import children_pending_on
+
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -941,7 +1487,11 @@ class ChatTurnsPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+            result = [dict(r) for r in rows]
+            for row in result:
+                if row["stop_requested_at"] is not None and children_pending_on(conn, chat_id, row["turn_id"]):
+                    row["stop_confirmed_at"] = None
+        return result
 
     def fail_unanswered(self, chat_id: str, turn_id: str, owner: str, generation: int, reason: str) -> bool:
         with self._engine.begin() as conn:
@@ -977,6 +1527,7 @@ class ChatTurnsPgRepository:
             result = conn.execute(
                 sa.text(
                     "DELETE FROM chat_turns WHERE exec_state IN ('ended', 'quiesced') AND outcome IS NOT NULL "
+                    "AND admission_payload IS NULL "
                     "AND COALESCE(exec_at, created_at) < now() - (CAST(:days AS double precision) * interval '1 day')"
                 ),
                 {"days": older_than_days},
@@ -984,6 +1535,8 @@ class ChatTurnsPgRepository:
         return result.rowcount
 
     def get_turn(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
+        from src.repositories.copilot_background_runs_pg import children_pending_on
+
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -993,4 +1546,11 @@ class ChatTurnsPgRepository:
                 .mappings()
                 .first()
             )
-        return dict(row) if row is not None else None
+            result = dict(row) if row is not None else None
+            if (
+                result is not None
+                and result["stop_requested_at"] is not None
+                and children_pending_on(conn, chat_id, turn_id)
+            ):
+                result["stop_confirmed_at"] = None
+        return result

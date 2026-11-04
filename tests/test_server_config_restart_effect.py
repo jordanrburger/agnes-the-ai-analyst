@@ -159,7 +159,19 @@ class TestServerConfigRestartEffectIsPerKey:
 
     def test_chat_keys_read_per_call_need_no_restart(self, seeded_app, tmp_path, monkeypatch):
         self._isolate(tmp_path, monkeypatch)
-        data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "companion_copy_stale_after_seconds": 600}})
+        data = self._save(
+            seeded_app,
+            {
+                "chat": {
+                    "concurrency_per_user": 7,
+                    "companion_copy_stale_after_seconds": 600,
+                    "copilot": {
+                        "conversation": {"model": "claude-sonnet-5-5", "reasoning_effort": "low"},
+                        "work": {"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                    },
+                }
+            },
+        )
         assert data["restart_required"] is False, data
         assert data["sections_effect"] == {"chat": "live"}
         assert data["restart_targets"] == []

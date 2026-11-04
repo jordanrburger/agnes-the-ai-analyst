@@ -1,4 +1,5 @@
-import { InlineStepGroup, Link } from '@keboola/design'
+import { Button, InlineStepDetail, InlineStepGroup, Link } from '@keboola/design'
+import { ChevronDown } from '@keboola/design/icons'
 import { useState } from 'react'
 import type { ToolPart } from './model'
 import { useLookNext } from '../../patterns'
@@ -21,6 +22,7 @@ export const StepRun = ({
   const [expanded, setExpanded] = useState(false)
   const label = runLabel(parts, live, now, recovered)
   const variant = runVariant(parts, live, recovered)
+  const stopped = variant === 'dismissed' && parts.some((part) => part.stopped)
   const next = useLookNext()
   const connects = parts
     .map((p) => notConnectedTarget(p.result))
@@ -33,21 +35,41 @@ export const StepRun = ({
     live,
     recovered,
   )
+  const rows = parts.map((part) => (
+    <StepRow key={part.tool_use_id} part={part} live={live} now={now} />
+  ))
   return (
     <div className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
-      <InlineStepGroup
-        label={label}
-        variant={variant}
-        statusMark={next && !live && variant === 'success' ? false : undefined}
-        isExpanded={expanded}
-        onToggle={() => setExpanded((open) => !open)}
-        surface="var(--ds-surface)"
-        aria-label={running ? `Working: ${label}` : `Steps: ${label}`}
-      >
-        {parts.map((part) => (
-          <StepRow key={part.tool_use_id} part={part} live={live} now={now} />
-        ))}
-      </InlineStepGroup>
+      {stopped ? (
+        <section
+          role="group"
+          aria-label={`Steps: ${label}`}
+          className="tw:flex tw:flex-col tw:gap-2"
+        >
+          <Button
+            variant="inline"
+            size="small"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {label}
+            <ChevronDown aria-hidden size={14} className={expanded ? 'tw:rotate-180' : undefined} />
+          </Button>
+          {expanded && <InlineStepDetail>{rows}</InlineStepDetail>}
+        </section>
+      ) : (
+        <InlineStepGroup
+          label={label}
+          variant={variant}
+          statusMark={next && !live && variant === 'success' ? false : undefined}
+          isExpanded={expanded}
+          onToggle={() => setExpanded((open) => !open)}
+          surface="var(--ds-surface)"
+          aria-label={running ? `Working: ${label}` : `Steps: ${label}`}
+        >
+          {rows}
+        </InlineStepGroup>
+      )}
       {!running &&
         connects.map((connect) => (
           <p key={connect.href} className="tw:m-0 tw:text-sm tw:text-muted-foreground">

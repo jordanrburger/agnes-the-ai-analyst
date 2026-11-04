@@ -630,6 +630,43 @@ resolution order, the cascade, the fallback and the refusals.
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
 | Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
 
+### Copilot model routing
+
+Select `chat.provider: docker` and `chat.harness: copilot` to enable the
+Copilot experience: model routing, eligible lightweight private conversations,
+preparation before the first question, and bounded background work with task
+updates and Stop. This requires Postgres and sandbox contract 10 or newer.
+An explicit agent model, current access, approvals and budgets still take
+precedence. The foundation tool-delivery setting remains independent.
+
+Provider and harness selection require a restart. Running gateways use their
+loaded selection; workers must adopt the same configuration. Model and effort
+settings remain live and are read at each turn or provider attempt.
+
+Unpinned adaptive turns can request the light, standard or heavy tier with an
+actually confirmed generation-3 Copilot runner. Eligible fresh private Web
+conversations use fixed Haiku 5.5/low execution and can delegate demanding
+work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
+`llm_model_routing`. See [the runtime contract](cloud-chat.md#keep-the-sandbox-image-fresh-docker-provider).
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Accepted tier requests per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
+| Light model and effort | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
+| Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
+| Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
+| Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
+
+Each tier accepts one of the three supported Claude 5.5 model IDs and
+`low`, `medium`, `high` or `max` effort. Invalid settings are refused.
+An accepted tier request is a hint; current agent authority, model pin,
+pause and budgets still decide whether the next model call can run.
+
+The background-run setting applies to eligible selected Copilot conversations.
+An increase cannot enlarge an already admitted run. It limits observed token
+spend; usage may arrive late, so it is not an invoice guarantee. Invalid or unavailable budget
+configuration refuses admission or dispatch instead of removing the limit.
+
 ### Session analysis (conversation facet extraction)
 
 See [`session-analysis.md`](session-analysis.md) for the full reference —

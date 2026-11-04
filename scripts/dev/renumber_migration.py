@@ -201,8 +201,10 @@ def _ancestors(revisions: dict[str, Revision], start: str) -> set[str]:
     return seen
 
 
-def skipped_base_revisions(base: dict[str, Revision], old_parent: str, base_head: str) -> list[str]:
-    remaining = _ancestors(base, base_head) - _ancestors(base, old_parent)
+def skipped_base_revisions(
+    base: dict[str, Revision], applied_head: str, base_head: str, applied: dict[str, Revision] | None = None
+) -> list[str]:
+    remaining = _ancestors(base, base_head) - _ancestors(base if applied is None else applied, applied_head)
     ordered: list[str] = []
     while remaining:
         ready = sorted(rid for rid in remaining if not set(base[rid].parents) & remaining)
@@ -285,8 +287,7 @@ def pushed_repairs(
                 "is written; a dev database that applied it will refuse to boot and needs a reset"
             )
             continue
-        parent = rid
-        repairs[old] = skipped_base_revisions(base, parent, base_head)
+        repairs[old] = skipped_base_revisions(base, old, base_head, remote)
     return repairs, warnings
 
 

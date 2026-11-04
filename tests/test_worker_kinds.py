@@ -144,6 +144,7 @@ class TestRegisterAllKinds:
         "sp-membership-part",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-schedule-result-post",
         "agent-job-sweep",
         "voice-call-post",
         "workflow-phone-call-result",

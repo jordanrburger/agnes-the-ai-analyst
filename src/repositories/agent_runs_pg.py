@@ -294,6 +294,7 @@ def close_run_on(
     completion_verified: bool = False,
     report_kind: str | None = None,
     headline: str | None = None,
+    schedule_result_post: Mapping[str, Any] | None = None,
 ) -> bool:
     return (
         close_run_row_on(
@@ -316,6 +317,7 @@ def close_run_on(
             completion_verified=completion_verified,
             report_kind=report_kind,
             headline=headline,
+            schedule_result_post=schedule_result_post,
         )
         is not None
     )
@@ -362,6 +364,7 @@ def close_run_row_on(
     completion_verified: bool = False,
     report_kind: str | None = None,
     headline: str | None = None,
+    schedule_result_post: Mapping[str, Any] | None = None,
 ) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
@@ -461,6 +464,28 @@ def close_run_row_on(
         record_agent_run(closed._mapping, conn=conn)
         if closed.status == "succeeded" and not yielded_on_ask:
             _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+        if (
+            schedule_result_post == {"v": 1}
+            and closed.status == "succeeded"
+            and closed.trigger_kind == "schedule"
+            and closed.triggered_by_user_id in (None, closed.owner_user_id)
+        ):
+            from src.repositories.jobs_pg import insert_job_row
+
+            queued = insert_job_row(
+                conn,
+                kind="agent-schedule-result-post",
+                payload={"run_id": closed.id},
+                priority=0,
+                run_after=None,
+                max_attempts=8,
+                idempotency_key=f"agent-schedule-result-post:{closed.id}",
+                created_at=done,
+                guard_where="WHERE NOT EXISTS (SELECT 1 FROM agent_task_runs WHERE run_id = :source_run_id)",
+                guard_params={"source_run_id": closed.id},
+            )
+            if queued is not None:
+                conn.execute(sa.text("NOTIFY agnes_jobs"))
     return closed
 
 
@@ -910,6 +935,7 @@ class AgentRunsPgRepository:
         completion_verified: bool = False,
         report_kind: str | None = None,
         headline: str | None = None,
+        schedule_result_post: Mapping[str, Any] | None = None,
     ) -> bool:
         """Record how the run ended.
 
@@ -950,6 +976,7 @@ class AgentRunsPgRepository:
                 completion_verified=completion_verified,
                 report_kind=report_kind,
                 headline=headline,
+                schedule_result_post=schedule_result_post,
             )
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:

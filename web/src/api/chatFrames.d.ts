@@ -43,6 +43,19 @@ export interface components {
              */
             type: "activity";
         };
+        /** AdmissionReadyFrame */
+        AdmissionReadyFrame: {
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: 1;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "admission_ready";
+        };
         /** AnswerSources */
         AnswerSources: {
             /** Claims */
@@ -298,6 +311,20 @@ export interface components {
              */
             type: "attachment_progress";
         };
+        /** BackgroundResultReadyFrame */
+        BackgroundResultReadyFrame: {
+            /** Chat Id */
+            chat_id: string;
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "background_result_ready";
+        };
         /** CancelFrame */
         CancelFrame: {
             /**
@@ -345,7 +372,7 @@ export interface components {
              */
             type: "cancelled";
         };
-        ClientFrame: components["schemas"]["UserMsgFrame"] | components["schemas"]["CancelFrame"] | components["schemas"]["ApprovalDecisionFrame"] | components["schemas"]["QuestionAnswerFrame"] | components["schemas"]["PingFrame"];
+        ClientFrame: components["schemas"]["UserMsgFrame"] | components["schemas"]["CancelFrame"] | components["schemas"]["SteerFrame"] | components["schemas"]["ApprovalDecisionFrame"] | components["schemas"]["QuestionAnswerFrame"] | components["schemas"]["PingFrame"];
         /** ConfirmationRequiredFrame */
         ConfirmationRequiredFrame: {
             /**
@@ -818,6 +845,11 @@ export interface components {
              */
             seq?: number | null;
             /**
+             * Steering Supported
+             * @default null
+             */
+            steering_supported?: boolean | null;
+            /**
              * Turn In Flight
              * @default null
              */
@@ -846,7 +878,7 @@ export interface components {
              */
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"];
         /** SessionParticipant */
         SessionParticipant: {
             /** Email */
@@ -1043,7 +1075,61 @@ export interface components {
              */
             type: "standing_instruction";
         };
-        StatusStreamFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["SessionStatusFrame"] | components["schemas"]["VoiceCallFrame"];
+        StatusStreamFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["SessionStatusFrame"] | components["schemas"]["VoiceCallFrame"] | components["schemas"]["BackgroundResultReadyFrame"];
+        /** SteerFrame */
+        SteerFrame: {
+            /** Client Msg Id */
+            client_msg_id: string;
+            /** Text */
+            text: string;
+            /** Turn Id */
+            turn_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "steer";
+        };
+        /** SteerResultFrame */
+        SteerResultFrame: {
+            /** Client Msg Id */
+            client_msg_id: string;
+            /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
+             * Message Id
+             * @default null
+             */
+            message_id?: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "delivered" | "rejected" | "unconfirmed";
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "steer_result";
+        };
         /** StoredToolCall */
         StoredToolCall: {
             /**
@@ -1249,7 +1335,7 @@ export interface components {
              * Exec State
              * @default null
              */
-            exec_state?: ("reserved" | "delivered" | "ambiguous" | "ended" | "quiesced") | null;
+            exec_state?: ("pending" | "reserved" | "delivered" | "ambiguous" | "ended" | "quiesced") | null;
             /**
              * Id
              * @default null
@@ -1304,6 +1390,16 @@ export interface components {
              */
             message_id?: string | null;
             /**
+             * State
+             * @default null
+             */
+            state?: string | null;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id?: string | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -1339,6 +1435,12 @@ export interface components {
             about?: {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
+            /**
+             * Admission Protocol
+             * @default null
+             * @constant
+             */
+            admission_protocol?: 1;
             /**
              * Artifacts
              * @default null
@@ -1430,6 +1532,7 @@ export interface components {
     pathItems: never;
 }
 export type ActivityFrame = components['schemas']['ActivityFrame'];
+export type AdmissionReadyFrame = components['schemas']['AdmissionReadyFrame'];
 export type AnswerSources = components['schemas']['AnswerSources'];
 export type ApprovalDecisionFrame = components['schemas']['ApprovalDecisionFrame'];
 export type ApprovalRequestFrame = components['schemas']['ApprovalRequestFrame'];
@@ -1437,6 +1540,7 @@ export type ApprovalResolvedFrame = components['schemas']['ApprovalResolvedFrame
 export type ArtifactAttachment = components['schemas']['ArtifactAttachment'];
 export type AssistantMessageFrame = components['schemas']['AssistantMessageFrame'];
 export type AttachmentProgressFrame = components['schemas']['AttachmentProgressFrame'];
+export type BackgroundResultReadyFrame = components['schemas']['BackgroundResultReadyFrame'];
 export type CancelFrame = components['schemas']['CancelFrame'];
 export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];
@@ -1472,6 +1576,8 @@ export type SourceClaim = components['schemas']['SourceClaim'];
 export type StandingInstructionChange = components['schemas']['StandingInstructionChange'];
 export type StandingInstructionFrame = components['schemas']['StandingInstructionFrame'];
 export type StatusStreamFrame = components['schemas']['StatusStreamFrame'];
+export type SteerFrame = components['schemas']['SteerFrame'];
+export type SteerResultFrame = components['schemas']['SteerResultFrame'];
 export type StoredToolCall = components['schemas']['StoredToolCall'];
 export type TextPart = components['schemas']['TextPart'];
 export type TokenFrame = components['schemas']['TokenFrame'];

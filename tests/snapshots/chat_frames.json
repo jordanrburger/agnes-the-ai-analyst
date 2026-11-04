@@ -76,6 +76,27 @@
         "title": "ActivityFrame",
         "type": "object"
       },
+      "AdmissionReadyFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "protocol": {
+            "const": 1,
+            "title": "Protocol",
+            "type": "integer"
+          },
+          "type": {
+            "const": "admission_ready",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "protocol"
+        ],
+        "title": "AdmissionReadyFrame",
+        "type": "object"
+      },
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
@@ -690,6 +711,36 @@
         "title": "AttachmentProgressFrame",
         "type": "object"
       },
+      "BackgroundResultReadyFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "background_result_ready",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "chat_id",
+          "message_id",
+          "run_id"
+        ],
+        "title": "BackgroundResultReadyFrame",
+        "type": "object"
+      },
       "CancelFrame": {
         "additionalProperties": false,
         "properties": {
@@ -791,6 +842,7 @@
             "cancel": "#/components/schemas/CancelFrame",
             "ping": "#/components/schemas/PingFrame",
             "question_answer": "#/components/schemas/QuestionAnswerFrame",
+            "steer": "#/components/schemas/SteerFrame",
             "user_msg": "#/components/schemas/UserMsgFrame"
           },
           "propertyName": "type"
@@ -801,6 +853,9 @@
           },
           {
             "$ref": "#/components/schemas/CancelFrame"
+          },
+          {
+            "$ref": "#/components/schemas/SteerFrame"
           },
           {
             "$ref": "#/components/schemas/ApprovalDecisionFrame"
@@ -1859,6 +1914,18 @@
             "default": null,
             "title": "Seq"
           },
+          "steering_supported": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Steering Supported"
+          },
           "turn_in_flight": {
             "anyOf": [
               {
@@ -1926,6 +1993,7 @@
         "discriminator": {
           "mapping": {
             "activity": "#/components/schemas/ActivityFrame",
+            "admission_ready": "#/components/schemas/AdmissionReadyFrame",
             "approval_request": "#/components/schemas/ApprovalRequestFrame",
             "approval_resolved": "#/components/schemas/ApprovalResolvedFrame",
             "assistant_message": "#/components/schemas/AssistantMessageFrame",
@@ -1945,6 +2013,7 @@
             "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
             "standing_instruction": "#/components/schemas/StandingInstructionFrame",
+            "steer_result": "#/components/schemas/SteerResultFrame",
             "token": "#/components/schemas/TokenFrame",
             "tool_call": "#/components/schemas/ToolCallFrame",
             "tool_result": "#/components/schemas/ToolResultFrame",
@@ -1958,6 +2027,9 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/ReadyFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AdmissionReadyFrame"
           },
           {
             "$ref": "#/components/schemas/RunnerReadyFrame"
@@ -2036,6 +2108,9 @@
           },
           {
             "$ref": "#/components/schemas/StandingInstructionFrame"
+          },
+          {
+            "$ref": "#/components/schemas/SteerResultFrame"
           }
         ]
       },
@@ -2497,6 +2572,7 @@
       "StatusStreamFrame": {
         "discriminator": {
           "mapping": {
+            "background_result_ready": "#/components/schemas/BackgroundResultReadyFrame",
             "pong": "#/components/schemas/PongFrame",
             "ready": "#/components/schemas/ReadyFrame",
             "session_status": "#/components/schemas/SessionStatusFrame",
@@ -2516,8 +2592,138 @@
           },
           {
             "$ref": "#/components/schemas/VoiceCallFrame"
+          },
+          {
+            "$ref": "#/components/schemas/BackgroundResultReadyFrame"
           }
         ]
+      },
+      "SteerFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "client_msg_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Client Msg Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "steer",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text",
+          "turn_id",
+          "client_msg_id"
+        ],
+        "title": "SteerFrame",
+        "type": "object"
+      },
+      "SteerResultFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "client_msg_id": {
+            "title": "Client Msg Id",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "delivered",
+              "rejected",
+              "unconfirmed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "steer_result",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "client_msg_id",
+          "status"
+        ],
+        "title": "SteerResultFrame",
+        "type": "object"
       },
       "StoredToolCall": {
         "additionalProperties": true,
@@ -2955,6 +3161,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "pending",
                   "reserved",
                   "delivered",
                   "ambiguous",
@@ -3092,6 +3299,30 @@
             "default": null,
             "title": "Message Id"
           },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
           "type": {
             "const": "user_message_ack",
             "title": "Type",
@@ -3155,6 +3386,12 @@
             ],
             "default": null,
             "title": "About"
+          },
+          "admission_protocol": {
+            "const": 1,
+            "default": null,
+            "title": "Admission Protocol",
+            "type": "integer"
           },
           "artifacts": {
             "anyOf": [

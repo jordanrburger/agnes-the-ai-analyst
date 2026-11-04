@@ -84,6 +84,40 @@ _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_c
 
 _FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError")
 
+
+def _routed_turn_calls(conn: Connection, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+    from src.routed_usage import MAX_ROUTED_CALLS
+
+    rows = (
+        conn.execute(
+            sa.text(
+                "WITH intents AS (SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
+                "JOIN chat_sessions s ON s.id = :session_id "
+                "WHERE a.action = 'copilot.model_selected' AND a.resource = :resource "
+                "AND a.params->>'schema_version' = '1' AND a.params->>'session_id' = :session_id "
+                "AND a.params->>'turn_id' = :turn_id AND a.params->>'policy_source' = 'auto' "
+                "AND COALESCE(a.params->>'call_id', '') <> '') "
+                "SELECT intents.call_id, c.id, c.model_requested, c.model_response, "
+                "c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, "
+                "c.cost_usd, c.latency_ms, c.status, c.stream_complete, c.response_truncated "
+                "FROM intents FULL OUTER JOIN (SELECT * FROM llm_calls "
+                "WHERE session_id = :session_id AND turn_id = :turn_id) c ON c.id = intents.call_id "
+                "WHERE EXISTS (SELECT 1 FROM intents) "
+                "ORDER BY COALESCE(intents.call_id, c.id) LIMIT :limit"
+            ),
+            {
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "resource": f"chat:{session_id}",
+                "limit": MAX_ROUTED_CALLS + 1,
+            },
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
 #: ``ValueError`` before any query is built.
@@ -186,6 +220,10 @@ class LlmCallsPgRepository:
         return inserted
 
     # ------------------------------------------------------------------- read
+
+    def routed_turn_calls(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _routed_turn_calls(conn, session_id, turn_id)
 
     def turn_usage(self, turn_id: str) -> dict[str, Any]:
         with self._engine.connect() as conn:

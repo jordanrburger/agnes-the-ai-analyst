@@ -9,6 +9,7 @@ export const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 export type StepVariant = 'processing' | 'success' | 'error' | 'dismissed'
 
 export const stepVariant = (part: ToolPart, live: boolean): StepVariant => {
+  if (part.stopped) return 'dismissed'
   if (part.state === 'output-error') return 'error'
   if (part.state === 'output-available') return 'success'
   return live ? 'processing' : 'dismissed'
@@ -21,7 +22,7 @@ export const stepMeta = (part: ToolPart, live: boolean, now: number): string => 
   const elapsed = elapsedOf(part, now)
   return [
     elapsed >= SLOW_MS ? seconds(elapsed) : '',
-    stepVariant(part, live) === 'dismissed' ? 'did not finish' : '',
+    part.stopped ? 'Stopped' : stepVariant(part, live) === 'dismissed' ? 'did not finish' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -31,7 +32,7 @@ const retriedCount = (parts: readonly ToolPart[]) => {
   const open: ToolPart[] = []
   let retried = 0
   for (const part of parts) {
-    if (part.state === 'output-error') open.push(part)
+    if (part.state === 'output-error' && !part.stopped) open.push(part)
     if (part.state !== 'output-available') continue
     const index = open.map((failed) => failed.tool).lastIndexOf(part.tool)
     if (index === -1) continue
@@ -42,7 +43,7 @@ const retriedCount = (parts: readonly ToolPart[]) => {
 }
 
 export const failedCount = (parts: readonly ToolPart[]) =>
-  parts.filter((p) => p.state === 'output-error').length
+  parts.filter((p) => p.state === 'output-error' && !p.stopped).length
 
 export const runLabel = (
   parts: readonly ToolPart[],
@@ -60,6 +61,7 @@ export const runLabel = (
   const only = parts.length === 1 ? parts[0] : undefined
   if (only) {
     const past = stepLabels(only.tool, only.args).past
+    if (only.stopped) return `${past} · Stopped`
     return only.approval ? `${past} · ${STEP_APPROVAL[only.approval]}` : past
   }
   const failed = failedCount(parts)

@@ -1,0 +1,713 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import threading
+from datetime import UTC, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+
+class BackgroundRunRefused(RuntimeError):
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def _updated_prompt(prompt: str, instructions: list[str]) -> str:
+    return prompt + (
+        "\n\nSubsequent instructions from the same user, in order:\n" + "\n\n".join(instructions)
+        if instructions
+        else ""
+    )
+
+
+class BackgroundRootClaim:
+    def __init__(self, connection: Connection, transaction: Any, snapshot: dict[str, Any]) -> None:
+        self.connection = connection
+        self.transaction = transaction
+        self.snapshot = snapshot
+        self._lock = threading.Lock()
+
+    def release(self) -> None:
+        with self._lock:
+            transaction, self.transaction = self.transaction, None
+        if transaction is not None:
+            try:
+                transaction.rollback()
+            finally:
+                self.connection.close()
+
+
+def root_key(session_id: str) -> str:
+    return "copilot-background:" + session_id
+
+
+def lock_root_on(conn: Connection, session_id: str) -> None:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": root_key(session_id)})
+
+
+def lock_job_root_on(conn: Connection, job_id: str) -> None:
+    parent = conn.execute(
+        sa.text("SELECT parent_session_id FROM copilot_background_runs WHERE job_id=:j"), {"j": job_id}
+    ).scalar()
+    if parent is not None:
+        lock_root_on(conn, parent)
+
+
+def mark_parent_stop_on(conn: Connection, session_id: str, turn_id: str, user_id: str) -> None:
+    rows = (
+        conn.execute(
+            sa.text(
+                "UPDATE copilot_background_runs SET stop_requested_at=COALESCE(stop_requested_at,now()) WHERE parent_session_id=:p AND parent_turn_id=:t RETURNING run_id"
+            ),
+            {"p": session_id, "t": turn_id},
+        )
+        .scalars()
+        .all()
+    )
+    for run_id in rows:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_runs SET cancel_requested_at=COALESCE(cancel_requested_at,now()),cancel_requested_by=COALESCE(cancel_requested_by,:u) WHERE id=:r AND status IN ('queued','running')"
+            ),
+            {"r": run_id, "u": user_id},
+        )
+
+
+def children_pending_on(conn: Connection, session_id: str, turn_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM copilot_background_runs b LEFT JOIN agent_runs r ON r.id=b.run_id WHERE b.parent_session_id=:p AND b.parent_turn_id=:t AND b.stop_requested_at IS NOT NULL AND (r.id IS NULL OR (r.cancel_confirmed_at IS NULL AND NOT (r.status NOT IN ('queued','running') AND r.completion_verified_at IS NOT NULL))) LIMIT 1"
+            ),
+            {"p": session_id, "t": turn_id},
+        ).first()
+        is not None
+    )
+
+
+def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) -> dict[str, Any]:
+    row = (
+        conn.execute(
+            sa.text(
+                "SELECT s.*, a.owner_user_id, a.model AS pinned_model, a.deleted_at, u.id AS actor_id, "
+                "u.active AS actor_active FROM chat_sessions s JOIN agents a ON a.id=s.agent_id "
+                "JOIN users u ON lower(u.email)=lower(s.user_email) WHERE s.id=:parent"
+            ),
+            {"parent": authority["parent_session_id"]},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None or any(
+        (
+            row["surface"] != "web",
+            row["archived"],
+            row["is_co_session"],
+            row["agent_thread"] not in (None, "main", "topic"),
+            row["thread_closed_at"] is not None,
+            row["profile"] is not None,
+            row["profile_context"] is not None,
+            row["channel_thread_id"] is not None,
+            row["delegated_from"] is not None,
+            row["delegation_depth"] not in (None, 0),
+            row["origin"] not in (None, "session"),
+            row["agent_id"] != authority["agent_id"],
+            row["owner_user_id"] != authority["actor_user_id"],
+            row["actor_id"] != authority["actor_user_id"],
+            not row["actor_active"],
+            row["deleted_at"] is not None,
+            bool(row["pinned_model"]),
+        )
+    ):
+        raise BackgroundRunRefused("background_parent_inactive")
+    turn = (
+        conn.execute(
+            sa.text("SELECT * FROM chat_turns WHERE chat_id=:parent AND turn_id=:turn"),
+            {"parent": authority["parent_session_id"], "turn": authority["parent_turn_id"]},
+        )
+        .mappings()
+        .first()
+    )
+    if turn is None or turn["stop_requested_at"] is not None or turn["outcome"] in ("stopped", "not_answered"):
+        raise BackgroundRunRefused("background_parent_inactive")
+    if admission:
+        owner = (
+            conn.execute(
+                sa.text("SELECT * FROM chat_owner WHERE chat_id=:parent FOR UPDATE"),
+                {"parent": authority["parent_session_id"]},
+            )
+            .mappings()
+            .first()
+        )
+        if owner is None or any(
+            (
+                owner["owner_gateway"] != authority["owner_gateway"],
+                owner["generation"] != authority["owner_generation"],
+                owner["lease_expires_at"] <= datetime.now(UTC),
+                owner["quiesce_generation"] is not None,
+                row["sandbox_id"] != authority["sandbox_id"],
+                row["runner_pid"] != authority["runner_pid"],
+                row["relay_protocol_version"] != 4,
+                turn["generation"] != authority["owner_generation"],
+                turn["sandbox_id"] != authority["sandbox_id"],
+                turn["exec_state"] not in ("reserved", "delivered"),
+                turn["outcome"] is not None,
+            )
+        ):
+            raise BackgroundRunRefused("background_parent_inactive")
+    return dict(row)
+
+
+class CopilotBackgroundRunsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    @staticmethod
+    def root_key(session_id: str) -> str:
+        return root_key(session_id)
+
+    def _one(self, where: str, params: dict[str, Any]) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE " + where), params).mappings().first()
+            )
+        return dict(row) if row else None
+
+    def get_for_job(self, job_id: str) -> dict[str, Any] | None:
+        return self._one("job_id=:id", {"id": job_id})
+
+    def get_for_run(self, run_id: str) -> dict[str, Any] | None:
+        return self._one("run_id=:id", {"id": run_id})
+
+    def get_for_session(self, session_id: str) -> dict[str, Any] | None:
+        row = self._one(
+            "current_session_id=:id OR session_ids @> CAST(:needle AS jsonb)",
+            {"id": session_id, "needle": json.dumps([session_id])},
+        )
+        if row is not None:
+            row["requested_session_id"] = session_id
+        return row
+
+    def receipt(self, parent: str, turn: str, invocation: str, digest: str) -> dict[str, Any] | None:
+        row = self._one("parent_session_id=:p AND parent_turn_id=:t", {"p": parent, "t": turn})
+        if row and (row["invocation_id"] != invocation or row["goal_digest"] != digest):
+            raise BackgroundRunRefused("background_invocation_conflict")
+        return row
+
+    def bind_on(
+        self,
+        conn: Connection,
+        job: dict[str, Any],
+        authority: dict[str, Any],
+        invocation: str,
+        digest: str,
+        limits: dict,
+    ) -> None:
+        _parent_on(conn, authority, admission=True)
+        existing = conn.execute(
+            sa.text("SELECT 1 FROM copilot_background_runs WHERE parent_session_id=:p AND parent_turn_id=:t"),
+            {"p": authority["parent_session_id"], "t": authority["parent_turn_id"]},
+        ).first()
+        if existing is not None:
+            raise BackgroundRunRefused("background_invocation_conflict")
+        active = conn.execute(
+            sa.text(
+                "SELECT 1 FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id WHERE b.parent_session_id=:p AND j.status IN ('queued','running') LIMIT 1"
+            ),
+            {"p": authority["parent_session_id"]},
+        ).first()
+        if active is not None:
+            raise BackgroundRunRefused("background_already_running")
+        fields = {
+            k: authority[k]
+            for k in (
+                "parent_session_id",
+                "parent_turn_id",
+                "actor_user_id",
+                "agent_id",
+                "owner_gateway",
+                "owner_generation",
+                "sandbox_id",
+                "runner_pid",
+            )
+        }
+        conn.execute(
+            sa.text(
+                "INSERT INTO copilot_background_runs(job_id,run_id,parent_session_id,parent_turn_id,actor_user_id,agent_id,invocation_id,goal_digest,owner_gateway,owner_generation,sandbox_id,runner_pid,limits) VALUES (:job_id,:run_id,:parent_session_id,:parent_turn_id,:actor_user_id,:agent_id,:invocation_id,:goal_digest,:owner_gateway,:owner_generation,:sandbox_id,:runner_pid,CAST(:limits AS jsonb))"
+            ),
+            {
+                **fields,
+                "job_id": job["id"],
+                "run_id": job["run_id"],
+                "invocation_id": invocation,
+                "goal_digest": digest,
+                "limits": json.dumps(limits),
+            },
+        )
+
+    def hold_root(self, binding: dict[str, Any]) -> BackgroundRootClaim:
+        conn = self._engine.connect()
+        tx = conn.begin()
+        try:
+            conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
+            conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
+            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            lock_root_on(conn, binding["parent_session_id"])
+            row = (
+                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j"), {"j": binding["job_id"]})
+                .mappings()
+                .first()
+            )
+            if row is None or row["run_id"] != binding["run_id"]:
+                raise BackgroundRunRefused("background_binding_changed")
+            if binding.get("requested_session_id", row["current_session_id"]) != row["current_session_id"]:
+                raise BackgroundRunRefused("background_binding_changed")
+            _parent_on(conn, dict(row), admission=False)
+            active = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j AND j.status='running' AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL"
+                ),
+                {"j": row["job_id"], "r": row["run_id"]},
+            ).first()
+            if active is None:
+                raise BackgroundRunRefused("background_child_inactive")
+            if row["stop_requested_at"] is not None:
+                raise BackgroundRunRefused("background_stopped")
+            return BackgroundRootClaim(conn, tx, dict(row))
+        except BaseException:
+            tx.rollback()
+            conn.close()
+            raise
+
+    def hold_parent_root(self, session_id: str) -> BackgroundRootClaim:
+        conn = self._engine.connect()
+        tx = conn.begin()
+        try:
+            conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
+            conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
+            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            lock_root_on(conn, session_id)
+            return BackgroundRootClaim(conn, tx, {"parent_session_id": session_id})
+        except BaseException:
+            tx.rollback()
+            conn.close()
+            raise
+
+    def active_root_budgets(self, session_id: str) -> list[float]:
+        with self._engine.connect() as conn:
+            limits = (
+                conn.execute(
+                    sa.text(
+                        "SELECT b.limits FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id WHERE b.parent_session_id=:p AND j.status IN ('queued','running')"
+                    ),
+                    {"p": session_id},
+                )
+                .scalars()
+                .all()
+            )
+        return [float(v["root_budget_usd"]) for v in limits if v.get("root_budget_usd") is not None]
+
+    def bind_session(self, job_id: str, session_id: str) -> None:
+        binding = self.get_for_job(job_id)
+        if binding is None:
+            return
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            parent = _parent_on(conn, binding, admission=False)
+            dispatchable = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM jobs j JOIN agent_job_bindings b ON b.job_id=j.id JOIN agent_runs r ON r.id=b.run_id WHERE j.id=:j AND j.status='running' AND j.lease_expires_at>now() AND b.state='not_started' AND r.cancel_requested_at IS NULL AND r.status IN ('queued','running')"
+                ),
+                {"j": job_id},
+            ).first()
+            if dispatchable is None:
+                raise BackgroundRunRefused("background_child_inactive")
+            row = (
+                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
+                .mappings()
+                .one()
+            )
+            child = (
+                conn.execute(sa.text("SELECT * FROM chat_sessions WHERE id=:s FOR UPDATE"), {"s": session_id})
+                .mappings()
+                .first()
+            )
+            if (
+                row["stop_requested_at"] is not None
+                or child is None
+                or child["surface"] != "api"
+                or child["agent_id"] != binding["agent_id"]
+                or child["message_count"] != 0
+                or child["user_email"].lower() != parent["user_email"].lower()
+                or child["archived"]
+                or child["is_co_session"]
+                or child["profile"] is not None
+                or child["delegated_from"] is not None
+            ):
+                raise BackgroundRunRefused("background_child_invalid")
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,memory_off=:memory WHERE id=:s"
+                ),
+                {
+                    "p": binding["parent_session_id"],
+                    "private": parent["private_since"],
+                    "memory": parent["memory_off"],
+                    "s": session_id,
+                },
+            )
+            ids = list(row["session_ids"])
+            if session_id not in ids:
+                ids.append(session_id)
+            if len(ids) > 32:
+                raise BackgroundRunRefused("background_retry_limit")
+            conn.execute(
+                sa.text(
+                    "UPDATE copilot_background_runs SET current_session_id=:s,session_ids=CAST(:ids AS jsonb) WHERE job_id=:j"
+                ),
+                {"s": session_id, "ids": json.dumps(ids), "j": job_id},
+            )
+
+    def dispatch_prompt(self, job_id: str, session_id: str, turn_id: str, prompt: str) -> str:
+        binding = self.get_for_job(job_id)
+        if binding is None:
+            return prompt
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            _parent_on(conn, binding, admission=False)
+            row = (
+                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
+                .mappings()
+                .one()
+            )
+            if row["current_session_id"] != session_id or row["stop_requested_at"] is not None:
+                raise BackgroundRunRefused("background_child_invalid")
+            updates = list(row["updates"])
+            accepted = []
+            for update in updates:
+                if update["phase"] in ("queued", "pending") and update["state"] == "requested":
+                    update.update(phase="initial_prompt", session_id=session_id, turn_id=turn_id)
+                    accepted.append(update["text"])
+            conn.execute(
+                sa.text("UPDATE copilot_background_runs SET updates=CAST(:updates AS jsonb) WHERE job_id=:j"),
+                {"updates": json.dumps(updates), "j": job_id},
+            )
+        return _updated_prompt(prompt, accepted)
+
+    def add_update(
+        self,
+        authority: dict[str, Any],
+        receipt_id: str,
+        text: str,
+        *,
+        authorize_ticket: Any = None,
+        max_prompt_chars: int | None = None,
+    ) -> dict[str, Any]:
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        with self._engine.begin() as conn:
+            lock_root_on(conn, authority["parent_session_id"])
+            if authorize_ticket is not None:
+                ticket = authorize_ticket()
+                if ticket.get("session_id") != authority["parent_session_id"] or ticket.get("scope") != "main":
+                    raise BackgroundRunRefused("background_parent_inactive")
+            _parent_on(conn, authority, admission=True)
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT b.* FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id WHERE b.parent_session_id=:p AND j.status IN ('queued','running') FOR UPDATE OF b"
+                    ),
+                    {"p": authority["parent_session_id"]},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None or row["stop_requested_at"] is not None:
+                raise BackgroundRunRefused("background_too_late")
+            updates = list(row["updates"])
+            for update in updates:
+                if update["update_id"] == receipt_id:
+                    if update["digest"] != digest or update["parent_turn_id"] != authority["parent_turn_id"]:
+                        raise BackgroundRunRefused("background_update_conflict")
+                    return {**update, "run_id": row["run_id"], "job_id": row["job_id"]}
+            if len(updates) >= 32:
+                raise BackgroundRunRefused("background_update_limit")
+            update = {
+                "update_id": receipt_id,
+                "digest": digest,
+                "text": text,
+                "parent_turn_id": authority["parent_turn_id"],
+                "state": "requested",
+                "phase": "queued" if row["current_session_id"] is None else "pending",
+            }
+            updates.append(update)
+            if len(json.dumps(updates).encode()) > 120000:
+                raise BackgroundRunRefused("background_update_limit")
+            pending = [u["text"] for u in updates if u["phase"] in ("queued", "pending") and u["state"] == "requested"]
+            if max_prompt_chars is not None:
+                payload = conn.execute(
+                    sa.text("SELECT payload_json FROM jobs WHERE id=:j"), {"j": row["job_id"]}
+                ).scalar_one()
+                if len(_updated_prompt(json.loads(payload)["prompt"], pending)) > max_prompt_chars:
+                    raise BackgroundRunRefused("background_update_limit")
+            conn.execute(
+                sa.text("UPDATE copilot_background_runs SET updates=CAST(:u AS jsonb) WHERE job_id=:j"),
+                {"u": json.dumps(updates), "j": row["job_id"]},
+            )
+            return {**update, "run_id": row["run_id"], "job_id": row["job_id"]}
+
+    def claim_update(
+        self, job_id: str, update_id: str, session_id: str, turn_id: str, owner_generation: int
+    ) -> dict[str, Any] | None:
+        binding = self.get_for_job(job_id)
+        if binding is None:
+            return None
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            _parent_on(conn, binding, admission=False)
+            row = (
+                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
+                .mappings()
+                .one()
+            )
+            active = conn.execute(
+                sa.text(
+                    "SELECT b.turn_id FROM agent_job_bindings b JOIN agent_runs r ON r.id=b.run_id WHERE b.job_id=:j AND b.chat_id=:s AND b.turn_id=:t AND b.state IN ('dispatching','running') AND r.cancel_requested_at IS NULL AND r.status IN ('queued','running')"
+                ),
+                {"j": job_id, "s": session_id, "t": turn_id},
+            ).first()
+            if row["stop_requested_at"] is not None or row["current_session_id"] != session_id or active is None:
+                return None
+            updates = list(row["updates"])
+            update = next((u for u in updates if u["update_id"] == update_id), None)
+            if update is None or update["state"] != "requested" or update["phase"] not in ("queued", "pending"):
+                return None
+            _parent_on(conn, {**dict(row), "parent_turn_id": update["parent_turn_id"]}, admission=False)
+            update.update(
+                phase="native_attempt",
+                state="unconfirmed",
+                session_id=session_id,
+                turn_id=turn_id,
+                owner_generation=owner_generation,
+                attempted_at=datetime.now(UTC).isoformat(),
+            )
+            conn.execute(
+                sa.text("UPDATE copilot_background_runs SET updates=CAST(:u AS jsonb) WHERE job_id=:j"),
+                {"u": json.dumps(updates), "j": job_id},
+            )
+            return dict(update)
+
+    def settle_initial_updates(self, job_id: str, session_id: str, turn_id: str, state: str) -> None:
+        binding = self.get_for_job(job_id)
+        if binding is None or state not in ("delivered", "unconfirmed"):
+            return
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            row = conn.execute(
+                sa.text("SELECT updates FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id}
+            ).scalar_one()
+            updates = list(row)
+            for update in updates:
+                if (
+                    update["phase"] == "initial_prompt"
+                    and update["state"] in ("requested", "unconfirmed")
+                    and update.get("session_id") == session_id
+                    and update.get("turn_id") == turn_id
+                ):
+                    update["state"] = state
+                    update.pop("reason", None)
+            conn.execute(
+                sa.text("UPDATE copilot_background_runs SET updates=CAST(:u AS jsonb) WHERE job_id=:j"),
+                {"u": json.dumps(updates), "j": job_id},
+            )
+
+    def reconcile_updates(self, job_id: str) -> None:
+        binding = self.get_for_job(job_id)
+        if binding is None or not any(u["state"] == "requested" for u in binding["updates"]):
+            return
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT b.updates,j.status FROM copilot_background_runs b LEFT JOIN jobs j ON j.id=b.job_id WHERE b.job_id=:j FOR UPDATE OF b"
+                    ),
+                    {"j": job_id},
+                )
+                .mappings()
+                .one()
+            )
+            if row["status"] in ("queued", "running"):
+                return
+            updates = list(row["updates"])
+            for update in updates:
+                if update["state"] != "requested":
+                    continue
+                if update["phase"] in ("queued", "pending"):
+                    update.update(state="rejected", reason="too_late")
+                elif update["phase"] == "initial_prompt":
+                    update.update(state="unconfirmed", reason="delivery_unconfirmed")
+            conn.execute(
+                sa.text("UPDATE copilot_background_runs SET updates=CAST(:u AS jsonb) WHERE job_id=:j"),
+                {"u": json.dumps(updates), "j": job_id},
+            )
+
+    def verify_update_on(
+        self, conn: Connection, binding: dict[str, Any], update_id: str, session_id: str, turn_id: str, generation: int
+    ) -> None:
+        update = next((u for u in binding["updates"] if u["update_id"] == update_id), None)
+        if (
+            update is None
+            or update["phase"] != "native_attempt"
+            or update["state"] != "unconfirmed"
+            or (update.get("session_id"), update.get("turn_id"), update.get("owner_generation"))
+            != (session_id, turn_id, generation)
+        ):
+            raise BackgroundRunRefused("background_update_changed")
+        _parent_on(conn, {**binding, "parent_turn_id": update["parent_turn_id"]}, admission=False)
+
+    def list_for_parent(self, session_id: str, actor_id: str, agent_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT r.* FROM copilot_background_runs b JOIN agent_runs r ON r.id=b.run_id WHERE b.parent_session_id=:p AND b.actor_user_id=:u AND b.agent_id=:a ORDER BY b.created_at DESC LIMIT 20"
+                    ),
+                    {"p": session_id, "u": actor_id, "a": agent_id},
+                ).mappings()
+            ]
+
+    def cost_sessions(self, parent_session_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT session_ids FROM copilot_background_runs WHERE parent_session_id=:p"),
+                    {"p": parent_session_id},
+                )
+                .scalars()
+                .all()
+            )
+        return sorted({parent_session_id, *[s for ids in rows for s in ids]})
+
+    def stopped_children(self, parent: str, turn: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT b.* FROM copilot_background_runs b WHERE b.parent_session_id=:p AND b.parent_turn_id=:t AND b.stop_requested_at IS NOT NULL"
+                    ),
+                    {"p": parent, "t": turn},
+                ).mappings()
+            ]
+
+    def append_bound_result(self, job_id: str) -> dict[str, Any] | None:
+        from src.repositories import agent_conversation_repo
+        from src.repositories.chat_messages_pg import insert_message_on
+
+        binding = self.get_for_job(job_id)
+        if binding is None:
+            return None
+        with self._engine.begin() as conn:
+            lock_root_on(conn, binding["parent_session_id"])
+            parent = _parent_on(conn, binding, admission=False)
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT j.status,j.payload_json,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                    ),
+                    {"j": job_id, "r": binding["run_id"]},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None or row["status"] not in ("done", "failed"):
+                raise BackgroundRunRefused("background_result_not_terminal")
+            payload = json.loads(row["payload_json"]) if isinstance(row["payload_json"], str) else row["payload_json"]
+            answer = (payload.get("result") or {}).get("answer")
+            content = (
+                answer
+                if isinstance(answer, str) and answer.strip()
+                else "The background task was stopped."
+                if row["run_status"] == "cancelled"
+                else "The background task ended without a verified result. Open the run details for its status."
+            )
+            content = content[:60000]
+            key = "agent_post:run:" + binding["run_id"] + ":background-result-v1"
+            parts = [{"type": "text", "text": content, "background_run_result": {"v": 1, "run_id": binding["run_id"]}}]
+            parent_id = binding["parent_session_id"]
+            if parent["agent_thread"] is not None:
+                posted = agent_conversation_repo().append_agent_post(
+                    conn,
+                    session_id=parent_id,
+                    content=content,
+                    client_msg_id=key,
+                    parts=parts,
+                    model=binding["limits"]["model"],
+                )
+                return {"session_id": parent_id, "message_id": posted.message.id, "created": posted.created}
+            conn.execute(sa.text("SELECT id FROM chat_sessions WHERE id=:p FOR UPDATE"), {"p": parent_id})
+            existing = conn.execute(
+                sa.text("SELECT id FROM chat_messages WHERE session_id=:p AND client_msg_id=:k"),
+                {"p": parent_id, "k": key},
+            ).scalar()
+            if existing is not None:
+                return {"session_id": parent_id, "message_id": existing, "created": False}
+            message_id = "msg_" + secrets.token_hex(6)
+            now = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            insert_message_on(
+                conn,
+                msg_id=message_id,
+                now=now,
+                session_id=parent_id,
+                role="assistant",
+                content=content,
+                tool_calls=None,
+                parts=parts,
+                tokens_in=None,
+                tokens_out=None,
+                cache_read_tokens=None,
+                cache_creation_tokens=None,
+                llm_calls=None,
+                llm_duration_ms=None,
+                llm_ttfb_ms=None,
+                model=binding["limits"]["model"],
+                sender_email=None,
+                turn_id=None,
+                client_msg_id=key,
+            )
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET thread_agent_post_seq=thread_agent_post_seq+1 WHERE id=:p"),
+                {"p": parent_id},
+            )
+            return {"session_id": parent_id, "message_id": message_id, "created": True}
+
+    def unseen_results(self, parent_session_id: str) -> list[Any]:
+        from src.repositories.agent_conversations_pg import _to_message
+
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT m.* FROM chat_messages m JOIN chat_sessions s ON s.id=m.session_id JOIN copilot_background_runs b ON b.parent_session_id=m.session_id AND m.client_msg_id=:prefix||b.run_id||:suffix WHERE s.id=:p AND s.agent_thread IS NULL AND (m.created_at,m.id)>(COALESCE(s.thread_posts_consumed_at,'-infinity'::timestamptz),COALESCE(s.thread_posts_consumed_id,'')) ORDER BY m.created_at,m.id LIMIT 10"
+                    ),
+                    {"p": parent_session_id, "prefix": "agent_post:run:", "suffix": ":background-result-v1"},
+                )
+                .mappings()
+                .all()
+            )
+        return [_to_message(r) for r in rows]
+
+    def consume_results(self, parent: str, at: datetime, message_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_posts_consumed_at=:at,thread_posts_consumed_id=:m WHERE id=:p AND agent_thread IS NULL AND EXISTS(SELECT 1 FROM copilot_background_runs b WHERE b.parent_session_id=:p) AND (:at,:m)>(COALESCE(thread_posts_consumed_at,'-infinity'::timestamptz),COALESCE(thread_posts_consumed_id,''))"
+                ),
+                {"p": parent, "at": at, "m": message_id},
+            )

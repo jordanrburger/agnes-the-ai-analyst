@@ -217,8 +217,9 @@ def links_user_rules(session: Any) -> bool:
     person = users_repo().get_by_email(getattr(session, "user_email", None) or "")
     if not person:
         return False
-    principal = content_principal(session, dict(person))
-    return principal is not None and not narrows_the_caller(principal, dict(person))
+    owner = dict(person)
+    principal = content_principal(session, owner)
+    return principal is not None and not narrows_the_caller(principal, owner)
 
 
 def user_memory_refs(user_email: str) -> list[tuple[str, int]]:

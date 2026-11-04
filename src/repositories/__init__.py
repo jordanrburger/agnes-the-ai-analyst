@@ -209,6 +209,7 @@ __all__ = [
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
+    "copilot_background_runs_repo",
     # Inbound agent triggers (0150_agent_triggers) — Postgres-only
     "agent_triggers_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
@@ -887,6 +888,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_job_protocol": {
         PG: ("src.repositories.agent_job_protocol_pg", "AgentJobProtocolPgRepository"),
+    },
+    "copilot_background_runs": {
+        PG: ("src.repositories.copilot_background_runs_pg", "CopilotBackgroundRunsPgRepository"),
     },
     # Inbound agent triggers + their deliveries (0150_agent_triggers) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -1980,6 +1984,10 @@ def agent_runs_repo() -> Any:
 
 def agent_job_protocol_repo() -> Any:
     return _build("agent_job_protocol")
+
+
+def copilot_background_runs_repo() -> Any:
+    return _build("copilot_background_runs")
 
 
 # Inbound agent triggers (0150_agent_triggers) — POSTGRES-ONLY. Raises

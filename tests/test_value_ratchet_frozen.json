@@ -140,7 +140,6 @@
     "tests/test_bq_query_timeout.py": 1,
     "tests/test_broker_agent_policy.py": 2,
     "tests/test_broker_routes.py": 1,
-    "tests/test_broker_vertex.py": 1,
     "tests/test_c4_model.py": 2,
     "tests/test_chat_approval_gate.py": 1,
     "tests/test_chat_artifact_discuss_upgrade.py": 1,

@@ -327,6 +327,26 @@ def _chat_harness_ok(chat_config) -> bool:
     from app.chat.harness import APPROVED_HARNESSES
 
     harness = getattr(chat_config, "harness", "claude-code")
+    if harness == "copilot":
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
+
+        if getattr(chat_config, "provider", "") != "docker":
+            logging.getLogger("app.main").error("Copilot chat engine requires the Docker sandbox provider")
+            return False
+        if not use_pg():
+            logging.getLogger("app.main").error("Copilot chat engine requires Postgres app-state")
+            return False
+        try:
+            chat_turns_repo().get_owner("copilot-startup-readiness")
+            agent_job_protocol_repo().get_binding("copilot-startup-readiness")
+            copilot_background_runs_repo().get_for_job("copilot-startup-readiness")
+        except (SQLAlchemyError, RuntimeError):
+            logging.getLogger("app.main").exception(
+                "Copilot chat engine requires current durable chat, agent-job and background-result migrations"
+            )
+            return False
     if harness in APPROVED_HARNESSES:
         return True
     logging.getLogger("app.main").error(
@@ -495,6 +515,13 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             result.get("detail", "unknown"),
         )
         return False
+    if getattr(chat_config, "harness", "claude-code") == "copilot":
+        contract = result.get("contract_version")
+        if not isinstance(contract, int) or isinstance(contract, bool) or contract < 10:
+            logging.getLogger("app.main").error(
+                "Copilot chat engine requires sandbox contract 10 or newer; update the sandbox image and apps-runner"
+            )
+            return False
     return True
 
 
@@ -702,6 +729,7 @@ from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
+from app.api.conversational_agents import router as conversational_agents_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
@@ -3880,6 +3908,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(conversational_agents_router)
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)

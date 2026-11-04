@@ -135,6 +135,7 @@ _VERTEX_BETA_VALUES: dict[str, str] = {
     "context-1m-2025-08-07": "context-1m-2025-08-07",
     "context-management-2025-06-27": "context-management-2025-06-27",
     "interleaved-thinking-2025-05-14": "interleaved-thinking-2025-05-14",
+    "thinking-binding-controls-2026-08-01": "thinking-binding-controls-2026-08-01",
     "tool-search-tool-2025-10-19": "tool-search-tool-2025-10-19",
     "web-search-2025-03-05": "web-search-2025-03-05",
 }

@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
+from tests.db_pg.test_agent_schedule_proposals_pg import world as _schedule_world
+
+schedule_world = _schedule_world
+
+pytestmark = pytest.mark.pg_only
+
+PATH = "/api/v1/conversational-agents"
+BODY = {"key": "invoice-helper", "name": "Invoice Helper", "instructions": "Check invoices and explain late payments."}
+
+
+@pytest.fixture
+def creation_world(schedule_world, monkeypatch):
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+    schedule_world.flags["chief_of_staff"] = True
+    return schedule_world
+
+
+def _create(world, session, **changes):
+    from app.api.broker import _mint_identity_jwt
+
+    return world.client.post(PATH, headers=_auth(_mint_identity_jwt(session.id)), json={**BODY, **changes})
+
+
+@pytest.mark.parametrize("source_mode", ["selected", "all"])
+def test_human_chat_creates_scoped_persistent_agent_and_retry_returns_same_conversation(creation_world, source_mode):
+    from src.repositories import (
+        agent_conversation_repo,
+        agents_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        user_groups_repo,
+    )
+
+    world = creation_world
+    domain = memory_domains_repo().create(
+        name="Invoices", slug="invoices", description=None, icon=None, color=None, created_by="admin1"
+    )
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    resource_grants_repo().create(everyone["id"], "memory_domain", domain, assigned_by="admin1")
+    agents_repo().update(
+        world.agent_id, **{f"{axis}_mode": source_mode for axis in ("plugins", "connections", "tables", "memory")}
+    )
+    if source_mode == "selected":
+        agents_repo().set_scope(world.agent_id, [("memory_domain", domain)], granted_by="owner1")
+    source_scope = agents_repo().get_scope(world.agent_id)
+    session = _live_turn(world)
+    created = _create(world, session, knowledge=[domain])
+    assert created.status_code == 201, created.text
+    body = created.json()
+    agent = agents_repo().get_by_id(body["agent_id"])
+    assert agent["owner_user_id"] == "owner1"
+    assert agent["name"] == BODY["name"] and agent["status"] == "ready"
+    assert agent["system_prompt"] == BODY["instructions"]
+    assert {agent[f"{axis}_mode"] for axis in ("plugins", "connections", "tables", "memory")} == {"selected"}
+    assert [(r["item_type"], r["item_id"], r["granted_by"]) for r in agents_repo().get_scope(agent["id"])] == [
+        ("memory_domain", domain, "owner1")
+    ]
+    conversation = agent_conversation_repo().get_main(OWNER, agent["id"])
+    assert agents_repo().get_scope(world.agent_id) == source_scope
+    assert conversation.id == body["conversation_id"]
+    assert body["url"] == f"/chat?session={conversation.id}"
+    replayed = _create(world, session, knowledge=[domain])
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json() == {**body, "created": False}
+    assert (
+        _create(
+            world,
+            session,
+            instructions="Different responsibility",
+            knowledge=[domain],
+        ).status_code
+        == 409
+    )
+
+
+@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn"])
+def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
+    from src.repositories import agent_runs_repo, chat_session_repo
+
+    world = creation_world
+    extra = {"delegated_from": "parent-chat"} if kind == "delegated" else {}
+    session = _live_turn(world, **extra)
+    if kind == "co-session":
+        import sqlalchemy as sa
+
+        from src.db_pg import get_engine
+        from src.repositories import chat_session_participants_repo
+
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session.id})
+        participants = chat_session_participants_repo()
+        participants.add_session_participant(session_id=session.id, user_email=OWNER, user_id="owner1", role="owner")
+        participants.add_session_participant(
+            session_id=session.id, user_email="grantee@test.com", user_id="grantee1", role="driver"
+        )
+    if kind == "scheduled":
+        agent_runs_repo().open_run(
+            id="scheduled-run",
+            agent_id=world.agent_id,
+            owner_user_id="owner1",
+            prompt="Check invoices",
+            session_id=session.id,
+            status="running",
+            trigger_kind="schedule",
+        )
+    if kind == "no-turn":
+        from app.chat.types import Surface
+
+        session = chat_session_repo().create_session(user_email=OWNER, agent_id=world.agent_id, surface=Surface.WEB)
+    response = _create(world, session)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] in {"human_turn_required", "not_your_agent", "post_requires_single_driver"}
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_requested_scope_outside_human_grants_is_refused_before_creation(creation_world, admin):
+    from src.repositories import (
+        agents_repo,
+        mcp_sources_repo,
+        memory_domains_repo,
+        tool_registry_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    world = creation_world
+    if admin:
+        group = next(g for g in user_groups_repo().list_all() if g["name"] == "Admin")
+        user_group_members_repo().add_member("owner1", group["id"], source="admin", added_by="admin1")
+    private = memory_domains_repo().create(
+        name="Private", slug="private", description=None, icon=None, color=None, created_by="admin1"
+    )
+    mcp_sources_repo().upsert(
+        id="private-source", name="Private source", transport="http", url="https://example.com/mcp"
+    )
+    tool_registry_repo().upsert(
+        tool_id="private-read",
+        source_id="private-source",
+        original_name="read",
+        exposed_name="private_read",
+        mode="passthrough",
+    )
+    session = _live_turn(world)
+    before = {a["id"] for a in agents_repo().list_for_user("owner1")}
+    denied = _create(world, session, knowledge=[private])
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["detail"]["code"] == "scope_item_not_accessible"
+    assert {a["id"] for a in agents_repo().list_for_user("owner1")} == before
+    unknown = _create(world, session, connections=["private-source"])
+    assert unknown.status_code == 403, unknown.text
+    assert unknown.json()["detail"]["code"] == "scope_item_not_accessible"
+
+
+def test_creation_requires_current_human_turn_and_enabled_feature(creation_world):
+    world = creation_world
+    direct = world.client.post(PATH, json=BODY, headers=_auth(world.owner))
+    assert direct.status_code == 403, direct.text
+    assert direct.json()["detail"]["code"] == "post_requires_agent_session"
+    session = _live_turn(world)
+    forged = _create(world, session, owner_user_id="admin1", tables_mode="all")
+    assert forged.status_code == 422, forged.text
+    assert {error["loc"][-1] for error in forged.json()["detail"]} == {"owner_user_id", "tables_mode"}
+    blank_template_name = _create(world, session, name=" \t ", template_entity_id="builtin:sql-helper")
+    assert blank_template_name.status_code == 422, blank_template_name.text
+    assert blank_template_name.json()["detail"][0]["loc"][-1] == "name"
+    world.flags["chief_of_staff"] = False
+    off = _create(world, session)
+    assert off.status_code == 404, off.text
+    assert off.json()["detail"]["code"] == "chief_of_staff_disabled"
+
+
+@pytest.mark.parametrize("axis", ["knowledge", "plugins", "connections", "template"])
+def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_world, axis):
+    from src.repositories import (
+        agents_repo,
+        data_packages_repo,
+        mcp_sources_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        tool_registry_repo,
+        user_groups_repo,
+    )
+
+    world = creation_world
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    if axis == "connections":
+        item_type, item_id = "connection", "finance-source"
+        mcp_sources_repo().upsert(id=item_id, name="Finance source", transport="http", url="https://example.com/mcp")
+        tool_registry_repo().upsert(
+            tool_id="finance-read",
+            source_id=item_id,
+            original_name="read",
+            exposed_name="finance_read",
+            mode="passthrough",
+        )
+        tool_registry_repo().add_grant("finance-read", everyone["id"])
+    elif axis == "plugins":
+        item_type, item_id = "plugin", "finance-plugin"
+        resource_grants_repo().create(everyone["id"], "marketplace_plugin", item_id, assigned_by="admin1")
+    else:
+        item_type = "data_package" if axis == "template" else "memory_domain"
+        repo = data_packages_repo() if axis == "template" else memory_domains_repo()
+        item_id = repo.create(
+            name="Finance", slug="finance", description=None, icon=None, color=None, created_by="admin1"
+        )
+        resource_grants_repo().create(everyone["id"], item_type, item_id, assigned_by="admin1", requirement="required")
+    agents_repo().update(
+        world.agent_id, **{f"{name}_mode": "selected" for name in ("plugins", "connections", "tables", "memory")}
+    )
+    session = _live_turn(world)
+    terms = {"template_entity_id": "builtin:month-end-close-check"} if axis == "template" else {axis: [item_id]}
+    before = {row["id"] for row in agents_repo().list_for_user("owner1")}
+    refused = _create(world, session, **terms)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "scope_item_not_accessible"
+    assert {row["id"] for row in agents_repo().list_for_user("owner1")} == before
+    agents_repo().set_scope(world.agent_id, [(item_type, item_id)], granted_by="owner1")
+    allowed = _create(world, session, key="allowed-after-source-grant", **terms)
+    assert allowed.status_code == 201, allowed.text
+    assert [(row["item_type"], row["item_id"]) for row in agents_repo().get_scope(allowed.json()["agent_id"])] == [
+        (item_type, item_id)
+    ]

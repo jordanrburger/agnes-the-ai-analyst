@@ -404,7 +404,46 @@ agnes admin telemetry chat-cost --user someone@example.com
 Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 `(session, model)` with uncached input, output, cache reads and cache writes
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
-model that session actually ran on.
+model actually used for the recorded calls. Automatically routed turns
+use the actual per-call ledger and prices, including utility calls in the
+same session and turn. Their combined usage is never repriced at the
+configured or last model. A complete turn using several models is marked
+`mixed`; incomplete routed accounting is marked `routed`. The `models`
+field lists observed models, not planned ones.
+
+For routed costs, `cost_complete` and `cost_accounting` distinguish recorded,
+partial and unavailable accounting. A partial numeric `cost_usd` is the
+observed subtotal; `null` means no priced subtotal is available. The
+`priced_as` field is also nullable. Missing audit expectations, call rows
+or prices cannot become a zero-cost or single-model fallback. The ledger
+is buffered, so a read immediately after completion may still be partial.
+Known native or broker token usage is retained as a floor when ledger
+coverage is incomplete; that floor is not assigned an invented price.
+Exports and the user and admin CLI preserve these distinctions.
+
+Each routed physical attempt has a committed `copilot.model_selected`
+audit intent linked to its distinct call ID before dispatch. Its bounded
+metadata names the session, turn, tier, reason, actual model and effort;
+it contains no prompt, answer, tool arguments or private reasoning. The
+ledger supplies the actual observed cost and latency, including retries.
+Per-attempt latency excludes earlier attempts and retry backoff; turn
+wall time remains a separate measurement.
+
+After a routed response, `copilot.model_response` records bounded metadata
+under that same physical call ID: the provider message ID, observed response
+model, tool-use IDs, and SHA-256 digests and Unicode character counts for
+public text blocks. It never hashes thinking blocks or stores arguments,
+prompts or response text. This metadata stays in the instance audit log and
+is not added to content exports or telemetry. Tool-use IDs can join a saved
+business step to its actual provider call; a public-text digest can identify
+a visible conclusion without retaining another copy of it.
+
+`response_complete`, `provenance_complete`, `response_truncated` and
+`metadata_truncated` qualify that evidence. Missing, malformed, ambiguous or
+cut captures leave the attribution unproved. The post-response audit is
+best-effort because the response may already have been forwarded; its
+failure neither changes metering nor undoes work. The selection intent
+before paid dispatch remains fail-closed.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
 become USD. A model resolves by exact id, then by longest known prefix; a
@@ -426,8 +465,9 @@ normal rate, except the part its caller names as tokens of calls that crossed
 (`long_prompt_*_tokens`). Where per-call usage exists it is priced per call: the
 `llm_calls` ledger, a Claude Code transcript's turn costs, and the Activity,
 Tokens and Adoption costs read from `usage_turn_days` (see *Turns per day*).
-A figure with no per-call data behind it (a chat or Codex turn, which is one or
-more calls; a session summary; this readout's per-session rows) prices at the
+A legacy figure with no per-call data behind it (a non-routed chat or Codex
+turn, which is one or more calls; a session summary; legacy per-session rows
+in this readout) prices at the
 normal tier, so a single call above the threshold inside it is underpriced.
 
 **Self-service, for the caller's own conversation.** A user who wants to

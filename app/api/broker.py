@@ -29,7 +29,8 @@ import re
 import time
 import uuid
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
+from time import monotonic_ns
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
@@ -560,6 +561,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     thread pool — the body does a synchronous ``ticket_repo().resolve`` DB
     read that must not run on the single uvicorn event loop (Tier 1, PR #188).
     """
+    dependency_started_ns = monotonic_ns()
     auth = request.headers.get("authorization", "")
     token = auth[7:] if auth.lower().startswith("bearer ") else ""
     if not token:
@@ -593,6 +595,10 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         )
         note_step_refusal(row.get("session_id"), step_refusal)
         raise HTTPException(status_code=403, detail=step_refusal)
+    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
+
+    if row.get("scope") == FAST_CONVERSATION_SCOPE:
+        request.state.copilot_broker_dependency_timing = (dependency_started_ns, monotonic_ns())
     return row
 
 
@@ -966,6 +972,55 @@ def _agent_and_caller_for_ticket(
     caller = users_repo().get_by_email(session.user_email)
     caller_user_id = caller["id"] if caller else None
     return agent_row, caller_user_id
+
+
+@router.post("/copilot-background", include_in_schema=False)
+async def copilot_background(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> dict[str, Any]:
+    from app.chat import copilot_background_runs
+    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+    _require_scope(row, "main")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 60000:
+            raise HTTPException(status_code=413, detail={"code": "background_invalid_request"})
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"operation", "goal", "invocation_id", "expected_turn_id"}
+            or payload["operation"] not in {"start", "update"}
+            or not isinstance(payload["expected_turn_id"], str)
+            or not 1 <= len(payload["expected_turn_id"]) <= 128
+        ):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail={"code": "background_invalid_request"}) from None
+    try:
+        result = await asyncio.to_thread(
+            copilot_background_runs.start if payload["operation"] == "start" else copilot_background_runs.update,
+            row,
+            payload["goal"],
+            payload["invocation_id"],
+            payload["expected_turn_id"],
+            lambda: require_broker_ticket(request),
+        )
+    except BackgroundRunRefused as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+    log_safe(
+        user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id")),
+        action="agent.background_run.request",
+        resource="chat:" + str(row.get("session_id")),
+        client_kind="broker",
+        params={
+            "session_id": row.get("session_id"),
+            "run_id": result.get("run_id"),
+            "operation": payload["operation"],
+            "state": result.get("status", result.get("state")),
+        },
+    )
+    return result
 
 
 @router.post("/agnes-api")
@@ -1345,6 +1400,7 @@ def _completion_context(
     agent_row: Optional[Dict[str, Any]],
     caller_user_id: Optional[str],
     turn: Optional[TurnRecord] = None,
+    job_id: str | None = None,
 ) -> LlmCallContext:
     """The labels for one brokered completion: what work it is, whose it is.
 
@@ -1369,6 +1425,7 @@ def _completion_context(
         turn_id=turn.turn_id if turn else None,
         user_id=caller_user_id or (turn.user_id if turn else None),
         agent_id=(agent_row.get("id") if agent_row else (turn.agent_id if turn else None)),
+        job_id=job_id,
     )
 
 
@@ -1463,6 +1520,7 @@ def _record_completion(
     upstream_error_reason: str | None = None,
     stream_ended_by: Optional[str] = None,
     bytes_forwarded: Optional[int] = None,
+    call_id: str | None = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1513,6 +1571,7 @@ def _record_completion(
                 upstream,
             )
         record = build_record(
+            call_id=call_id,
             kind="completion",
             context=context,
             provider="gcp.vertex_ai" if upstream == "vertex" else "anthropic",
@@ -1729,6 +1788,34 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     return Response(status_code=upstream.status_code, headers=passthrough or None)
 
 
+async def _routing_authority(request: Request, raw_body: bytes, chat_cfg: Any) -> tuple[dict, dict | None, str | None]:
+    fresh_row = await asyncio.to_thread(require_broker_ticket, request)
+    fresh_row.pop("_session", None)
+    agent, caller = await asyncio.to_thread(_agent_and_caller_for_ticket, fresh_row, None)
+    if agent is not None:
+        utilities = getattr(chat_cfg, "agent_api_utility_models", []) or []
+        if check_model(raw_body, agent, utilities):
+            raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
+        total = (
+            await asyncio.to_thread(
+                cached_month_total, agent["id"], getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
+            )
+            if agent.get("token_budget_monthly") is not None
+            else None
+        )
+        error = check_budget(agent, total) if total is not None else None
+        run_state = await asyncio.to_thread(run_budget_state, agent["id"], fresh_row.get("session_id"), None)
+        error = error or check_run_budget(run_state)
+        if error:
+            await asyncio.to_thread(mark_budget_refused, fresh_row.get("session_id"), error)
+            raise HTTPException(
+                status_code=429,
+                detail={"code": error},
+                headers={"x-should-retry": "false", "x-agnes-budget-refusal": error},
+            )
+    return fresh_row, agent, caller
+
+
 @router.post("/anthropic", name="anthropic_proxy_bare")
 @router.post("/anthropic/{subpath:path}", name="anthropic_proxy_subpath")
 async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
@@ -1750,7 +1837,33 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     (`app/api/kai.py`) is minted in that narrower scope precisely so it cannot
     also authenticate `agnes-api`, which requires `main` and replays the whole
     non-admin `/api/*` surface. Found by Devin Review on #1235."""
-    _require_scope(row, "main", "llm")
+    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, FAST_CONVERSATION_SCOPE
+
+    _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
+    fast_conversation = row.get("scope") == FAST_CONVERSATION_SCOPE
+    broker_origin_ns = monotonic_ns()
+    broker_points = []
+    if fast_conversation:
+        dependency = getattr(request.state, "copilot_broker_dependency_timing", None)
+        if isinstance(dependency, tuple) and len(dependency) == 2:
+            broker_origin_ns = dependency[0]
+            broker_points.append(("ticket_verified", dependency[1]))
+
+    def mark_broker(stage: str) -> None:
+        if fast_conversation and len(broker_points) < 48:
+            broker_points.append((stage, monotonic_ns()))
+
+    mark_broker("route_entry")
+    from app.chat.copilot_background_runs import worker_binding
+
+    background_worker = await asyncio.to_thread(worker_binding, row.get("session_id"))
+    model_session = await asyncio.to_thread(chat_session_repo().get_session, row.get("session_id"))
+    if model_session is not None and model_session.relay_protocol_version == 0:
+        raise HTTPException(status_code=403, detail={"code": "copilot_model_contract_pending"})
+    if fast_conversation != (
+        model_session is not None and model_session.relay_protocol_version == FAST_CONVERSATION_PROTOCOL_VERSION
+    ):
+        raise HTTPException(status_code=403, detail={"code": "copilot_model_scope_mismatch"})
     # An `llm` ticket belongs to the embedded kai-agent engine, and its
     # authority is bounded by the session ROW, not only by its own TTL. This
     # route is the one place an already-issued egress ticket can still spend the
@@ -1782,10 +1895,20 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         raw_body = await request.body()
     except ClientDisconnect:
         return Response(status_code=499)
+    mark_broker("body_received")
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower() not in ("host", "authorization", "content-length", "accept-encoding", "x-api-key")
+        if k.lower()
+        not in (
+            "host",
+            "authorization",
+            "content-length",
+            "accept-encoding",
+            "x-api-key",
+            "x-agnes-copilot-tier",
+            "x-agnes-copilot-reason",
+        )
     }
     # Two halves, exactly as the MCP relay spells them out (`app/api/kai.py`):
     # this forward never sends `content-encoding` downstream (only
@@ -1815,6 +1938,22 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     is_messages_post = request.method == "POST" and normalized_upstream_path == "/v1/messages"
     is_count_tokens_post = request.method == "POST" and normalized_upstream_path == "/v1/messages/count_tokens"
 
+    from app.chat.copilot_policy import current_routing_policy
+    from app.chat.copilot_routing import (
+        REASON_HEADER,
+        TIER_HEADER,
+        RoutedRequestBody,
+        prepare_attempt_async,
+        record_model_response,
+        release_attempt,
+        select_body,
+        select_fast_body,
+    )
+
+    routing_tier = request.headers.get(TIER_HEADER)
+    routing_reason = request.headers.get(REASON_HEADER)
+    if fast_conversation and (not is_messages_post or routing_tier is not None or routing_reason is not None):
+        raise HTTPException(status_code=403, detail={"code": "copilot_fast_request_invalid"})
     chat_cfg = getattr(request.app.state, "chat_config", None)
     # Vertex mode (chat.llm.provider: vertex): the sandbox CLI runs in native
     # Vertex gateway mode and sends Vertex-shaped model paths; Messages-format
@@ -1917,7 +2056,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 raise HTTPException(
                     status_code=429,
                     detail={"code": budget_err},
-                    headers={**budget_headers, "x-should-retry": "false"},
+                    headers={**budget_headers, "x-should-retry": "false", "x-agnes-budget-refusal": budget_err},
                 )
         # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
         # autonomous-coding-agents design): the priced `llm_calls` spend of
@@ -1939,6 +2078,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers={
                     **budget_headers,
                     "x-should-retry": "false",
+                    "x-agnes-budget-refusal": run_err,
                     "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
                     "x-agnes-run-spent-usd": f"{spent:.4f}",
                 },
@@ -1955,6 +2095,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # for /v1/messages. Deliberately NO fallback to direct Anthropic on
     # dispatcher failure: silently bypassing the cost-routing PoC would
     # corrupt its measurements; the sandbox sees the ordinary upstream error.
+    mark_broker("policy_budget_complete")
     dispatcher_url = os.environ.get("LLM_DISPATCHER_URL", "").strip().rstrip("/")
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
@@ -2064,6 +2205,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # groups (never the raw string); a Messages-format call is rewritten into
     # the Vertex shape (model body→URL, anthropic_version injected) so the
     # kai-agent engine and other Messages clients need no change.
+    mark_broker("credential_complete")
     outbound_path = normalized_upstream_path
     outbound_body = raw_body
     if vertex_mode:
@@ -2170,9 +2312,124 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # connection returns to the pool.
     attempt = 0
     connect_retries = 0
+    initial_outbound_path, initial_outbound_body = outbound_path, outbound_body
+    initial_requested_model = requested_model
+    active_call_id: str | None = None
+    attempt_recorded = False
+    routing_started = False
     while True:
+        attempt_recorded = False
+        active_call_id = None
+        outbound_path, outbound_body = initial_outbound_path, initial_outbound_body
+        requested_model = initial_requested_model
+        routed_attempt = None
+        automatic = (
+            await asyncio.to_thread(current_routing_policy)
+            if is_completion and (routing_tier is not None or routing_reason is not None)
+            else None
+        )
+        if fast_conversation or background_worker is not None or automatic is not None or routing_started:
+            mark_broker("planned_authority_begin")
+            fresh_row, fresh_agent, fresh_caller = await _routing_authority(request, raw_body, chat_cfg)
+            if (
+                fast_conversation
+                or background_worker is not None
+                or (automatic is not None and (fresh_agent is None or not fresh_agent.get("model")))
+            ):
+                if not is_messages_post or vertex_target is not None:
+                    raise HTTPException(status_code=403, detail={"code": "copilot_routing_body_invalid"})
+                routed_attempt = await prepare_attempt_async(
+                    fresh_row,
+                    raw_body,
+                    routing_tier or "",
+                    routing_reason or "",
+                    fresh_agent,
+                    **({"timing": mark_broker} if fast_conversation else {}),
+                )
+                mark_broker("planned_authority_complete")
+                routing_started = True
+                await release_attempt(routed_attempt)
+                active_call_id = routed_attempt.call_id
+                agent_row, caller_user_id = fresh_agent, fresh_caller
+                try:
+                    selected_body = (
+                        select_fast_body(raw_body)
+                        if fast_conversation
+                        else select_body(raw_body, routed_attempt.policy)
+                    )
+                    if fresh_agent is not None and check_model_value(routed_attempt.policy.model, fresh_agent, []):
+                        raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
+                    outbound_body = selected_body
+                    outbound_path = normalized_upstream_path
+                    if vertex_mode:
+                        outbound_path, outbound_body, _ = messages_to_vertex(
+                            selected_body,
+                            getattr(chat_cfg, "vertex_project_id", ""),
+                            getattr(chat_cfg, "vertex_region", ""),
+                        )
+                        selected_vertex_body = json.loads(outbound_body)
+                        selected_output = selected_vertex_body.get("output_config")
+                        selected_vertex_body["output_config"] = {
+                            **(selected_output if isinstance(selected_output, dict) else {}),
+                            "effort": routed_attempt.policy.reasoning_effort,
+                        }
+                        outbound_body = json.dumps(selected_vertex_body).encode()
+                    requested_model = routed_attempt.policy.model
+                    turn = _turn_for_row(fresh_row, started_at=datetime.now(UTC))
+                    if turn is None or turn.turn_id != routed_attempt.turn_id:
+                        raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
+                    completion_context = _completion_context(
+                        fresh_row,
+                        agent_row=fresh_agent,
+                        caller_user_id=fresh_caller,
+                        turn=turn,
+                        job_id=routed_attempt.authority.get("job_id"),
+                    )
+                except BaseException:
+                    await release_attempt(routed_attempt)
+                    raise
         attempt_started = time.monotonic()
+        record_started = attempt_started if routing_started else forward_started
         redial = False
+        routed_body = None
+        if routed_attempt is not None:
+            planned = routed_attempt
+
+            async def authorize_body(planned=planned):
+                mark_broker("physical_authority_begin")
+                current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
+                authorized = await prepare_attempt_async(
+                    current_row,
+                    raw_body,
+                    routing_tier or "",
+                    routing_reason or "",
+                    current_agent,
+                    expected=planned,
+                    **({"timing": mark_broker} if fast_conversation else {}),
+                )
+                mark_broker("physical_authority_complete")
+                if fast_conversation:
+                    logger.info(
+                        "chat_timing_v1 %s",
+                        json.dumps(
+                            {
+                                "kind": "copilot_broker",
+                                "chat_id": row.get("session_id"),
+                                "turn_id": authorized.turn_id,
+                                "call_id": authorized.call_id,
+                                "origin_ns": broker_origin_ns,
+                                "elapsed_ms": round((monotonic_ns() - broker_origin_ns) / 1_000_000, 3),
+                                "points_ms": [
+                                    (stage, round((at - broker_origin_ns) / 1_000_000, 3))
+                                    for stage, at in broker_points
+                                ],
+                            },
+                            separators=(",", ":"),
+                        ),
+                    )
+                return authorized
+
+            routed_body = RoutedRequestBody(outbound_body, authorize_body)
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -2182,12 +2439,35 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # the guard and the real destination can never disagree
                 # (dot-segments already refused, slashes already collapsed).
                 f"{upstream_base}{outbound_path}",
-                content=outbound_body,
-                headers=headers,
+                content=routed_body if routed_body is not None else outbound_body,
+                headers={**headers, "Content-Length": str(len(outbound_body))} if routed_body is not None else headers,
                 params=request.query_params,
             )
+            if routed_body is not None:
+                upstream_req.extensions["trace"] = routed_body.trace
+                upstream_req.extensions["timeout"]["write"] = 5.0
             try:
-                resp = await client.send(upstream_req, stream=True)
+                try:
+                    if routed_body is None:
+                        resp = await client.send(upstream_req, stream=True)
+                    else:
+                        try:
+                            async with asyncio.timeout(None) as deadline:
+                                routed_body.deadline = deadline
+                                try:
+                                    resp = await client.send(upstream_req, stream=True)
+                                finally:
+                                    await routed_body.aclose()
+                        except TimeoutError as exc:
+                            raise httpx.WriteTimeout(
+                                "Routed provider body dispatch deadline reached", request=upstream_req
+                            ) from exc
+                finally:
+                    if routed_body is not None:
+                        await routed_body.aclose()
+                    if routed_attempt is not None:
+                        await release_attempt(routed_attempt)
+                        routed_attempt = None
             except _CONNECT_RETRY_ERRORS as exc:
                 # Nothing reached the upstream yet (see _CONNECT_RETRY_ERRORS).
                 # The second failure falls through to the typed 503 below.
@@ -2206,8 +2486,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # call that failed outright does: re-dialling must not make a
                 # flaky egress look healthy in `llm_calls`. No span ids -- the
                 # completion's span describes the call's final outcome.
-                if completion_context is not None:
+                if completion_context is not None and not attempt_recorded:
                     _record_completion(
+                        call_id=active_call_id,
                         context=completion_context,
                         span=None,
                         upstream=upstream_label,
@@ -2218,7 +2499,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=_otel.CompletionSummary(),
                         error=exc,
                     )
+                    attempt_recorded = True
         except httpx.TransportError as exc:
+            if routed_attempt is not None:
+                await release_attempt(routed_attempt)
             # The upstream (Anthropic / dispatcher / Vertex) could not be
             # reached AT ALL — connection refused, DNS failure, or a connect
             # that timed out — never a completed call the provider itself
@@ -2254,15 +2538,16 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             # finished here rather than abandoned mid-flight (an unended span
             # is never exported at all, so this branch used to drop the whole
             # completion from the trace as well as from the ledger).
-            if completion_context is not None:
+            if completion_context is not None and not attempt_recorded:
                 _record_completion(
+                    call_id=active_call_id,
                     context=completion_context,
                     span=otel_span,
                     upstream=upstream_label,
                     model_requested=requested_model,
                     usage=None,
                     status_code=None,
-                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    latency_ms=int((time.monotonic() - record_started) * 1000),
                     summary=_otel.CompletionSummary(),
                     error=exc,
                 )
@@ -2282,18 +2567,21 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers={"Retry-After": "30"},
             ) from exc
         except BaseException as _exc:
-            if completion_context is not None:
+            if routed_attempt is not None:
+                await release_attempt(routed_attempt)
+            if completion_context is not None and not attempt_recorded:
                 # A call that never returned is still a call: a zero-cost
                 # error row, so a burst of them shows up in the ledger
                 # instead of looking like traffic that simply stopped.
                 _record_completion(
+                    call_id=active_call_id,
                     context=completion_context,
                     span=otel_span,
                     upstream=upstream_label,
                     model_requested=requested_model,
                     usage=None,
                     status_code=None,
-                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    latency_ms=int((time.monotonic() - record_started) * 1000),
                     summary=_otel.CompletionSummary(),
                     error=_exc,
                 )
@@ -2337,20 +2625,43 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
                 finally:
                     await retried_resp.aclose()
+                if active_call_id is not None and completion_context is not None:
+                    _record_completion(
+                        call_id=active_call_id,
+                        context=completion_context,
+                        span=None,
+                        upstream=upstream_label,
+                        model_requested=requested_model,
+                        usage=parse_usage(retried_resp.content, retried_resp.headers.get("content-type", "")),
+                        status_code=retried_resp.status_code,
+                        latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                        summary=_otel.CompletionSummary(),
+                    )
+                    attempt_recorded = True
+                    retry_summary = _otel.describe_completion(
+                        request_body=None,
+                        response_body=retried_resp.content,
+                        content_type=retried_resp.headers.get("content-type", ""),
+                        capture_response_metadata=True,
+                    )
+                    await record_model_response(
+                        active_call_id, completion_context, retry_summary, status_code=retried_resp.status_code
+                    )
             await asyncio.sleep(delay)
         except BaseException as _exc:
-            if completion_context is not None:
+            if completion_context is not None and not attempt_recorded:
                 # A call that never returned is still a call: a zero-cost
                 # error row, so a burst of them shows up in the ledger
                 # instead of looking like traffic that simply stopped.
                 _record_completion(
+                    call_id=active_call_id,
                     context=completion_context,
                     span=otel_span,
                     upstream=upstream_label,
                     model_requested=requested_model,
                     usage=None,
                     status_code=None,
-                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    latency_ms=int((time.monotonic() - record_started) * 1000),
                     summary=_otel.CompletionSummary(),
                     error=_exc,
                 )
@@ -2506,12 +2817,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # for a 2xx `text/event-stream` (see the guard above), so a
                 # failing status always takes the buffered path below, and
                 # that is where the provider's `error.type` is read.
-                if completion_context is not None:
+                if completion_context is not None and not attempt_recorded:
                     summary = _otel.describe_completion(
                         request_body=raw_body,
                         response_body=bytes(head) if state["overflow"] else body,
                         content_type=ctype,
                         response_truncated=state["overflow"],
+                        capture_response_metadata=active_call_id is not None,
                     )
                     if state["overflow"] and usage:
                         # `describe_completion` never re-parses a truncated
@@ -2522,13 +2834,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     if state["overflow"]:
                         summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
                     record = _record_completion(
+                        call_id=active_call_id,
                         context=completion_context,
                         span=otel_span,
                         upstream=upstream_label,
                         model_requested=requested_model,
                         usage=usage,
                         status_code=resp.status_code,
-                        latency_ms=int((time.monotonic() - forward_started) * 1000),
+                        latency_ms=int((time.monotonic() - record_started) * 1000),
                         summary=summary,
                         response_truncated=state["overflow"],
                         stream_ended_by="upstream" if state["exhausted"] or state["upstream_failed"] else "client",
@@ -2559,6 +2872,15 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
                         session_id=completion_context.session_id if completion_context is not None else None,
+                    )
+                if summary is not None:
+                    await record_model_response(
+                        active_call_id,
+                        completion_context,
+                        summary,
+                        status_code=resp.status_code,
+                        body_complete=state["exhausted"] and not state["upstream_failed"],
+                        response_truncated=state["overflow"],
                     )
 
         return StreamingResponse(
@@ -2624,7 +2946,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # on the other. Every failing status lands here (the streaming branch
     # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
-    if completion_context is not None:
+    if completion_context is not None and not attempt_recorded:
         refusal_reason = (
             _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
         )
@@ -2632,15 +2954,17 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             request_body=raw_body,
             response_body=resp.content,
             content_type=ctype,
+            capture_response_metadata=active_call_id is not None,
         )
         record = _record_completion(
+            call_id=active_call_id,
             context=completion_context,
             span=otel_span,
             upstream=upstream_label,
             model_requested=requested_model,
             usage=usage,
             status_code=resp.status_code,
-            latency_ms=int((time.monotonic() - forward_started) * 1000),
+            latency_ms=int((time.monotonic() - record_started) * 1000),
             summary=summary,
             upstream_error_type=refusal,
             upstream_error_reason=refusal_reason,
@@ -2659,6 +2983,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             session_id=completion_context.session_id if completion_context is not None else None,
             upstream_error_type=refusal,
         )
+    if summary is not None:
+        await record_model_response(active_call_id, completion_context, summary, status_code=resp.status_code)
 
     if count_tokens_key is not None:
         broker_count_tokens_cache.put(

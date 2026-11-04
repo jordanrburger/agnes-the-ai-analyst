@@ -22,7 +22,7 @@ from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEnt
 from app.chat.persistence import ChatRepository
 from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
-from app.chat.types import SessionState, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
@@ -471,6 +471,9 @@ def test_resume_from_row_seeds_turn_id_so_a_reconnected_idle_session_does_not_co
         manager._repo.append_message(session_id=s.id, role="user", content="hi", turn_id="t-old")
         manager._repo.append_message(session_id=s.id, role="assistant", content="hello", turn_id="t-old")
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-reconnect", runner_pid=99)
+        assert manager._repo.confirm_runner_protocol(
+            s.id, sandbox_id="sbx-reconnect", runner_pid=99, version=RELAY_PROTOCOL_VERSION
+        )
         row = manager._repo.get_session(s.id)
         assert row is not None
 
@@ -3342,10 +3345,10 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
         manager._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
         manager._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-co", runner_pid=42)
-        # set_sandbox_ref stamps relay_protocol_version=current (Tier 1) — null
-        # it back out to simulate a genuinely legacy/unknown row for this test.
-        if not current_protocol:
-            manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
+        if current_protocol:
+            assert manager._repo.confirm_runner_protocol(
+                s.id, sandbox_id="sbx-co", runner_pid=42, version=RELAY_PROTOCOL_VERSION
+            )
 
         bundled = manager._workdir_mgr._bundled_template_dir / ".claude" / "skills"
         for name in ("fixture/old", "fixture/current"):
@@ -3356,6 +3359,9 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
         original_inode = existing.stat().st_ino
         output = existing / "work" / "saved.csv"
         output.write_text("value\n42\n")
+        journal = existing / ".agnes-runtime" / "copilot" / "session-state" / "session" / "events.jsonl"
+        journal.parent.mkdir(parents=True)
+        journal.write_text('{"type":"session.start"}\n')
         (existing / ".claude" / "skills" / "fixture" / "local").mkdir()
         (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").write_text("session skill")
         (existing / ".claude" / "rules").mkdir()
@@ -3428,6 +3434,7 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
             assert eph.call_args.kwargs == {"reuse": True}
             assert output.read_text() == "value\n42\n"
             manager._provider.resume.assert_not_awaited()
+        assert journal.read_text() == '{"type":"session.start"}\n'
         assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
         await manager.kill(s.id, reason="test_done")
 
@@ -3440,13 +3447,6 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
 
 
 def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypatch):
-    """A row whose ``relay_protocol_version`` is current (stamped by
-    ``set_sandbox_ref``) must be reconnected via ``provider.resume()`` —
-    NOT force-respawned — even though this is a brand-new ``ChatManager``
-    with an empty ``_known_protocol_sessions`` (i.e. simulating a genuine
-    process restart). This is the headline Tier 1 fix: before the
-    persisted column existed, EVERY restart force-respawned every
-    resumable session regardless of its runner's actual protocol."""
     import app.chat.manager as manager_mod
     from app.chat.types import RELAY_PROTOCOL_VERSION
 
@@ -3458,6 +3458,9 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
 
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-restart", runner_pid=555)
+        assert manager._repo.confirm_runner_protocol(
+            s.id, sandbox_id="sbx-restart", runner_pid=555, version=RELAY_PROTOCOL_VERSION
+        )
         manager._repo.set_sandbox_paused_at(s.id, _dt.now(UTC))
         row = manager._repo.get_session(s.id)
         assert row is not None
@@ -3500,7 +3503,8 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
     asyncio.run(_run())
 
 
-def test_resume_from_row_null_protocol_version_forces_fresh_spawn(manager: ChatManager, monkeypatch):
+@pytest.mark.parametrize("legacy_version", [None, 1])
+def test_resume_from_row_null_protocol_version_forces_fresh_spawn(manager: ChatManager, monkeypatch, legacy_version):
     """The inverse of the above: a row whose ``relay_protocol_version`` is
     NULL (unknown/legacy — e.g. a pre-Tier-1-migration row) must still be
     force-respawned via ``_spawn_live``, never reconnected via
@@ -3515,10 +3519,12 @@ def test_resume_from_row_null_protocol_version_forces_fresh_spawn(manager: ChatM
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-legacy", runner_pid=111)
         # Simulate a genuinely legacy/unknown row: NULL relay_protocol_version.
-        manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
+        manager._repo._conn.execute(
+            "UPDATE chat_sessions SET relay_protocol_version = ? WHERE id = ?", [legacy_version, s.id]
+        )
         row = manager._repo.get_session(s.id)
         assert row is not None
-        assert row.relay_protocol_version is None
+        assert row.relay_protocol_version == legacy_version
 
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
@@ -3625,13 +3631,24 @@ def _make_provider_stagable(manager: ChatManager) -> None:
     manager._provider.stage_file = _stage
 
 
-def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: ChatManager, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["legacy", "copilot"])
+def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: ChatManager, tmp_path, monkeypatch, mode):
     """The CLI wheel and the restore-context transcript are not workspace
     sync: without them a provider that mounts the workspace itself loses the
     `agnes` CLI (the runner blocks the full 60 s wheel wait on a `.ready` that
     never appears) and loses conversation history on every crash respawn.
     """
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    manager._config = dataclasses.replace(manager._config, harness="claude-code" if mode == "legacy" else "copilot")
+    wheel = tmp_path / "agnes_the_ai_analyst-2026.45.0-py3-none-any.whl"
+    wheel.write_bytes(b"original application wheel")
+    selections = []
+
+    def select_wheel():
+        selections.append(wheel.name)
+        return wheel
+
+    monkeypatch.setattr("app.api.cli_artifacts._find_wheel", select_wheel)
 
     from app.chat.sandbox_staging import SANDBOX_CONTEXT_RESTORE, SANDBOX_WHEEL_READY
 
@@ -3642,6 +3659,7 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
 
     async def fake_spawn(**kw):
         captured.update(kw)
+        wheel.write_bytes(b"later application wheel")
         return handle
 
     async def _stage(h, path, data):
@@ -3671,6 +3689,68 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
     # The workspace-sync sentinel env is always empty: both providers own
     # their workspace delivery, so the runner never waits on an upload.
     assert captured["env"]["AGNES_WORKSPACE_SYNC_SENTINEL"] == ""
+    assert selections == [wheel.name]
+    staged_wheel = staged["/tmp/agnes-cli/" + wheel.name]
+    if mode == "copilot":
+        import hashlib
+
+        assert captured["argv"][-2:] == [
+            "--expected-cli-wheel-sha256",
+            hashlib.sha256(b"original application wheel").hexdigest(),
+        ]
+        assert staged_wheel == b"original application wheel"
+    else:
+        assert "--expected-cli-wheel-sha256" not in captured["argv"]
+        assert staged_wheel == b"later application wheel"
+
+
+@pytest.mark.parametrize("delivery", ["mounted", "different_mount", "absent"])
+def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
+    manager: ChatManager, tmp_path: Path, monkeypatch, delivery
+):
+    import hashlib
+
+    from app.chat.sandbox_staging import (
+        SANDBOX_CONTEXT_HISTORY,
+        SANDBOX_CONTEXT_RESTORE,
+        SANDBOX_WHEEL_READY,
+        AgnesWheelArtifact,
+        cache_agnes_wheel,
+    )
+
+    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
+    data = b"captured application wheel"
+    artifact = AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest())
+    mounted = cache_agnes_wheel(artifact)
+    handle = SimpleNamespace(mounted_cli_wheel=mounted if delivery == "mounted" else None)
+    if delivery == "different_mount":
+        handle.mounted_cli_wheel = cache_agnes_wheel(
+            AgnesWheelArtifact(artifact.filename, b"older wheel", hashlib.sha256(b"older wheel").hexdigest())
+        )
+    staged = {}
+
+    async def stage(actual, path, value):
+        assert actual is handle
+        staged[path] = value
+
+    monkeypatch.setattr(manager._provider, "stage_file", stage, raising=False)
+
+    async def run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.append_message(session_id=session.id, role="user", content="prior question")
+        manager._repo.append_message(session_id=session.id, role="assistant", content="verified prior answer")
+        await manager._stage_boot_files(handle, manager._repo.get_session(session.id), wheel_artifact=artifact)
+
+    asyncio.run(run())
+    assert "verified prior answer" in staged[SANDBOX_CONTEXT_RESTORE]
+    assert "prior question" in staged[SANDBOX_CONTEXT_HISTORY]
+    assert list(staged)[-1] == SANDBOX_WHEEL_READY
+    wheel_path = "/tmp/agnes-cli/" + mounted.filename
+    if delivery == "mounted":
+        assert wheel_path not in staged
+        assert mounted.source.read_bytes() == data
+    else:
+        assert staged[wheel_path] == data
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):
@@ -3962,6 +4042,11 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
         ws = FakeWS()
         attach_task = asyncio.create_task(mgr.attach(s.id, ws))
         await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        live = mgr._live[s.id]
+        live.handle.emit(
+            {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "claude-code"}
+        )
+        assert await _wait_until(lambda: mgr._repo.get_session(s.id).relay_protocol_version == RELAY_PROTOCOL_VERSION)
         await mgr.detach_sink(s.id, ws)
         await _wait_until(lambda: provider.paused)  # pause fires
         assert provider.paused
@@ -3998,7 +4083,8 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
     asyncio.run(_run())
 
 
-def test_legacy_runner_force_respawned(tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy_version", [None, 1])
+def test_legacy_runner_force_respawned(tmp_path, monkeypatch, legacy_version):
     """A PAUSED session this process has no record of ever having pushed a
     current-protocol ticket to must be force-respawned on resume — never
     reconnected: an old runner may not understand the ticket_push stdin
@@ -4027,14 +4113,13 @@ def test_legacy_runner_force_respawned(tmp_path, monkeypatch):
         # relay_protocol_version is unknown (nulled here — set_sandbox_ref
         # would otherwise have stamped it current at spawn time above).
         mgr._known_protocol_sessions.discard(s.id)
-        mgr._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
+        mgr._repo._conn.execute(
+            "UPDATE chat_sessions SET relay_protocol_version = ? WHERE id = ?", [legacy_version, s.id]
+        )
 
         ws2 = FakeWS()
         attach_task2 = asyncio.create_task(mgr.attach(s.id, ws2))
-        # Poll for BOTH the force-respawn (2nd spawn) and the old sandbox's
-        # destroy landing — the exact-count asserts right after must not be
-        # masked by returning before either side effect has actually fired.
-        await _wait_until(lambda: len(provider.spawned) == 2 and len(provider.destroyed) == 1)
+        await asyncio.wait_for(attach_task2, timeout=15.0)
 
         assert len(provider.spawned) == 2, "legacy session must be force-respawned, not resumed"
         # provider.resume() was never invoked (fresh spawn instead), AND the old
@@ -4641,6 +4726,11 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         attach_task = asyncio.create_task(mgr.attach(s.id, ws))
         await _wait_until(lambda: s.id in mgr._known_protocol_sessions)
         assert s.id in mgr._known_protocol_sessions, "precondition: non-legacy (known-protocol) resume path"
+        live = mgr._live[s.id]
+        live.handle.emit(
+            {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "claude-code"}
+        )
+        assert await _wait_until(lambda: mgr._repo.get_session(s.id).relay_protocol_version == RELAY_PROTOCOL_VERSION)
         await mgr.detach_sink(s.id, ws)
         await _wait_until(lambda: provider.paused)  # linger=0, pause fires
         assert provider.paused, "precondition: sandbox must be parked (paused) before the race"
@@ -4737,6 +4827,11 @@ def test_concurrent_attach_and_send_user_message_no_double_spawn(tmp_path, monke
         attach_task = asyncio.create_task(mgr.attach(s.id, ws1))
         await _wait_until(lambda: s.id in mgr._known_protocol_sessions)
         assert s.id in mgr._known_protocol_sessions, "precondition: non-legacy (known-protocol) resume path"
+        live = mgr._live[s.id]
+        live.handle.emit(
+            {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "claude-code"}
+        )
+        assert await _wait_until(lambda: mgr._repo.get_session(s.id).relay_protocol_version == RELAY_PROTOCOL_VERSION)
         await mgr.detach_sink(s.id, ws1)
         await _wait_until(lambda: provider.paused)  # linger=0, pause fires
         assert provider.paused, "precondition: sandbox must be parked (paused) before the race"
@@ -5261,6 +5356,89 @@ class TestRestoreContext:
             await attach_task
 
         asyncio.run(_run())
+
+
+def test_shutdown_harvest_drain_does_not_report_or_respawn_an_idle_runner_exit(tmp_path):
+    async def run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(mgr.attach(session.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, session.id, ws))
+        live = mgr._live[session.id]
+        wait = live.current_wait
+        handle = live.handle
+        release = asyncio.Event()
+        mgr._harvest_tasks[session.id] = asyncio.create_task(release.wait())
+        shutdown = asyncio.create_task(mgr.shutdown())
+        await _wait_until(lambda: mgr._shutting_down)
+        try:
+            handle.killed = True
+            handle.emit_eof()
+            await _wait_until(
+                lambda: wait.done() or any(frame.get("kind") == "subprocess_crashed" for frame in ws.sent)
+            )
+            assert not any(frame.get("kind") == "subprocess_crashed" for frame in ws.sent)
+            assert len(mgr._provider.spawned) == 1
+            assert live.state == SessionState.ACTIVE
+            assert live.crash_count == 0
+        finally:
+            release.set()
+            await shutdown
+            attach.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await attach
+
+    asyncio.run(run())
+
+
+def test_shutdown_during_crash_respawn_keeps_the_new_handle_owned_until_drain(tmp_path):
+    async def run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        provider = mgr._provider
+        spawn = provider.spawn
+        spawning, release_spawn, release_harvest = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def delayed_spawn(**kwargs):
+            if provider.spawned:
+                spawning.set()
+                await release_spawn.wait()
+            return await spawn(**kwargs)
+
+        provider.spawn = delayed_spawn
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(mgr.attach(session.id, ws))
+        assert await _wait_until(lambda: _ws_seated(mgr, session.id, ws))
+        live = mgr._live[session.id]
+        wait, pump = live.current_wait, live.current_pump
+        live.handle.killed = True
+        live.handle.emit_eof()
+        await asyncio.wait_for(spawning.wait(), timeout=5)
+        ready_count = sum(frame.get("type") == "ready" for frame in ws.sent)
+        mgr._harvest_tasks[session.id] = asyncio.create_task(release_harvest.wait())
+        shutdown = asyncio.create_task(mgr.shutdown())
+        assert await _wait_until(lambda: mgr._shutting_down)
+        try:
+            release_spawn.set()
+            assert await _wait_until(wait.done)
+            replacement = provider.spawned[-1]
+            assert live.handle is replacement
+            assert live.current_pump is pump
+            assert sum(frame.get("type") == "ready" for frame in ws.sent) == ready_count
+        finally:
+            release_harvest.set()
+            await shutdown
+            attach.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await attach
+        assert live.state == SessionState.PAUSED
+        assert provider.paused[replacement.sandbox_id] is replacement
+        assert mgr._repo.get_session(session.id).sandbox_id == replacement.sandbox_id
+
+    asyncio.run(run())
 
 
 def test_shutdown_drains_inflight_turn_with_notice(tmp_path):
@@ -8751,5 +8929,232 @@ def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp
         listing.assert_not_called()
         download.assert_not_called()
         await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", ["fresh", "resumed", "claude", "api", "unknown", "busy"])
+def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copilot(manager, monkeypatch, mode):
+    import app.chat.manager as manager_mod
+
+    policy = {"model": "claude-sonnet-5-5", "reasoning_effort": "low", "copilot_context": "live-scope"}
+    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
+    monkeypatch.setattr(manager_mod, "copilot_runner_policy", lambda *args, **kwargs: policy)
+    manager._config = dataclasses.replace(manager._config, harness="claude-code" if mode == "claude" else "copilot")
+
+    async def run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        session = await manager.create_session(user_email="u@x", surface=Surface.API if mode == "api" else Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(session.id, ws))
+        try:
+            assert await _wait_until(lambda: session.id in manager._live)
+            live = manager._live[session.id]
+            assert manager._repo.get_session(session.id).relay_protocol_version is None
+            if mode == "resumed":
+                live.copilot_preparation_allowed = False
+            if mode == "busy":
+                live.turns_undone.append("accepted-question")
+            ready = {"type": "runner_ready"}
+            if mode != "unknown":
+                ready.update(
+                    relay_protocol_version=RELAY_PROTOCOL_VERSION,
+                    harness="claude-code" if mode == "claude" else "copilot",
+                )
+            handle.emit(ready)
+            assert await _wait_until(lambda: handle.pump_parked)
+            assert manager._repo.get_session(session.id).relay_protocol_version == (
+                None if mode == "unknown" else RELAY_PROTOCOL_VERSION
+            )
+            frames = [json.loads(value) for value in handle._stdin_buf]
+            assert frames[0]["type"] == "ticket_push"
+            assert [frame for frame in frames if frame["type"] == "copilot_prepare"] == (
+                [{"type": "copilot_prepare", **policy}] if mode == "fresh" else []
+            )
+            visible_ready = [frame for frame in ws.sent if frame["type"] == "runner_ready"]
+            assert len(visible_ready) == 1
+            assert set(visible_ready[0]) <= {"type", "seq", "id"}
+            await manager._push_ticket_frame(live)
+            handle.emit(ready)
+            assert await _wait_until(lambda: handle.pump_parked)
+            assert sum(json.loads(value)["type"] == "copilot_prepare" for value in handle._stdin_buf) == (
+                mode == "fresh"
+            )
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            attach.cancel()
+            await asyncio.gather(attach, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_stale_runner_ready_cannot_attest_replacement_with_same_container_and_pid(manager, monkeypatch):
+    import app.chat.manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
+
+    async def run():
+        old = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=old)
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        attach = asyncio.create_task(manager.attach(session.id, FakeWS()))
+        try:
+            assert await _wait_until(lambda: session.id in manager._live and old.pump_parked)
+            live = manager._live[session.id]
+            replacement = FakeHandle()
+            assert (old.sandbox_id, old.pid) == (replacement.sandbox_id, replacement.pid)
+            await manager._install_runner(live, replacement, fresh_runner=True)
+            old.emit({"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "copilot"})
+            await live.current_pump
+            assert manager._repo.get_session(session.id).relay_protocol_version is None
+            replacement.emit(
+                {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "claude-code"}
+            )
+            replacement.emit_eof()
+            await manager._pump_frames(live)
+            assert manager._repo.get_session(session.id).relay_protocol_version == RELAY_PROTOCOL_VERSION
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            attach.cancel()
+            await asyncio.gather(attach, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["confirm", "fresh_ref"])
+def test_runner_protocol_database_wait_does_not_block_other_gateway_work(manager, monkeypatch, operation):
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+    progress_before_release = []
+
+    async def run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        handle = FakeHandle()
+        manager._repo.set_sandbox_ref(session.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
+        live = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, handle, datetime.now(UTC), datetime.now(UTC)
+        )
+        name = "confirm_runner_protocol" if operation == "confirm" else "compare_and_set_runner_ref"
+        original = getattr(manager._repo, name)
+
+        def gated(*args, **kwargs):
+            entered.set()
+            progress_before_release.append(release.wait(timeout=2))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(manager._repo, name, gated)
+
+        replacement = FakeHandle()
+
+        async def independent_work():
+            assert await asyncio.to_thread(entered.wait, 2)
+            try:
+                assert live.handle is handle
+                assert live.runner_generation == 0
+            finally:
+                release.set()
+
+        work = (
+            manager._confirm_runner_ready(
+                live,
+                handle,
+                live.runner_generation,
+                {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "claude-code"},
+            )
+            if operation == "confirm"
+            else manager._install_runner(live, replacement, fresh_runner=True)
+        )
+        try:
+            await asyncio.gather(work, independent_work())
+            assert progress_before_release == [True]
+        finally:
+            release.set()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["database", "cancel", "cancel_outlives", "late_cancel", "lock_cancel"])
+def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeypatch, failure):
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+    is_cancel = failure != "database"
+    if failure == "cancel_outlives":
+        manager._provider.sandbox_outlives_handle = True
+        manager._provider.destroy = AsyncMock()
+
+    async def run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        old, candidate = FakeHandle(), FakeHandle()
+        old.sandbox_id, candidate.sandbox_id = "old", "candidate"
+        if failure == "lock_cancel":
+            old.sandbox_id = candidate.sandbox_id
+            old.container_id, candidate.container_id = "a" * 64, "b" * 64
+        manager._repo.set_sandbox_ref(session.id, sandbox_id=old.sandbox_id, runner_pid=old.pid)
+        live = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, old, datetime.now(UTC), datetime.now(UTC)
+        )
+        manager._live[session.id] = live
+        original = manager._repo.compare_and_set_runner_ref
+
+        def blocked(*args, **kwargs):
+            entered.set()
+            assert release.wait(timeout=3)
+            if failure == "database" and kwargs["sandbox_id"] == candidate.sandbox_id:
+                raise RuntimeError("controlled write failure")
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(manager._repo, "compare_and_set_runner_ref", blocked)
+        installing_entered = asyncio.Event()
+        if failure == "lock_cancel":
+            await live.runner_protocol_lock.acquire()
+
+        async def install():
+            installing_entered.set()
+            await manager._install_runner(live, candidate, fresh_runner=True)
+
+        installing = asyncio.create_task(install())
+        try:
+            if failure == "lock_cancel":
+                await installing_entered.wait()
+            else:
+                assert await asyncio.to_thread(entered.wait, 2)
+            assert live.handle is old and not old.killed
+            if failure == "late_cancel":
+                next(iter(manager._runner_installs)).add_done_callback(lambda task: installing.cancel())
+            elif is_cancel:
+                installing.cancel()
+                progress = asyncio.Event()
+                asyncio.get_running_loop().call_soon(progress.set)
+                await progress.wait()
+                assert not installing.done()
+                assert manager._runner_installs
+                assert not candidate.killed
+            release.set()
+            if failure == "lock_cancel":
+                live.runner_protocol_lock.release()
+            with pytest.raises(asyncio.CancelledError if is_cancel else RuntimeError):
+                await installing
+            assert candidate.killed
+            if failure == "cancel_outlives":
+                manager._provider.destroy.assert_awaited_once_with(sandbox_id=candidate.sandbox_id)
+            assert not old.killed and live.handle is old
+            row = manager._repo.get_session(session.id)
+            if failure == "lock_cancel":
+                assert row.sandbox_id == old.sandbox_id
+            else:
+                assert row.sandbox_id in (old.sandbox_id, None)
+                assert row.sandbox_id != candidate.sandbox_id
+        finally:
+            release.set()
+            if failure == "lock_cancel" and live.runner_protocol_lock.locked():
+                live.runner_protocol_lock.release()
+            if not installing.done():
+                installing.cancel()
+            await asyncio.gather(installing, return_exceptions=True)
 
     asyncio.run(run())

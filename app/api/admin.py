@@ -4341,6 +4341,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
@@ -4696,6 +4697,68 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
+        },
+        "harness": {
+            "kind": "string",
+            "default": "claude-code",
+            "hint": (
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Selecting Copilot enables its "
+                "conversation and background-work capabilities on Postgres. Needs a restart."
+            ),
+        },
+        "copilot": {
+            "kind": "object",
+            "hint": "Copilot model routes. Read at each turn; an agent's pinned model wins.",
+            "fields": {
+                "background_run_budget_usd": {
+                    "kind": "float",
+                    "default": 0.25,
+                    "hint": (
+                        "Finite positive observed-spend limit for a conversation's background run, in USD. "
+                        "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
+                        "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
+                    ),
+                },
+                "routing": {
+                    "kind": "object",
+                    "hint": "Automatic Copilot tier policy, read on every provider attempt.",
+                    "fields": {
+                        "max_changes": {
+                            "kind": "int",
+                            "default": 8,
+                            "hint": "Accepted tier requests per turn, 1 to 32.",
+                        },
+                        **{
+                            tier: {
+                                "kind": "object",
+                                "fields": {
+                                    "model": {"kind": "string", "default": model},
+                                    "reasoning_effort": {"kind": "string", "default": effort},
+                                },
+                            }
+                            for tier, model, effort in (
+                                ("light", "claude-haiku-5-5", "low"),
+                                ("standard", "claude-sonnet-5-5", "medium"),
+                                ("heavy", "claude-opus-5-5", "high"),
+                            )
+                        },
+                    },
+                },
+                **{
+                    purpose: {
+                        "kind": "object",
+                        "hint": hint,
+                        "fields": {
+                            "model": {"kind": "string", "default": model},
+                            "reasoning_effort": {"kind": "string", "default": effort},
+                        },
+                    }
+                    for purpose, model, effort, hint in (
+                        ("conversation", "claude-sonnet-5-5", "low", "Interactive conversation model."),
+                        ("work", "claude-opus-5-5", "high", "Unattended and delegated work model."),
+                    )
+                },
+            },
         },
         "max_message_chars": {
             "kind": "int",
@@ -7980,6 +8043,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        **{
+            switch.config_keys[1]: {
+                "kind": "bool",
+                "default": switch.default,
+                "hint": switch.description,
+            }
+            for switch in SWITCHES
+            if switch.editable
+            and switch.kind == "bool"
+            and len(switch.config_keys) == 2
+            and switch.config_keys[0] == "features"
+        },
         "mcp_source_instructions": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_source_instructions", False),
@@ -11345,6 +11420,26 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "copilot_harness"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_routing"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_fast_conversation"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_conversation_prewarm"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_conversation_background_runs"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "Send null to remove a leftover value."
+    ),
     ("data_source", "keboola", "skip_unchanged"): (
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."

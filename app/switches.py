@@ -897,6 +897,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_early_admission",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-03",
+        config_keys=("features", "chat_early_admission"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saves interactive web questions as queued before their runner is ready. "
+            "Needs Postgres and durable chat turns. Off: no new early admissions; already "
+            "saved questions still drain or settle without replaying a model turn. Enable "
+            "only after every gateway runs the compatible admission and dispatch protocol."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
@@ -2784,6 +2803,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: topic routes answer `409 agent_topics_disabled`, existing topics are hidden and cannot be "
             "written to and the tool is not offered to new sessions. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_schedule_result_posts",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-03",
+        config_keys=("features", "agent_schedule_result_posts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Posts each successful scheduled result once into the owner's main conversation with the agent. "
+            "Uses the saved result without another model call. Needs agent profiles, agent conversations and "
+            "agent topics. Off: no new result delivery is queued and queued deliveries wait until enabled. "
+            "A paused agent's deliveries wait until it resumes. Postgres only. Read when a run ends and before posting."
         ),
     ),
     Switch(

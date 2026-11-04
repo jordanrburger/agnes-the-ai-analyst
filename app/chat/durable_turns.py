@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
-from app.chat import routing
+from app.chat import routing, runtime_handoff
 from app.chat.types import SessionState
 from src.agent_runs import COMPLETION_UNVERIFIED, completion_verified
 from src.repositories import RequiresPostgresBackend, chat_turns_repo, use_pg
@@ -19,11 +19,13 @@ from src.repositories.chat_turns_pg import (
     EVIDENCE_VERIFIED,
     EXEC_AMBIGUOUS,
     EXEC_DELIVERED,
+    EXEC_PENDING,
     FINALIZE_APPLIED,
     FINALIZE_FAILED,
     MAX_STOP_ATTEMPTS,
     REASON_STOPPED_BY_USER,
     REASON_STOPPED_WITH_PREVIOUS,
+    RESERVATION_CONCURRENCY_CAP,
     RESERVATION_FENCED,
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
@@ -77,11 +79,12 @@ class TurnAlreadySettled(Exception):
     pass
 
 
-def enabled() -> bool:
+def enabled(config: Any = None) -> bool:
+    from app.chat.copilot_policy import selected_copilot
     from app.switches import switch_value
 
     try:
-        return bool(switch_value("chat_durable_turns")) and bool(use_pg())
+        return bool(switch_value("chat_durable_turns") or selected_copilot(config)) and bool(use_pg())
     except Exception:
         logger.warning("chat_durable_turns could not be resolved; treating it as off", exc_info=True)
         return False
@@ -132,6 +135,8 @@ def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None)
     for row in rows:
         if row["outcome"]:
             state = row["outcome"]
+        elif row["exec_state"] == EXEC_PENDING:
+            state = STATE_QUEUED
         elif quiescing:
             state = STATE_QUIESCING
         elif owner is None or not owner.get("lease_live") or int(owner["generation"]) != int(row["generation"]):
@@ -160,11 +165,21 @@ class TurnSnapshot:
 
 
 def turn_snapshot(chat_id: str, turn_ids: list[str]) -> TurnSnapshot | None:
-    if not enabled():
+    active = enabled()
+    if not active and not use_pg():
         return None
     try:
         repo = chat_turns_repo()
-        rows = repo.list_turns(chat_id, turn_ids[:MAX_TRACKED_IDS])
+        if active:
+            rows = repo.list_turns(chat_id, turn_ids[:MAX_TRACKED_IDS])
+        else:
+            rows = [
+                row
+                for turn_id in dict.fromkeys(turn_ids[:MAX_TRACKED_IDS])
+                if (row := repo.get_turn(chat_id, turn_id)) is not None and row.get("admission_payload") is not None
+            ]
+            if not rows:
+                return None
         owner = repo.get_owner(chat_id)
     except RequiresPostgresBackend:
         return None
@@ -185,6 +200,7 @@ class DurableTurns:
         self._tasks: set[asyncio.Task] = set()
         self._last_purge = float("-inf")
         self._finalizing: dict[tuple[str, str], asyncio.Future] = {}
+        self._pending_claims: set[asyncio.Task] = set()
 
     @staticmethod
     def _repo() -> Any:
@@ -249,9 +265,7 @@ class DurableTurns:
         try:
             return bool(
                 await asyncio.wait_for(
-                    asyncio.to_thread(
-                        self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation
-                    ),
+                    asyncio.to_thread(self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation),
                     timeout=OPERATION_TIMEOUT_SECONDS,
                 )
             )
@@ -364,6 +378,23 @@ class DurableTurns:
             and int(owner["generation"]) == live.owner_generation
         )
 
+    async def renew_for_resume(self, live: LiveSession) -> None:
+        if not self.active(live):
+            return
+        if live.fenced:
+            raise ChatOwnedElsewhere(live.chat_id)
+        from app.chat.critical_threads import critical_thread
+
+        async with asyncio.timeout(OPERATION_TIMEOUT_SECONDS):
+            renewed = await critical_thread(
+                self._repo().renew_owner, live.chat_id, _gateway(), live.owner_generation, owner_lease_seconds()
+            )
+        if not renewed:
+            live.fenced = True
+            await self._m._fence_lost_ownership(live.chat_id, live)
+            raise ChatOwnedElsewhere(live.chat_id)
+        live.owner_renewed_at = time.monotonic()
+
     async def verify_dispatchable(self, live: LiveSession) -> None:
         if not self.active(live):
             return
@@ -389,6 +420,16 @@ class DurableTurns:
             raise ChatOwnedElsewhere(live.chat_id)
         if self._m._agent_job_turns.get(live.chat_id, turn_id) is not None:
             return False
+        cap_options: dict[str, Any] = {}
+        if use_pg():
+            from app.chat.config import concurrency_cap_for
+
+            sender = sender_email or live.user_email
+            active = await asyncio.to_thread(self._m.cap_counted_session_ids, sender)
+            cap_options = {
+                "concurrency_limit": concurrency_cap_for(self._m._config, sender),
+                "other_active_chat_ids": tuple(sorted(active - {live.chat_id})),
+            }
         reservation = await asyncio.to_thread(
             self._repo().reserve_turn,
             live.chat_id,
@@ -398,7 +439,12 @@ class DurableTurns:
             getattr(live.handle, "sandbox_id", None) or None,
             sender_email or live.user_email,
             owner_lease_seconds(),
+            **cap_options,
         )
+        if reservation.status == RESERVATION_CONCURRENCY_CAP:
+            from app.chat.manager import ConcurrencyCapHit
+
+            raise ConcurrencyCapHit("The active conversation limit was reached")
         if reservation.status == RESERVATION_OK:
             live.durable_turns.add(turn_id)
             live.owner_renewed_at = time.monotonic()
@@ -412,6 +458,98 @@ class DurableTurns:
             raise ChatOwnedElsewhere(live.chat_id)
         return False
 
+    def _own_pending_claim(self, work: Any) -> asyncio.Task:
+        task = asyncio.create_task(work)
+        self._pending_claims.add(task)
+        task.add_done_callback(self._pending_claims.discard)
+        task.add_done_callback(lambda done: not done.cancelled() and done.exception())
+        return task
+
+    async def settle_pending_claims(self, timeout: float | None) -> None:
+        deadline = None if timeout is None else time.monotonic() + max(timeout, 0.0)
+        while self._pending_claims:
+            remaining = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+            _done, pending = await asyncio.wait(self._pending_claims, timeout=remaining)
+            if pending:
+                logger.warning("Pending claim writes remain owned through shutdown settlement")
+                return
+
+    async def _abandon_pending_claim(
+        self, live: LiveSession, turn_id: str, owner: str, generation: int, claiming: asyncio.Task
+    ) -> None:
+        claimed = await asyncio.shield(claiming)
+        if claimed.status != "claimed":
+            return
+        await self._settle_unwritten_admission(live.chat_id, turn_id, owner, generation)
+
+    async def _settle_unwritten_admission(self, chat_id: str, turn_id: str, owner: str, generation: int) -> None:
+        applied = await asyncio.to_thread(self._repo().settle_not_submitted, chat_id, turn_id, owner, generation)
+        if applied:
+            await asyncio.to_thread(
+                self._repo().record_done,
+                chat_id,
+                turn_id,
+                owner,
+                generation,
+                evidence=EVIDENCE_VERIFIED,
+                evidence_source="not_submitted",
+                failure_reason=None,
+            )
+            await self._m.publish_admitted_turn_state(chat_id, turn_id)
+
+    async def claim_pending(self, live: LiveSession, row: dict[str, Any], refusal_reason: str | None) -> Any:
+        owner, generation = _gateway(), live.owner_generation
+        assert generation is not None
+        claiming = self._own_pending_claim(
+            asyncio.to_thread(
+                self._repo().claim_pending_for_dispatch,
+                live.chat_id,
+                row["turn_id"],
+                gateway=owner,
+                generation=generation,
+                sandbox_id=getattr(live.handle, "sandbox_id", None),
+                actor_user_id=row["admission_payload"]["actor_user_id"],
+                refusal_reason=refusal_reason,
+            )
+        )
+        try:
+            claimed = await asyncio.shield(claiming)
+        except asyncio.CancelledError:
+            cleanup = self._own_pending_claim(
+                self._abandon_pending_claim(live, row["turn_id"], owner, generation, claiming)
+            )
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    continue
+            if not cleanup.cancelled() and cleanup.exception() is not None:
+                logger.warning(
+                    "Cancelled pending claim cleanup failed for %s", live.chat_id, exc_info=cleanup.exception()
+                )
+            raise
+        if claimed.status == "claimed":
+            live.durable_turns.add(row["turn_id"])
+            live.owner_renewed_at = time.monotonic()
+        await self._m.publish_admitted_turn_state(live.chat_id, row["turn_id"])
+        if claimed.status == "fenced":
+            raise ChatOwnedElsewhere(live.chat_id)
+        if claimed.status == "quiescing":
+            raise ChatTurnQuiescing(live.chat_id)
+        if claimed.status != "claimed":
+            raise TurnAlreadySettled(row["turn_id"])
+        return claimed
+
+    async def settle_unwritten_admission(self, live: LiveSession, turn_id: str) -> None:
+        generation = live.owner_generation
+        if generation is None:
+            return
+        cleanup = self._own_pending_claim(
+            self._settle_unwritten_admission(live.chat_id, turn_id, _gateway(), generation)
+        )
+        await asyncio.shield(cleanup)
+        live.durable_turns.discard(turn_id)
+
     async def mark_delivered(self, live: LiveSession, turn_id: str) -> None:
         if not self.tracks(live, turn_id):
             return
@@ -419,6 +557,8 @@ class DurableTurns:
             await asyncio.to_thread(
                 self._repo().mark_delivered, live.chat_id, turn_id, _gateway(), live.owner_generation
             )
+            if use_pg():
+                await self._m.publish_admitted_turn_state(live.chat_id, turn_id)
         except Exception:
             logger.warning("recording delivery of turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
 
@@ -626,10 +766,15 @@ class DurableTurns:
         except Exception:
             logger.warning("broadcasting %s for %s failed", frame.get("type"), live.chat_id, exc_info=True)
 
-    async def teardown_matching(self, sandbox_id: str | None) -> str:
+    async def teardown_matching(self, sandbox_id: str | None, *, fixed_session: Any = None) -> str:
         if not isinstance(sandbox_id, str) or not sandbox_id:
             return TEARDOWN_REFUSED
-        verified = await self._m._terminate_within_deadline(sandbox_id)
+        if fixed_session is not None and runtime_handoff.runtime_of_ref(sandbox_id) == "docker":
+            verified = await self._m._terminate_within_deadline(
+                sandbox_id, operation=self._m._release_foreign_docker_sandbox(fixed_session, verify=True)
+            )
+        else:
+            verified = await self._m._terminate_within_deadline(sandbox_id)
         return TEARDOWN_VERIFIED if verified is True else TEARDOWN_NOT_VERIFIED
 
     def _holds_handle_bound_to(self, sandbox_id: str, disposed: LiveSession | None) -> bool:
@@ -676,16 +821,22 @@ class DurableTurns:
                 logger.info("stop of turn %s in %s not escalated: %s", stop_turn_id, chat_id, begun.reason)
                 return False
         disposed = await stop_runner() if stop_runner is not None else None
+        current_session = await asyncio.to_thread(self._m._repo.get_session, chat_id)
+        fixed = current_session is not None and current_session.relay_protocol_version in (0, 4)
+        if current_session is not None and fixed and current_session.sandbox_id != sandbox_id:
+            return False
         verified = False
         allowed = sandbox_id is None
         if sandbox_id is not None:
             async with self._heartbeat(chat_id, generation):
-                teardown = await self.teardown_matching(sandbox_id)
+                teardown = await self.teardown_matching(
+                    sandbox_id, **({"fixed_session": current_session} if fixed else {})
+                )
             if teardown == TEARDOWN_VERIFIED:
                 allowed = verified = True
                 if on_verified is not None:
                     on_verified()
-            elif teardown == TEARDOWN_NOT_VERIFIED and self._isolated_on_new_handle(sandbox_id, disposed):
+            elif not fixed and teardown == TEARDOWN_NOT_VERIFIED and self._isolated_on_new_handle(sandbox_id, disposed):
                 allowed = True
         if not allowed:
             logger.warning("chat %s: sandbox %s is not verified stopped; input stays refused", chat_id, sandbox_id)

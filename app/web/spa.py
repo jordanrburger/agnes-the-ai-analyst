@@ -74,6 +74,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
@@ -81,7 +82,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
-    get_mutation_success_toast_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -1995,6 +1995,13 @@ def build_bootstrap(
         "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
         "flags": client_flags(request, raw_user),
     }
+    from app.chat.config import foundation_mcp_enabled
+    from app.chat.copilot_background_runs import enabled as background_runs_enabled
+    from app.chat.copilot_policy import selected_copilot
+    from app.chat.early_admission import enabled as early_admission_enabled
+
+    chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
+    copilot = selected_copilot(chat_config)
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
@@ -2002,6 +2009,8 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

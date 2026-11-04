@@ -56,6 +56,7 @@ _SCOPE_FOR_PREFIX = {
     "/git": "git",
     "/knowledge-repository": "main",
     "/agnes-foundation": "foundation_mcp",
+    "/copilot-background": "main",
 }
 _GIT_LEG_PREFIXES = frozenset({"/git", "/knowledge-repository"})
 
@@ -200,6 +201,7 @@ class Relay:
     def __init__(self, server_url: str) -> None:
         self._server_url = server_url.rstrip("/")
         self._main_ticket: Optional[str] = None
+        self._model_ticket: str | None = None
         self._mcp_ticket: Optional[str] = None
         self._data_apps_ticket: Optional[str] = None
         self._git_ticket: Optional[str] = None
@@ -208,7 +210,15 @@ class Relay:
         self._server: Optional[asyncio.base_events.Server] = None
         self._client: Optional[httpx.AsyncClient] = None
 
-    def set_tickets(self, main: str, mcp: str, data_apps: str = "", git: str = "", foundation_mcp: str = "") -> None:
+    def set_tickets(
+        self,
+        main: str,
+        mcp: str,
+        data_apps: str = "",
+        git: str = "",
+        foundation_mcp: str = "",
+        model: str | None = None,
+    ) -> None:
         """Store fresh tickets in memory only.
 
         Never writes to ``os.environ`` or disk — the only copies of the
@@ -218,6 +228,7 @@ class Relay:
         leg refuses (no agent git credential for this session).
         """
         self._main_ticket = main
+        self._model_ticket = model
         self._mcp_ticket = mcp
         self._data_apps_ticket = data_apps
         self._git_ticket = git
@@ -236,6 +247,8 @@ class Relay:
     def _ticket_for_path(self, path: str) -> Optional[str]:
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
         scope = _SCOPE_FOR_PREFIX.get(prefix)
+        if prefix == "/anthropic" and self._model_ticket is not None:
+            return self._model_ticket
         if scope == "main":
             return self._main_ticket
         if scope == "mcp":
@@ -368,7 +381,7 @@ class Relay:
         try:
             method, path, _version = request_line.decode("latin-1").strip().split(" ", 2)
         except ValueError:
-            writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
             return
 
@@ -386,7 +399,7 @@ class Relay:
             return
 
         if prefix == _FOUNDATION_PREFIX and path != _FOUNDATION_PREFIX:
-            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
             return
 
@@ -422,7 +435,9 @@ class Relay:
                 resp = await self._forward(path, body, headers, method=method)
         except RuntimeError as exc:
             payload = str(exc).encode()
-            writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return
@@ -440,7 +455,10 @@ class Relay:
         should_retry = resp.headers.get("x-should-retry")
         if should_retry:
             writer.write(f"x-should-retry: {should_retry}\r\n".encode())
-        writer.write(f"Content-Length: {len(content)}\r\n\r\n".encode())
+        budget_refusal = resp.headers.get("x-agnes-budget-refusal")
+        if budget_refusal in {"budget_exhausted", "run_budget_exhausted"}:
+            writer.write(f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode())
+        writer.write(f"Content-Length: {len(content)}\r\nConnection: close\r\n\r\n".encode())
         writer.write(content)
         await writer.drain()
 
@@ -466,7 +484,9 @@ class Relay:
             url, out_headers = self._transparent_request(path, headers)
         except RuntimeError as exc:
             payload = str(exc).encode()
-            writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return
@@ -485,7 +505,9 @@ class Relay:
             return
         except httpx.HTTPError as exc:
             payload = f"git broker unreachable: {type(exc).__name__}".encode()
-            writer.write(f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return

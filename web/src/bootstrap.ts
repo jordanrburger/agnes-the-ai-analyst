@@ -243,6 +243,8 @@ export const BootstrapSchema = z.object({
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
       mutation_success_toast: z.boolean().optional(),
+      copilot_conversation_prewarm: z.boolean().optional(),
+      copilot_conversation_background_runs: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

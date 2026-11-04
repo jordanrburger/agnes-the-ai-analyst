@@ -1,0 +1,2534 @@
+import asyncio
+import os
+import signal
+from types import SimpleNamespace
+
+import pytest
+
+from app.chat.copilot_runtime import CopilotBridge, canonical_tool
+from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def lazy_mcp_http(monkeypatch):
+    import json
+
+    import httpx2
+
+    state = SimpleNamespace(
+        calls=[],
+        entered=asyncio.Event(),
+        release=asyncio.Event(),
+        catalog={
+            name: {"name": name, "description": name, "inputSchema": {"type": "object"}}
+            for name in ("query", "schema", "create_agent_from_conversation")
+        },
+    )
+
+    async def respond(request):
+        assert str(request.url) == "http://127.0.0.1:8765/agnes-foundation"
+        if request.method != "POST":
+            return httpx2.Response(405)
+        body = json.loads(await request.aread())
+        method = body["method"]
+        if method.startswith("notifications/"):
+            return httpx2.Response(202)
+        if method == "initialize":
+            result = {
+                "protocolVersion": body["params"]["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "controlled-mcp", "version": "1"},
+            }
+        elif method == "tools/list":
+            result = {"tools": list(state.catalog.values())}
+        else:
+            assert method == "tools/call"
+            params = body["params"]
+            state.calls.append((params["name"], params.get("arguments", {})))
+            if params.get("arguments", {}).get("hold"):
+                state.entered.set()
+                await state.release.wait()
+            result = {"content": [{"type": "text", "text": "verified:" + params["name"]}]}
+        return httpx2.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": body["id"], "result": result},
+            headers={"content-type": "application/json"},
+        )
+
+    monkeypatch.setattr(httpx2, "AsyncHTTPTransport", lambda **kwargs: httpx2.MockTransport(respond))
+    return state
+
+
+async def _approved_lazy_invocation(bridge, name, arguments, ident):
+    from copilot import ToolInvocation
+
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "sessionId": bridge.native_session_id,
+            "data": {"toolCallId": ident, "toolName": name, "arguments": arguments},
+        }
+    )
+    verdict = await bridge.pre_tool(
+        {"sessionId": bridge.native_session_id, "toolName": name, "toolArgs": arguments}, {}
+    )
+    assert verdict["permissionDecision"] == "allow"
+    return ToolInvocation(session_id=bridge.native_session_id, tool_call_id=ident, tool_name=name, arguments=arguments)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("boundary", ["current", "foreign", "stopped", "late_reply"])
+async def test_background_tool_requires_current_approved_root_and_fences_late_receipt(tmp_path, monkeypatch, boundary):
+    import json
+
+    import httpx
+
+    from app.chat.copilot_background_tools import definitions
+
+    frames = []
+    stop = TurnStopSignal()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8, fast_conversation=True)
+    bridge.background_runs = True
+    bridge.native_session_id = "native-background"
+    bridge.begin("background-turn", "claude-haiku-5-5", "low")
+    observed = []
+
+    async def receive(request):
+        observed.append((str(request.url), json.loads(await request.aread())))
+        if boundary == "late_reply":
+            bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+        return httpx.Response(200, json={"status": "admitted", "run_id": "run-1"})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
+    )
+    tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0]
+    invocation = await _approved_lazy_invocation(bridge, tool.name, {"goal": "Analyze completed sales."}, "native-1")
+    if boundary == "foreign":
+        invocation.agent_id = "untrusted-child"
+    elif boundary == "stopped":
+        stop.stop_requested.set()
+    if boundary == "current":
+        result = await tool.handler(invocation)
+        assert result.result_type == "success" and json.loads(result.text_result_for_llm)["run_id"] == "run-1"
+    else:
+        with pytest.raises(RuntimeError, match="no longer authorized"):
+            await tool.handler(invocation)
+    assert len(observed) == (1 if boundary in ("current", "late_reply") else 0)
+    if observed:
+        assert observed[0] == (
+            "http://127.0.0.1:8765/copilot-background",
+            {
+                "operation": "start",
+                "goal": "Analyze completed sales.",
+                "invocation_id": "native-1",
+                "expected_turn_id": "background-turn",
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_copilot_lazy_bootstrap_matches_the_live_foundation_registry(tmp_path):
+    import json
+    from pathlib import Path
+
+    from copilot.session import _tools_to_wire_definitions
+
+    from app.chat.copilot_lazy_tools import PREFIX, SEARCH_TOOL, LazyCanonicalTools, load_bootstrap
+    from scripts.generate_copilot_core_tools import generated
+
+    registry = json.loads(await generated(Path(__file__).resolve().parents[1]))["tools"]
+    assert load_bootstrap() == registry
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
+    lazy = LazyCanonicalTools(
+        bridge, {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}}, [], timeout=2
+    )
+    wire = {tool.name: tool.to_dict() for tool in _tools_to_wire_definitions(lazy.definitions())}
+    assert set(wire) == {SEARCH_TOOL, *(PREFIX + name for name in registry)}
+    for name, metadata in registry.items():
+        assert wire[PREFIX + name] == {
+            "name": PREFIX + name,
+            "description": metadata.get("description") or name,
+            "parameters": metadata["inputSchema"],
+            "skipPermission": True,
+            "defer": "never",
+        }
+    await lazy.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unpaired",
+        "pending",
+        "denied",
+        "stopped",
+        "inactive",
+        "queued_stop",
+        "queued_cancelled",
+        "queued_successor",
+        "queued_revoked",
+        "queued_current",
+    ],
+)
+async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn(
+    tmp_path, lazy_mcp_http, monkeypatch, case
+):
+    from copilot import ToolInvocation
+
+    from app.chat.copilot_lazy_tools import LazyCanonicalTools
+
+    frames = []
+    asked = asyncio.Event()
+
+    def emit(frame):
+        frames.append(frame)
+        if frame["type"] == "approval_request":
+            asked.set()
+
+    stop = TurnStopSignal()
+    gate = ApprovalGate(emit, tmp_path / "absent", timeout_seconds=2, stop_signal=stop)
+    bridge = CopilotBridge(emit, tmp_path, gate, None, stop, 8, fast_conversation=True)
+    bridge.native_session_id = "native-lazy"
+    bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
+    lazy = LazyCanonicalTools(
+        bridge,
+        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
+        [],
+        timeout=2,
+        bootstrap=lazy_mcp_http.catalog,
+    )
+    bridge.lazy_tools = lazy
+    name = "agnes-foundation-create_agent_from_conversation"
+    invocation = ToolInvocation(
+        session_id="native-lazy", tool_call_id="unapproved-action", tool_name=name, arguments={"name": "sample"}
+    )
+    approval = None
+    dispatch = None
+    try:
+        if case.startswith("queued_"):
+            from mcp import ClientSession, types
+
+            catalog_entered, catalog_release = asyncio.Event(), asyncio.Event()
+
+            async def list_tools(self, **kwargs):
+                catalog_entered.set()
+                await catalog_release.wait()
+                return types.ListToolsResult(tools=[types.Tool(**tool) for tool in lazy_mcp_http.catalog.values()])
+
+            async def call_tool(self, actual_name, args, **kwargs):
+                lazy_mcp_http.calls.append((actual_name, args))
+                return types.CallToolResult(content=[types.TextContent(type="text", text="verified:" + actual_name)])
+
+            monkeypatch.setattr(ClientSession, "list_tools", list_tools)
+            monkeypatch.setattr(ClientSession, "call_tool", call_tool)
+
+            async def approve_action(ident):
+                asked.clear()
+                pending = asyncio.create_task(_approved_lazy_invocation(bridge, name, {"name": "sample"}, ident))
+                async with asyncio.timeout(2):
+                    await asked.wait()
+                gate.resolve(frames[-1]["request_id"], "allow")
+                return await pending
+
+            invocation = await approve_action("queued-action")
+            handler = next(tool.handler for tool in lazy.definitions() if tool.name == name)
+            dispatch = asyncio.create_task(handler(invocation))
+            async with asyncio.timeout(2):
+                await catalog_entered.wait()
+            if case == "queued_stop":
+                stop.request_stop()
+            elif case == "queued_cancelled":
+                bridge.cancelled = True
+            elif case == "queued_successor":
+                bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+                await approve_action(invocation.tool_call_id)
+            elif case == "queued_revoked":
+                bridge.approved_calls.remove(invocation.tool_call_id)
+            catalog_release.set()
+            async with asyncio.timeout(2):
+                result = (await asyncio.gather(dispatch, return_exceptions=True))[0]
+            assert lazy_mcp_http.calls == (
+                [("create_agent_from_conversation", {"name": "sample"})] if case == "queued_current" else []
+            )
+            if case == "queued_current":
+                assert (result.result_type, result.text_result_for_llm) == (
+                    "success",
+                    "verified:create_agent_from_conversation",
+                )
+            return
+        if case in {"pending", "denied"}:
+            bridge.observe(
+                {
+                    "type": "tool.execution_start",
+                    "data": {
+                        "toolCallId": invocation.tool_call_id,
+                        "toolName": name,
+                        "arguments": invocation.arguments,
+                    },
+                }
+            )
+            approval = asyncio.create_task(
+                bridge.pre_tool({"sessionId": "native-lazy", "toolName": name, "toolArgs": invocation.arguments}, {})
+            )
+            async with asyncio.timeout(2):
+                await asked.wait()
+            if case == "denied":
+                gate.resolve(frames[-1]["request_id"], "deny")
+                assert (await approval)["permissionDecision"] == "deny"
+        elif case in {"stopped", "inactive"}:
+            invocation = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {}, "stale-query")
+            if case == "stopped":
+                stop.request_stop()
+            else:
+                bridge.active = False
+        handler = next(tool.handler for tool in lazy.definitions() if tool.name == invocation.tool_name)
+        with pytest.raises(RuntimeError, match="approval|current"):
+            await handler(invocation)
+        assert lazy_mcp_http.calls == []
+        if approval is not None and not approval.done():
+            gate.resolve(frames[-1]["request_id"], "deny")
+            assert (await approval)["permissionDecision"] == "deny"
+        bridge.begin("positive-turn", "claude-haiku-5-5", "low")
+        accepted = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {"sql": "SELECT 37"}, "accepted")
+        query = next(tool.handler for tool in lazy.definitions() if tool.name == accepted.tool_name)
+        result = await query(accepted)
+        assert (result.result_type, result.text_result_for_llm) == ("success", "verified:query")
+        assert lazy_mcp_http.calls == [("query", {"sql": "SELECT 37"})]
+    finally:
+        if dispatch is not None and not dispatch.done():
+            dispatch.cancel()
+            await asyncio.gather(dispatch, return_exceptions=True)
+        if approval is not None and not approval.done():
+            approval.cancel()
+            await asyncio.gather(approval, return_exceptions=True)
+        await lazy.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("successor_turn", [False, True], ids=["same_turn", "successor_turn"])
+async def test_copilot_lazy_discovery_cancellation_retains_sdk_handlers(tmp_path, lazy_mcp_http, successor_turn):
+    from copilot.session import CopilotSession
+
+    from app.chat.copilot_lazy_tools import SEARCH_TOOL, LazyCanonicalTools
+
+    accepted = asyncio.Event()
+    acknowledge = asyncio.Event()
+    replacements = []
+
+    class ControlledRpc:
+        async def request(self, method, params, **kwargs):
+            assert method == "session.tools.set"
+            replacements.append(params)
+            accepted.set()
+            await acknowledge.wait()
+            return {}
+
+    gate = ApprovalGate(lambda frame: None, tmp_path / "absent", timeout_seconds=2)
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 8, fast_conversation=True)
+    bridge.native_session_id = "native-lazy"
+    bridge.begin("concurrent-turn", "claude-haiku-5-5", "low")
+    lazy = LazyCanonicalTools(
+        bridge,
+        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
+        [],
+        timeout=2,
+        bootstrap={"query": lazy_mcp_http.catalog["query"]},
+    )
+    bridge.lazy_tools = lazy
+    session = CopilotSession("native-lazy", ControlledRpc())
+    session._register_tools(lazy.definitions())
+    await lazy.bind(session, resumed=False)
+    inflight = None
+    discovery = None
+    try:
+        invocation = await _approved_lazy_invocation(bridge, SEARCH_TOOL, {"names": ["schema"]}, "discovery")
+        discovery = asyncio.create_task(session._get_tool_handler(SEARCH_TOOL)(invocation))
+        async with asyncio.timeout(2):
+            await accepted.wait()
+        old = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {"hold": True}, "inflight-query")
+        inflight = asyncio.create_task(session._get_tool_handler(old.tool_name)(old))
+        async with asyncio.timeout(2):
+            await lazy_mcp_http.entered.wait()
+        discovery.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await discovery
+        assert set(lazy.registered) == {"query", "schema"}
+        acknowledge.set()
+        async with asyncio.timeout(2), session._set_tools_lock:
+            assert {tool["name"] for tool in replacements[0]["tools"]} == {
+                SEARCH_TOOL,
+                "agnes-foundation-query",
+                "agnes-foundation-schema",
+            }
+        if successor_turn:
+            bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+            await _approved_lazy_invocation(bridge, old.tool_name, old.arguments, old.tool_call_id)
+        lazy_mcp_http.release.set()
+        if successor_turn:
+            with pytest.raises(RuntimeError, match="no longer current"):
+                await inflight
+        else:
+            first = await inflight
+            assert (first.result_type, first.text_result_for_llm) == ("success", "verified:query")
+        current = await _approved_lazy_invocation(bridge, "agnes-foundation-schema", {"table": "orders"}, "new-schema")
+        second = await session._get_tool_handler(current.tool_name)(current)
+        assert (second.result_type, second.text_result_for_llm) == ("success", "verified:schema")
+        assert lazy_mcp_http.calls == [("query", {"hold": True}), ("schema", {"table": "orders"})]
+    finally:
+        acknowledge.set()
+        lazy_mcp_http.release.set()
+        for task in (inflight, discovery):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(*(task for task in (inflight, discovery) if task is not None), return_exceptions=True)
+        async with session._set_tools_lock:
+            pass
+        await lazy.aclose()
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal", "action", "foundation_disabled"])
+def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypatch, mode):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0" if mode == "foundation_disabled" else "1")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    bridge = CopilotBridge(
+        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
+    )
+    options, _ = _session_options(
+        bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
+    )
+    if mode == "fast":
+        assert options["mcp_servers"] == {}
+        assert options["tool_search"] == {"enabled": False}
+        assert "agnes-foundation-query" in {tool.name for tool in options["tools"]}
+        assert "agnes_tools_search" in {tool.name for tool in options["tools"]}
+    else:
+        assert bridge.lazy_tools is None
+        assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
+        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("idle_first", [True, False])
+@pytest.mark.parametrize("success", [True, False])
+async def test_copilot_compaction_holds_all_final_frames_until_matching_outcome(tmp_path, idle_first, success):
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "native-root"
+    bridge.begin("measured-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "assistant.message_delta", "data": {"deltaContent": "Business answer"}})
+    start = {"type": "session.compaction_start", "data": {"compactionAttemptId": "attempt"}}
+    complete = {"type": "session.compaction_complete", "data": {"compactionAttemptId": "attempt", "success": success}}
+    bridge.observe(start)
+    bridge.observe(start)
+    if idle_first:
+        bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    assert [frame["type"] for frame in frames] == ["token"]
+    assert not bridge.finished.is_set()
+    bridge.observe({**complete, "agentId": "child"})
+    bridge.observe({**complete, "data": {**complete["data"], "parentToolCallId": "child-tool"}})
+    bridge.observe({**complete, "sessionId": "other-native"})
+    assert not bridge.finished.is_set()
+    bridge.observe(complete)
+    bridge.observe(complete)
+    if not idle_first:
+        assert not bridge.finished.is_set()
+        bridge.observe({"type": "session.idle", "data": {}})
+    assert bridge.finished.is_set()
+    bridge.finish()
+    bridge.finish()
+    assert [frame["type"] for frame in frames] == ["token", "run_progress", "assistant_message", "run_end", "done"]
+    assert frames[-3]["content"] == "Business answer"
+    assert frames[-2]["compactions"] == int(success)
+    assert frames[-2]["facts"]["compactions_complete"] is True
+    assert frames[-2]["facts"]["background_tasks_pending"] == 0
+    assert frames[-2]["facts"]["is_error"] is False
+    assert frames[-2]["facts"]["copilot_diagnostics"]["maintenance_failures"] == int(not success)
+    assert frames[-2]["seq"] > frames[1]["seq"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_id",
+        "malformed_success",
+        "unmatched",
+        "contradictory",
+        "missing_data",
+        "post_idle_error",
+        "tracking_overflow",
+        "evicted_previous",
+    ],
+)
+async def test_copilot_uncertain_maintenance_never_settles_another_attempt(tmp_path, monkeypatch, case):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_TRACKED_ATTEMPTS", 2, raising=False)
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    for ident in ["oldest", "older", "previous"] if case == "evicted_previous" else ["previous"]:
+        bridge.begin(ident, "claude-haiku-5-5", "low")
+        bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": ident}})
+        bridge.observe({"type": "session.compaction_complete", "data": {"compactionAttemptId": ident, "success": True}})
+        bridge.observe({"type": "session.idle", "data": {}})
+        bridge.finish()
+    frames.clear()
+    bridge.begin("current", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "assistant.message", "data": {"content": "Business answer"}})
+    bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "current"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    deadline = bridge.maintenance_deadline
+    bridge.observe(
+        {"type": "session.compaction_complete", "data": {"compactionAttemptId": "previous", "success": True}}
+    )
+    bridge.observe({"type": "session.unknown", "data": {"success": True}})
+    assert not bridge.finished.is_set()
+    assert bridge.compactions == 0
+    event = {"type": "session.compaction_complete", "data": {"compactionAttemptId": "current", "success": True}}
+    if case == "missing_id":
+        event["data"].pop("compactionAttemptId")
+    elif case == "malformed_success":
+        event["data"]["success"] = "true"
+    elif case == "unmatched":
+        event["data"]["compactionAttemptId"] = "unknown"
+    elif case == "contradictory":
+        bridge.observe(event)
+        event["data"]["success"] = False
+    elif case == "missing_data":
+        event["data"] = None
+    elif case == "tracking_overflow":
+        bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "second"}})
+        bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "overflow"}})
+        event["data"]["compactionAttemptId"] = "overflow"
+    elif case == "evicted_previous":
+        event["data"]["compactionAttemptId"] = "oldest"
+    else:
+        event = {"type": "session.error", "data": {"message": "Unattributed native error after idle"}}
+    bridge.observe(event)
+    bridge.finish()
+    assert bridge.maintenance_uncertain
+    assert len(bridge.previous_compactions) <= 2
+    assert len(bridge.compaction_attempts) <= 2
+    assert bridge.maintenance_deadline == deadline
+    assert not bridge.finished.is_set()
+    assert not any(frame["type"] in {"assistant_message", "error", "done"} for frame in frames)
+
+    async def cancel():
+        return SimpleNamespace(cancelled=False)
+
+    async def abort():
+        pass
+
+    monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_CLEANUP_SECONDS", 0.01)
+    await bridge.settle_session(
+        SimpleNamespace(rpc=SimpleNamespace(history=SimpleNamespace(cancel_background_compaction=cancel)), abort=abort)
+    )
+    bridge.finish()
+    assert not any(frame["type"] in {"assistant_message", "run_end", "done"} for frame in frames)
+
+    async def stop():
+        return None
+
+    await bridge.retire(SimpleNamespace(stop=stop))
+    bridge.finish()
+    assert frames[-3]["content"] == "Business answer"
+    assert frames[-2]["facts"]["compactions_complete"] is False
+    assert frames[-2]["facts"]["background_tasks_pending"] == 0
+    assert frames[-2]["facts"]["is_error"] is False
+    assert bridge.retired
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel_result", ["confirmed", "matching_event", "unconfirmed"])
+async def test_copilot_stop_cancels_root_idle_maintenance_or_retires(tmp_path, monkeypatch, cancel_result):
+    from app.chat import copilot_runtime
+
+    frames = []
+    calls = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("held", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "assistant.message", "data": {"content": "Successful business answer"}})
+    bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "pending"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+
+    async def cancel():
+        calls.append("cancel_background_compaction")
+        entered.set()
+        await release.wait()
+        return SimpleNamespace(cancelled=cancel_result != "unconfirmed")
+
+    async def abort():
+        calls.append("abort")
+        if cancel_result == "matching_event":
+            bridge.observe(
+                {"type": "session.compaction_complete", "data": {"compactionAttemptId": "pending", "success": False}}
+            )
+
+    monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_CLEANUP_SECONDS", 0.1)
+    stopping = asyncio.create_task(
+        bridge.stop(
+            SimpleNamespace(
+                rpc=SimpleNamespace(history=SimpleNamespace(cancel_background_compaction=cancel)), abort=abort
+            ),
+            "cancel_requested",
+        )
+    )
+    try:
+        async with asyncio.timeout(1):
+            await entered.wait()
+        assert bridge.cancelled
+        bridge.finish()
+        assert [frame["type"] for frame in frames] == ["token"]
+        release.set()
+        await stopping
+    finally:
+        release.set()
+        if not stopping.done():
+            stopping.cancel()
+        await asyncio.gather(stopping, return_exceptions=True)
+    bridge.finish()
+    if cancel_result != "matching_event":
+        assert not any(frame["type"] in {"assistant_message", "run_end", "done"} for frame in frames)
+        assert not bridge.finished.is_set()
+        assert bridge.compaction_attempts["pending"] is None
+        assert not bridge.maintenance_cleaned
+
+        async def stop():
+            calls.append("executor_stop")
+
+        await bridge.retire(SimpleNamespace(stop=stop))
+    bridge.finish()
+    assert calls == ["cancel_background_compaction", "abort"] + (
+        ["executor_stop"] if cancel_result != "matching_event" else []
+    )
+    assert frames[-3]["content"] == "Successful business answer"
+    assert frames[-3]["interrupted_reason"] == "stopped_by_user"
+    facts = frames[-2]["facts"]
+    assert facts["is_error"] is False
+    assert facts["background_tasks_pending"] == 0
+    assert facts["compactions_complete"] is (cancel_result == "matching_event")
+    assert facts["copilot_diagnostics"]["maintenance_cancellations"] == int(cancel_result != "unconfirmed")
+    assert bridge.retired is (cancel_result != "matching_event")
+    assert len([frame for frame in frames if frame["type"] == "done"]) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "maintenance",
+        "fast_maintenance",
+        "business",
+        "missing_class",
+        "child",
+        "wrong_model",
+        "wrong_root",
+        "cap",
+        "stopped",
+    ],
+)
+async def test_copilot_idle_maintenance_keeps_owner_authority_and_denies_business(tmp_path, monkeypatch, case):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(dict(request.headers))
+        return httpx.Response(200)
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    bridge = CopilotBridge(
+        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=case == "fast_maintenance"
+    )
+    bridge.native_session_id = "root"
+    bridge.begin("owner", "claude-haiku-5-5", "low", routing=None if case == "fast_maintenance" else {"max_changes": 3})
+    bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "attempt"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.routing_pending = ("heavy", "verification")
+    context = SimpleNamespace(
+        parent_agent_id="child" if case == "child" else None,
+        session_id="other" if case == "wrong_root" else "root",
+        agent_id="root",
+        interaction_type="conversation-agent"
+        if case == "business"
+        else None
+        if case == "missing_class"
+        else "conversation-compaction",
+        cancel_event=asyncio.Event(),
+    )
+    if case == "cap":
+        bridge.max_model_calls = 0
+    if case == "stopped":
+        bridge.stop_signal.request_stop()
+    response = await _model_request_handler(bridge).send_request(
+        httpx.Request(
+            "POST",
+            "http://127.0.0.1:8765/anthropic/v1/messages",
+            json={
+                "model": "claude-opus-5-5" if case == "wrong_model" else bridge.model,
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "low"},
+            },
+        ),
+        context,
+    )
+    assert response.status_code == (
+        200 if case in {"maintenance", "fast_maintenance"} else 429 if case == "cap" else 403
+    )
+    assert len(forwarded) == int(case in {"maintenance", "fast_maintenance"})
+    assert bridge.routing_pending == ("heavy", "verification")
+    assert bridge.failed is False
+    if forwarded:
+        if case == "fast_maintenance":
+            assert "x-agnes-copilot-tier" not in forwarded[0]
+        else:
+            assert forwarded[0]["x-agnes-copilot-tier"] == "light"
+        assert bridge.model_calls == 1
+    assert (await bridge.pre_tool({"toolName": "bash"}, {}))["permissionDecision"] == "deny"
+    with pytest.raises(RuntimeError, match="maintenance"):
+        bridge.begin("next", bridge.model, bridge.effort)
+
+
+@pytest.mark.anyio
+async def test_copilot_root_completion_streams_once_and_ignores_child(tmp_path):
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn-7", "claude-opus-5-5", "high")
+    bridge.observe({"type": "assistant.message_delta", "data": {"deltaContent": "Answer "}})
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "c1", "toolName": "bash", "arguments": {"command": "printf 42"}},
+        }
+    )
+    bridge.observe(
+        {"type": "tool.execution_complete", "data": {"toolCallId": "c1", "success": True, "result": {"content": "42"}}}
+    )
+    bridge.observe({"type": "session.idle", "agentId": "child", "data": {}})
+    assert not bridge.finished.is_set()
+    bridge.observe({"type": "assistant.message", "data": {"content": "Answer 42"}})
+    bridge.observe(
+        {"type": "assistant.usage", "data": {"model": "claude-opus-5-5", "inputTokens": 8, "outputTokens": 3}}
+    )
+    bridge.observe({"type": "session.idle", "data": {}})
+
+    async def abort_completed():
+        pytest.fail("A completed root turn must not be aborted")
+
+    await bridge.stop(SimpleNamespace(abort=abort_completed), "cancel_requested")
+    assert not bridge.cancelled
+    assert bridge.cause is None
+    bridge.finish()
+    bridge.finish()
+    assert [f["type"] for f in frames] == ["token", "tool_call", "tool_result", "assistant_message", "run_end", "done"]
+    assert frames[2]["result"] == "42"
+    assert frames[2]["tool_use_id"] == "c1"
+    assert frames[3]["content"] == "Answer 42"
+    assert "tokens_in" not in frames[3]
+    assert "tokens_out" not in frames[3]
+    assert "cache_read_tokens" not in frames[3]
+    assert "cache_creation_tokens" not in frames[3]
+    assert frames[4]["facts"]["terminal_observed"] is True
+    assert frames[4]["engine"] == "copilot"
+    assert "interrupted_reason" not in frames[3]
+
+    bridge.begin("turn-8", "claude-opus-5-5", "high")
+    bridge.cancelled = True
+    bridge.cause = "cancel_requested"
+    bridge.observe({"type": "session.error", "data": {"message": "Request cancelled by runtime"}})
+    bridge.observe({"type": "session.idle", "data": {"aborted": True}})
+    bridge.finish()
+    assert not any(frame["type"] == "error" for frame in frames)
+    assert frames[-2]["facts"]["local_cause"] == "cancel_requested"
+    assert frames[-2]["facts"]["is_error"] is False
+    assert frames[-3]["interrupted_reason"] == "stopped_by_user"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("native_result", [False, True])
+async def test_copilot_stop_settles_unfinished_calls_after_idle_without_replacing_results(tmp_path, native_result):
+    import json
+
+    from app.chat.message_parts import build_message_parts
+
+    frames = []
+    abort_started = asyncio.Event()
+    release_idle = asyncio.Event()
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 5)
+    bridge.begin("turn-stop", "claude-haiku-5-5", "low")
+    for ident, name in (("completed", "bash"), ("denied", "agnes-foundation-artifact_delete"), ("pending", "bash")):
+        bridge.observe(
+            {"type": "tool.execution_start", "data": {"toolCallId": ident, "toolName": name, "arguments": {}}}
+        )
+        if ident != "pending":
+            bridge.observe(
+                {
+                    "type": "tool.execution_complete",
+                    "data": {"toolCallId": ident, "success": ident == "completed", "result": {"content": ident}},
+                }
+            )
+
+    async def abort():
+        abort_started.set()
+        await release_idle.wait()
+        if native_result:
+            bridge.observe(
+                {
+                    "type": "tool.execution_complete",
+                    "data": {"toolCallId": "pending", "success": False, "result": {"content": "READY\n"}},
+                }
+            )
+        bridge.observe({"type": "session.idle", "data": {}})
+
+    stopping = asyncio.create_task(bridge.stop(SimpleNamespace(abort=abort), "cancel_requested"))
+    await abort_started.wait()
+    assert [frame["tool_use_id"] for frame in frames if frame["type"] == "tool_result"] == ["completed", "denied"]
+    release_idle.set()
+    await stopping
+    assert [(frame["tool_use_id"], frame["is_error"]) for frame in frames if frame["type"] == "tool_result"] == [
+        ("completed", False),
+        ("denied", True),
+        ("pending", True),
+    ]
+    bridge.observe(
+        {
+            "type": "tool.execution_complete",
+            "data": {"toolCallId": "pending", "success": True, "result": {"content": "late completion"}},
+        }
+    )
+    bridge.finish()
+    bridge.finish()
+    assert (
+        next(frame for frame in frames if frame["type"] == "assistant_message")["interrupted_reason"]
+        == "stopped_by_user"
+    )
+    results = [frame for frame in frames if frame["type"] == "tool_result"]
+    assert [(frame["tool_use_id"], frame["is_error"]) for frame in results] == [
+        ("completed", False),
+        ("denied", True),
+        ("pending", True),
+    ]
+    assert [frame["result"] for frame in results[:2]] == ["completed", "denied"]
+    assert frames.index(results[-1]) < next(i for i, frame in enumerate(frames) if frame["type"] == "assistant_message")
+    parts = build_message_parts(json.loads(json.dumps(frames)))
+    assert [(part["tool_use_id"], part["state"]) for part in parts] == [
+        ("completed", "output-available"),
+        ("denied", "output-error"),
+        ("pending", "output-error"),
+    ]
+    assert parts[-1]["result"] == results[-1]["result"]
+    if native_result:
+        assert parts[-1]["result"] == "READY\n"
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.begin("t", "claude-opus-5-5", "high")
+    unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
+    assert unknown["permissionDecision"] == "deny"
+    assert canonical_tool("agnes-foundation-catalog") == "mcp__agnes-foundation__catalog"
+    assert canonical_tool("agnes-other/catalog") is None
+    assert canonical_tool("tool_search_tool") == "ToolSearch"
+    assert canonical_tool("tool_search_tool_other") is None
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "search-1",
+                "toolName": "tool_search_tool",
+                "arguments": {"pattern": "^agnes-foundation-query$", "limit": 1},
+            },
+        }
+    )
+    assert frames[-1]["tool"] == "ToolSearch"
+    discovered = await bridge.pre_tool(
+        {"toolName": "tool_search_tool", "toolArgs": {"pattern": "^agnes-foundation-query$", "limit": 1}}, {}
+    )
+    assert discovered["permissionDecision"] == "allow"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+    bridge.observe(
+        {"type": "tool.execution_start", "data": {"toolCallId": "read-1", "toolName": "agnes-catalog", "arguments": {}}}
+    )
+    allowed = await bridge.pre_tool({"toolName": "agnes-catalog", "toolArgs": {}}, {})
+    assert allowed["permissionDecision"] == "allow"
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "write-1", "toolName": "agnes-foundation-artifact_delete", "arguments": {"id": "x"}},
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "x"}}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    request = frames[-1]
+    assert request["type"] == "approval_request"
+    assert request["tool_use_id"] == "write-1"
+    gate.resolve(request["request_id"], "deny")
+    assert (await pending)["permissionDecision"] == "deny"
+    over_budget = await bridge.pre_tool({"toolName": "tool_search_tool", "toolArgs": {"pattern": "query"}}, {})
+    assert over_budget["permissionDecision"] == "deny"
+    assert frames[-1]["type"] == "confirmation_required"
+    assert frames[-1]["reason"] == "tool_call_budget"
+
+
+@pytest.mark.anyio
+async def test_copilot_question_unattended_sets_stop(tmp_path):
+    frames = []
+    signal = TurnStopSignal()
+    questions = QuestionGate(frames.append, timeout_seconds=2, stop_signal=signal)
+    bridge = CopilotBridge(frames.append, tmp_path, None, questions, signal, 3)
+    bridge.begin("question-turn", "claude-sonnet-5-5", "low")
+    pending = asyncio.create_task(bridge.ask({"question": "Choose", "choices": ["One", "Two"]}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    questions.resolve(frames[-1]["request_id"], "unattended")
+    with pytest.raises(RuntimeError, match="unattended"):
+        await pending
+    assert signal.stop_requested.is_set()
+
+
+def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path):
+    from app.chat.copilot_runtime import _session_instructions
+
+    session = tmp_path / "session"
+    session.mkdir()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "CLAUDE.md").write_text("Delivered workspace instructions")
+    (session / "CLAUDE.md").symlink_to(workspace / "CLAUDE.md")
+    rules = session / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "agent_memory.md").write_text("Scoped agent memory")
+    outside = tmp_path / "private.md"
+    outside.write_text("Unrelated material must stay out")
+    (rules / "escaped.md").symlink_to(outside)
+    content = _session_instructions(session)
+    assert "Delivered workspace instructions" in content
+    assert "Scoped agent memory" in content
+    assert "Unrelated material must stay out" not in content
+
+
+@pytest.mark.anyio
+async def test_copilot_retires_exited_shell_descendants_before_terminal(tmp_path):
+    import shlex
+    import sys
+    from types import SimpleNamespace
+
+    bridge = CopilotBridge(
+        lambda frame: None, tmp_path, ApprovalGate(lambda frame: None, tmp_path / "missing"), None, TurnStopSignal(), 3
+    )
+    bridge.begin("t", "claude-opus-5-5", "high")
+    await bridge.bash(
+        SimpleNamespace(
+            arguments={"command": "sleep 120 >/dev/null 2>&1 & printf '%s' $! > child.pid"}, tool_call_id="shell-1"
+        )
+    )
+    child = int((tmp_path / "child.pid").read_text())
+    try:
+        os.kill(child, 0)
+        assert bridge.process_groups
+        await bridge.cleanup_processes()
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+        assert not bridge.process_groups
+        spawning = asyncio.create_task(
+            bridge.bash(
+                SimpleNamespace(arguments={"command": "sleep 120 >/dev/null 2>&1 & wait"}, tool_call_id="shell-2")
+            )
+        )
+        async with asyncio.timeout(2):
+            while not bridge.spawning:
+                await asyncio.sleep(0)
+        bridge.cancelled = True
+        await bridge.cleanup_processes()
+        assert (await spawning).result_type == "denied"
+        assert not bridge.process_groups
+        bridge.begin("stopped-shell", "claude-haiku-5-5", "low")
+        barrier = tmp_path / "release.fifo"
+        os.mkfifo(barrier)
+        program = (
+            "import os\nfrom pathlib import Path\n"
+            "child = os.fork()\n"
+            "if child == 0:\n"
+            "    os.read(os.open('release.fifo', os.O_RDONLY), 1)\n"
+            "    os._exit(0)\n"
+            "Path('parent-child.tmp').write_text(str(os.getpid()) + ' ' + str(child))\n"
+            "Path('parent-child.tmp').replace('parent-child.pids')\n"
+            "os.waitpid(child, 0)\n"
+        )
+        executing = asyncio.create_task(
+            bridge.bash(
+                SimpleNamespace(
+                    arguments={"command": f"exec {shlex.quote(sys.executable)} -c {shlex.quote(program)}"},
+                    tool_call_id="shell-stop",
+                )
+            )
+        )
+        async with asyncio.timeout(5):
+            while not (tmp_path / "parent-child.pids").exists():
+                await asyncio.sleep(0)
+        parent_pid, child_pid = map(int, (tmp_path / "parent-child.pids").read_text().split())
+        os.kill(parent_pid, 0)
+        os.kill(child_pid, 0)
+
+        async def abort():
+            bridge.observe({"type": "session.idle", "data": {}})
+
+        await bridge.stop(SimpleNamespace(abort=abort), "cancel_requested")
+        await executing
+        for pid in (parent_pid, child_pid):
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+        descriptor = os.open(barrier, os.O_RDWR | os.O_NONBLOCK)
+        os.write(descriptor, b"release")
+        os.close(descriptor)
+        assert not bridge.process_groups
+    finally:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.anyio
+async def test_copilot_action_mode_refuses_native_and_foundation_tools(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1")
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "missing")
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.begin("t", "claude-opus-5-5", "high")
+    for name in ("bash", "ask_user", "skill", "tool_search_tool", "agnes-foundation-catalog"):
+        denied = await bridge.pre_tool({"toolName": name, "toolArgs": {}}, {})
+        assert denied["permissionDecision"] == "deny"
+    result = await bridge.bash(SimpleNamespace(arguments={"command": "touch escaped-action"}, tool_call_id="shell-1"))
+    assert result.result_type == "denied"
+    assert not (tmp_path / "escaped-action").exists()
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_refuses_missing_or_ambiguous_call_identity(tmp_path):
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "missing", timeout_seconds=0.01)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.begin("t", "claude-opus-5-5", "high")
+    payload = {"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "same"}}
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
+    for ident in ("call-1", "call-2"):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
+            }
+        )
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+
+
+@pytest.mark.anyio
+async def test_copilot_request_guard_caps_before_upstream_and_checks_exact_model(tmp_path, monkeypatch):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(request)
+        return httpx.Response(200, json={"type": "message"})
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_MAX_TURNS", "1")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    handler = _model_request_handler(bridge)
+
+    def request(model="claude-opus-5-5", path="messages"):
+        return httpx.Request(
+            "POST", f"http://127.0.0.1:8765/anthropic/v1/{path}", json={"model": model, "messages": []}
+        )
+
+    assert (await handler.send_request(request(), None)).status_code == 403
+    assert forwarded == []
+    bridge.begin("t", "claude-opus-5-5", "high")
+    responses = await asyncio.gather(handler.send_request(request(), None), handler.send_request(request(), None))
+    assert sorted(response.status_code for response in responses) == [200, 429]
+    assert len(forwarded) == 1
+    assert bridge.cause == "max_turns"
+    assert bridge.stop_signal.stop_requested.is_set()
+    await handler.send_request(request(path="messages/count_tokens"), None)
+    assert len(forwarded) == 2
+    monkeypatch.setenv("AGNES_MAX_TURNS", "2")
+    bridge.begin("t2", "claude-sonnet-5-5", "low")
+    assert (await handler.send_request(request(model="claude-opus-5-5"), None)).status_code == 403
+    assert len(forwarded) == 2
+    assert bridge.max_model_calls == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("previous_trace", [False, True])
+async def test_copilot_request_timing_keeps_the_entry_epoch_across_body_read(tmp_path, monkeypatch, previous_trace):
+    import json
+    import time
+
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    forwarded = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            entered.set()
+            await release.wait()
+            yield json.dumps({"model": "claude-haiku-5-5"}).encode()
+
+    async def upstream(self, request, context):
+        forwarded.append(request)
+        return httpx.Response(200, json={"input_tokens": 1})
+
+    def trace(turn):
+        return {
+            "turn_id": turn,
+            "origin_ns": time.monotonic_ns(),
+            "points_ms": [],
+            "counters": {"inference_handlers": 0, "count_token_handlers": 0},
+        }
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
+    bridge.native_session_id = "timing-native"
+    bridge.begin("previous-turn", "claude-haiku-5-5", "low")
+    old = trace("previous-turn") if previous_trace else None
+    bridge.turn_timing = old
+    context = SimpleNamespace(
+        parent_agent_id=None, session_id="timing-native", agent_id="timing-native", cancel_event=asyncio.Event()
+    )
+    handler = _model_request_handler(bridge)
+    url = "http://127.0.0.1:8765/anthropic/v1/messages/count_tokens"
+    sending = asyncio.create_task(handler.send_request(httpx.Request("POST", url, content=Body()), context))
+    await entered.wait()
+    bridge.begin("current-turn", "claude-haiku-5-5", "low")
+    current = trace("current-turn")
+    bridge.turn_timing = current
+    release.set()
+    assert (await sending).status_code == 200
+    assert current["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
+    assert current["points_ms"] == []
+    if old is not None:
+        assert old["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
+        assert old["points_ms"] == []
+    assert (
+        await handler.send_request(httpx.Request("POST", url, json={"model": bridge.model}), context)
+    ).status_code == 200
+    assert len(forwarded) == 2
+    assert current["counters"] == {"inference_handlers": 0, "count_token_handlers": 1}
+    assert len(current["points_ms"]) == 1 and current["points_ms"][0][1] >= 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_kind"),
+    [
+        ("monthly", "budget_exhausted"),
+        ("run", "run_budget_exhausted"),
+        ("generic", "copilot_error"),
+        ("unmarked", "copilot_error"),
+        ("unknown_header", "copilot_error"),
+        ("opaque_body", "budget_exhausted"),
+        ("server_error", "copilot_error"),
+        ("child", "copilot_error"),
+        ("wrong_session", "copilot_error"),
+        ("missing_context", "copilot_error"),
+        ("count_tokens", "copilot_error"),
+        ("sse", "copilot_error"),
+    ],
+)
+async def test_copilot_budget_refusal_preserves_native_response_and_classifies_only_broker_witness(
+    tmp_path, monkeypatch, case, expected_kind
+):
+    import json
+
+    import httpx
+    from copilot import CopilotRequestHandler
+    from copilot.copilot_request_handler import _stream_response_to_exchange
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    code = "run_budget_exhausted" if case == "run" else "budget_exhausted"
+    body = json.dumps({"detail": {"code": "rate_limit" if case == "generic" else code}}).encode()
+    if case == "opaque_body":
+        body = b"Synthetic opaque refusal body"
+    elif case == "sse":
+        body = b'event: message\ndata: {"type":"message"}\n\n'
+    headers = {
+        "content-type": "text/event-stream" if case == "sse" else "application/json",
+        "content-length": str(len(body)),
+        "x-should-retry": "false",
+        "x-agnes-budget-refusal": code,
+    }
+    if case == "unmarked":
+        headers.pop("x-should-retry")
+    elif case == "generic":
+        headers.pop("x-agnes-budget-refusal")
+    elif case == "unknown_header":
+        headers["x-agnes-budget-refusal"] = "provider_quota"
+    reads = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in (body[:10], body[10:4110], body[4110:]):
+                if chunk:
+                    reads.append(chunk)
+                    yield chunk
+
+    response = httpx.Response(
+        200 if case == "sse" else 503 if case == "server_error" else 429, headers=headers, stream=Body()
+    )
+
+    async def upstream(self, request, context):
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "budget-native"
+    bridge.begin("budget-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "assistant.usage", "data": {"inputTokens": 7, "outputTokens": 2}})
+    context = SimpleNamespace(
+        parent_agent_id="child" if case == "child" else None,
+        session_id="other-native" if case == "wrong_session" else "budget-native",
+        cancel_event=asyncio.Event(),
+    )
+    path = "messages/count_tokens" if case == "count_tokens" else "messages"
+    result = await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", f"http://127.0.0.1:8765/anthropic/v1/{path}", json={"model": bridge.model}),
+        None if case == "missing_context" else context,
+    )
+    assert result is response
+    assert reads == []
+    forwarded = []
+
+    async def start_response(status, **kwargs):
+        forwarded.append((status, kwargs["headers"]))
+
+    async def write_response(chunk):
+        forwarded.append(chunk)
+
+    async def end_response():
+        forwarded.append(None)
+
+    await _stream_response_to_exchange(
+        result, SimpleNamespace(start_response=start_response, write_response=write_response, end_response=end_response)
+    )
+    assert forwarded[0] == (response.status_code, {name: [value] for name, value in headers.items()})
+    assert b"".join(part for part in forwarded if isinstance(part, bytes)) == body
+    assert forwarded[-1] is None
+    bridge.observe({"type": "session.error", "data": {"message": "Model request failed with status 429"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["kind"] == expected_kind
+    if expected_kind == "copilot_error":
+        assert error["message"] == "Model request failed with status 429"
+    else:
+        assert "owner can raise" in error["message"]
+    facts = next(frame["facts"] for frame in frames if frame["type"] == "run_end")
+    assert facts["local_cause"] == (None if expected_kind == "copilot_error" else expected_kind)
+    assert facts["is_error"] is True
+    assert (bridge.tokens_in, bridge.tokens_out) == (7, 2)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["stop", "cancel_context", "turn_switch", "native_switch", "finish"])
+async def test_copilot_budget_refusal_does_not_cross_a_stopped_or_replaced_request(tmp_path, monkeypatch, action):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    body = b'{"detail":{"code":"budget_exhausted"}}'
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield body[:1]
+            yield body[1:]
+
+    response = httpx.Response(
+        429,
+        headers={"x-should-retry": "false", "x-agnes-budget-refusal": "budget_exhausted"},
+        stream=Body(),
+    )
+
+    async def upstream(self, request, context):
+        entered.set()
+        await release.wait()
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "budget-native"
+    bridge.begin("budget-turn", "claude-haiku-5-5", "low")
+    context = SimpleNamespace(parent_agent_id=None, session_id="budget-native", cancel_event=asyncio.Event())
+    sending = asyncio.create_task(
+        _model_request_handler(bridge).send_request(
+            httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}),
+            context,
+        )
+    )
+    await entered.wait()
+    if action == "stop":
+        bridge.stop_signal.request_stop()
+    elif action == "cancel_context":
+        context.cancel_event.set()
+    elif action == "turn_switch":
+        bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    elif action == "native_switch":
+        bridge.native_session_id = "next-native"
+    elif action == "finish":
+        bridge.observe({"type": "session.idle", "data": {}})
+    release.set()
+    result = await sending
+    assert await result.aread() == body
+
+    async def abort():
+        bridge.observe({"type": "session.error", "data": {"message": "Request cancelled"}})
+        bridge.observe({"type": "session.idle", "data": {}})
+
+    if action == "stop":
+        await bridge.stop(SimpleNamespace(abort=abort), "cancel_requested")
+    else:
+        bridge.observe({"type": "session.error", "data": {"message": "Model request failed with status 429"}})
+        bridge.observe({"type": "session.idle", "data": {}})
+        if action == "finish":
+            from app.chat import copilot_runtime
+
+            async def cancel():
+                return SimpleNamespace(cancelled=False)
+
+            monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_CLEANUP_SECONDS", 0.01)
+            await bridge.settle_session(
+                SimpleNamespace(
+                    rpc=SimpleNamespace(history=SimpleNamespace(cancel_background_compaction=cancel)), abort=abort
+                )
+            )
+            await bridge.retire(SimpleNamespace(stop=abort))
+    bridge.finish()
+    errors = [frame for frame in frames if frame["type"] == "error"]
+    assert [frame["kind"] for frame in errors] == ([] if action in {"stop", "finish"} else ["copilot_error"])
+    facts = next(frame["facts"] for frame in frames if frame["type"] == "run_end")
+    assert facts["local_cause"] == ("cancel_requested" if action == "stop" else None)
+    if action == "stop":
+        assert next(frame for frame in frames if frame["type"] == "assistant_message")["interrupted_reason"] == (
+            "stopped_by_user"
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["next_turn", "stop_after_refusal", "stop_after_error", "stop_before_fast_error"])
+async def test_copilot_budget_refusal_resets_each_turn_and_keeps_a_later_user_stop(tmp_path, monkeypatch, action):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    async def upstream(self, request, context):
+        return httpx.Response(
+            429,
+            headers={"x-should-retry": "false", "x-agnes-budget-refusal": "budget_exhausted"},
+            json={"detail": {"code": "budget_exhausted"}},
+        )
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "budget-native"
+    bridge.begin("budget-turn", "claude-haiku-5-5", "low")
+    await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}),
+        SimpleNamespace(parent_agent_id=None, session_id="budget-native", cancel_event=asyncio.Event()),
+    )
+    if action == "stop_after_error":
+        bridge.observe({"type": "session.error", "data": {"message": "Model request failed with status 429"}})
+        assert next(frame for frame in frames if frame["type"] == "error")["kind"] == "budget_exhausted"
+
+    async def abort():
+        bridge.observe({"type": "session.error", "data": {"message": "Request cancelled"}})
+        bridge.observe({"type": "session.idle", "data": {}})
+
+    if action == "next_turn":
+        bridge.begin("next-turn", "claude-haiku-5-5", "low")
+        bridge.observe({"type": "session.error", "data": {"message": "Model request failed with status 429"}})
+        bridge.observe({"type": "session.idle", "data": {}})
+    elif action == "stop_before_fast_error":
+        bridge.stop_signal.request_stop()
+        bridge.observe({"type": "session.error", "data": {"message": "Model request failed with status 429"}})
+        bridge.observe({"type": "session.idle", "data": {}})
+        await bridge.stop(SimpleNamespace(abort=abort), "cancel_requested")
+    else:
+        bridge.stop_signal.request_stop()
+        await bridge.stop(SimpleNamespace(abort=abort), "cancel_requested")
+    bridge.finish()
+    facts = next(frame["facts"] for frame in frames if frame["type"] == "run_end")
+    expected_cause = (
+        None
+        if action == "next_turn"
+        else "budget_exhausted"
+        if action == "stop_before_fast_error"
+        else "cancel_requested"
+    )
+    assert facts["local_cause"] == expected_cause
+    if action == "next_turn":
+        assert next(frame for frame in frames if frame["type"] == "error")["kind"] == "copilot_error"
+    elif action == "stop_before_fast_error":
+        assert facts["is_error"] is True
+        assert next(frame for frame in frames if frame["type"] == "error")["kind"] == "budget_exhausted"
+        assert "interrupted_reason" not in next(frame for frame in frames if frame["type"] == "assistant_message")
+    else:
+        assert next(frame for frame in frames if frame["type"] == "assistant_message")["interrupted_reason"] == (
+            "stopped_by_user"
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("finish_before_ack", "send_unconfirmed"),
+    [
+        pytest.param(False, False, id="active_at_ack"),
+        pytest.param(True, False, id="terminal_before_sdk_ack"),
+        pytest.param(False, True, id="acceptance_unconfirmed"),
+    ],
+)
+async def test_copilot_steering_acknowledges_sdk_acceptance_on_the_active_turn(
+    tmp_path, finish_before_ack, send_unconfirmed
+):
+    from types import SimpleNamespace
+
+    frames = []
+    sent = []
+    accepted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(text, *, mode):
+        sent.append((text, mode))
+        accepted.set()
+        await release.wait()
+        if finish_before_ack:
+            bridge.finished.set()
+        if send_unconfirmed:
+            raise TimeoutError("Steering acceptance is not observable")
+
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    session = SimpleNamespace(send=send)
+    amendment = {"type": "steer", "turn_id": "turn-1", "client_msg_id": "amend-1", "text": "Use the newer plan"}
+    await bridge.steer(session, amendment)
+    assert frames[-1] == {
+        "type": "steer_result",
+        "turn_id": "turn-1",
+        "client_msg_id": "amend-1",
+        "status": "rejected",
+        "reason": "too_late",
+    }
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    await bridge.steer(session, {**amendment, "turn_id": "other"})
+    assert frames[-1]["reason"] == "too_late"
+    assert sent == []
+    steering = asyncio.create_task(bridge.steer(session, amendment))
+    await accepted.wait()
+    assert frames[-1]["status"] == "rejected"
+    release.set()
+    await steering
+    assert sent == [("Use the newer plan", "immediate")]
+    expected = {
+        "type": "steer_result",
+        "turn_id": "turn-1",
+        "client_msg_id": "amend-1",
+        "status": "unconfirmed" if send_unconfirmed else "delivered",
+    }
+    if send_unconfirmed:
+        expected["reason"] = "delivery_unconfirmed"
+    assert frames[-1] == expected
+    bridge.finished.set()
+    await bridge.steer(session, amendment)
+    assert frames[-1]["reason"] == "too_late"
+    assert len(sent) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("exit_kind", ["eof", "canceled_turn", "task_cancel", "invalid_policy"])
+async def test_copilot_executor_starts_while_waiting_and_closes_without_a_session(
+    tmp_path, monkeypatch, capsys, exit_kind
+):
+    import json
+
+    import copilot
+
+    from app.chat import copilot_runtime
+
+    started = asyncio.Event()
+    waiting = asyncio.Event()
+    stopped = asyncio.Event()
+    session_calls = []
+    forwarded = []
+
+    class Queue(asyncio.Queue):
+        async def get(self):
+            waiting.set()
+            return await super().get()
+
+    class Client:
+        def __init__(self, **options):
+            pass
+
+        async def __aenter__(self):
+            started.set()
+            return self
+
+        async def __aexit__(self, *error):
+            stopped.set()
+
+        async def list_sessions(self):
+            session_calls.append("list")
+            raise AssertionError("Session work must wait for an authorized question")
+
+    async def upstream(self, request, context):
+        forwarded.append(request)
+        raise AssertionError("Startup must not make an inference request")
+
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot.CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", __file__)
+    queue = Queue()
+    task = asyncio.create_task(copilot_runtime.copilot_agent_loop(queue, tmp_path))
+    try:
+        async with asyncio.timeout(2):
+            await waiting.wait()
+        assert started.is_set()
+        assert not stopped.is_set()
+        assert session_calls == []
+        assert forwarded == []
+        if exit_kind == "task_cancel":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert stopped.is_set()
+            assert capsys.readouterr().out == ""
+            return
+        await queue.put({"type": "unknown", "model": "invalid"})
+        await queue.put({"type": "approval_decision", "request_id": "stale", "decision": "deny"})
+        await queue.put({"type": "question_answer", "request_id": "stale", "answers": {}})
+        await queue.put({"type": "steer", "turn_id": "stale", "client_msg_id": "early", "text": "Change the plan"})
+        if exit_kind in {"canceled_turn", "invalid_policy"}:
+            if exit_kind == "canceled_turn":
+                await queue.put({"type": "cancel", "turn_id": "canceled"})
+            await queue.put(
+                {
+                    "type": "user_msg",
+                    "turn_id": "canceled",
+                    "text": "Do not run",
+                    "model": "invalid",
+                    "reasoning_effort": "invalid",
+                }
+            )
+        await queue.put({"type": "_eof"})
+        if exit_kind == "invalid_policy":
+            with pytest.raises(ValueError, match="Unsupported Copilot model or reasoning effort"):
+                await task
+        else:
+            await task
+        assert stopped.is_set()
+        assert session_calls == []
+        assert forwarded == []
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    frames = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    expected = [
+        {
+            "type": "steer_result",
+            "turn_id": "stale",
+            "client_msg_id": "early",
+            "status": "rejected",
+            "reason": "too_late",
+        }
+    ]
+    if exit_kind == "canceled_turn":
+        expected.append({"type": "done"})
+    assert frames == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "idle_eof",
+        "cancel",
+        "eof_blocked",
+        "eof_late",
+        "pin_change",
+        "fraction_reset",
+        "second_budget",
+        "metadata_unavailable",
+        "metadata_malformed",
+        "fixed_context",
+        "metadata_cancel",
+        "metadata_eof",
+        "resume_cancel",
+        "resume_eof",
+        "verification_changed",
+        "legacy_large",
+        "effort_change",
+        "scope_change",
+        "unfinished_resume",
+        "fixed_format",
+        "automatic",
+        "fast",
+        "fast_resume",
+    ],
+)
+async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch(tmp_path, monkeypatch, capsys, case):
+
+    import copilot
+
+    from app.chat import copilot_runtime
+
+    created = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+    closed = []
+    opened = []
+    sent = []
+    model_updates = []
+    metadata_entered = asyncio.Event()
+    metadata_release = asyncio.Event()
+    reopen_entered = asyncio.Event()
+    control_read = asyncio.Event()
+    metadata_calls = []
+
+    class Queue(asyncio.Queue):
+        async def get(self):
+            frame = await super().get()
+            if frame.get("type") in {"cancel", "_eof"}:
+                control_read.set()
+            return frame
+
+    queue = Queue()
+    identity = "agnes-" + copilot_runtime.hashlib.sha256(str(tmp_path).encode()).hexdigest()[:32]
+    persisted = {identity} if case in {"unfinished_resume", "legacy_large", "fast_resume"} else set()
+    (tmp_path / "CLAUDE.md").write_text("Initial authorized instructions")
+
+    class Session:
+        def __init__(self, options):
+            self.options = options
+            self.model = options["model"]
+            self.rpc = SimpleNamespace(metadata=SimpleNamespace(context_info=self.context_info))
+
+        async def context_info(self, params, *, timeout):
+            assert params.output_token_limit == params.prompt_token_limit == 0
+            assert timeout > 0
+            metadata_calls.append((self, params.selected_model))
+            metadata_entered.set()
+            if case in {"metadata_cancel", "metadata_eof"}:
+                await metadata_release.wait()
+            if case == "metadata_unavailable":
+                return SimpleNamespace(context_info=None)
+            budget = (
+                160_000 if case == "second_budget" or case == "verification_changed" and len(opened) > 1 else 128_000
+            )
+            fixed = 64_001 if case == "fixed_context" else 503
+            conversation = 84_088 if case == "legacy_large" else 1_000
+            fraction = self.options["infinite_sessions"].get("background_compaction_threshold", 0.8)
+            return SimpleNamespace(
+                context_info=SimpleNamespace(
+                    model_name=params.selected_model or self.model,
+                    prompt_token_limit=False if case == "metadata_malformed" else budget,
+                    limit=budget,
+                    buffer_tokens=budget // 20,
+                    compaction_threshold=int(fraction * budget),
+                    system_tokens=fixed,
+                    tool_definitions_tokens=0,
+                    conversation_tokens=conversation,
+                    total_tokens=fixed + conversation,
+                )
+            )
+
+        async def set_model(self, model, **options):
+            model_updates.append((model, options))
+            self.model = model
+
+        async def disconnect(self):
+            closed.append(self)
+
+        async def send(self, text):
+            persisted.add(identity)
+            controllers = [tool for tool in self.options["tools"] if tool.name == "request_model_tier"]
+            assert len(controllers) == (1 if case == "automatic" else 0)
+            if controllers:
+                assert controllers[0].defer == "never"
+                assert "custom:request_model_tier" in self.options["available_tools"]
+            sent.append((text, self.model, self.options["system_message"]["content"], self.options))
+            self.options["on_event"]({"type": "assistant.message_delta", "data": {"deltaContent": "Authorized answer"}})
+            self.options["on_event"]({"type": "assistant.message", "data": {"content": "Authorized answer"}})
+            self.options["on_event"]({"type": "session.idle", "data": {}})
+            await queue.put({"type": "_eof"})
+
+    class Client:
+        def __init__(self, **options):
+            self.options = options
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            stopped.set()
+
+        async def list_sessions(self):
+            return [SimpleNamespace(session_id=session_id) for session_id in persisted]
+
+        async def create_session(self, **options):
+            if options.get("name"):
+                persisted.add(options["session_id"])
+            opened.append(("create", options))
+            options["on_event"](
+                {"type": "session.mcp_server_tools_loaded", "data": {"serverName": "agnes", "toolCount": 12}}
+            )
+            options["on_event"](
+                {
+                    "type": "session.mcp_server_status_changed",
+                    "data": {"serverName": "agnes", "status": "connected", "error": "PRIVATE_MCP_ERROR"},
+                }
+            )
+            options["on_event"](
+                {
+                    "type": "session.mcp_server_tools_loaded",
+                    "data": {"serverName": "PRIVATE_SERVER", "toolCount": 13},
+                }
+            )
+            created.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                if case != "eof_late":
+                    raise
+            return Session(options)
+
+        async def resume_session(self, session_id, *, continue_pending_work, **options):
+            assert continue_pending_work is False
+            if session_id not in persisted:
+                raise RuntimeError("Failed to load session events: Session not found: " + session_id)
+            opened.append(("resume", options))
+            created.set()
+            await release.wait()
+            if case in {"resume_cancel", "resume_eof"}:
+                reopen_entered.set()
+                await metadata_release.wait()
+            return Session(options)
+
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1/anthropic")
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", __file__)
+    prepare = {
+        "type": "copilot_prepare",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "low",
+        "copilot_context": "scope-1",
+    }
+    if case in {
+        "automatic",
+        "fraction_reset",
+        "effort_change",
+        "second_budget",
+        "metadata_unavailable",
+        "metadata_malformed",
+        "fixed_context",
+        "metadata_cancel",
+        "metadata_eof",
+        "verification_changed",
+        "legacy_large",
+        "resume_cancel",
+        "resume_eof",
+        "fast",
+        "fast_resume",
+    }:
+        prepare["model"] = "claude-haiku-5-5"
+    if case == "automatic":
+        prepare["copilot_routing"] = {"max_changes": 8}
+    if case in {"fast", "fast_resume"}:
+        prepare["copilot_fast_conversation"] = True
+    await queue.put(prepare)
+    diagnostics = {"runner_origin_ns": copilot_runtime.time.monotonic_ns(), "runner_pid": 42, "runner_ready_ms": 9}
+    task = asyncio.create_task(
+        copilot_runtime.copilot_agent_loop(
+            queue, tmp_path, diagnostics=diagnostics, fast_conversation=case in {"fast", "fast_resume"}
+        )
+    )
+    try:
+        async with asyncio.timeout(2):
+            await created.wait()
+        assert sent == []
+        assert stopped.is_set() is False
+        first = opened[0][1]
+        assert not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & first["provider"].keys()
+        assert first["infinite_sessions"] == {"enabled": True, "background_compaction_threshold": 0.8}
+        denied = await first["hooks"]["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "forbidden"}}, {})
+        assert denied["permissionDecision"] == "deny"
+        with pytest.raises(RuntimeError, match="not active"):
+            await first["on_user_input_request"]({"question": "Premature question"}, {})
+        if case in {"metadata_cancel", "metadata_eof", "resume_cancel", "resume_eof"}:
+            release.set()
+            async with asyncio.timeout(2):
+                await (reopen_entered if case.startswith("resume_") else metadata_entered).wait()
+            await queue.put({**prepare, "type": "user_msg", "turn_id": "question-1", "text": "Never send"})
+            await queue.put({"type": "cancel" if case.endswith("_cancel") else "_eof", "turn_id": "question-1"})
+            async with asyncio.timeout(2):
+                await control_read.wait()
+            if case.endswith("_cancel"):
+                metadata_release.set()
+                await queue.put({"type": "_eof"})
+            async with asyncio.timeout(2):
+                await task
+        elif case in {"eof_blocked", "eof_late"}:
+            await queue.put({"type": "_eof"})
+            async with asyncio.timeout(2):
+                await task
+        else:
+            question = {**prepare, "type": "user_msg", "turn_id": "question-1", "text": "One authorized question"}
+            if case == "cancel":
+                await queue.put(question)
+                await queue.put({"type": "cancel", "turn_id": "question-1"})
+            elif case == "pin_change":
+                await queue.put({**question, "model": "claude-haiku-5-5"})
+            elif case == "fraction_reset":
+                await queue.put({**question, "model": "claude-opus-5-5"})
+            elif case == "effort_change":
+                await queue.put({**question, "reasoning_effort": "high"})
+            elif case in {
+                "automatic",
+                "second_budget",
+                "metadata_unavailable",
+                "metadata_malformed",
+                "fixed_context",
+                "verification_changed",
+                "legacy_large",
+                "fast",
+                "fast_resume",
+            }:
+                await queue.put(question)
+            elif case == "scope_change":
+                (tmp_path / "CLAUDE.md").write_text("Current narrowed instructions")
+                await queue.put({**question, "copilot_context": "scope-2"})
+            elif case == "fixed_format":
+                await queue.put(
+                    {**question, "text": 'Return only JSON: {"ready":true}', "response_format": {"type": "json_object"}}
+                )
+            release.set()
+            if case in {"idle_eof", "cancel", "unfinished_resume"}:
+                await queue.put({"type": "_eof"})
+            if case == "verification_changed":
+                async with asyncio.timeout(2):
+                    with pytest.raises(RuntimeError, match="context policy"):
+                        await task
+            else:
+                async with asyncio.timeout(2):
+                    await task
+        assert stopped.is_set()
+        if case in {
+            "idle_eof",
+            "cancel",
+            "eof_blocked",
+            "eof_late",
+            "unfinished_resume",
+            "metadata_cancel",
+            "metadata_eof",
+            "resume_cancel",
+            "resume_eof",
+            "verification_changed",
+        }:
+            assert sent == []
+        else:
+            assert len(sent) == 1
+            assert sent[0][0] == (
+                'Return only JSON: {"ready":true}' if case == "fixed_format" else "One authorized question"
+            )
+            expected_model = (
+                "claude-opus-5-5"
+                if case == "fraction_reset"
+                else "claude-haiku-5-5"
+                if case
+                in {
+                    "pin_change",
+                    "automatic",
+                    "effort_change",
+                    "second_budget",
+                    "metadata_unavailable",
+                    "metadata_malformed",
+                    "fixed_context",
+                    "legacy_large",
+                    "fast",
+                    "fast_resume",
+                }
+                else "claude-sonnet-5-5"
+            )
+            assert sent[0][1] == expected_model
+            assert (
+                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"}
+                & sent[0][3]["provider"].keys()
+            )
+            expected_fraction = (
+                0.4
+                if case == "second_budget"
+                else 0.5
+                if case in {"pin_change", "automatic", "effort_change", "legacy_large", "fast", "fast_resume"}
+                else 0.8
+            )
+            assert sent[0][3]["infinite_sessions"]["background_compaction_threshold"] == expected_fraction
+            assert len(opened) <= (3 if case == "fraction_reset" else 2)
+        if case in {"pin_change", "fraction_reset"}:
+            assert [kind for kind, _ in opened] == (
+                ["create", "resume", "resume"] if case == "fraction_reset" else ["create", "resume"]
+            )
+            assert model_updates == []
+        if case == "effort_change":
+            assert [kind for kind, _ in opened] == ["create", "resume"]
+            assert model_updates == [("claude-haiku-5-5", {"reasoning_effort": "high"})]
+        if case == "legacy_large":
+            assert [kind for kind, _ in opened] == ["resume", "resume"]
+        if case in {"metadata_unavailable", "metadata_malformed", "fixed_context"}:
+            assert [kind for kind, _ in opened] == ["create"]
+        if case == "verification_changed":
+            assert [kind for kind, _ in opened] == ["create", "resume"]
+        for _, options in opened:
+            assert (
+                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & options["provider"].keys()
+            )
+        if case == "scope_change":
+            assert [kind for kind, _ in opened] == ["create", "resume"]
+            assert "Current narrowed instructions" in sent[0][2]
+            assert "Initial authorized instructions" not in sent[0][2]
+        if case != "eof_blocked":
+            assert closed
+        if case == "cancel":
+            import json
+
+            frames = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+            assert [frame.get("interrupted_reason") for frame in frames if frame["type"] == "assistant_message"] == [
+                "stopped_by_user"
+            ]
+            ended = [frame for frame in frames if frame["type"] == "run_end"]
+            assert len(ended) == 1
+            assert ended[0]["facts"]["terminal_observed"] is False
+            assert ended[0]["facts"]["num_turns"] == 0
+        elif case in {"fast", "fast_resume"}:
+            import json
+
+            captured = capsys.readouterr()
+            frames = [json.loads(line) for line in captured.out.splitlines()]
+            traces = [json.loads(line.removeprefix("chat_timing_v1 ")) for line in captured.err.splitlines()]
+            assert len(traces) == 1
+            trace = traces[0]
+            assert trace["kind"] == "copilot_turn" and trace["turn_id"] == "question-1"
+            assert 1 <= len(trace["points_ms"]) <= 32
+            assert [at for _, at in trace["points_ms"]] == sorted(at for _, at in trace["points_ms"])
+            assert all(at >= 0 for _, at in trace["points_ms"])
+            assert trace["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
+            assert "One authorized question" not in captured.err and "PRIVATE_" not in captured.err
+            assert [frame["type"] for frame in frames][-1] == "done"
+            assert not any(frame.get("type") == "chat_timing_v1" for frame in frames)
+        elif case == "automatic":
+            import json
+
+            frames = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+            ended = next(frame for frame in frames if frame["type"] == "run_end")
+            measured = ended["facts"]["copilot_diagnostics"]
+            assert {key: measured[key] for key in diagnostics} == diagnostics
+            assert measured["mcp_agnes_tools_count"] == 12
+            assert measured["session_resumed"] == 0
+            assert {
+                "native_loop_started_ms",
+                "sdk_start_ms",
+                "session_list_ms",
+                "session_options_ms",
+                "session_open_started_ms",
+                "session_open_ms",
+                "mcp_agnes_tools_loaded_ms",
+                "mcp_agnes_connected_ms",
+            } <= measured.keys()
+            assert "PRIVATE_" not in json.dumps(measured)
+            assert not any("copilot_diagnostics" in frame for frame in frames if frame["type"] != "run_end")
+    finally:
+        release.set()
+        metadata_release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("control", ["cancel", "_eof"])
+async def test_copilot_warm_live_revalidation_consumes_control_before_second_send(tmp_path, monkeypatch, control):
+    import copilot
+
+    from app.chat import copilot_runtime, runner
+
+    queue = asyncio.Queue()
+    first_done = asyncio.Event()
+    metadata_entered = asyncio.Event()
+    release_metadata = asyncio.Event()
+    frames = []
+    sent = []
+    opened = []
+    closed = []
+    stopped = []
+    identity = "agnes-" + copilot_runtime.hashlib.sha256(str(tmp_path).encode()).hexdigest()[:32]
+    policy = {"model": "claude-haiku-5-5", "reasoning_effort": "low"}
+
+    def emit(frame):
+        frames.append(frame)
+        if frame["type"] == "done":
+            first_done.set()
+
+    class Session:
+        def __init__(self, options):
+            self.options = options
+            self.rpc = SimpleNamespace(metadata=SimpleNamespace(context_info=self.context_info))
+
+        async def context_info(self, params, *, timeout):
+            if first_done.is_set() and not metadata_entered.is_set():
+                metadata_entered.set()
+                await release_metadata.wait()
+            return SimpleNamespace(
+                context_info=SimpleNamespace(
+                    model_name=params.selected_model,
+                    prompt_token_limit=128_000,
+                    limit=128_000,
+                    buffer_tokens=6_400,
+                    compaction_threshold=int(
+                        self.options["infinite_sessions"]["background_compaction_threshold"] * 128_000
+                    ),
+                    system_tokens=503,
+                    tool_definitions_tokens=0,
+                    conversation_tokens=1_000,
+                    total_tokens=1_503,
+                )
+            )
+
+        async def set_model(self, model, **options):
+            assert model == policy["model"]
+            assert options == {"reasoning_effort": "high"}
+
+        async def send(self, text):
+            sent.append(text)
+            self.options["on_event"]({"type": "assistant.message", "data": {"content": "Answer " + text}})
+            self.options["on_event"]({"type": "session.idle", "data": {}})
+
+        async def disconnect(self):
+            closed.append(self)
+
+    class Client:
+        def __init__(self, **options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            stopped.append(True)
+
+        async def list_sessions(self):
+            return [SimpleNamespace(session_id=identity)] if opened else []
+
+        async def create_session(self, **options):
+            value = Session(options)
+            opened.append(value)
+            return value
+
+        async def resume_session(self, session_id, *, continue_pending_work, **options):
+            assert session_id == identity
+            assert continue_pending_work is False
+            value = Session(options)
+            opened.append(value)
+            return value
+
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1/anthropic")
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", __file__)
+    monkeypatch.setattr(runner, "_emit", emit)
+    await queue.put({"type": "user_msg", "turn_id": "one", "text": "one", **policy})
+    task = asyncio.create_task(copilot_runtime.copilot_agent_loop(queue, tmp_path))
+    try:
+        async with asyncio.timeout(2):
+            await first_done.wait()
+        assert sent == ["one"]
+        assert queue.empty()
+        await queue.put({"type": "user_msg", "turn_id": "two", "text": "two", **policy, "reasoning_effort": "high"})
+        async with asyncio.timeout(2):
+            await metadata_entered.wait()
+        await queue.put({"type": control, "turn_id": "two"})
+        release_metadata.set()
+        if control == "cancel":
+            await queue.put({"type": "_eof"})
+        async with asyncio.timeout(2):
+            await task
+        assert sent == ["one"]
+        ended = [frame for frame in frames if frame["type"] == "run_end"]
+        assert [frame["turn_id"] for frame in ended] == (["one", "two"] if control == "cancel" else ["one"])
+        if control == "cancel":
+            assert ended[-1]["facts"]["local_cause"] == "cancel_requested"
+            assert ended[-1]["facts"]["terminal_observed"] is False
+            assert ended[-1]["facts"]["num_turns"] == 0
+            assert [frame.get("interrupted_reason") for frame in frames if frame["type"] == "assistant_message"] == [
+                None,
+                "stopped_by_user",
+            ]
+        assert stopped == [True]
+        assert sorted(map(id, closed)) == sorted(map(id, opened))
+    finally:
+        release_metadata.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "control",
+    [
+        "unknown",
+        "_eof",
+        "cancel",
+        "external_cancel",
+        "deadline",
+        "forced_restart",
+        "cleanup_failure",
+        "abort_without_idle",
+    ],
+)
+async def test_copilot_maintenance_barrier_keeps_next_question_queued_and_handles_shutdown(
+    tmp_path, monkeypatch, control
+):
+    import copilot
+
+    from app.chat import copilot_runtime, runner
+
+    held = asyncio.Event()
+    read_control = asyncio.Event()
+    cancel_entered = asyncio.Event()
+    release_cancel = asyncio.Event()
+    retirement_entered = asyncio.Event()
+    release_retirement = asyncio.Event()
+    frames = []
+    sent = []
+    disconnected = []
+    sessions = []
+    epochs = []
+    forced = []
+    retiring = control in {"deadline", "forced_restart", "cleanup_failure"}
+    policy = {"model": "claude-haiku-5-5", "reasoning_effort": "low"}
+
+    class Queue(asyncio.Queue):
+        async def get(self):
+            frame = await super().get()
+            if frame["type"] == control:
+                read_control.set()
+            return frame
+
+    queue = Queue()
+
+    class Session:
+        def __init__(self, options):
+            self.observe = options["on_event"]
+            self.rpc = SimpleNamespace(history=SimpleNamespace(cancel_background_compaction=self.cancel))
+
+        async def send(self, text):
+            sent.append(text)
+            self.observe({"type": "assistant.message", "data": {"content": "Answer " + text}})
+            if text == "one":
+                self.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "held"}})
+            if control != "abort_without_idle" or text != "one":
+                self.observe({"type": "session.idle", "data": {}})
+            if text == "one":
+                held.set()
+            else:
+                await queue.put({"type": "_eof"})
+
+        async def cancel(self):
+            cancel_entered.set()
+            await release_cancel.wait()
+            return SimpleNamespace(cancelled=not retiring)
+
+        async def abort(self):
+            if control == "abort_without_idle":
+                raise RuntimeError("Abort failed before root idle")
+
+        async def disconnect(self):
+            disconnected.append(True)
+
+    class Client:
+        def __init__(self, **options):
+            epochs.append(self)
+
+        async def stop(self):
+            retirement_entered.set()
+            await release_retirement.wait()
+            await sessions[-1].disconnect()
+            if control in {"forced_restart", "cleanup_failure"}:
+                raise RuntimeError("Graceful cleanup failed")
+
+        async def force_stop(self):
+            forced.append(True)
+            if control == "cleanup_failure":
+                raise RuntimeError("Forced cleanup failed")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            pass
+
+        async def list_sessions(self):
+            return []
+
+        async def create_session(self, **options):
+            session = Session(options)
+            sessions.append(session)
+            return session
+
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", __file__)
+    monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_CLEANUP_SECONDS", 0.1)
+    if retiring:
+        monkeypatch.setattr(copilot_runtime, "_MAINTENANCE_DRAIN_SECONDS", 0)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1/anthropic")
+    monkeypatch.setattr(runner, "_emit", frames.append)
+    await queue.put({"type": "user_msg", "turn_id": "one", "text": "one", **policy})
+    task = asyncio.create_task(copilot_runtime.copilot_agent_loop(queue, tmp_path))
+    try:
+        async with asyncio.timeout(3):
+            await held.wait()
+            await queue.put({"type": "user_msg", "turn_id": "two", "text": "two", **policy})
+            if control == "external_cancel":
+                task.cancel()
+            elif not retiring:
+                await queue.put({"type": "cancel" if control == "abort_without_idle" else control, "turn_id": "one"})
+            if control == "unknown":
+                await read_control.wait()
+            else:
+                await cancel_entered.wait()
+            assert sent == ["one"]
+            assert not any(frame["type"] in {"assistant_message", "run_end", "done"} for frame in frames)
+            assert disconnected == []
+            if control == "unknown":
+                sessions[0].observe(
+                    {"type": "session.compaction_complete", "data": {"compactionAttemptId": "held", "success": True}}
+                )
+            release_cancel.set()
+            if control != "unknown":
+                await retirement_entered.wait()
+                assert not any(frame["type"] in {"assistant_message", "run_end", "done"} for frame in frames)
+                assert sent == ["one"]
+            release_retirement.set()
+            result = (await asyncio.gather(task, return_exceptions=True))[0]
+    finally:
+        release_cancel.set()
+        release_retirement.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    if control == "cleanup_failure":
+        assert isinstance(result, RuntimeError)
+        assert str(result) == "Copilot executor cleanup could not be confirmed"
+        assert sent == ["one"]
+        assert len(epochs) == 1
+        assert not any(frame["type"] in {"assistant_message", "run_end", "done", "error"} for frame in frames)
+        assert forced == [True]
+        return
+    if control == "abort_without_idle":
+        assert isinstance(result, RuntimeError)
+        assert str(result) == "Copilot turn did not reach a settled final boundary"
+        assert sent == ["one"]
+        assert len(epochs) == 1
+        assert not any(frame["type"] in {"assistant_message", "run_end", "done", "error"} for frame in frames)
+        return
+    assert isinstance(result, asyncio.CancelledError) if control == "external_cancel" else result is None
+    assert sent == (["one", "two"] if control in {"unknown", "cancel"} or retiring else ["one"])
+    endings = [frame for frame in frames if frame["type"] == "run_end"]
+    assert len(endings) == len(sent)
+    assert endings[0]["facts"]["is_error"] is False
+    assert endings[0]["facts"]["background_tasks_pending"] == 0
+    if control == "cancel":
+        assert endings[0]["facts"]["local_cause"] == "cancel_requested"
+    elif control == "_eof":
+        assert endings[0]["facts"]["local_cause"] is None
+        assert "interrupted_reason" not in next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert len(epochs) == (2 if retiring or control == "cancel" else 1)
+    assert disconnected == [True] * (2 if retiring or control == "cancel" else 1)
+    assert forced == ([True] if control == "forced_restart" else [])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("control", ["_eof", "unknown"])
+async def test_copilot_active_control_frames_do_not_become_hidden_questions(tmp_path, monkeypatch, control):
+    import copilot
+
+    from app.chat import copilot_runtime, runner
+
+    read_control = asyncio.Event()
+    sent = []
+    frames = []
+    background = []
+
+    class Queue(asyncio.Queue):
+        async def get(self):
+            frame = await super().get()
+            if frame["type"] == control:
+                read_control.set()
+            return frame
+
+    queue = Queue()
+    policy = {"model": "claude-sonnet-5-5", "reasoning_effort": "low"}
+
+    class Session:
+        def __init__(self, options):
+            self.options = options
+
+        def finish(self, text):
+            self.options["on_event"]({"type": "assistant.message", "data": {"content": "Answer " + text}})
+            self.options["on_event"]({"type": "session.idle", "data": {}})
+
+        async def send(self, text):
+            sent.append(text)
+            if text == "one":
+                await queue.put({"type": control, "text": "hidden", **policy})
+                if control == "unknown":
+                    for value in ["two", "three"]:
+                        await queue.put({"type": "user_msg", "turn_id": value, "text": value, **policy})
+
+                async def finish_after_control():
+                    await read_control.wait()
+                    self.finish(text)
+
+                background.append(asyncio.create_task(finish_after_control()))
+            else:
+                self.finish(text)
+                if text == "three" or text == "hidden":
+                    await queue.put({"type": "_eof"})
+
+        async def disconnect(self):
+            pass
+
+    class Client:
+        def __init__(self, **options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            pass
+
+        async def list_sessions(self):
+            return []
+
+        async def create_session(self, **options):
+            return Session(options)
+
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", __file__)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1/anthropic")
+    monkeypatch.setattr(runner, "_emit", frames.append)
+    await queue.put({"type": "user_msg", "turn_id": "one", "text": "one", **policy})
+    try:
+        async with asyncio.timeout(3):
+            await copilot_runtime.copilot_agent_loop(queue, tmp_path)
+    finally:
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+    expected = ["one"] if control == "_eof" else ["one", "two", "three"]
+    assert sent == expected
+    assert [frame["content"] for frame in frames if frame["type"] == "assistant_message"] == [
+        "Answer " + text for text in expected
+    ]
+    assert len([frame for frame in frames if frame["type"] == "done"]) == len(expected)
+
+
+@pytest.mark.anyio
+async def test_copilot_control_changes_next_round_without_rewriting_history_and_stop_wins(tmp_path, monkeypatch):
+    import json
+
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append((json.loads(await request.aread()), dict(request.headers)))
+        return httpx.Response(200, json={"type": "message"})
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "native-routing"
+    bridge.begin("auto-turn", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    handler = _model_request_handler(bridge)
+    context = SimpleNamespace(parent_agent_id=None, session_id="native-routing")
+    body = {
+        "model": "claude-haiku-5-5",
+        "thinking": {"type": "adaptive"},
+        "messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "opaque", "signature": "s"}]}],
+        "tools": [{"name": "fixture"}],
+    }
+
+    async def send(path="messages", model=None):
+        return await handler.send_request(
+            httpx.Request(
+                "POST", f"http://127.0.0.1:8765/anthropic/v1/{path}", json={**body, "model": model or body["model"]}
+            ),
+            context,
+        )
+
+    def choice(ident, tier, reason="reasoning", agent_id=None):
+        return SimpleNamespace(
+            tool_call_id=ident,
+            agent_id=agent_id,
+            session_id="native-routing",
+            arguments={"tier": tier, "reason": reason},
+        )
+
+    assert (await send()).status_code == 200
+    assert (await bridge.request_model_tier(choice("child", "heavy", agent_id="child"))).result_type == "denied"
+    accepted = await asyncio.gather(
+        bridge.request_model_tier(choice("heavy", "heavy")),
+        bridge.request_model_tier(choice("light-same-round", "light", "routine")),
+    )
+    assert all(result.result_type == "success" for result in accepted)
+    assert (await send("messages/count_tokens")).status_code == 200
+    assert (await send()).status_code == 200
+    assert (await bridge.request_model_tier(choice("light-next-round", "light", "routine"))).result_type == "success"
+    assert (await send()).status_code == 200
+    inference = [(payload, headers) for payload, headers in forwarded if "x-agnes-copilot-tier" in headers]
+    assert [headers["x-agnes-copilot-tier"] for _, headers in inference] == ["light", "heavy", "light"]
+    assert all(payload == body for payload, _ in inference)
+    assert bridge.model_calls == 3
+    assert (await bridge.request_model_tier(choice("too-many", "heavy"))).result_type == "denied"
+    bridge.stop_signal.request_stop()
+    assert (await bridge.request_model_tier(choice("stopped", "standard"))).result_type == "denied"
+    assert (await send()).status_code == 403
+    assert len(forwarded) == 4
+    bridge.begin("pinned", "claude-opus-5-5", "high")
+    assert (await bridge.request_model_tier(choice("pin", "light"))).result_type == "denied"
+    assert (await send(model="claude-haiku-5-5")).status_code == 403
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["root", "child", "other_session", "other_agent", "stopped", "adaptive_override"])
+async def test_copilot_fast_role_checks_native_identity_without_inline_routing(tmp_path, monkeypatch, case):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler, _policy, _session_options
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append((request.url.path, await request.aread(), dict(request.headers)))
+        return httpx.Response(200, json={"type": "message"})
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
+    bridge.native_session_id = "native-fast"
+    bridge.begin("fast-turn", "claude-haiku-5-5", "low")
+    frame = {"model": bridge.model, "reasoning_effort": bridge.effort, "copilot_fast_conversation": True}
+    assert _policy(frame, fast_conversation=True) == ("claude-haiku-5-5", "low")
+    for changed in (
+        {"model": "claude-opus-5-5"},
+        {"reasoning_effort": "high"},
+        {"copilot_fast_conversation": False},
+        {"copilot_routing": {"max_changes": 8}},
+    ):
+        with pytest.raises(ValueError, match="fixed"):
+            _policy({**frame, **changed}, fast_conversation=True)
+    with pytest.raises(ValueError, match="fixed"):
+        _policy(frame)
+    options, _ = _session_options(
+        bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
+    )
+    assert "custom:request_model_tier" not in options["available_tools"]
+    assert [tool.name for tool in options["tools"]] == ["bash"]
+    with pytest.raises(ValueError, match="fixed"):
+        bridge.begin("mutation", "claude-opus-5-5", "high")
+    context = SimpleNamespace(
+        session_id="other-native" if case == "other_session" else "native-fast",
+        agent_id="other-agent" if case == "other_agent" else "native-fast",
+        parent_agent_id="parent" if case == "child" else None,
+        cancel_event=asyncio.Event(),
+    )
+    if case == "stopped":
+        bridge.stop_signal.request_stop()
+    body = {
+        "model": bridge.model,
+        "thinking": {"type": "disabled" if case == "adaptive_override" else "adaptive"},
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": "question"}],
+    }
+    handler = _model_request_handler(bridge)
+    response = await handler.send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
+    )
+    assert response.status_code == (200 if case == "root" else 403)
+    assert len(forwarded) == int(case == "root")
+    if case == "root":
+        import json
+
+        assert json.loads(forwarded[0][1]) == body
+        assert "x-agnes-copilot-tier" not in forwarded[0][2]
+        count = httpx.Request(
+            "POST",
+            "http://127.0.0.1:8765/anthropic/v1/messages/count_tokens",
+            json={"model": bridge.model, "messages": body["messages"]},
+        )
+        context.agent_id = "other-agent"
+        assert (await handler.send_request(count, context)).status_code == 403
+        assert len(forwarded) == 1
