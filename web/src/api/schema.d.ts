@@ -793,7 +793,11 @@ export interface paths {
          *     cards use, rather than a second pricing
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
-         *     as zero.
+         *     as zero. ``upload_only`` is true for a person who holds no telemetry token
+         *     and none of whose sessions received telemetry in the window,
+         *     whose numbers count only sessions uploaded from their Agnes workspace
+         *     (``null`` while the telemetry off notice switch is off, and for a row with
+         *     no account).
          */
         get: operations["adoption_top_users_api_admin_adoption_top_users_get"];
         put?: never;
@@ -829,7 +833,10 @@ export interface paths {
          *     difference, measured with the SAME query and predicate (a second call with
          *     an unmatchable username isolates the id-only population), and is ``0`` for
          *     everyone whose sessions all carry an id. A non-zero value means
-         *     ``cost_usd`` understates the tokens next to it.
+         *     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+         *     when the person holds no telemetry token and none of their sessions
+         *     received telemetry in the window (``null`` while the telemetry off
+         *     notice switch is off).
          */
         get: operations["adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get"];
         put?: never;
@@ -1153,6 +1160,38 @@ export interface paths {
          *     takes over.
          */
         delete: operations["remove_ai_key_api_admin_ai_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ai/providers/{name}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Provider Key Status
+         * @description Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
+         *     llm_model_routing switch is on.
+         */
+        get: operations["provider_key_status_api_admin_ai_providers__name__key_get"];
+        /**
+         * Set Provider Key
+         * @description Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
+         *     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
+         *     llm_model_routing switch is on.
+         */
+        put: operations["set_provider_key_api_admin_ai_providers__name__key_put"];
+        post?: never;
+        /**
+         * Remove Provider Key
+         * @description Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
+         *     llm_model_routing switch is on.
+         */
+        delete: operations["remove_provider_key_api_admin_ai_providers__name__key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9812,7 +9851,10 @@ export interface paths {
          *     cleanly — never a job that fails later in a worker — with ``409
          *     facts_extraction_disabled`` when either of the stage's two switches
          *     (``extraction.facts.enabled``, ``graph.enabled``) is off; see
-         *     :func:`_facts_extraction_readiness`.
+         *     :func:`_facts_extraction_readiness`. ``doc_ids`` runs with
+         *     ``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the
+         *     daily spend cap stops extraction. ``reread`` needs a matching
+         *     ``confirm_documents``; see :class:`FactsExtractionRunOptions`.
          *
          *     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
          *     #67) idempotency key (:func:`_facts_extraction_idempotency_key`),
@@ -24356,9 +24398,12 @@ export interface paths {
          * @description The Activity center's header for the caller: the "Your activity" strip
          *     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
          *     the switch-gated community leaderboard (``null`` when the switch is off),
-         *     and the time of the caller's last ``agnes push`` session upload. A
-         *     leaderboard that names other people is audited as
-         *     ``usage.leaderboard_view``.
+         *     the time of the caller's last ``agnes push`` session upload, and
+         *     ``upload_only``: true when the caller holds no telemetry token and none
+         *     of their sessions received telemetry in the period, so only
+         *     sessions uploaded from their Agnes workspace are counted (``null`` while
+         *     the telemetry off notice switch is off). A leaderboard that names other
+         *     people is audited as ``usage.leaderboard_view``.
          */
         get: operations["get_activity_summary_api_me_stats_summary_get"];
         put?: never;
@@ -26399,8 +26444,8 @@ export interface paths {
          *     Stateless like ``entity_builder`` — a model has no row until *Save*
          *     (``POST /api/semantic-models/apply``), so the draft travels in the
          *     request and nothing here reads or writes ``semantic_models``. Open to
-         *     anyone signed in: an admin's eventual Save publishes, anyone else's
-         *     queues for review, but drafting is not itself gated on that.
+         *     an admin, and to anyone else signed in only while the Studio is on
+         *     (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
          */
         post: operations["semantic_model_builder_turn_api_semantic_models_builder_turn_post"];
         delete?: never;
@@ -36496,6 +36541,13 @@ export interface components {
             audiences: components["schemas"]["AccessOverviewAudience"][];
             /** Families */
             families: components["schemas"]["AccessOverviewFamily"][];
+            /**
+             * Grant Names
+             * @default {}
+             */
+            grant_names: {
+                [key: string]: string;
+            };
             /** Grants */
             grants: components["schemas"]["AccessOverviewGrant"][];
             /** Groups */
@@ -37127,6 +37179,8 @@ export interface components {
             period_days_choices: number[];
             skills?: components["schemas"]["ActivitySkills"] | null;
             strip: components["schemas"]["ActivityStrip"];
+            /** Upload Only */
+            upload_only?: boolean | null;
         };
         /** ActivitySyncResponse */
         ActivitySyncResponse: {
@@ -37542,6 +37596,8 @@ export interface components {
             kind: string;
             /** Last Deploy At */
             last_deploy_at?: string | null;
+            /** Last Opened At */
+            last_opened_at?: string | null;
             /** Last Request At */
             last_request_at?: string | null;
             /** Name */
@@ -37759,6 +37815,8 @@ export interface components {
         AdminUsageResponse: {
             /** Apps */
             apps: components["schemas"]["AdminAppRow"][];
+            /** Days */
+            days?: number | null;
             /** Total */
             total: number;
         };
@@ -37878,6 +37936,8 @@ export interface components {
             sessions: number;
             /** Tokens */
             tokens: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string | null;
             /** Username */
@@ -37950,6 +38010,8 @@ export interface components {
             tool_calls: number;
             /** Tool Errors */
             tool_errors: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string;
             /** Username */
@@ -38528,6 +38590,35 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** AgentResponseFailureDetail */
+        AgentResponseFailureDetail: {
+            /** Cap */
+            cap?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Sessions */
+            sessions?: string[] | null;
+        };
+        /** AgentResponseFailureOut */
+        AgentResponseFailureOut: {
+            /** Code */
+            code?: string | null;
+            detail?: components["schemas"]["AgentResponseFailureDetail"] | null;
+            /** Message */
+            message?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** AgentResponseRequest */
         AgentResponseRequest: {
             /**
@@ -38641,6 +38732,7 @@ export interface components {
             prompt?: string | null;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -38783,6 +38875,7 @@ export interface components {
             needs_attention: boolean;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -38827,6 +38920,41 @@ export interface components {
             data: components["schemas"]["AgentRunOut"][];
             /** Since */
             since: string;
+        };
+        /**
+         * AgentRunReviewOut
+         * @description The run review of the run's answer (`agents.run_review`), shown while the
+         *     `llm_model_routing` switch is on. Never the reviewer's reasons.
+         */
+        AgentRunReviewOut: {
+            /**
+             * Cost Usd
+             * @description What the reviewer's calls cost; part of the run's `cost_usd`.
+             */
+            cost_usd: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Reviewer
+             * @description The model that reviewed the answer.
+             */
+            reviewer?: string | null;
+            /**
+             * Revised
+             * @description The delivered answer is the revision the first review asked for.
+             */
+            revised: boolean;
+            /**
+             * Status
+             * @description `reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed.
+             * @enum {string}
+             */
+            status: "reviewed" | "failed" | "skipped";
+            /**
+             * Verdicts
+             * @description Each review's verdict in order: the first on the proposed answer, a second on the revised one.
+             */
+            verdicts: ("approve" | "revise")[];
         };
         /**
          * AgentRunTranscriptOut
@@ -40420,6 +40548,19 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /** ArtifactErrorConnection */
+        ArtifactErrorConnection: {
+            /**
+             * Key
+             * @description The source connection to connect, as Settings → Connections names it.
+             */
+            key: string;
+            /**
+             * Label
+             * @description The connection's display name.
+             */
+            label: string;
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -41383,6 +41524,8 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
+            /** @description Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;
             /** Name */
@@ -52100,10 +52243,21 @@ export interface components {
          */
         FactsExtractionRunOptions: {
             /**
+             * Confirm Documents
+             * @description The document count from the 409 answer to a reread request, sent back to start it. The run reads at most this many documents, in place of extraction.facts.max_documents_per_pass; the daily spend cap still applies.
+             */
+            confirm_documents?: number | null;
+            /**
              * Doc Ids
-             * @description Narrow the pass to these documents only (corpus_file_sources.source_doc_id) — the 'test one document against a prompt change' path, never persisted beyond this one run.
+             * @description Narrow the pass to these documents only (corpus_file_sources.source_doc_id) — the 'test one document against a prompt change' path, never persisted beyond this one run. Runs with extraction.facts.enabled off and never turns on crawl chaining; a document outside this connection's collections or scope is not read.
              */
             doc_ids?: string[] | null;
+            /**
+             * Reread
+             * @description Read again every document extracted under an older model, prompt or ontology, plus any not read yet. Needs extraction.facts.enabled on. Sent without confirm_documents, or with a count that no longer matches, it starts nothing and answers 409 facts_reread_confirmation_required with the count and estimated cost.
+             * @default false
+             */
+            reread: boolean;
             /**
              * Timeout S
              * @description Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's docstring for why this is never the crawl's extraction.timeout_s.
@@ -57447,6 +57601,19 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** LlmProviderStatus */
+        LlmProviderStatus: {
+            /** Host Allowed */
+            host_allowed: boolean | null;
+            /** Key Set */
+            key_set: boolean | null;
+            /** Models */
+            models: string[];
+            /** Provider */
+            provider: string;
+            /** Subprocessor */
+            subprocessor: string;
+        };
         /** LlmRoutePreviewResponse */
         LlmRoutePreviewResponse: {
             /** Cached Input Share */
@@ -57490,6 +57657,8 @@ export interface components {
             cascade_model: string | null;
             /** Cascade Only Cost Per Call Usd */
             cascade_only_cost_per_call_usd: number | null;
+            /** Cascade Provider */
+            cascade_provider?: string | null;
             /** Cost Per Call Usd */
             cost_per_call_usd: number | null;
             /** Cost Usd */
@@ -57508,6 +57677,8 @@ export interface components {
             observed_models: string[];
             /** Ok Calls */
             ok_calls: number;
+            /** Provider */
+            provider?: string | null;
             /** Purpose */
             purpose: string | null;
             /** Source */
@@ -57521,6 +57692,13 @@ export interface components {
         LlmRoutesResponse: {
             /** Enabled */
             enabled: boolean;
+            /**
+             * Providers
+             * @default {}
+             */
+            providers: {
+                [key: string]: components["schemas"]["LlmProviderStatus"];
+            };
             /** Routes */
             routes: components["schemas"]["LlmRouteRow"][];
             /** Tiers */
@@ -62073,6 +62251,10 @@ export interface components {
             };
             /** Report */
             report: string;
+            /** Reread Notice */
+            reread_notice?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * OpenInFullChatResponse
@@ -64583,6 +64765,16 @@ export interface components {
             schedule_id?: string | null;
             /** Timezone */
             timezone?: string | null;
+        };
+        /**
+         * ProviderKeyStatus
+         * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
+         */
+        ProviderKeyStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Set */
+            set: boolean;
         };
         /** PublishFileBody */
         PublishFileBody: {
@@ -67097,6 +67289,7 @@ export interface components {
             } | null;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -69015,6 +69208,12 @@ export interface components {
          */
         ServerConfigUpdateRequest: {
             /**
+             * Acknowledge Subprocessor
+             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @default false
+             */
+            acknowledge_subprocessor: boolean;
+            /**
              * Confirm Connection Change
              * @description Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)
              * @default false
@@ -69813,7 +70012,7 @@ export interface components {
             remove_group_ids?: string[] | null;
             /**
              * Users
-             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
@@ -71976,6 +72175,10 @@ export interface components {
         };
         /** StatusResponse */
         StatusResponse: {
+            /** Reread Notice */
+            reread_notice?: {
+                [key: string]: unknown;
+            } | null;
             /** Status */
             status: string;
         };
@@ -80294,6 +80497,147 @@ export interface operations {
             };
         };
     };
+    provider_key_status_api_admin_ai_providers__name__key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_key_api_admin_ai_providers__name__key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_key_api_admin_ai_providers__name__key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     migrate_analytics_backend_api_admin_analytics_migrate_post: {
         parameters: {
             query?: never;
@@ -82472,7 +82816,9 @@ export interface operations {
     };
     admin_data_apps_usage_api_admin_data_apps_usage_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -143087,6 +143433,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
+            };
+            /** @description The turn failed with nothing answered, such as an engine error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
                 };
             };
         };

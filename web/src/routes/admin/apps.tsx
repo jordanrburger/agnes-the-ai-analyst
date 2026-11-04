@@ -140,6 +140,7 @@ function AdminAppsRoute() {
             {
               label: 'Transfer ownership…',
               disabled: row.kind === 'linked',
+              disabledReason: 'A linked app runs elsewhere, so its ownership cannot move here.',
               onSelect: () => setTransferring(row),
             },
             {

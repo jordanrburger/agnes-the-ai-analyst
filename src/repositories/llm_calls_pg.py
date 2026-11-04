@@ -540,6 +540,20 @@ class LlmCallsPgRepository:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
+    def mean_cost_usd_per_subject_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime
+    ) -> float | None:
+        stmt = sa.text(
+            "SELECT SUM(cost_usd) / NULLIF(COUNT(DISTINCT subject_id), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND subject_id IS NOT NULL"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                stmt, {"workload": workload, "purposes": list(purposes), "since": since}
+            ).scalar()
+        return float(value) if value is not None else None
+
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "

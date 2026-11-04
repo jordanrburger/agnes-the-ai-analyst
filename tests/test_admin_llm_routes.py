@@ -147,6 +147,31 @@ def test_llm_routes_flags_tier_unset_on_gateway(seeded_app_both):
     assert "tier_unset_on_gateway" in row["warnings"]
 
 
+def test_routes_show_the_provider_and_what_it_lacks(seeded_app_both, monkeypatch):
+    _pg_only(seeded_app_both)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    ai = {
+        "providers": {
+            "gw": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1", "models": ["mistral-large-2"]},
+            "eu": {"provider": "anthropic", "models": ["claude-haiku-5-5"]},
+        },
+        "routes": {"knowledge": "mistral-large-2"},
+    }
+    _seed(("auto_title", None, "claude-haiku-5-5", 100, "ok", None))
+    body = _routes(seeded_app_both, ai)
+    row = _row(body, "knowledge", None)
+    assert (row["provider"], row["cascade_provider"]) == ("gw", None)
+    assert "provider_key_missing" in row["warnings"]
+    assert "provider_not_followed" in _row(body, "auto_title", None)["warnings"]
+    assert body["providers"]["gw"] == {
+        "provider": "openai_compat",
+        "models": ["mistral-large-2"],
+        "subprocessor": "gw.example.com",
+        "key_set": False,
+        "host_allowed": True,
+    }
+
+
 def test_llm_routes_lists_observed_models(seeded_app_both):
     _pg_only(seeded_app_both)
     _seed(("builder", "turn", "claude-haiku-4-5", 100, "ok", None))

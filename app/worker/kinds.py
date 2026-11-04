@@ -2155,6 +2155,10 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         .enqueue_facts_extraction_passes``); absent (every job enqueued
         before this feature existed, or a fan-out that resolved to a
         single partition) runs exactly today's whole-connection pass.
+      - ``reread`` (optional bool) — an admin-started re-read of documents
+        extracted under an older model or prompt.
+      - ``max_documents`` (optional int) — this pass's document limit, in
+        place of ``extraction.facts.max_documents_per_pass``.
 
     Returns the pass report (see
     ``connectors.sharepoint.facts_extraction._Report.render``). When this
@@ -2188,7 +2192,14 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         if partition_field.get("count")
         else None
     )
-    return run_standalone_facts_extraction(connection_id, doc_ids=doc_ids, timeout_s=timeout_s, partition=partition)
+    return run_standalone_facts_extraction(
+        connection_id,
+        doc_ids=doc_ids,
+        timeout_s=timeout_s,
+        partition=partition,
+        reread=bool(payload.get("reread")),
+        max_documents=payload.get("max_documents"),
+    )
 
 
 def _run_conversation_export(payload: dict) -> dict:

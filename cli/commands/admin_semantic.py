@@ -255,6 +255,9 @@ def import_model(
         _fail(resp)
     body = resp.json()
     typer.echo(f"Imported semantic model id={body.get('id')} slug={body.get('slug')}")
+    notice = body.get("reread_notice") or {}
+    if notice.get("message"):
+        typer.echo(notice["message"])
 
 
 @admin_semantic_app.command("delete", rich_help_panel=_SECTION_MODELS)
@@ -280,11 +283,14 @@ def delete_model(
     if resp.status_code == 409:
         detail = _detail(resp)
         typer.echo(detail.get("message") or f"{model_ref} is owned by a semantic source.", err=True)
-        typer.echo(
-            "  A sync would recreate it. Either delete it at the source, or "
-            f"detach it first: agnes admin semantic detach {model_ref}",
-            err=True,
-        )
+        if detail.get("source_removed"):
+            typer.echo(f"  Detach it first, then delete it: agnes admin semantic detach {model_ref}", err=True)
+        else:
+            typer.echo(
+                "  A sync would recreate it. Either delete it at the source, or "
+                f"detach it first: agnes admin semantic detach {model_ref}",
+                err=True,
+            )
         raise typer.Exit(1)
     if resp.status_code not in (200, 204):
         _fail(resp)

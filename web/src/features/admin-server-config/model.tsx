@@ -248,7 +248,8 @@ export function warningFor(
   overview: OverviewResponse | undefined,
   key: string,
 ): string | undefined {
-  return overview?.attention.find((a) => a.target === key)?.text
+  const texts = (overview?.attention ?? []).filter((a) => a.target === key).map((a) => a.text)
+  return texts.length ? texts.join(' ') : undefined
 }
 
 export function setupSteps(overview: OverviewResponse | undefined): SetupStep[] {

@@ -110,8 +110,8 @@ clear, complete question often gives a cleaner answer.
 | "…as an Excel file" / "export to CSV" | A file you can download or save to your Library. |
 | "…as a slide deck" / "a Word summary" | A document file, also delivered as a download. |
 
-Files appear in the conversation's **Files** panel (in the new look, the
-**Artifacts and files** list). See
+Files appear in the conversation's **Files** panel (on the Agents page, the
+agent panel's **Files** tab). See
 [Chats, files and sharing](/documentation/chats) for details.
 
 ## When it says it cannot see something

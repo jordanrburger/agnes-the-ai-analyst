@@ -230,6 +230,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
+    "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -421,6 +422,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
@@ -429,6 +431,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
+    "app_opens_telemetry": SweptFlag(("features", "app_opens_telemetry")),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
@@ -474,6 +477,7 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
+    "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
 }
 
 

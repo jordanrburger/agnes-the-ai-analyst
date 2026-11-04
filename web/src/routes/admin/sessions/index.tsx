@@ -2,7 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
-import { ConfirmAction, DisplayMenu, IndexPage, Pager, ViewTabs } from '../../../patterns'
+import {
+  ConfirmAction,
+  DisplayMenu,
+  formatTimestamp,
+  IndexPage,
+  Pager,
+  ViewTabs,
+} from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import {
   DEFAULT_FILTERS,
@@ -120,6 +127,7 @@ function SessionsRoute() {
   const views = useQuery({ queryKey: ['admin-sessions', 'views'], queryFn: client.views })
 
   const [annotating, setAnnotating] = useState<SessionRow | null>(null)
+  const [unannotating, setUnannotating] = useState<{ expected: string | null } | null>(null)
   const [conflict, setConflict] = useState<AnnotationConflict | null>(null)
   const [savingView, setSavingView] = useState(false)
   const [deleting, setDeleting] = useState<SessionSavedView | null>(null)
@@ -147,10 +155,14 @@ function SessionsRoute() {
   const removeAnnotation = useMutation({
     mutationFn: (expected: string | null) => client.removeAnnotation(annotating!, expected),
     onSuccess: () => {
+      setUnannotating(null)
       closeAnnotate()
       void refreshRows()
     },
-    onError: onAnnotationError,
+    onError: (error) => {
+      setUnannotating(null)
+      onAnnotationError(error)
+    },
   })
   const saveView = useMutation({
     mutationFn: (name: string) => client.saveView(name, filters),
@@ -326,7 +338,7 @@ function SessionsRoute() {
         conflict={conflict}
         onCancel={closeAnnotate}
         onSave={(body) => saveAnnotation.mutate(body)}
-        onRemove={(expected) => removeAnnotation.mutate(expected)}
+        onRemove={(expected) => setUnannotating({ expected })}
       />
       <SaveViewDialog
         open={savingView}
@@ -334,6 +346,19 @@ function SessionsRoute() {
         busy={saveView.isPending}
         onCancel={() => setSavingView(false)}
         onSave={(name) => saveView.mutate(name)}
+      />
+      <ConfirmAction
+        open={unannotating != null}
+        title="Remove the session annotation?"
+        body={
+          annotating
+            ? `The session by ${annotating.username || annotating.session_dir || 'an unassigned user'}, started ${formatTimestamp(annotating.started_at) || 'at an unknown time'}, loses its tags, note, review and rating. They cannot be restored.`
+            : ''
+        }
+        confirmLabel="Remove annotation"
+        busy={removeAnnotation.isPending}
+        onCancel={() => setUnannotating(null)}
+        onConfirm={() => unannotating && removeAnnotation.mutate(unannotating.expected)}
       />
       <ConfirmAction
         open={deleting != null}

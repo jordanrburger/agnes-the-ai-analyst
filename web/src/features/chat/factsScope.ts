@@ -51,6 +51,11 @@ export interface FactClaimsView {
   claims: FactEvidence[]
 }
 
+const FENCED_TEXT =
+  /^<<<UNTRUSTED_ARTIFACT_CONTENT (\w+)>>>\n([\s\S]*)\n<<<END_UNTRUSTED_ARTIFACT_CONTENT \1>>>$/
+
+const withoutFence = (text: string): string => FENCED_TEXT.exec(text)?.[2] ?? text
+
 export const factClaimsViewOf = (result: JsonValue | undefined): FactClaimsView | null => {
   if (result === undefined || result === null) return null
   const value = unwrapped(result)
@@ -59,11 +64,12 @@ export const factClaimsViewOf = (result: JsonValue | undefined): FactClaimsView 
     revealed: Boolean(value.revealed),
     claims: value.claims.filter(isRecord).map((claim) => {
       const document = isRecord(claim.document) ? claim.document : {}
-      const name = typeof document.name === 'string' && document.name ? document.name : ''
+      const name =
+        typeof document.name === 'string' && document.name ? withoutFence(document.name) : ''
       const fileId = typeof claim.corpus_file_id === 'string' ? claim.corpus_file_id : ''
       const url = typeof document.source_url === 'string' ? document.source_url : ''
       return {
-        quote: typeof claim.quote === 'string' ? claim.quote : '',
+        quote: typeof claim.quote === 'string' ? withoutFence(claim.quote) : '',
         document: name || fileId || 'document',
         sourceUrl: /^https?:\/\//.test(url) ? url : '',
       }

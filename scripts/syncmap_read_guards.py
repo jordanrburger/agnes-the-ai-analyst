@@ -73,6 +73,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
+            "src/repositories/source_anchors_pg.py",
+            "src/source_anchors.py",
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",

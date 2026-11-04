@@ -857,11 +857,12 @@ def _enable_required_telemetry(report: list[dict], *, force: bool = False) -> No
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
-    from cli.lib.telemetry_policy import required_by_server
+    from cli.lib.telemetry_policy import required_in, server_policy
     from cli.profile import is_default
 
     cfg = load_config()
-    required = required_by_server()
+    policy = server_policy()
+    required = required_in(policy)
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)
@@ -869,7 +870,10 @@ def _step_telemetry(*, report: list[dict]) -> None:
         detail = "telemetry not enabled"
         if required is None:
             detail += " (whether the server requires it could not be checked)"
-        report.append({"stage": "telemetry", "status": "skipped", "detail": detail})
+        step = {"stage": "telemetry", "status": "skipped", "detail": detail}
+        if required is False and policy.get("off_notice") is True:
+            step["off_notice"] = True
+        report.append(step)
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}

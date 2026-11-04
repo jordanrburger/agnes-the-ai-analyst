@@ -636,7 +636,7 @@ def describe(table_id: str, rows: int = 5) -> dict:
 def query(
     sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server", dry_run: bool = False
 ) -> dict:
-    """Execute a SQL query against Agnes data.
+    """Execute a SQL query against Agnes data. Statements run on DuckDB, so write DuckDB SQL (``CASE WHEN``, not ``IIF``); a statement that reads only remote BigQuery or Databricks tables uses that engine's dialect instead (``sql_flavor`` in the catalog).
 
     ``scope="server"`` (default) always runs server-side. ``scope="auto"``
     runs on the local DuckDB when the tables are synced and falls back to

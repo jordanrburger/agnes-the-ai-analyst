@@ -633,7 +633,7 @@ class TestSharePointFactsExtractionHandler:
     def _stub_run(self, monkeypatch, *, report=None, boom=None):
         calls: list = []
 
-        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None):
+        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None, reread=False, max_documents=None):
             calls.append(
                 {"connection_id": connection_id, "doc_ids": doc_ids, "timeout_s": timeout_s, "partition": partition}
             )

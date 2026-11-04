@@ -97,3 +97,58 @@ describe('AnswerMarkdown with block sealing switched off', () => {
     expect(screen.getByRole('link', { name: 'the report' })).toBeTruthy()
   })
 })
+
+describe('AnswerMarkdown raw inline SVG charts', () => {
+  const MATPLOTLIB = [
+    '<?xml version="1.0" encoding="utf-8" standalone="no"?>',
+    '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">',
+    '<!-- Created with matplotlib (https://matplotlib.org/) -->',
+    '<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6" xmlns="http://www.w3.org/2000/svg" version="1.1">',
+    ' <g id="figure_1">',
+    '  <rect id="bar_0" x="10" y="20" width="40" height="300" style="fill: #1f77b4"/>',
+    '  <text x="10" y="340">Jul</text>',
+    ' </g>',
+    '</svg>',
+  ].join('\n')
+
+  const mountAnswer = (text: string, streaming = false, rawSvg = true) =>
+    render(
+      <TooltipProvider>
+        <AnswerMarkdown text={text} streaming={streaming} rawSvg={rawSvg} />
+      </TooltipProvider>,
+    ).container
+
+  it('draws a matplotlib document with a prolog as the chart', () => {
+    const container = mountAnswer(`Revenue by month:\n\n${MATPLOTLIB}\n\nJuly led.`)
+    expect(container.querySelector('svg rect[height="300"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('<svg')
+    expect(container.querySelector('svg[viewBox]')).toHaveAttribute('width', '100%')
+    expect(screen.getByText('July led.')).toBeTruthy()
+  })
+
+  it('leaves a document still streaming in as it was', () => {
+    const container = mountAnswer(MATPLOTLIB.slice(0, MATPLOTLIB.indexOf('</g>')), true)
+    expect(container.querySelector('svg rect[height="300"]')).toBeNull()
+  })
+
+  it('leaves a document sharing its block with prose as it was', () => {
+    const container = mountAnswer(`Here it is:\n${MATPLOTLIB}\nas promised.`)
+    expect(container.querySelector('svg rect[height="300"]')).toBeNull()
+  })
+
+  it('draws nothing raw outside an answer', () => {
+    const container = mountAnswer(MATPLOTLIB, false, false)
+    expect(container.querySelector('svg rect[height="300"]')).toBeNull()
+  })
+
+  it('strips scripts and handlers like a fenced chart', () => {
+    const hostile = MATPLOTLIB.replace(
+      ' <g id="figure_1">',
+      ' <script>window.pwned = 1</script>\n <g id="figure_1" onload="window.pwned = 1">',
+    )
+    const container = mountAnswer(hostile)
+    expect(container.querySelector('svg rect[height="300"]')).not.toBeNull()
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('[onload]')).toBeNull()
+  })
+})

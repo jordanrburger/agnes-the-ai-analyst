@@ -348,6 +348,8 @@ async def create_trigger(
     deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     repo = agent_triggers_repo()
+    if not _inbound_enabled():
+        raise _err(403, "inbound_triggers_disabled", "inbound triggers are off on this instance")
 
     name = _validate_name(payload.name)
     verifier = _validate_verifier(payload.verifier)

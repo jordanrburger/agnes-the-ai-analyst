@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -166,3 +167,90 @@ def test_unrelated_save_is_not_checked(seeded_app):
 def test_non_mapping_is_refused(seeded_app, key):
     code = "ai_tier_unknown" if key == "tiers" else "ai_route_bad_key"
     _refused(seeded_app, {key: ["x"]}, code, f"ai.{key}")
+
+
+_GW = {"provider": "openai_compat", "base_url": "https://gw.example.com/v1", "models": ["mistral-large-2"]}
+
+
+def _save_flags(seeded_app, ai: dict, **flags):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"ai": ai}, **flags},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com,other.example.com")
+    asked = _save_flags(seeded_app, {"providers": {"gw": _GW}})
+    assert asked.status_code == 409, asked.text
+    detail = asked.json()["detail"]
+    assert (detail["error"], detail["providers"]) == (
+        "ai_provider_needs_acknowledgement",
+        [{"name": "gw", "subprocessor": "gw.example.com"}],
+    )
+    assert _save_flags(seeded_app, {"providers": {"gw": _GW}}, acknowledge_subprocessor=True).status_code == 200
+    rows, _ = audit_repo().query(action="instance_config.update", limit=1)
+    params = rows[0]["params"]
+    assert (json.loads(params) if isinstance(params, str) else params)["subprocessors_acknowledged"] == [
+        {"name": "gw", "identity": "openai_compat:gw.example.com"}
+    ]
+    assert _save_flags(seeded_app, {"providers": {"gw": None, "gw2": _GW}}).status_code == 200
+    repointed = _save_flags(seeded_app, {"providers": {"gw2": {"base_url": "https://other.example.com/v1"}}})
+    assert repointed.status_code == 409, repointed.text
+    assert (
+        _save_flags(
+            seeded_app, {"providers": {"eu": {"provider": "anthropic", "models": ["claude-opus-5"]}}}
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize(
+    ("ai", "code", "field"),
+    [
+        ({"providers": {"gw": {**_GW, "api_key": "sk-x"}}}, "ai_provider_key_in_config", "ai.providers.gw.api_key"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://u:p@gw.example.com/v1"}}},
+            "ai_provider_key_in_config",
+            "ai.providers.gw.base_url",
+        ),
+        ({"providers": {"private-llm": _GW}}, "ai_provider_bad_name", "ai.providers.private-llm"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://[gateway"}}},
+            "ai_provider_invalid",
+            "ai.providers.gw.base_url",
+        ),
+        ({"providers": {"gw": _GW, "gw2": _GW}}, "ai_provider_model_duplicate", "ai.providers.gw2.models"),
+        (
+            {
+                "providers": {"eu": {"provider": "anthropic", "models": ["claude-haiku-5-5"]}},
+                "routes": {"ocr": "claude-haiku-5-5"},
+            },
+            "ai_provider_claude_only_workload",
+            "ai.routes.ocr",
+        ),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://not-listed.example.com/v1"}}},
+            "llm_base_url_host_not_allowed",
+            "ai.providers.gw.base_url",
+        ),
+    ],
+)
+def test_an_invalid_provider_is_refused(seeded_app, monkeypatch, ai, code, field):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    _refused(seeded_app, ai, code, field)
+
+
+def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    saved = _save_flags(
+        seeded_app,
+        {"providers": {"gw": _GW}, "routes": {"knowledge": "mistral-large-2"}},
+        acknowledge_subprocessor=True,
+    )
+    assert saved.status_code == 200, saved.text
+    _refused(seeded_app, {"providers": {"gw": None}}, "ai_provider_model_still_routed", "ai.providers.gw")
+    assert _save_flags(seeded_app, {"providers": {"gw": None}, "routes": {"knowledge": None}}).status_code == 200

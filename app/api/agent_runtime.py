@@ -114,7 +114,7 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -142,6 +142,7 @@ from src.agent_runs import (
     failure_attention_reason,
     needs_attention,
     public_end_detail,
+    public_review,
     run_report,
     summarize_answer,
     unattended_denial_outcome,
@@ -275,7 +276,7 @@ class AgentResponseRequest(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:
@@ -285,6 +286,23 @@ class AgentResponseRequest(BaseModel):
                 {"max_chars": max_chars},
             )
         return v
+
+
+class AgentResponseFailureDetail(BaseModel):
+    code: str | None = None
+    message: str | None = None
+    hint: str | None = None
+    open: int | None = None
+    cap: int | None = None
+    sessions: list[str] | None = None
+
+
+class AgentResponseFailureOut(BaseModel):
+    code: str | None = None
+    message: str | None = None
+    session_id: str | None = None
+    usage: dict[str, Any] | None = None
+    detail: AgentResponseFailureDetail | None = None
 
 
 def _clamp_timeout(raw: int) -> int:
@@ -546,7 +564,19 @@ def _serialize_job(job: dict) -> dict:
     }
 
 
-@router.post("/agents/{slug}/responses")
+@router.post(
+    "/agents/{slug}/responses",
+    responses={
+        429: {
+            "model": AgentResponseFailureOut,
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit",
+        },
+        502: {
+            "model": AgentResponseFailureOut,
+            "description": "The turn failed with nothing answered, such as an engine error",
+        },
+    },
+)
 async def create_agent_response(
     slug: str,
     body: AgentResponseRequest,
@@ -1196,7 +1226,7 @@ def _fulfil_idempotency(
         request_hash,
         json.dumps(result_body),
         status_code,
-        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code in (429, 503) else _idempotency_ttl_s(),
     )
 
 
@@ -1312,7 +1342,7 @@ def _durable_sync_response(
         if error.startswith(_EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
             response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             return 503, serialized
-        return 502, serialized
+        return agent_outcome.turn_failed_status(serialized.get("code")), serialized
     code = "outcome_unknown" if error in UNKNOWN_OUTCOME_ERRORS else "job_failed"
     return 502, {"code": code, "message": error}
 
@@ -1607,6 +1637,7 @@ def _serialize_run(
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "review": _shown_review(row),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
@@ -1631,7 +1662,15 @@ _WITHHELD_RUN_FIELDS = (
     "end_reason",
     "compactions",
     "end_detail",
+    "review",
 )
+
+
+def _shown_review(row: dict[str, Any]) -> dict[str, Any] | None:
+    from connectors.llm.routing import routing_enabled
+
+    review = public_review(row)
+    return review if review is not None and routing_enabled() else None
 
 
 def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
@@ -1757,6 +1796,22 @@ class AgentRunEndDetailOut(BaseModel):
     sandbox_restarts: int | None = None
 
 
+class AgentRunReviewOut(BaseModel):
+    """The run review of the run's answer (`agents.run_review`), shown while the
+    `llm_model_routing` switch is on. Never the reviewer's reasons."""
+
+    status: Literal["reviewed", "failed", "skipped"] = Field(
+        description="`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed."
+    )
+    verdicts: list[Literal["approve", "revise"]] = Field(
+        description="Each review's verdict in order: the first on the proposed answer, a second on the revised one."
+    )
+    revised: bool = Field(description="The delivered answer is the revision the first review asked for.")
+    reviewer: str | None = Field(default=None, description="The model that reviewed the answer.")
+    cost_usd: float = Field(description="What the reviewer's calls cost; part of the run's `cost_usd`.")
+    duration_ms: int
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1789,6 +1844,7 @@ class AgentRunOut(BaseModel):
     end_reason: EndReasonName | None = None
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    review: AgentRunReviewOut | None = None
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False

@@ -11,6 +11,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.server_config_layout import AREAS, FIELDS
+from app.switches import switch_value
+from src.sharepoint_access import read_model
+from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
 Severity = Literal["bad", "warn"]
 AreaState = Literal["ok", "warn", "bad", "off"]
@@ -453,6 +456,44 @@ def _money(value: Any) -> str:
         return "No limit set"
 
 
+def _provider_attention(merged: dict) -> list[AttentionItem]:
+    from connectors.llm.providers import base_url_host, named_providers, provider_status
+    from connectors.llm.routing import routing_enabled
+
+    if not routing_enabled():
+        return []
+    ai = merged.get("ai") if isinstance(merged.get("ai"), dict) else {}
+    items: list[AttentionItem] = []
+    for name, provider in sorted(named_providers(ai).items()):
+        status = provider_status(provider)
+        if status["key_set"] is False:
+            items.append(
+                AttentionItem(
+                    id=f"ai_provider_key_missing:{name}",
+                    severity="bad",
+                    text=f"Named provider {name} has no key, so calls routed to it fail. "
+                    f"Set it with agnes admin ai-key set --provider {name}.",
+                    action="See named providers",
+                    area="ai",
+                    target="ai.providers",
+                )
+            )
+        if status["host_allowed"] is False:
+            host = base_url_host(provider.settings.get("base_url")) or "its address"
+            items.append(
+                AttentionItem(
+                    id=f"ai_provider_host_not_allowed:{name}",
+                    severity="bad",
+                    text=f"Named provider {name} points at {host}, which the server does not allow, so calls routed to "
+                    "it fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    action="See named providers",
+                    area="ai",
+                    target="ai.providers",
+                )
+            )
+    return items
+
+
 def build_overview_response() -> ServerConfigOverviewResponse:
     from app.api import admin
     from app.auth._common import smtp_configured
@@ -502,6 +543,17 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="auth.allowed_domain",
             )
         )
+    if switch_value("graph_source_anchors") and read_model.current() == "document":
+        attention.append(
+            AttentionItem(
+                id="source_anchors_document_mode",
+                severity="warn",
+                text=DOCUMENT_MODE_REFUSAL,
+                action="Review the setting",
+                area="knowledge",
+                target="graph.source_anchors",
+            )
+        )
     if not ai_ready:
         attention.append(
             AttentionItem(
@@ -513,6 +565,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="ai.api_key",
             )
         )
+    attention.extend(check("AI providers", lambda: _provider_attention(merged), []))
     if not email_ready:
         attention.append(
             AttentionItem(

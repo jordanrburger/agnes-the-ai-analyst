@@ -56,6 +56,11 @@ def _render(enabled: bool) -> str:
         datadog_api_key_secret=SECRET_NAME if enabled else "",
         datadog_agent_version=AGENT_VERSION,
         datadog_files_b64=DATADOG_FILES if enabled else {},
+        otel_collector_enabled=False,
+        otel_collector_config_b64="",
+        otel_collector_version="",
+        otel_collector_deb_sha256="",
+        otel_collector_token_secret="",
     )
     return render_template(TPL, variables)
 
