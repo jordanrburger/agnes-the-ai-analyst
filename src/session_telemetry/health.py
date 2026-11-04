@@ -15,7 +15,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
-from src.session_telemetry.inbox import MAX_PENDING_BYTES
+from src.session_telemetry.inbox import MAX_PENDING_BYTES, store_first_enabled
 from src.session_telemetry.ledger import (
     BUCKET_UPPER_MS,
     FLUSH_INTERVAL_SECONDS,
@@ -395,8 +395,8 @@ def _plural(count: int, one: str, many: str) -> str:
     return f"{count:,} {one if count == 1 else many}"
 
 
-def _megabytes(size: int) -> str:
-    return f"{size / (1024 * 1024):,.0f} MB"
+def _mebibytes(size: int) -> str:
+    return f"{size / (1024 * 1024):,.0f} MiB"
 
 
 def _waited(seconds: int) -> str:
@@ -409,12 +409,13 @@ def _inbox_backlog(inbox: dict[str, Any]) -> dict[str, Any] | None:
     waited = int(inbox.get("oldest_pending_age_seconds") or 0)
     if not waiting or (size < INBOX_FILLING_SHARE * MAX_PENDING_BYTES and waited < BEHIND_JOBS_SECONDS):
         return None
+    at_the_cap = " At the cap the receiver refuses most requests." if store_first_enabled() else ""
     return {
         "count": waiting,
         "sentence": (
             f"{_plural(waiting, 'stored batch waits', 'stored batches wait')} to be processed, "
-            f"{_megabytes(size)} of the {_megabytes(MAX_PENDING_BYTES)} inbox, and the oldest has waited "
-            f"{_waited(waited)}, so the reports are that far behind. At the cap the receiver refuses most requests."
+            f"{_mebibytes(size)} of the {_mebibytes(MAX_PENDING_BYTES)} inbox, and the oldest was received "
+            f"{_waited(waited)} ago.{at_the_cap}"
         ),
     }
 
