@@ -43,7 +43,11 @@ and not built:
   same name, and the vendor may not be on the list, so ticket 05's "two rows match" rule wouldn't catch it.
 
 How a page maps to an anchor is an open question with the artifact pages work. The proposal is one anchor per artifact,
-quote checks per page version, and a trashed page dropping its claims.
+quote checks per page version, and a trashed page dropping its claims. That differs from a trashed artifact, whose claims
+stay in place for a restore (ticket 09), because a read check on a shared anchor can't hide one page. So the sweep removes
+a trashed page's claims and writes them again if the page is restored, which costs no LLM call because they're rebuilt from
+the page's keywords and text. An entity ID the agent passed would have to be stored with the page's version to survive
+this.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
