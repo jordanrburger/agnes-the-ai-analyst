@@ -644,9 +644,7 @@ than a stray local DuckDB file:
 docker compose exec app agnes admin break-glass grant-admin someone@example.com --yes
 ```
 
-`email` magic-link is excluded from the default set on purpose — the verify
-link is single-use and corporate mail scanners burn it before the human clicks.
-If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
+`email` magic-link is excluded from the default set. If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
 SMTP is the only transport, so an internal Exchange or Postfix works and no
 external mail API is involved.
 
@@ -1507,8 +1505,8 @@ for you, so set it wherever you define the engine's environment, next to the
 
 ```
 LLM_MODEL_NAME=claude-opus-5-5
-TITLE_MODEL_NAME=claude-haiku-4-5
-SUGGESTIONS_MODEL_NAME=claude-haiku-4-5
+TITLE_MODEL_NAME=claude-haiku-5-5
+SUGGESTIONS_MODEL_NAME=claude-haiku-5-5
 ```
 
 `LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
@@ -1635,7 +1633,8 @@ Things the managed path provides that you now own:
 - **Postgres and container sizing.** See Phase 2.
 - **The watchdog and DB-backup systemd units.** These ship with the Terraform
   module, not with the compose path, and their scripts are cloud-agnostic —
-  worth lifting rather than rewriting.
+  worth lifting rather than rewriting. The DB-backup script needs GNU coreutils
+  8.31 or newer on the host.
 - **An object store.** None is bundled. Artifacts use local disk or a store
   you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
   there is no object versioning as on the GCP bucket.

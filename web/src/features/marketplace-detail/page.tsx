@@ -17,15 +17,16 @@ import {
   type DetailSection,
   type OverflowMenuItem,
 } from '../../patterns'
-import { formatSize } from '../../patterns/fileSize'
 import { AuthorTrust } from '../../patterns/ResourceMarks'
 import { StateView } from '../../patterns/StateView'
 import { flashToast, toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { detailQueryKey, marketplaceDetailApi } from './api'
 import { coverWidth, installBlockedReason, kindLabel } from './model'
 import { quarantineNote, reviewPending } from './quarantine'
 import { detailFacts, mainSections, telemetryFacts } from './sections'
 import type { FleaViewer, MarketplaceDetail, MarketplaceTarget, MarketplaceView } from './types'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const HINT_DISMISS_KEY = 'mp.stack-hint.dismissed.v1'
 const UPDATE_COMMAND = '/update-agnes-plugins'
@@ -134,7 +135,7 @@ function versionsSection(viewer: FleaViewer, onRestore: (n: number) => void): De
               interactive={false}
               title={`v${v.n}${current ? ' · current' : ''}`}
               sub={
-                [v.hash?.slice(0, 12), v.size ? formatSize(v.size) : null]
+                [v.hash?.slice(0, 12), v.size ? formatBytes(v.size) : null]
                   .filter(Boolean)
                   .join(' · ') || undefined
               }
@@ -393,7 +394,8 @@ export function useMarketplaceDetailPage({
       else
         primaryAction = (
           <Button
-            disabled={install.isPending || blocked !== null}
+            disabled={install.isPending}
+            disabledReason={blocked ?? undefined}
             title={blocked ?? undefined}
             onClick={() => install.mutate(true)}
           >
@@ -412,11 +414,7 @@ export function useMarketplaceDetailPage({
         : undefined,
       badges: view.trustLevel ? (
         <TooltipProvider>
-          {view.trustLevel === 'org' ? (
-            <AuthorTrust level="verified" title="Verified: published by your organization" />
-          ) : (
-            <AuthorTrust level={view.trustLevel} />
-          )}
+          <AuthorTrust level={view.trustLevel} />
         </TooltipProvider>
       ) : undefined,
       facts: telemetryFacts(view.telemetry),
@@ -442,12 +440,9 @@ export function useMarketplaceDetailPage({
             {
               label: 'Copy command',
               onClick: () =>
-                void navigator.clipboard
-                  .writeText(UPDATE_COMMAND)
-                  .then(() => toast('Copied', 'success'))
-                  .catch(() =>
-                    toast.error('Could not copy: select the command and copy it by hand.'),
-                  ),
+                void copyText(UPDATE_COMMAND, {
+                  failed: 'Could not copy: select the command and copy it by hand.',
+                }),
             },
           ]}
           onDismiss={() => {

@@ -506,3 +506,60 @@ def test_a_known_test_failing_outside_its_match_regresses_against_a_known_baseli
     assert _ids(summ.compare(summary, rc, baseline).regressions) == ["test_k.py::test_known"]
     retuned = summ.compare(summary, rc, baseline, frozenset({"known_issues.yaml"}))
     assert _ids(retuned.pre_existing) == ["test_k.py::test_known"]
+
+
+@pytest.mark.parametrize(
+    ("node_id", "expected"),
+    [
+        pytest.param(
+            "ui/test_pages.py::test_axe[webkit-1440-agent_builder]",
+            ("ui/test_pages.py::test_axe[agent_builder]", "webkit-1440"),
+            id="ui-variant",
+        ),
+        pytest.param(
+            "tests/remote/ui/test_pages.py::test_axe[firefox-390-home]",
+            ("tests/remote/ui/test_pages.py::test_axe[home]", "firefox-390"),
+            id="ui-variant-with-prefix",
+        ),
+        pytest.param("test_cli.py::test_x[a-b-c]", ("test_cli.py::test_x[a-b-c]", ""), id="other-tests-keep-their-id"),
+    ],
+)
+def test_ui_page_variants_group_by_function_and_page(node_id, expected):
+    assert summ.group_key(node_id) == expected
+
+
+def test_junit_files_merge_and_outcomes_are_listed_per_node(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(
+        '<testsuites><testcase classname="tests.remote.test_cli" name="t"><failure message="x"/></testcase></testsuites>'
+    )
+    second.write_text('<testsuites><testcase classname="tests.remote.test_cli" name="t"/></testsuites>')
+    merged = summ.parse_junit_files([first, second])
+    assert summ.outcomes_by_node(merged) == {"test_cli.py::t": ["failed", "passed"]}
+
+
+junit_tools = _load("rc_junit_tools_under_test", "scripts/rc/junit_tools.py")
+
+
+def test_failed_node_ids_are_pytest_ids_without_repeats(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    ids = junit_tools.failed_node_ids([first, second])
+    assert "tests/remote/test_smoke.py::test_health" in ids
+    assert "tests/remote/test_smoke.py::test_version" not in ids
+    assert len(ids) == len(set(ids))
+
+
+def test_merged_junit_keeps_every_case_of_every_pass(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    merged = tmp_path / "merged.xml"
+    count = junit_tools.merge([first, second], merged)
+    cases = summ.parse_junit(merged)
+    assert count == len(cases) == 2 * len(summ.parse_junit(first))
+    assert summ.outcomes_by_node(cases)["test_smoke.py::test_health"] == ["failed", "failed"]

@@ -7,6 +7,7 @@ import {
   type SettingsChange,
   type SettingValue,
 } from '../../patterns/settingsParts'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SettingsResponse = components['schemas']['ServerConfigSettingsResponse']
 export type ApiSetting = SettingsResponse['settings'][number]
@@ -237,7 +238,7 @@ export function serverConfigApi(api: ApiClient) {
         const r = await unwrap(api.POST('/api/admin/keboola/test-connection'))
         return {
           ok: true,
-          text: `Agnes reached Keboola and can see ${r.bucket_count} bucket${r.bucket_count === 1 ? '' : 's'}.`,
+          text: `Agnes reached Keboola and can see ${pluralize(r.bucket_count, 'bucket')}.`,
         }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'Keboola') }
@@ -285,12 +286,25 @@ export function serverConfigApi(api: ApiClient) {
       const wanted = order.filter((t) => targets.includes(t))
       try {
         let servingRestarts = false
+        const cooling: string[] = []
         for (const target of wanted.length ? wanted : (['api'] as const)) {
-          const created = await unwrap(
-            api.POST('/api/admin/processes/restart', { body: { target } }),
-          )
-          servingRestarts ||= created.affects_serving_process
+          try {
+            const created = await unwrap(
+              api.POST('/api/admin/processes/restart', { body: { target } }),
+            )
+            servingRestarts ||= created.affects_serving_process
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 429) {
+              cooling.push(target)
+              continue
+            }
+            throw err
+          }
         }
+        if (cooling.length)
+          throw new Error(
+            `Restart of ${cooling.join(', ')} was requested less than 2 minutes ago, before your latest save. Try again in a couple of minutes.`,
+          )
         return servingRestarts
           ? 'Restarting. Agnes is back in about a minute; this page reconnects by itself.'
           : 'Restart requested. Agnes picks up the saved changes in about a minute.'

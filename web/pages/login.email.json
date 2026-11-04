@@ -10,11 +10,7 @@
     "admin": false,
     "public": true,
     "redirect": "email_login",
-    "guard": "email_login",
-    "legacy": false
+    "guard": "email_login"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

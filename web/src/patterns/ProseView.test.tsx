@@ -63,14 +63,25 @@ describe('ProseView — document', () => {
   })
 
   it('gives every heading a stable id and a permalink to it', () => {
-    view('## Set up\n\n### Install\n\n## Set up\n')
+    view(
+      '## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n\n## {table_id}\n\n## ![Chart](/images/chart.png)\n',
+    )
     const first = screen.getAllByRole('heading', { level: 2, name: 'Set up' })
     expect(first.map((h) => h.id)).toEqual(['set-up', 'set-up-1'])
-    expect(within(first[0]!).getByRole('link', { name: 'Set up' })).toHaveAttribute(
+    expect(within(first[0]!).getByRole('link', { name: 'Link to Set up' })).toHaveAttribute(
       'href',
       '#set-up',
     )
     expect(screen.getByRole('heading', { level: 3, name: 'Install' }).id).toBe('install')
+    const linked = screen.getByRole('heading', { level: 2, name: 'Docs' })
+    expect(within(linked).getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs')
+    expect(within(linked).getByRole('link', { name: 'Link to Docs' })).toHaveAttribute(
+      'href',
+      '#docs',
+    )
+    expect(linked.querySelector('a a')).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: '{table_id}' }).id).toBe('table-id')
+    expect(screen.getByRole('link', { name: 'Link to Chart' })).toHaveAttribute('href', '#chart')
   })
 
   it('does not make a heading out of a # line inside a code fence', () => {
@@ -417,5 +428,16 @@ describe('ProseView — typed blocks', () => {
     expect(image).toHaveAttribute('loading', 'lazy')
     expect(image).toHaveAttribute('width', '800')
     expect(screen.getByText('Cap')).toBeInTheDocument()
+  })
+})
+
+describe('ProseBlock images', () => {
+  it('shows an off-host image in a heading as text inside the heading anchor', () => {
+    const { container } = render(
+      <ProseBlock source={'## ![Chart](https://images.example.com/c.png)\n\ntext'} />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelectorAll('a a')).toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Chart' })).toBeInTheDocument()
   })
 })

@@ -20,6 +20,25 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('sends the question the gap resolver held once, in its own bubble', () => {
+    const at = '2026-11-02T12:00:00Z'
+    const state = run([
+      {
+        type: 'localExchange',
+        clientMsgId: 'q1',
+        text: 'Revenue by region?',
+        reply: 'Add these?',
+        at,
+      },
+      { type: 'localReply', id: 'r1', text: 'Done — added 1 package.', at },
+      { type: 'send', clientMsgId: 'q1', reuse: true, text: 'Revenue by region?', at },
+    ])
+    const questions = messages(state).filter((m) => m.role === 'user')
+    expect(questions).toHaveLength(1)
+    expect(questions[0]?.status).toBe('sending')
+    expect(state.turnInFlight).toBe(true)
+  })
+
   it('loads history parts as text and tool steps', () => {
     const state = run([
       {
@@ -198,6 +217,17 @@ describe('transcript reducer', () => {
     expect(messages(state)[0]?.parts).toEqual([{ type: 'text', text: 'working' }])
   })
 
+  it('keeps the turn open when the socket of a new chat connects before its first message is submitted', () => {
+    const sending = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      { type: 'connected', inFlight: false },
+    ])
+    expect(sending.turnInFlight).toBe(true)
+    const acked = run([frame({ type: 'user_message_ack', client_msg_id: 'm1' })], sending)
+    expect(acked.turnInFlight).toBe(true)
+    expect(run([{ type: 'connected', inFlight: false }], acked).turnInFlight).toBe(false)
+  })
+
   it('ends the turn when the only pending submit is refused', () => {
     const state = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
@@ -212,6 +242,26 @@ describe('transcript reducer', () => {
       { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
     ])
     expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
+  })
+
+  it('keeps the restart notice across a history reload', () => {
+    const state = run([
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'ready', turn_in_flight: false }),
+      { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
+    ])
+    const restart = notices(state).find((n) => n.id === 'restarting')
+    expect(restart?.retry).toBe(false)
+    expect(state.turnInFlight).toBe(false)
+  })
+
+  it('replaces the restart notice when the server gives up', () => {
+    const state = run([
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'error', kind: 'subprocess_crashed' }),
+    ])
+    expect(notices(state).some((n) => n.id === 'restarting')).toBe(false)
+    expect(notices(state)).toHaveLength(1)
   })
 
   it('turns interrupted and cancelled marker rows into a note, never an empty step', () => {

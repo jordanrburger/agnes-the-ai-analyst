@@ -20,11 +20,14 @@ bullet without a bold lead (older releases) uses its first sentence.
 
 from __future__ import annotations
 
+import html
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import documentation
 from app.markdown_render import render_safe
 
 CHANGELOG_PATH = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
@@ -59,6 +62,8 @@ _GLUED_SECTION_RE = re.compile(r"###\s*(?P<name>.+?)\s*$")
 _CATEGORY_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
 _BOLD_LEAD_RE = re.compile(r"^\*\*(?P<lead>.+?)\*\*\s*(?P<rest>.*)$", re.DOTALL)
 _SENTENCE_RE = re.compile(r"^(?P<lead>.+?[.!?])(?:\s+(?P<rest>.*))?$", re.DOTALL)
+_ANCHOR_RE = re.compile(r'<a\b[^>]*?\bhref="(?P<href>[^"]*)"[^>]*>(?P<text>.*?)</a>', re.DOTALL)
+_ROUTABLE_RE = re.compile(r"^(?:/|#|[a-z][a-z0-9+.-]*:)", re.IGNORECASE)
 
 
 @dataclass
@@ -209,14 +214,36 @@ def parse(text: str) -> list[Version]:
     return versions
 
 
+def _unlink(rendered: str, keep: Callable[[str], bool]) -> str:
+    return _ANCHOR_RE.sub(lambda m: m.group(0) if keep(html.unescape(m["href"])) else m["text"], rendered)
+
+
+def _routable(href: str) -> bool:
+    return _ROUTABLE_RE.match(href) is not None
+
+
+def _render_entry(markdown: str) -> str:
+    return _unlink(render_safe(markdown), _routable) if markdown else ""
+
+
 def _render(version: Version) -> None:
     if version.rendered:
         return
     for s in version.sections:
         for e in s.entries:
-            e.headline_html = render_safe(e.headline_md)
-            e.detail_html = render_safe(e.detail_md) if e.detail_md else ""
+            e.headline_html = _render_entry(e.headline_md)
+            e.detail_html = _render_entry(e.detail_md)
     version.rendered = True
+
+
+def live_html(rendered: str, visible_slugs: set[str]) -> str:
+    if 'href="/' not in rendered:
+        return rendered
+
+    def keep(href: str) -> bool:
+        return not href.startswith("/") or href.startswith("//") or documentation.link_is_live(href, visible_slugs)
+
+    return _unlink(rendered, keep)
 
 
 _lock = threading.Lock()

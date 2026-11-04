@@ -28,10 +28,6 @@
       "kind": "debt",
       "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
     },
-    "routes/admin/chat.tsx": {
-      "kind": "debt",
-      "reason": "Running chat sessions are not capped at 6 and the table has no search."
-    },
     "routes/admin/extraction.tsx": {
       "kind": "bounded",
       "reason": "The reconciliation table is four fixed figures from code: files seen, indexed, accounted for and unexplained."
@@ -46,19 +42,7 @@
     },
     "routes/admin/store/index.tsx": {
       "kind": "debt",
-      "reason": "Pending agent shares and verification requests are queues with no upper bound."
-    },
-    "routes/admin/store/lint.tsx": {
-      "kind": "debt",
-      "reason": "Lint findings are not capped at 6; only a dismissed toggle exists."
-    },
-    "routes/admin/studio/index.tsx": {
-      "kind": "debt",
-      "reason": "Seven Studio domains are registered in code today, already past 6, and the set grows."
-    },
-    "routes/admin/studio/suggestions.tsx": {
-      "kind": "debt",
-      "reason": "Suggestions queue grows without bound; only a status filter exists."
+      "reason": "Pending agent shares and verification requests are fetched 200 at a time; needs a server-side search (server: true)."
     },
     "routes/documentation/index.tsx": {
       "kind": "debt",
@@ -67,10 +51,176 @@
     "routes/me/issues.tsx": {
       "kind": "debt",
       "reason": "A person's own reports grow without bound; only a status filter exists."
+    }
+  },
+  "destructive-confirms": {
+    "features/admin-access/BuildApps.tsx": {
+      "kind": "reversible",
+      "reason": "A per-group on/off toggle for building apps; switching it back on grants it again."
     },
-    "routes/settings/memory.tsx": {
+    "features/admin-data-sources/AddSourcePanel.tsx": {
+      "kind": "internal",
+      "reason": "Discard it removes the connection this setup saved a moment ago, offered only after its first test failed; nothing else uses it yet."
+    },
+    "features/admin-data-sources/SharePointPanel.tsx": {
+      "kind": "reversible",
+      "reason": "Unticking a folder or forgetting a manually added site in the picker; ticking or adding it again restores the scope."
+    },
+    "features/agent-builder/InstructionsArtifactSection.tsx": {
+      "kind": "reversible",
+      "reason": "Unbinds the instructions page from the agent; the page itself stays and can be bound again from the same section."
+    },
+    "features/agents-list/AgentLookDialog.tsx": {
+      "kind": "reversible",
+      "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
+    },
+    "features/artifact-detail/KnowledgeSection.tsx": {
+      "kind": "reversible",
+      "reason": "Removes a related-artifact link; neither artifact changes and the link can be added again."
+    },
+    "features/artifact-detail/LinkReach.tsx": {
+      "kind": "reversible",
+      "reason": "Clears the link password as part of saving the reach the person chose; a password can be set again."
+    },
+    "features/artifact-detail/WatchSection.tsx": {
+      "kind": "reversible",
+      "reason": "Stops the person's own watch; watching again is one click."
+    },
+    "features/artifact-editor/EditorPage.tsx": {
+      "kind": "internal",
+      "reason": "Discards an untouched seed working copy the editor cannot open; the person never edited it."
+    },
+    "features/artifact-watches/WatchList.tsx": {
+      "kind": "reversible",
+      "reason": "Stops the person's own watch on one artifact; Watch on that artifact starts it again."
+    },
+    "features/artifacts-filters/ArtifactsFiltersPage.tsx": {
+      "kind": "undo",
+      "reason": "Move to trash and Stop watching each show a toast with Undo; a trashed artifact is also restorable from Trash."
+    },
+    "features/certified-queries/OwnerAdmin.tsx": {
+      "kind": "reversible",
+      "reason": "Removes the owner assignment of a certified query; the owner can be assigned again in the same panel."
+    },
+    "features/chat/UserNoteLine.tsx": {
+      "kind": "undo",
+      "reason": "Delete is deferred (scheduleDelete) and Undo cancels it before the request is sent."
+    },
+    "features/dashboard/Tiles.tsx": {
+      "kind": "reversible",
+      "reason": "Unpins a number from the home; pinning it again is the same toggle."
+    },
+    "features/data-app-detail/CoverDialog.tsx": {
+      "kind": "reversible",
+      "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
+    },
+    "features/metrics/OwnerAdmin.tsx": {
+      "kind": "reversible",
+      "reason": "Removes the owner assignment of a metric; the owner can be assigned again in the same panel."
+    },
+    "features/notifications/RowMenu.tsx": {
+      "kind": "undo",
+      "reason": "Delete removes a notification and InboxPage shows a toast with Undo."
+    },
+    "routes/admin/apps.tsx": {
+      "kind": "delegated",
+      "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
+    },
+    "routes/admin/semantic-layer.tsx": {
+      "kind": "reversible",
+      "reason": "Unmute lets a check report again; muting it again is one click on the same row."
+    },
+    "routes/catalog/p/$slug.tsx": {
+      "kind": "reversible",
+      "reason": "Removes the local copy of a subscribed package; subscribing again rebuilds it from the source."
+    },
+    "routes/dashboard.tsx": {
+      "kind": "reversible",
+      "reason": "A home layout equal to the default is stored as no saved layout (the DELETE); rearranging the home saves it again."
+    },
+    "routes/memory/d/$slug.tsx": {
+      "kind": "reversible",
+      "reason": "Removes the local copy of a subscribed memory domain; subscribing again rebuilds it from the source."
+    },
+    "routes/memory/items.tsx": {
+      "kind": "reversible",
+      "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
+    },
+    "routes/workflows/$artifact_id.tsx": {
+      "kind": "delegated",
+      "reason": "Deactivate… calls useControls (features/workflows/useControls.tsx), which asks through ConfirmAction before the DELETE."
+    }
+  },
+  "unsaved-changes": {
+    "features/agents-list/AgentsWelcome.tsx": {
       "kind": "debt",
-      "reason": "An agent's notes are not capped at 6 and the sections have no search."
+      "reason": "The Describe a job brief is a multi-line draft; a guard must let the submit hand-off to the builder through."
+    },
+    "features/artifacts-filters/Views.tsx": {
+      "kind": "debt",
+      "reason": "The saved-view name and description form in the toolbar closes on Escape without asking."
+    },
+    "features/channels/MembersSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
+    },
+    "features/chat/channel/NewTopicForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One-line topic title; retyping it costs nothing."
+    },
+    "features/chat/channel/ThreadHead.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One-line rename of a topic title; the old title stays if it is abandoned."
+    },
+    "features/data-app-detail/collaborators.tsx": {
+      "kind": "not-a-draft",
+      "reason": "One email field that adds a collaborator; nothing to lose but the address."
+    },
+    "features/data-app-detail/sections.tsx": {
+      "kind": "debt",
+      "reason": "The variable or secret form and the file upload form on the data app page have no leave guard."
+    },
+    "features/documentation/SearchForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A search box (role=search); a query is not a draft."
+    },
+    "features/first-time-setup/FirstTimeSetupWizard.tsx": {
+      "kind": "debt",
+      "reason": "The first-time setup wizard steps keep typed values without a leave guard."
+    },
+    "features/issues/IssueDetailSheet.tsx": {
+      "kind": "hosted",
+      "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
+    },
+    "features/library-collection/FilesBody.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A file search box (role=search); a query is not a draft."
+    },
+    "features/login/LogoutPage.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Log out button posting to the server; nothing is typed."
+    },
+    "features/mcp-sources/ConnectSteps.tsx": {
+      "kind": "hosted",
+      "reason": "Both forms render inside the SidePanel of features/mcp-sources/CatalogPanel.tsx."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "reason": "The reply box in the Inbox pane keeps its draft only in component state, with no leave guard."
+    },
+    "features/slack-bind/SlackBindPage.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Link my Slack button; nothing is typed."
+    },
+    "features/wallet/reconciliation/PeriodPicker.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A custom date range filter for the report; a filter is not a draft."
+    }
+  },
+  "numbers": {
+    "features/dashboard/tileView.ts": {
+      "kind": "debt",
+      "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
     }
   }
 }

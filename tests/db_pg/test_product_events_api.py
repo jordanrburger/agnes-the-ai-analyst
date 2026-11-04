@@ -234,3 +234,11 @@ def test_me_product_events_records_tool_call(env):
         "/api/me/product-events", json={"event": "chat.message_sent", "tool_name": "catalog"}, headers=env.analyst
     )
     assert other.status_code == 422
+    recorded = len(list(product_events_repo().export_rows(**window)))
+    capture = env.c.post(
+        "/api/me/product-events",
+        json={"event": "tool.called", "tool_name": "remember_standing_instruction"},
+        headers=env.analyst,
+    )
+    assert capture.status_code == 204
+    assert len(list(product_events_repo().export_rows(**window))) == recorded

@@ -22,6 +22,7 @@ export function AutonomySections({
   open,
   inboundEnabled,
   toolsRuntime,
+  modelRouting,
   afterExecution,
 }: {
   autonomy: Autonomy
@@ -29,6 +30,7 @@ export function AutonomySections({
   open: SectionOpenState
   inboundEnabled: boolean | null | undefined
   toolsRuntime: boolean
+  modelRouting: boolean
   afterExecution?: (number: number) => ReactNode
 }) {
   const chrome = (key: AutonomyKey): SectionChrome => ({
@@ -50,6 +52,7 @@ export function AutonomySections({
         chrome={chrome('execution')}
         autonomy={autonomy}
         toolsRuntime={toolsRuntime}
+        modelRouting={modelRouting}
       />
       {afterExecution?.(first + AUTONOMY_KEYS.indexOf('execution') + 1)}
       <RunsSection chrome={chrome('runs')} autonomy={autonomy} />

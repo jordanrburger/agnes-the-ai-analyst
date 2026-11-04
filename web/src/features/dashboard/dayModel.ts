@@ -13,6 +13,8 @@ export type DayState = 'not-offered' | 'not-connected' | 'expired' | 'loading' |
 
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked'
 
+export type TaskStage = 'backlog' | 'triage' | 'todo' | 'in_progress' | 'in_review' | 'blocked'
+
 export interface DaySource {
   id: string
   name: string
@@ -41,6 +43,11 @@ export type DayItem =
   | (DayItemBase & {
       kind: 'task'
       status: TaskStatus
+      stage: TaskStage
+      stageName?: string
+      priority?: number
+      updatedAt?: string
+      key?: string
       due?: string | null
       project?: string
       about?: Extract<ChatAbout, { kind: 'issue' }>
@@ -63,6 +70,7 @@ export interface DayGroup {
   error?: string
   unreadable?: boolean
   more?: string
+  backlog?: number
 }
 
 export const AGNES_SOURCE: DaySource = { id: 'agnes', name: 'Agnes' }
@@ -144,8 +152,13 @@ function feedItem(
       kind,
       context: undefined,
       status: row.status ?? 'todo',
+      stage: row.stage ?? (row.status === 'in_progress' ? 'in_progress' : (row.status ?? 'todo')),
+      stageName: some(row.status_name),
+      priority: some(row.priority),
+      updatedAt: some(row.updated_at),
+      key: some(row.context),
       due: localDate(row.due),
-      project: [row.context, row.project].filter(Boolean).join(' · ') || undefined,
+      project: some(row.project),
       about: {
         kind: 'issue',
         key: some(row.context),
@@ -204,6 +217,7 @@ export function withFeed(group: DayGroup, feed: Loaded<DayFeed>, retries = 0): D
   return {
     ...group,
     more,
+    backlog: feed.backlog_count ?? undefined,
     items: feed.items.map((row) => feedItem(kind, row, group.source, more ?? '')),
   }
 }
@@ -288,7 +302,7 @@ export function inboxNeedItem(item: InboxItem): DayItem {
     at: item.created_at,
     item,
     title: keepAcronyms(item.title),
-    context: item.body?.trim() || item.reason,
+    context: item.body?.trim() || undefined,
     action: {
       label: inboxActionLabel(item.kind),
       href: `/inbox?item=${encodeURIComponent(item.id)}`,
@@ -341,11 +355,18 @@ export function needsYouGroup(
 
 const byNeed = (a: DayItem, b: DayItem) => urgency(a) - urgency(b) || timeOf(b) - timeOf(a)
 
+export const NEEDS_SHOWN = 5
+
 export function needsYouMore(
   counts: NeedCounts,
   shown: DayItem[],
+  inboxTotal = counts.inbox,
 ): { label: string; href: string }[] {
-  const left = (kind: NeedKind) => counts[kind] - shown.filter((item) => item.kind === kind).length
+  const unloaded = Math.max(0, inboxTotal - counts.inbox)
+  const left = (kind: NeedKind) =>
+    counts[kind] -
+    shown.filter((item) => item.kind === kind).length +
+    (kind === 'inbox' ? unloaded : 0)
   return [
     { kind: 'agent' as const, where: 'on Agents', href: '/agents' },
     { kind: 'inbox' as const, where: 'in Inbox', href: '/inbox' },

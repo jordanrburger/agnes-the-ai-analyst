@@ -10,6 +10,7 @@ import {
   type Holder,
   type ResourceRow,
 } from './model'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const SYNC_LABEL: Record<string, string> = {
   'system:google-sync': 'Synced from Google',
@@ -97,7 +98,7 @@ export function holderIn(row: ResourceRow, group: OverviewGroup): Holder | undef
   )
 }
 
-function isEveryoneScoped(grant: OverviewGrant): boolean {
+export function isEveryoneScoped(grant: OverviewGrant): boolean {
   return grant.audience === 'everyone' || grant.scope === 'everyone'
 }
 
@@ -167,7 +168,10 @@ export function pickerKinds(
   overview: AccessOverview,
   search: (type: string, term: string) => Promise<PickerItem[]>,
 ): PickerKind[] {
-  return overview.resources.map((resource) => {
+  const capabilitiesFirst = [...overview.resources].sort(
+    (a, b) => Number(b.family === 'capability') - Number(a.family === 'capability'),
+  )
+  return capabilitiesFirst.map((resource) => {
     const items: PickerItem[] = resource.blocks.flatMap((block) =>
       (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
         (item) => ({
@@ -215,7 +219,15 @@ export function notRequirable(overview: AccessOverview): Set<string> {
   return out
 }
 
+export function memberTotal(group: OverviewGroup, accountTotal: number): number {
+  return group.is_everyone ? accountTotal : group.member_count
+}
+
 export function membersText(group: OverviewGroup, accountTotal: number): string {
-  const n = group.is_everyone ? accountTotal : group.member_count
-  return `${n} ${n === 1 ? 'member' : 'members'}`
+  const n = memberTotal(group, accountTotal)
+  return pluralize(n, 'member')
+}
+
+export function loses(n: number): string {
+  return pluralWord(n, 'loses', 'lose')
 }

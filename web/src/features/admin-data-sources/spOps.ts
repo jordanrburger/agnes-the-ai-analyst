@@ -1,5 +1,8 @@
+import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
+import { pluralWord } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
 export type SpRunDetail = components['schemas']['ExtractionRunDetailOut']
@@ -34,12 +37,18 @@ export interface SpStatus {
   skipped_unsupported_count: number
   indexed_documents: number | null
   next_run_at: string | null
+  content_sync: { synced_at: string | null; drives: number } | null
   as_of: string | null
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const obj = <T>(v: unknown): T | null => (v && typeof v === 'object' ? (v as T) : null)
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+
+function contentSyncFrom(raw: unknown): SpStatus['content_sync'] {
+  const r = obj<Record<string, unknown>>(raw)
+  return r ? { synced_at: str(r.synced_at), drives: num(r.drives) ?? 0 } : null
+}
 
 export function spStatusFrom(raw: unknown): SpStatus {
   const r = obj<Record<string, unknown>>(raw) ?? {}
@@ -65,8 +74,17 @@ export function spStatusFrom(raw: unknown): SpStatus {
     skipped_unsupported_count: num(r.skipped_unsupported_count) ?? 0,
     indexed_documents: num(r.indexed_documents),
     next_run_at: str(r.next_run_at),
+    content_sync: contentSyncFrom(r.content_sync),
     as_of: str(r.as_of),
   }
+}
+
+const CONTENT_SYNC_STALE_MS = 60 * 60 * 1000
+
+export function contentSyncStale(syncedAt: string | null, now: number = Date.now()): boolean {
+  if (!syncedAt) return false
+  const at = Date.parse(syncedAt)
+  return Number.isFinite(at) && now - at > CONTENT_SYNC_STALE_MS
 }
 
 export const STATUS_POLL_RUNNING_MS = 3000
@@ -128,13 +146,13 @@ export function triggerText(trigger: unknown): string {
   return typeof trigger === 'string' ? (TRIGGER[trigger] ?? '') : ''
 }
 
-const count = (n: number | null | undefined) => (n ?? 0).toLocaleString()
+const count = (n: number | null | undefined) => formatNumber(n ?? 0)
 
 function etaText(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return ''
   if (seconds < 90) return `${Math.round(seconds)} s`
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`
-  return `${(seconds / 3600).toFixed(1)} h`
+  return `${formatNumber(seconds / 3600, { digits: 1, fixed: true })} h`
 }
 
 export function isFactsPhase(run: SpRun): boolean {
@@ -156,13 +174,41 @@ export function liveLine(status: SpStatus): string | null {
     `Running · ${count(done)}${expected !== null ? ` of ≈ ${count(expected)}` : ''} documents`,
   ]
   if (rate !== null && rate > 0) {
-    parts.push(`${rate.toFixed(rate < 10 ? 1 : 0)} documents/min`)
+    parts.push(`${formatNumber(rate, { digits: rate < 10 ? 1 : 0, fixed: true })} documents/min`)
     if (expected !== null && expected > done) {
       const eta = etaText(((expected - done) / rate) * 60)
       if (eta) parts.push(`about ${eta} left`)
     }
   }
   return parts.join(' · ')
+}
+
+export interface RunClock {
+  startedAt: string
+  elapsed: string | null
+  asOf: string | null
+}
+
+export function runClock(status: SpStatus): RunClock | null {
+  const run = status.running
+  const startedAt = str(run?.started_at)
+  if (!run || !startedAt) return null
+  const elapsedMs = elapsedSince(num(run.elapsed_s), startedAt, status.as_of)
+  return {
+    startedAt,
+    elapsed: elapsedMs === null ? null : durationText(elapsedMs),
+    asOf: str(run.checkpoint_at),
+  }
+}
+
+function elapsedSince(
+  elapsedS: number | null,
+  startedAt: string,
+  readAt: string | null,
+): number | null {
+  if (elapsedS !== null) return elapsedS * 1000
+  const span = readAt ? Date.parse(readAt) - Date.parse(startedAt) : NaN
+  return Number.isFinite(span) && span >= 0 ? span : null
 }
 
 export function spentByStage(status: SpStatus): { stage: string; usd: number }[] {
@@ -304,7 +350,7 @@ export function runSummary(run: SpRun): string {
   if (r.mode === 'sharded' && num(r.shards_total) !== null)
     parts.push(`${num(r.shards_done) ?? 0}/${num(r.shards_total)} shards`)
   const errors = num(r.errors)
-  if (errors) parts.push(`${count(errors)} ${errors === 1 ? 'error' : 'errors'}`)
+  if (errors) parts.push(`${count(errors)} ${pluralWord(errors, 'error')}`)
   const skips = num(r.skips_total)
   if (skips) parts.push(`${count(skips)} skipped`)
   const reason = str(r.interrupted_reason)
@@ -388,11 +434,11 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
     if (status.facts_passes_total !== null && status.facts_passes_total > 1)
       parts.push(`${status.facts_passes_running ?? 0}/${status.facts_passes_total} passes running`)
     if (status.facts_docs_per_hour !== null)
-      parts.push(`${Math.round(status.facts_docs_per_hour).toLocaleString()} documents/h`)
+      parts.push(`${formatNumber(Math.round(status.facts_docs_per_hour))} documents/h`)
     const eta = factsEta(status.facts_eta_seconds)
     if (eta) parts.push(`ETA ${eta}`)
     lines.push({
-      text: `${n.toLocaleString()} ${n === 1 ? 'document' : 'documents'} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
+      text: `${formatNumber(n)} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
       warn: !status.facts_pass_running,
     })
   } else if (!job) {
@@ -415,7 +461,7 @@ export function runDiagnostics(run: SpRun | null): RunDiagnostics {
   if (throttled) {
     const waited = num(r.throttle_wait_s)
     warnings.push(
-      `Throttled — ${throttled.toLocaleString()}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
+      `Throttled — ${formatNumber(throttled)}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
     )
   }
   const ocr = str(obj<Record<string, unknown>>(r.scan_ocr)?.disabled_reason)

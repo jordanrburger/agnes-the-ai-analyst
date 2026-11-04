@@ -263,3 +263,17 @@ html.agnes-presenting .pubmenu { display: none; }
   .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
   .pubmenu-foot a { color: #8e9cae; }
 }
+
+.pubspace-return .pubmenu-btn {
+  position: static;
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+@media (min-width: 601px) {
+  .pubmenu.pubmenu-in-header {
+    top: 3rem;
+    bottom: auto;
+  }
+}
+html.agnes-presenting .pubspace-return { display: none; }

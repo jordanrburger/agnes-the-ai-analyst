@@ -293,7 +293,7 @@ def _run_chat_driver(monkeypatch):
         },
     )
     extractor = ScriptedExtractor()
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
+    monkeypatch.setattr(llm_mod, "create_routed_extractor", lambda *_a, **_k: extractor)
     return mod.run_session_facets({}), extractor
 
 

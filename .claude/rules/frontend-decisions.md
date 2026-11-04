@@ -432,7 +432,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D51: How is the web app served once every page is React?
 
-**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
 
@@ -462,7 +462,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D56: How does the switch to client-side navigation reach instances?
 
-**Answer:** Behind the rollout switch `spa_client_navigation` (default off). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
+**Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
 **Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
 **Source:** TEAG-493, TEAG-498
 
@@ -514,3 +514,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
 **Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
 **Source:** TEAG-1033 (product owner call, 2026-10-29), keboola/agnes-the-ai-analyst#3132
+
+### D65: Is the Artifacts reader host part of the React rewrite?
+
+**Answer:** No. The reader host (`artifacts.<host>`, `app/api/artifacts_reader.py`) stays a server-rendered surface: its chrome pages are the self-contained documents built in `app/artifacts/pages.py` (sign-in, error, sign-out, Space index, unlock, embed gate, version history, Check the numbers, review, respond, visual diff, design systems), and the scripts it injects into an author's document (`app/web/static/artifacts/*.js`: reader menu, status bar, present, live data) stay vanilla. It is not a Jinja surface, so it does not block retiring the Jinja layer (TEAG-499), and the static files it loads (`artifacts/when.js`, D59) survive that cleanup. When a reader page needs React, it is an island on the existing paved path, the collection map (`app/artifacts/space_map_reader.py`, built by Vite and served from `/static/spa/` on that host), never a second SPA entry with its own router. Porting the reader chrome is a separate Artifacts project, decided after the main-host artifact viewer (keboola/agnes-the-ai-analyst#5319) settles which reader pages it replaces.
+**Why:** The reader host never sees the app's session (its own `pub_session` cookie is minted by the handoff), has no rail and no theme cookie, and puts a strict per-document CSP on an origin shared with author content; the SPA shell, the bootstrap and the client router assume the app's session, rail and theme. The rewrite's acceptance is that no page is served by a Jinja template, which the reader host already meets.
+**Source:** TEAG-493, TEAG-499 (product owner call, 2026-11-02), `app/artifacts/pages.py`, keboola/agnes-the-ai-analyst#3132

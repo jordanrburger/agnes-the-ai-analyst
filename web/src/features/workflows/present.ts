@@ -11,6 +11,7 @@ import type {
   WorkflowStateKind,
   Viewer,
 } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type Obj = Record<string, unknown>
 
@@ -247,7 +248,7 @@ function describe(
       }
       if (call === 'web.fetch') {
         const pages = list(input.urls).length
-        return `Reads ${pages} public web page${pages === 1 ? '' : 's'}, ${approvalText(body.approval)}`
+        return `Reads ${pages} public web ${pluralWord(pages, 'page')}, ${approvalText(body.approval)}`
       }
       return `Calls ${call}, ${approvalText(body.approval)}`
     }
@@ -532,10 +533,6 @@ export function checkStatus(check: WorkflowCheck): { tone: StatusTone; label: st
 
 export function checkTitle(check: WorkflowCheck): string {
   return humanize(check.code)
-}
-
-export function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`
 }
 
 export interface ConsentRequest {

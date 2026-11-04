@@ -1,4 +1,5 @@
 import type { KindGlyphName } from '../../patterns/KindGlyph'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
 export type InboxGlyph = KindGlyphName | 'wallet'
@@ -44,6 +45,8 @@ const KINDS: Record<string, KindStyle> = {
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
+  issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
+  issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
   data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -120,7 +123,7 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
 export function olderLabel(queue: string, count: number | null): string {
   const [one, many] = QUEUE_NOUNS[queue] ?? ['item', 'items']
   if (count === null) return `Older ${many}`
-  return `${count} older ${count === 1 ? one : many}`
+  return `${count} older ${pluralWord(count, one, many)}`
 }
 
 export function isQueueKey(key: string): boolean {

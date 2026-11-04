@@ -25,6 +25,7 @@ import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
 import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 type FieldId =
   | 'kind'
@@ -232,10 +233,12 @@ function facts(
     covered.has('sharing') || !setBySelf(entry) || !accessLabel(entry) ? (
       ''
     ) : (
-      <AccessCell
-        {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
-        size="inline"
-      />
+      <span data-share-info>
+        <AccessCell
+          {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
+          size="inline"
+        />
+      </span>
     ),
   ].filter((fact, i, all) => fact && all.indexOf(fact) === i)
 }
@@ -386,8 +389,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   sharing: {
     width: '190px',
     text: (entry) => accessLabel(entry),
-    cell: (entry, ctx) =>
-      ownsIt(entry) && accessLabel(entry) ? <AccessCell {...accessProps(entry, ctx)} /> : null,
+    cell: (entry, ctx) => <SharingBadge entry={entry} ctx={ctx} anchor="data-share" />,
   },
   access: { width: '130px', text: (entry) => entry.page.requirement_label },
   added: { width: '130px', text: (entry) => addedText(entry.page.added_iso) },
@@ -403,6 +405,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
 
 const AGENTS_COLUMN_WIDTH = '160px'
 
+const shownOnly = (covered: ReadonlySet<string>, shown: ReadonlySet<string>) =>
+  new Set([...covered].filter((key) => shown.has(key)))
+
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
     const field = FIELD_COLUMNS[key as FieldId]
@@ -414,7 +419,9 @@ export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
       id: 'name',
       header: 'Name',
       className: 'tw:w-full',
-      cell: (entry) => <NameCell entry={entry} ctx={ctx} covered={covered} />,
+      cell: (entry, shown) => (
+        <NameCell entry={entry} ctx={ctx} covered={shownOnly(covered, shown)} />
+      ),
     },
   ]
   for (const key of FIELD_ORDER) {
@@ -476,7 +483,7 @@ export function cardKind(entry: Entry): string {
   }
   if (entry.section.key === 'plugin') {
     const n = entry.page.skill_count
-    return n ? `Bundle of ${n} ${n === 1 ? 'skill' : 'skills'}` : 'Bundle of skills'
+    return n ? `Bundle of ${pluralize(n, 'skill')}` : 'Bundle of skills'
   }
   return kindText(entry)
 }
@@ -485,6 +492,23 @@ export function cardWho(entry: Entry): string {
   if (entry.page.owner_label === 'You') return 'You'
   if (isOrganization(entry)) return ORGANIZATION_OWNER
   return personOwner(entry)
+}
+
+function SharingBadge({
+  entry,
+  ctx,
+  anchor,
+}: {
+  entry: Entry
+  ctx: ColumnContext
+  anchor: 'data-share' | 'data-card-share'
+}) {
+  if (!ownsIt(entry) || !accessLabel(entry)) return null
+  return (
+    <span {...{ [anchor]: '' }}>
+      <AccessCell {...accessProps(entry, ctx)} />
+    </span>
+  )
 }
 
 const ownsIt = (entry: Entry) =>
@@ -538,6 +562,7 @@ function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
           </span>
         )}
       </span>
+      <SharingBadge entry={entry} ctx={ctx} anchor="data-card-share" />
       {attention ? (
         <span className="tw:shrink-0 tw:whitespace-nowrap">
           {signIn ? <SignInStatus state={signIn} /> : <StatusMark tone="draft" label={attention} />}

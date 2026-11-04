@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import argparse
 import json
 import secrets
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import RemoteConfig
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, RUN_PREFIX_RE, RemoteConfig, load_config
 
 INVITED_PERSONAS = ("analyst_a", "analyst_b", "viewer")
 GROUP_A = "A"
@@ -123,6 +125,8 @@ class Seeder:
         self._tables: SeededTables | None = None
         self._agent: SeededAgent | None = None
         self._agent_unavailable: str | None = None
+        self._grants: list[dict[str, str]] = []
+        self._collections: list[dict[str, str]] = []
         self._anonymous = RemoteClient(self._base_url, None, cfg.http_timeout_s)
 
     def register_cleanup(self, label: str, action: Callable[[], None]) -> None:
@@ -264,6 +268,7 @@ class Seeder:
         )
         body = self._expect(response, 201, what=f"create collection {suffix}")
         collection_id = body["id"]
+        self._collections.append({"id": collection_id, "name": f"{self.cfg.prefix}{suffix}"})
         self.register_cleanup(
             f"collection {suffix} ({collection_id})",
             self._delete_action(self.admin, f"/api/collections/{collection_id}"),
@@ -330,6 +335,7 @@ class Seeder:
             body["requirement"] = "available"
         response = self.admin.post("/api/admin/grants", json=body)
         grant_id = self._expect(response, 201, what=f"grant {resource_type} to group {group_key}")["id"]
+        self._grants.append({"id": grant_id, **body})
         self.register_cleanup(f"grant ({grant_id})", self._delete_action(self.admin, f"/api/admin/grants/{grant_id}"))
 
     def _wait_for_catalog(self, table_ids: list[str]) -> None:
@@ -342,6 +348,7 @@ class Seeder:
             if response.status_code == 200 and all(table_id in listed for table_id in table_ids):
                 return
             time.sleep(self.cfg.poll_interval_s)
+        raise SeedError(f"catalog did not list {', '.join(table_ids)} within {self.cfg.catalog_wait_s}s")
 
     def _seed_tables(self) -> SeededTables:
         self.personas()
@@ -442,6 +449,31 @@ class Seeder:
 
         return run
 
+    def manifest(self) -> dict[str, object]:
+        personas = self._personas or {}
+        table_rows: list[dict[str, str]] = []
+        package_rows: list[dict[str, str]] = []
+        if self._tables is not None:
+            table_rows = [{"label": label, "id": table_id} for label, table_id in self._tables.by_label().items()]
+            table_rows.append({"label": "T4_customers", "id": self._tables.customers})
+            package_rows = [
+                {"id": self._tables.granted_package_id},
+                {"id": self._tables.ungranted_package_id},
+            ]
+        return {
+            "run_id": self.cfg.run_id,
+            "prefix": self.cfg.prefix,
+            "users": [{"key": p.key, "id": p.user_id, "email": p.email} for p in personas.values()],
+            "groups": [
+                {"key": key, "id": group_id, "name": f"{self.cfg.prefix}{key}"}
+                for key, group_id in self._groups.items()
+            ],
+            "grants": list(self._grants),
+            "collections": list(self._collections),
+            "packages": package_rows,
+            "tables": table_rows,
+        }
+
     def teardown(self) -> list[str]:
         failures: list[str] = []
         while self._cleanups:
@@ -460,3 +492,54 @@ class Seeder:
             client.close()
         self._clients.clear()
         self._anonymous.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Seed the standard tests/remote personas, groups, collections, tables and grants under "
+            "AGNES_RC_RUN_ID and write what was created to --out. Without --keep the seed is removed again "
+            "after the manifest is written."
+        )
+    )
+    parser.add_argument("--out", required=True, help="path of the JSON manifest to write")
+    parser.add_argument("--keep", action="store_true", help="leave the seeded objects on the instance")
+    args = parser.parse_args(argv)
+    cfg = load_config()
+    if not cfg.configured or cfg.base_url is None:
+        print(f"seed: {MISSING_ENV_REASON}", file=sys.stderr)
+        return 2
+    if args.keep and not RUN_PREFIX_RE.match(cfg.prefix):
+        print(
+            f"seed: --keep needs a purge-compatible {ENV_RUN_ID} (got prefix {cfg.prefix!r}); "
+            "set it so _purge can remove the seed later",
+            file=sys.stderr,
+        )
+        return 2
+    with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
+        seeder = Seeder(cfg, admin)
+        keep = args.keep
+        status = 1
+        try:
+            seeder.personas()
+            seeder.tables()
+            seeder.agent()
+            with open(args.out, "w", encoding="utf-8") as handle:
+                json.dump(seeder.manifest(), handle, indent=2, sort_keys=True)
+            status = 0
+        except SeedError as exc:
+            print(f"seed: {exc}", file=sys.stderr)
+        finally:
+            if keep and status == 0:
+                seeder.close()
+            else:
+                leftovers = seeder.teardown()
+                for line in leftovers:
+                    print(f"seed: NOT removed {line}", file=sys.stderr)
+                if leftovers:
+                    status = 1
+        return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

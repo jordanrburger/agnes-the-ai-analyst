@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import duckdb
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -19,8 +19,9 @@ from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.public_url import public_base_url
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.token_hash import hash_token
-from app.instance_config import get_allowed_domains
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from app.instance_config import get_allowed_domains, session_cookie_domain
+from app.web.csrf import link_page_csrf_refusal
 from src.repositories import (
     users_repo,
 )
@@ -50,6 +51,16 @@ class MagicLinkRequest(BaseModel):
 class MagicLinkVerify(BaseModel):
     email: str
     token: str
+
+
+class MagicLinkConfirm(BaseModel):
+    email: str
+    token: str
+    next: str = ""
+
+
+class MagicLinkConfirmed(BaseModel):
+    redirect: str
 
 
 def is_available() -> bool:
@@ -269,11 +280,6 @@ async def send_magic_link_web(
 
     Same anti-enumeration behavior as ``send_magic_link``: always answers
     "sent", regardless of whether the account exists.
-
-    ``next`` round-trips into the hidden field on ``login_magic_link.html``
-    but does not yet thread through the magic-link token to the post-verify
-    redirect — that redirect still lands on the operator-configured home
-    route (see ``verify_magic_link_get``).
     """
     from app.auth._common import safe_next_path
 
@@ -349,6 +355,8 @@ def _consume_token(email: str, token: str) -> dict:
     """
     # TTL cutoff computed in Python (parameterized INTERVAL arithmetic isn't
     # portable across backends).
+    if token.startswith(ADMIN_RESET_TOKEN_PREFIX):
+        raise HTTPException(status_code=401, detail="Invalid or expired link")
     email = (email or "").strip()
     cutoff = datetime.now(UTC) - timedelta(seconds=MAGIC_LINK_EXPIRY)
     # Unique marker for this consumption attempt — the CAS stamps it so the
@@ -411,67 +419,38 @@ async def verify_magic_link(
     return {"access_token": jwt_token, "token_type": "bearer", "email": user["email"], "role": role_label}
 
 
-@router.get("/verify")
+@router.post("/verify/confirm", response_model=MagicLinkConfirmed)
 @_rate_limiter.limit("10/minute")
-async def verify_magic_link_get(
+async def confirm_magic_link(
     request: Request,
-    email: str,
-    token: str,
-    next: str = "",
+    response: Response,
+    body: MagicLinkConfirm,
 ):
-    """Click-through variant — verifies token, sets cookie, redirects to the
-    page the user originally asked for (``?next``) or the operator-configured
-    home route.
-
-    This is the URL we embed in outgoing emails (and the dev-fallback link), so
-    clicking it in a mail client logs the user in without a separate API call.
-
-    Rate limited 10/min per IP for the same reason as the POST variant —
-    don't let the click-through path bypass the brute-force throttle.
-    """
-    if sso_forced_for_email((email or "").strip()):
-        # Emailed-link click-through for a forced address: route to the door
-        # that opens, without consuming the token or minting a session.
-        from app.auth._common import safe_next_path
-
-        target = safe_next_path(next, default="")
-        return RedirectResponse(
-            url="/auth/sso/login" + (f"?next={quote(target, safe='')}" if target else ""),
-            status_code=302,
-        )
-    user = _consume_token(email, token)
-    jwt_token = create_access_token(user["id"], user["email"])
+    """Sign in from the page an emailed link opens, with the ``web_csrf`` pair."""
+    from app.api.source_credentials import sign_in_landing
+    from app.auth._common import safe_next_path
     from app.auth.login_audit import audit_login_success
-
-    audit_login_success(user["id"], provider="email", request=request)
-    # Secure whenever served over HTTPS (proxy-aware via request scheme +
-    # resolved public origin), not only when DOMAIN is set — see
-    # app.auth.public_url.cookie_secure.
     from app.auth.public_url import cookie_secure
 
-    use_secure = cookie_secure(request)
-    # Re-sanitize the destination even though it was sanitized when the link
-    # was minted — the link is user-visible and could be tampered with.
-    # safe_next_path falls back to the home route for empty/hostile values.
-    from app.auth._common import safe_next_path
-
-    target = safe_next_path(next, user_id=user["id"])
-    from app.api.source_credentials import sign_in_landing
-
+    if (refusal := link_page_csrf_refusal(request)) is not None:
+        return refusal
+    if sso_forced_for_email((body.email or "").strip()):
+        target = safe_next_path(body.next, default="")
+        return {"redirect": "/auth/sso/login" + (f"?next={quote(target, safe='')}" if target else "")}
+    user = _consume_token(body.email, body.token)
+    audit_login_success(user["id"], provider="email", request=request)
+    target = safe_next_path(body.next, user_id=user["id"])
     target = await sign_in_landing(request, user["id"], target, provider="email")
-    response = RedirectResponse(url=target, status_code=302)
-    from app.instance_config import session_cookie_domain
-
     response.set_cookie(
         key="access_token",
-        value=jwt_token,
+        value=create_access_token(user["id"], user["email"]),
         httponly=True,
         max_age=SESSION_COOKIE_MAX_AGE_SECONDS,
         samesite="lax",
-        secure=use_secure,
+        secure=cookie_secure(request),
         domain=session_cookie_domain(),
     )
-    return response
+    return {"redirect": target}
 
 
 def _send_email(email: str, token: str, next_path: str = "", base_url: str | None = None):

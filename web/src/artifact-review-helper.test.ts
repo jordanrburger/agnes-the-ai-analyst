@@ -78,3 +78,51 @@ describe('artifact review helper passage selection', () => {
     expect(quotes).toEqual(['OpenClaw'])
   })
 })
+
+function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]) {
+  document.body.innerHTML = html
+  vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+  const script = document.createElement('script')
+  script.setAttribute('data-origin', 'https://reader.example')
+  vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+  track(document)
+  track(window)
+  new Function(HELPER)()
+  const send = (list: { tid: string; exact: string }[]) =>
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { type: 'pub-anchors', anchors: list } }),
+    )
+  send(anchors)
+  return send
+}
+
+describe('artifact review helper highlights', () => {
+  it('keeps a highlight inside a flex item in the same flex item as its sentence', () => {
+    const original = 'Every system connected: ERP, CRM and banks'
+    const send = loadWithAnchors(`<ul><li id="i" style="display:flex">${original}</li></ul>`, [
+      { tid: 't1', exact: 'Every system connected' },
+      { tid: 't2', exact: 'ERP, CRM' },
+    ])
+    const item = document.querySelector('#i')!
+    expect(item.childNodes).toHaveLength(1)
+    expect(item.querySelectorAll('mark[data-pub-tid]')).toHaveLength(2)
+    expect(item.textContent).toBe(original)
+
+    send([])
+    expect(item.innerHTML).toBe(original)
+  })
+
+  it('places a highlight in ordinary flow directly in its paragraph', () => {
+    loadWithAnchors('<p id="p">Every system connected: ERP</p>', [{ tid: 't1', exact: 'system' }])
+    expect(document.querySelector('mark[data-pub-tid="t1"]')!.parentElement!.id).toBe('p')
+  })
+
+  it('leaves author elements in place when highlights are cleared', () => {
+    const authored = '<pub-run class="callout">Important</pub-run> note'
+    const send = loadWithAnchors(`<div id="d" style="display:flex">${authored}</div>`, [
+      { tid: 't1', exact: 'note' },
+    ])
+    send([])
+    expect(document.querySelector('#d')!.innerHTML).toBe(authored)
+  })
+})

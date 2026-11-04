@@ -12,6 +12,7 @@ export const ChatLanding = ({
   view,
   brand,
   branded,
+  brandMark,
   agentId,
   picker,
   composer,
@@ -20,6 +21,7 @@ export const ChatLanding = ({
   view: LandingView
   brand: string
   branded: boolean
+  brandMark: string | null
   agentId: string | null
   picker: ReactNode
   composer: ReactNode
@@ -29,7 +31,7 @@ export const ChatLanding = ({
   return (
     <section
       aria-label="Start a conversation"
-      className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
+      className="chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
       style={{ maxWidth: 784, marginBlock: 'auto' }}
     >
       <p className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-muted-foreground">
@@ -37,7 +39,7 @@ export const ChatLanding = ({
         {view.greeting.text}
       </p>
       {branded && !agentId ? (
-        <LogoOrMonogram name={brand} seed={brand} size={88} />
+        <LogoOrMonogram name={brand} src={brandMark} seed={brand} size={88} />
       ) : (
         <AgentAvatar
           seed={agentId ?? 'default'}

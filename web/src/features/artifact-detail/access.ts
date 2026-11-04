@@ -1,6 +1,7 @@
+import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
-import type { ArtifactDetail, ShareUser } from './api'
+import type { ArtifactDetail } from './api'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
@@ -43,16 +44,10 @@ export const ROLE_ITEMS = LEVELS.map(([value, label]) => ({ value, label }))
 export const roleLabel = (level: string | null | undefined) =>
   LEVELS.find(([value]) => value === (level || 'read'))?.[1] ?? 'Reader'
 
-export interface Person {
-  email: string
-  name: string
-  level: string
-}
-
-export const peopleBody = (people: readonly Person[]): ShareUser[] =>
-  people.map((p) => ({ email: p.email, level: p.level }))
-
-export function addPersonProblem(people: readonly Person[], email: string): string | null {
+export function addPersonProblem(
+  people: readonly { email: string }[],
+  email: string,
+): string | null {
   return people.some((p) => p.email.toLowerCase() === email.toLowerCase())
     ? `${email} already has access to this artifact.`
     : null
@@ -100,6 +95,8 @@ export const RULES: readonly {
   },
 ]
 
+export const MIN_LINK_PASSWORD_LENGTH = 8
+
 export function passwordProblem(
   reach: Reach,
   requirePassword: boolean,
@@ -107,12 +104,21 @@ export function passwordProblem(
   stored: boolean,
 ): string | null {
   if (reach !== 'public' || !requirePassword) return null
-  return typed.trim() || stored ? null : 'Enter a password, or untick Require a password.'
+  const password = typed.trim()
+  if (!password) return stored ? null : 'Enter a password, or untick Require a password.'
+  return Array.from(password).length < MIN_LINK_PASSWORD_LENGTH
+    ? `The password needs at least ${MIN_LINK_PASSWORD_LENGTH} characters.`
+    : null
 }
 
-export function refusalText(code: string | undefined, message: string, email?: string): string {
-  if (code === 'group_not_shareable')
-    return 'You can only share with groups you belong to. Remove that group, or ask an admin to share it.'
-  if (code === 'unknown_user' && email) return `No Agnes account for ${email}.`
-  return message
+export function serverMessage(error: Error): string {
+  if (!(error instanceof ApiError)) return error.message
+  const [firstFieldError] = error.fieldErrors
+  if (firstFieldError) return firstFieldError.message
+  if (error.detail && typeof error.detail === 'object') {
+    const { message, error: code } = error.detail as { message?: unknown; error?: unknown }
+    if (typeof message === 'string' && message) return message
+    if (typeof code === 'string' && code) return code
+  }
+  return error.message
 }

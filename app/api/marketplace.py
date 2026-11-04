@@ -55,13 +55,14 @@ from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
+from src.marketplace import BUILTIN_MARKETPLACE_SLUG, STORE_MARKETPLACE_LABEL, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
     curated_prefixed_name,
     everyone_required_plugin_keys,
     granted_plugin_keys,
+    granted_store_entity_keys,
     is_unserved_path,
     plugin_hidden_on_this_instance,
     required_plugin_keys,
@@ -77,6 +78,12 @@ from src.marketplace_urls import internal_asset_url, mirrored_url
 from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
+
+
+def _listed_store_installs(conn: duckdb.DuckDBPyConnection, user_id: str) -> list[dict]:
+    return user_store_installs_repo().list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+
+
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
 OWNER_TODO_PLACEHOLDER = "owner_todo"
@@ -1007,7 +1014,7 @@ async def _browse_items(
         verification_state=verification_states,
     )
     flea_stats = reports_repo().invocation_stats("flea")
-    installed_set = {row["id"] for row in user_store_installs_repo().list_for_user(user["id"])}
+    installed_set = {row["id"] for row in _listed_store_installs(conn, user["id"])}
     flea_users_display = _load_users_display((r["owner_user_id"] for r in flea_rows))
     flea_items = [
         _flea_to_item(
@@ -1149,7 +1156,7 @@ async def list_items(
         )
 
     if tab == "flea":
-        installed_set = {row["id"] for row in user_store_installs_repo().list_for_user(user["id"])}
+        installed_set = {row["id"] for row in _listed_store_installs(conn, user["id"])}
         # Visibility filter: non-admin sees approved + their own
         # non-approved (so submitters spot what's still under review
         # in their own grid). Admin sees everything except soft-deleted
@@ -1274,7 +1281,7 @@ async def list_items(
             )
         )
 
-    flea_installs = user_store_installs_repo().list_for_user(user["id"])
+    flea_installs = _listed_store_installs(conn, user["id"])
     flea_installed_set = {row["id"] for row in flea_installs}
     flea_users_display = _load_users_display(
         (row["owner_user_id"] for row in flea_installs),
@@ -1395,7 +1402,7 @@ async def list_categories(
                         continue
                     cat = (p["raw"].get("category") or "").strip() or "Other"
                     counts[cat] = counts.get(cat, 0) + 1
-            for row in user_store_installs_repo().list_for_user(user["id"]):
+            for row in _listed_store_installs(conn, user["id"]):
                 if type and row.get("type") != type:
                     continue
                 cat = (row.get("category") or "").strip() or "Other"
@@ -2283,7 +2290,7 @@ def flea_viewer(
         is_own_unflagged_private,
     )
     from app.instance_config import get_store_verification_enabled
-    from app.web.router import _detail_back, _show_unverified_trust
+    from app.web.route_helpers import detail_back, show_unverified_trust
 
     repo = store_entities_repo()
     base = repo.get(entity_id)
@@ -2306,11 +2313,11 @@ def flea_viewer(
     elif verification_state == "verified":
         trust_level = "verified"
     else:
-        trust_level = "community" if _show_unverified_trust() else None
+        trust_level = "community" if show_unverified_trust() else None
     marketplace_tab: Literal["verified", "community"] = (
         "verified" if publisher_kind == "organization" or verification_state == "verified" else "community"
     )
-    back = _detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
+    back = detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
 
     response = FleaViewerResponse(
         entity_id=entity_id,
@@ -2362,6 +2369,84 @@ def flea_viewer(
             override_reason=sub.get("override_reason"),
         )
     return response
+
+
+class FleaEditPending(BaseModel):
+    id: str
+    status: str
+
+
+class FleaEditLintFinding(BaseModel):
+    severity: str
+    message: str
+    doc_url: str = ""
+
+
+class FleaEditResponse(BaseModel):
+    entity_id: str
+    type: str
+    name: str
+    title: str = ""
+    tagline: str = ""
+    description: str = ""
+    category: str = ""
+    video_url: str = ""
+    has_photo: bool
+    version_no: int
+    version: str = ""
+    owner_username: str
+    categories: List[str]
+    title_acronyms: Dict[str, str]
+    pending: Optional[FleaEditPending] = None
+    lint_findings: List[FleaEditLintFinding] = []
+
+
+@router.get("/flea/{entity_id}/edit", response_model=FleaEditResponse)
+def flea_edit(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> FleaEditResponse:
+    """What the edit page of a flea entity pre-fills: its metadata, the
+    current version, the review that locks Save while it runs, and the
+    linter's advisory findings. Owner or admin only; anyone else gets the
+    same 404 a missing entity gives, so the entity's existence does not leak."""
+    from app.api.store import admin_reads_entity
+    from src.repositories import store_lint_repo
+    from src.store_categories import STORE_CATEGORIES
+    from src.store_naming import TITLE_ACRONYMS, strip_archive_suffix
+
+    entity = store_entities_repo().get(entity_id)
+    if not entity or (entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn)):
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    refuse_principal_read(user)
+
+    pending = None
+    latest = store_submissions_repo().latest_for_entity(entity_id)
+    if latest and latest.get("status") in ("pending_inline", "pending_llm"):
+        pending = FleaEditPending(id=latest["id"], status=latest["status"])
+
+    return FleaEditResponse(
+        entity_id=entity_id,
+        type=entity["type"],
+        name=strip_archive_suffix(entity.get("name") or ""),
+        title=entity.get("title") or "",
+        tagline=entity.get("tagline") or "",
+        description=entity.get("description") or "",
+        category=entity.get("category") or "",
+        video_url=entity.get("video_url") or "",
+        has_photo=bool(entity.get("photo_path")),
+        version_no=entity.get("version_no") or 1,
+        version=entity.get("version") or "",
+        owner_username=entity.get("owner_username") or "",
+        categories=list(STORE_CATEGORIES),
+        title_acronyms=dict(TITLE_ACRONYMS),
+        pending=pending,
+        lint_findings=[
+            FleaEditLintFinding(severity=f["severity"], message=f["message"], doc_url=f.get("doc_url") or "")
+            for f in store_lint_repo().latest_findings(entity_id, include_dismissed=False)
+        ],
+    )
 
 
 def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
@@ -2602,7 +2687,7 @@ def _flea_inner_parent_fields(
         entity.get("owner_username") or "",
     )
     return {
-        "marketplace_name": "Flea Market",
+        "marketplace_name": STORE_MARKETPLACE_LABEL,
         "category": entity.get("category"),
         "parent_author_name": owner_display or OWNER_TODO_PLACEHOLDER,
         "parent_updated_at": _to_iso(entity.get("updated_at")),

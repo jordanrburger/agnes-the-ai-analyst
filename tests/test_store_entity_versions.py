@@ -446,26 +446,27 @@ class TestRestoreVersion:
 
 
 class TestEditPage:
-    def test_edit_page_renders_for_owner(self, web_client):
+    def test_edit_page_serves_shell_and_prefill_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "editpage@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="editrender")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}/edit",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/marketplace/flea/{eid}/edit", cookies=owner_cookies)
         assert r.status_code == 200
-        assert "edit-form" in r.text
-        assert "editrender" in r.text
+        assert 'id="agnes-spa"' in r.text
+        r = web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=owner_cookies)
+        assert r.status_code == 200
+        body = r.json()
+        assert (body["name"], body["version_no"], body["pending"]) == ("editrender", 1, None)
 
     def test_edit_page_404_for_non_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "owneredit@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="snoopedit")
         _, snoop_cookies = _create_user(web_client, "snoopedit@x.com")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}/edit",
-            cookies=snoop_cookies,
-        )
-        assert r.status_code == 404
+        assert web_client.get(f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
+        assert web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
+
+    def test_edit_page_404_for_missing_entity(self, web_client):
+        _, cookies = _create_user(web_client, "missingedit@x.com")
+        assert web_client.get("/marketplace/flea/does-not-exist/edit", cookies=cookies).status_code == 404
 
     def test_versions_card_renders_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner@x.com")

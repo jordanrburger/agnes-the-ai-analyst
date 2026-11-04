@@ -13,6 +13,7 @@ import {
   type Published,
 } from './api'
 import { publishWithCover } from './coverCapture'
+import { pluralWord } from '../../patterns/pluralize'
 
 function parseKeywords(text: string): string[] {
   return text
@@ -158,7 +159,8 @@ export function PublishDialog({
           <Button
             type="button"
             variant="primary"
-            disabled={publish.isPending || already}
+            disabled={publish.isPending}
+            disabledReason={already ? 'This revision is already published.' : undefined}
             onClick={() => publish.mutate()}
           >
             {publish.isPending
@@ -185,10 +187,7 @@ export function PublishDialog({
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
       )}
       {open.length > 0 && (
-        <Note
-          tone="neutral"
-          heading={`${open.length} open ${open.length === 1 ? 'comment' : 'comments'}`}
-        >
+        <Note tone="neutral" heading={`${open.length} open ${pluralWord(open.length, 'comment')}`}>
           Publishing does not close them.
         </Note>
       )}

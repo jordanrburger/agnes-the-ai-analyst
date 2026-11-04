@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
 import {
+  accessMeta,
   atLeast,
+  spaceManageHref,
+  spacePath,
+  spaceViewHints,
+  memberSpacePath,
+  readerVersion,
+  spaceReaderHref,
   firstVersions,
   keywordsProblem,
   listHref,
@@ -46,6 +53,24 @@ describe('artifact detail model', () => {
     ).toEqual(['Public link', 'Current version v3', '2 open comments'])
   })
 
+  it('counts people shared directly beside the groups in the People & access summary', () => {
+    const summary = (groups: number, people: number) =>
+      accessMeta(artifact(), {
+        ...baseContext,
+        public_links: true,
+        shared_groups: Array.from({ length: groups }, (_, i) => ({
+          id: `g${i}`,
+          name: `G${i}`,
+          level: 'read',
+          is_everyone: false,
+        })),
+        shared_people_count: people,
+      })
+    expect(summary(0, 8)).toBe('Groups · 8 people shared directly')
+    expect(summary(2, 1)).toBe('Groups · 2 groups · 1 person shared directly')
+    expect(summary(0, 0)).toBe('Groups · 0 groups')
+  })
+
   it('offers the four links to copy', () => {
     expect(
       shareLinks(
@@ -57,6 +82,90 @@ describe('artifact detail model', () => {
       ).map((l) => l.label),
     ).toEqual(['reader', 'review', 'presentation', 'raw'])
     expect(shareLinks(artifact())).toEqual([])
+  })
+
+  it('retains the known space share ID across member reading and management', () => {
+    const space = 'parent-share-not-internal-id'
+    expect(
+      spaceReaderHref(
+        'https://reader.example/p/child-share/v/3?vs=2&space=old#s=private-draft',
+        'https://reader.example/p/parent-share-not-internal-id',
+        space,
+      ),
+    ).toBe('https://reader.example/p/child-share/v/3?vs=2&space=parent-share-not-internal-id')
+    expect(spaceManageHref('child-internal-id', space)).toBe(
+      '/artifacts/child-internal-id?space=parent-share-not-internal-id',
+    )
+    expect(
+      spaceReaderHref(
+        'https://other.example/p/child-share',
+        'https://reader.example/p/parent-share-not-internal-id',
+        space,
+      ),
+    ).toBe('https://other.example/p/child-share')
+    expect(
+      spaceReaderHref(
+        'https://reader.example/p/child-share/raw?v=3',
+        'https://reader.example/p/parent-share-not-internal-id',
+        space,
+      ),
+    ).toBe('https://reader.example/p/child-share/raw?v=3')
+    expect(spaceReaderHref('https://reader.example/p/child-share', undefined, undefined)).toBe(
+      'https://reader.example/p/child-share',
+    )
+    expect(spaceManageHref('child-internal-id', undefined)).toBe('/artifacts/child-internal-id')
+    expect(
+      spaceReaderHref('/p/child-share?v=7', 'https://reader.example/p/parent-share', space),
+    ).toBe('https://reader.example/p/child-share?v=7&space=parent-share-not-internal-id')
+  })
+
+  it('bounds navigation paths and falls back to an independent immediate parent', () => {
+    expect(spacePath('B', 'A,B', 'C')).toEqual(['A', 'B'])
+    for (const path of ['A,A,B', 'A,C', 'C,A,B', 'A,'.repeat(520), 'a,b,c,d,e,f,g,h,B'])
+      expect(spacePath('B', path, 'C')).toEqual(['B'])
+    expect(spacePath(['B', 'D'], 'A,B')).toEqual([])
+    expect(spacePath('B', ['A,B', 'D,B'])).toEqual(['B'])
+    expect(spacePath('C', 'A,C', 'C')).toEqual([])
+    expect(memberSpacePath(['A', 'B'], 'C')).toEqual(['A', 'B', 'C'])
+    expect(memberSpacePath(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], 'i')).toEqual(['i'])
+  })
+
+  it('round trips Page and artifact identities without form fragments or unrelated query data', () => {
+    expect(
+      spaceReaderHref(
+        'https://reader.example/p/document-share/pages/page-id/v/4?secret=discard#s=private',
+        'https://reader.example/p/document-share',
+        'B',
+        ['A', 'B'],
+        spaceViewHints({
+          space_offset: '12',
+          space_q: 'revenue',
+          space_limit: '101',
+        }),
+      ),
+    ).toBe(
+      'https://reader.example/p/document-share/pages/page-id/v/4?space=B&space_path=A%2CB&space_offset=12&space_q=revenue',
+    )
+    expect(spaceManageHref('document-internal', 'B', ['A', 'B'])).toBe(
+      '/artifacts/document-internal?space=B&space_path=A%2CB',
+    )
+    expect(spaceManageHref('B-internal', 'A', ['A'])).toBe(
+      '/artifacts/B-internal?space=A&space_path=A',
+    )
+    expect(
+      spaceViewHints({
+        space_q: ['a', 'b'],
+        space_offset: '-1',
+        space_position: '10000001',
+      }),
+    ).toEqual({})
+    expect(spaceViewHints({ space_offset: 12, space_limit: 20 })).toEqual({
+      space_offset: '12',
+      space_limit: '20',
+    })
+    expect(readerVersion('7')).toBe(7)
+    expect(readerVersion(['7', '8'])).toBeUndefined()
+    expect(readerVersion('1e3')).toBeUndefined()
   })
 
   it('shows the head plus the nine newest other versions', () => {
@@ -88,6 +197,11 @@ describe('artifact detail model', () => {
 })
 
 const baseContext: PageContext = {
+  knowledge_spaces_enabled: false,
+  space_reader_enabled: false,
+  is_space: false,
+  has_pages: false,
+  shared_people_count: 0,
   level: 'read',
   is_owner: false,
   is_page_admin: false,

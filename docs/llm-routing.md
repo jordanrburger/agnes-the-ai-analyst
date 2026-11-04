@@ -176,7 +176,7 @@ ai:
   vertex:
     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
     region: "global"               # or a specific region; env CLOUD_ML_REGION
-  model: "claude-haiku-4-5-20251001"   # first-party ids accepted; dated ids
+  model: "claude-haiku-5-5"   # first-party ids accepted; dated ids
                                        # translate to the @-form automatically
 ```
 `structured_output` is ignored for vertex — like the anthropic provider it
@@ -192,7 +192,7 @@ ai:
   provider: "openai_compat"
   base_url: "https://litellm.example.com"
   api_key: "${LLM_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Single-vendor deployment (direct Anthropic):**
@@ -200,7 +200,7 @@ ai:
 ai:
   provider: "anthropic"
   api_key: "${ANTHROPIC_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Legacy (existing deployments, no changes needed):**
@@ -327,9 +327,8 @@ improvement agent and memory-check drafting build one client through
 
 Session facet extraction keeps `session_analysis.model`. On Vertex, Haiku 5.5
 is `claude-haiku-5-5` with no `@` date suffix, and it must be enabled in the
-project's Model Garden. An `ai.vertex.model_regions` entry keyed on
-`claude-haiku-4-5` does not apply to it; add one for `claude-haiku-5-5` if the
-configured region does not serve it.
+project's Model Garden. Add an `ai.vertex.model_regions` entry for
+`claude-haiku-5-5` if the configured region does not serve it.
 
 **Ops note before flipping a production instance to Vertex:** verify Claude
 model availability in the target region's Vertex AI Model Garden (not every
@@ -487,3 +486,339 @@ readiness probe (they follow `chat.llm`), fact extraction (Batches API), scan
 OCR and image transcription, anonymization, agent avatars, and the store
 guardrails reviews and the telemetry question when they run on an Anthropic key
 (on Vertex they go through `create_vertex_extractor` and so the runtime).
+
+## Model routing (`llm_model_routing`)
+
+Behind the `llm_model_routing` rollout switch (off by default, see
+[`feature-flags.md`](feature-flags.md)), an admin chooses the model for each
+kind of server-side AI call instead of every call using the model its feature
+setting or `ai.model` names. Nothing changes until `ai.routes`, `ai.tiers` or
+`ai.prices` is set. Chat, Slack and every sandboxed agent run keep their own
+engine and are not routed.
+
+### Keys
+
+All four live under `ai:` in `instance.yaml` (editable in `/admin/server-config`)
+and are read on every call, so a change applies to the next call without a
+restart.
+
+```yaml
+ai:
+  tiers:
+    light: claude-haiku-5-5
+    standard: claude-sonnet-5
+    heavy: claude-opus-5
+  routes:
+    session_analysis/session_facets: light
+    corporate_memory: standard
+    knowledge: gemini-2.5-flash
+  cascades:
+    session_analysis/session_facets: standard
+  prices:
+    gemini-2.5-flash: input=0.30 output=2.50 cache_read=0.03
+```
+
+- **`ai.tiers`** maps `light`, `standard` and `heavy` to model ids. The names
+  `haiku`, `sonnet` and `opus` are accepted anywhere a tier is named, as
+  aliases of `light`, `standard` and `heavy`. A tier left unset falls back to
+  today's `MODEL_TIERS` in `connectors/llm/factory.py` (`haiku`, `sonnet`,
+  `opus`), so setting only `heavy` changes only `heavy`.
+- **`ai.routes`** maps a key to a tier name or a concrete model id. A key is a
+  `workload` (every purpose of that workload) or `workload/purpose` (that
+  purpose only). The more specific key wins.
+- **`ai.cascades`** maps the same keys to the tier or model a failed answer
+  is rerun on. A cascade needs a route under the same key and, while the
+  switch is on, a model with a price.
+- **`ai.prices`** maps a model id to its admin-set price, for a model the
+  built-in price table does not know (see *Admin-set prices* below).
+
+A workload is a name from `WORKLOADS` in `src/observability/llm_context.py`,
+the same label the call carries into `llm_calls`; a purpose is the free-text
+label under it. `agnes admin telemetry llm-routes` lists the ones the ledger
+has seen.
+
+### Resolution order
+
+The first match wins.
+
+| Step | Switch on | Switch off |
+|---|---|---|
+| 1 | The agent's pinned model, when the call runs for an agent that has one | the same |
+| 2 | `ai.routes[workload/purpose]`, then `ai.routes[workload]` | skipped |
+| 3 | The feature's own model setting (`session_analysis.model` and the like) | the same |
+| 4 | The call site's default tier, resolved through `ai.tiers` then `MODEL_TIERS` | the call site's default tier, resolved through `MODEL_TIERS` only (`ai.tiers` is ignored) |
+| 5 | `ai.model` | `ai.model` |
+| 6 | The built-in default model | the same |
+
+So with the switch on, an explicit route beats the feature's own model
+setting; with it off, `ai.routes`, `ai.tiers` and `ai.cascades` are inert and
+every call resolves as before. Only a call site that hard-codes a model
+declares a default tier (auto-titles declare `light`), which is why step 4
+gives the same answer as before while the switch is off. A route target that
+is a tier name resolves through `ai.tiers`; anything else is used as a model
+id.
+
+The route is resolved once per extractor, when the extractor is built, not on
+every call. A long-lived caller builds a new extractor per unit of work (a
+turn, a run, a batch), so a config change reaches the next unit. The span
+attribute `agnes.route_source` records why a model was chosen: `agent_pin`,
+`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`. The
+routes view also shows `derived:<key>` for a call whose model is computed from
+another call's (see the guardrails second opinion below).
+
+### Cascade
+
+A cascade reruns a structured call once on a stronger model. It triggers when
+the first model's answer fails with `LLMFormatError` (which includes
+`LLMTruncatedError`) or `LLMRefusalError`, after that model's own retries are
+spent. It makes one hop only, so a cascade target has no cascade of its own.
+Timeouts, quota errors and provider errors do not trigger it, and are raised
+as they are. Both attempts share the caller's one deadline: if the first
+attempt used it up, the call fails with a timeout instead of starting the
+second. The ledger records both calls, and the usage the caller sees is the
+sum of the two.
+
+### Admin-set prices
+
+Every LLM call is priced when it is recorded, from the price table in
+`src/llm_pricing.py`: exact model id, then the longest known prefix (so a dated
+snapshot such as `claude-opus-4-7@20260101` prices as `claude-opus-4-7`), and
+for a model that is not Claude the bundled `genai-prices` snapshot where the
+in-process runtime asks for it. A model none of these know is priced at the
+default price, the most expensive general model's ($5 / $25 per million
+tokens). That keeps a guessing budget on the safe side, but it makes a cheap
+routed model look as dear as Opus, and a cascade onto it reserve as if it were.
+
+With the switch on, `ai.prices` fills that gap (**Admin-set prices** under
+AI → AI provider in `/admin/server-config`, shown while **Route AI calls by
+task** is on). The key is the model id and the value its price in USD per
+million tokens:
+
+```text
+input=<USD> output=<USD> [cache_read=<USD>] [cache_write=<USD>]
+```
+
+`input` and `output` are required, `input` above 0, every number 0 or more,
+each name once. With `cache_read`, cached reads are priced at that rate and
+cache writes at `cache_write`, or at the input rate when it is not given.
+Without `cache_read` the model counts as not caching prompts: cached reads and
+cache writes are priced as uncached input, and `cache_write` alone is refused.
+
+An admin-set price is used only after the price table and its prefixes, so it
+can never re-price a model the table knows: a save that tries is refused, and
+an entry already in the overlay for such a model is ignored. It is used before
+the `genai-prices` snapshot, so an admin can correct a bundled price. A call
+priced from it records `price_key: admin:<model id>` in `priced_as`. An entry
+that does not parse (an overlay edited by hand) is skipped with one warning in
+the log, and the model prices as before. With the switch off, or with no
+`ai.prices`, every price is exactly what it was before.
+
+### Call sites with special rules
+
+- **Claude-only workloads.** `auto_title`, `readiness`, `extraction`, `ocr`,
+  `vision`, `anonymization`, `store_guardrails` and `admin_ask` call the
+  Anthropic SDK directly, on every provider including `openai_compat`, and
+  accept only a Claude model. Except `readiness`, they take their model id
+  from the route (or, for `auto_title`, from its default tier `light`; for
+  `admin_ask`, from `USAGE_ASK_MODEL` when no route matches) but get no
+  cascade: the routes view shows no `cascade_model` for them and warns
+  `cascade_not_followed` on a cascade that names one. The readiness probe is not migrated: it follows `chat.llm`
+  whatever the routes say. With the switch on, a Claude-only call whose resolved model or
+  cascade does not start with `claude-` (a route to another model, or a tier
+  whose `ai.tiers` model is not Claude) drops that decision, resolves as with
+  the switch off and logs one warning naming the workload, the key and the
+  rejected model.
+- **Corporate memory.** One memory run makes several kinds of call. With the
+  switch on and at least one `corporate_memory/<purpose>` route or cascade
+  set, the memory client resolves each purpose on its own (for example
+  `corporate_memory/memory_check_draft`), once per run. A route or agent pin
+  that matches takes over with no fallback. Without a match, memory builds as
+  before, including its fallback to the session analysis model.
+- **Call sites that ignore routes.** The readiness probe (`readiness`) and
+  the agent avatar role pick (`builder/agent_avatar_role`) always run their
+  own fixed model. The routes view shows that model with source `legacy`,
+  and a route or cascade whose key names one of them carries the
+  `route_not_followed` warning. The same goes for the turns the chat engine
+  runs, whose model the agent or `chat.llm` sets: `chat/completion`,
+  `agent_api/completion` and `corporate_memory/memory_check_run`. The routes
+  view resolves them as with the switch off, and `observed_models` shows the
+  models they ran on. `UNROUTED_CALL_SITES` in `connectors/llm/routing.py`
+  lists them.
+- **Call sites that resolve above their purpose.** Some calls are recorded
+  under a purpose but take their model from a less specific key: the chat
+  title (`auto_title/auto_title`) and SharePoint facts extraction
+  (`extraction/facts_extraction`, `extraction/facts_retry`,
+  `extraction/facts_batch`) resolve at
+  workload level, and the scan OCR retry (`ocr/scan_ocr_retry`) reuses the
+  model of `ocr/scan_ocr`. The routes view shows the model of the key the
+  call resolves, and a route or cascade on the recorded purpose carries the
+  `route_not_followed` warning. `RESOLVER_PURPOSES` in
+  `connectors/llm/routing.py` lists them.
+- **Workflow approvals.** The approver agent's own model is a pin, and no
+  route overrides it. An approver with no model of its own follows the default
+  chain.
+- **Guardrails second opinion.** The store guardrails first review is routed
+  as `store_guardrails` (purpose `llm_review`). The second opinion overrides
+  the first verdict, so it may never be weaker. With the switch on it runs on
+  the tier one above the model the first review actually used (on the ladder
+  `light`, `standard`, `heavy` resolved through `ai.tiers` over `MODEL_TIERS`)
+  when that model costs at least as much per input token as the first one, by
+  `src/llm_pricing.py`. Otherwise it runs on the most expensive of: that next
+  tier, the configured second-opinion model (one `MODEL_TIERS` step above the
+  configured review model), and the first review's model itself. A tie goes to
+  the earlier in that order; a model with no price is left out, and if none
+  has a price the configured second-opinion model runs. With the switch off,
+  the configured second-opinion model runs, as before. The second opinion is
+  never routed: a `store_guardrails/llm_review_second_opinion` key is refused
+  on save. The routes view shows the model it would run now, computed from the
+  first review's route as above, with source
+  `derived:store_guardrails/llm_review`, and a route or cascade left on its key
+  carries the `route_not_followed` warning. `DERIVED_CALL_SITES` in
+  `connectors/llm/routing.py` lists such calls. A verdict records the model the first review ran on as its
+  `review_model`, and an earlier verdict is reused only when that matches the
+  model the first review would run on now. The audit records the model that
+  ran.
+- **Gateways.** With `ai.provider: openai_compat`, the resolver still falls
+  back to `MODEL_TIERS` for a tier that `ai.tiers` leaves unset, and those are
+  Claude ids a gateway cannot serve. Two checks catch it: a save that names
+  such a tier is refused with `ai_route_tier_unset_on_gateway`, and the routes
+  view warns `tier_unset_on_gateway` for a stored route or cascade that does.
+  Set the tier in `ai.tiers`, or name the gateway's model in the route.
+
+### What is refused on save
+
+A save to `POST /api/admin/server-config` that touches `ai.tiers`,
+`ai.routes`, `ai.cascades` or `ai.prices` is refused with 422 and one of these
+error codes, whichever switch state unless the row says otherwise:
+
+| Code | Refused when |
+|---|---|
+| `ai_tier_unknown` | `ai.tiers` names something other than `light`, `standard`, `heavy` (or an alias), or is not a map |
+| `ai_route_bad_key` | a route or cascade key is not `workload` or `workload/purpose` with non-blank parts, has spaces around a part, is `store_guardrails/llm_review_second_opinion` (derived from the first review, never routed), or the section is not a map |
+| `ai_route_unknown_workload` | the key's workload is not in `WORKLOADS` |
+| `ai_route_empty_target` | a route, cascade or tier value is blank |
+| `ai_route_claude_only_workload` | a Claude-only route or cascade resolves to a model that is not a Claude id (a tier counts by its model in `ai.tiers`, else `MODEL_TIERS`), or an `ai.tiers` value that is not Claude would land on a Claude-only route or cascade that names that tier; checked on every provider |
+| `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
+| `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
+| `ai_cascade_without_route` | a cascade key has no route under the same key |
+| `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole, and, in the save that turns the switch on, for any stored cascade (field `features.llm_model_routing_enabled`; add the price in that same save) |
+| `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
+| `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
+
+Only the keys in the save are checked, against the config as it would be
+after the save. A later change to `ai.provider` or `ai.tiers` can therefore
+leave a stored route inconsistent; the routes view below flags that. A route,
+unlike a cascade, may name a model with no price: its calls are then priced at
+the default price and the routes view warns `unknown_model`.
+
+### Reading the routes
+
+`GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` and
+`agnes admin telemetry llm-routes [--window 7d] [--json]` (admin only,
+Postgres-backed instances, and only while the `llm_model_routing` switch is
+on; with it off the endpoint answers `404 llm_model_routing_disabled`) show one row per workload and purpose that the
+ledger saw in the window or that `ai.routes` or `ai.cascades` names:
+
+- `model`, `cascade_model` and `source`, as the resolver gives them now;
+- `observed_models`, the models the ledger recorded for that workload and
+  purpose in the window, so a row where the configured model and the observed
+  models differ shows a route that was just changed, a pin, or a call site
+  that does not follow the route;
+- `calls` (every call), `ok_calls` (the calls that completed with `status ok`),
+  `cost_usd` (every call, billed failures included), `format_failures` (failed
+  calls whose error was a format, truncation or refusal error, which is what a
+  cascade reacts to) and `max_input_tokens`;
+- `escalations`, `escalation_rate`, `cost_per_call_usd` and
+  `cascade_only_cost_per_call_usd`, defined below;
+- `warnings`.
+
+An escalation is a successful call on the cascade model. `escalations` counts
+the successful calls recorded on `cascade_model` and is 0 when the route has no
+cascade or the cascade model is the route's own model. `escalation_rate` is
+`escalations / ok_calls`: the share of completed calls that needed the stronger
+model.
+
+`cost_per_call_usd` is `cost_usd / ok_calls`. It counts every call's cost,
+escalations and failed attempts that were billed included, so it is what one
+completed call cost end to end.
+
+`cascade_only_cost_per_call_usd` is what the same work would have cost with
+only the cascade model: the tokens of the primary model's completed calls,
+priced at the cascade model's rates, plus what the cascade model's own calls
+actually cost, divided by `ok_calls`. The primary model's failed attempts drop
+out, since running the cascade alone would not have made them. It prices the
+primary tokens at the cascade's normal rate, without the long-prompt tier, so
+it is an approximation for very long prompts. It is empty when the route has
+no cascade, when it has no completed call, when the route's own model had no
+calls in the window, or when the cascade model has no known price (a gateway
+model missing from the price table and the bundled external snapshot). All three ratios are empty (`-` in the CLI) while
+`ok_calls` is 0.
+
+A config change inside the window mixes the old and the new route in one row,
+so read these numbers over a window that starts after the last change.
+
+The view warns instead of refusing, because these depend on the ledger or on
+other settings:
+
+| Warning | Meaning |
+|---|---|
+| `unseen_purpose` | a route or cascade names a workload and purpose the ledger has no call for in the window, often a typo |
+| `cascade_without_route` | a cascade has no route under its key, so it never runs |
+| `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
+| `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
+| `cascade_not_followed` | the cascade is on a Claude-only workload, which runs no cascade, so a failed answer is not rerun |
+| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), a chat, agent API or memory check turn (its agent or `chat.llm` sets the model), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
+| `unknown_model` | the model, an observed model or the cascade model has no price in the price table or in `ai.prices` and is not a current Claude model |
+| `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
+| `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |
+
+Before turning the switch on, an admin checks a route in two places. The save
+itself refuses every route the resolver would reject (the codes above), with
+the switch on or off. `agnes admin telemetry llm-cost` with `--by workload`,
+`--by purpose` and `--by model` shows the calls made today one dimension at a
+time, enough to confirm a workload or purpose is in use before routing it. The
+routes view, which joins the three, confirms the result once routing is live.
+
+### Cost preview
+
+`GET /api/admin/telemetry/llm-routes/preview?key=<workload[/purpose]>&target=<tier or model id>&window=7d|30d`
+and `agnes admin telemetry llm-route-preview KEY TARGET [--window 30d] [--json]`
+(admin only, Postgres-backed instances, and only while the switch is on;
+`404 llm_model_routing_disabled` otherwise) estimate what one kind of work
+would have cost on another model. The preview takes the calls the ledger
+recorded in the window (30 days by default) whose model a route on that key
+would set, with their real mix of uncached input, cache writes, cache reads and
+output, and prices those tokens at the target model's rates for each kind. For
+a workload key that is every purpose of the workload except one that keeps its
+own model, derives it from another call or has a route of its own; for a
+purpose key, that purpose and any purpose that resolves onto it (the scan OCR
+retry onto `ocr/scan_ocr`). `notes` names the purposes left out or added. A tier resolves through `ai.tiers` first, and a model that is not
+Claude takes its admin-set price or the bundled `genai-prices` snapshot, as
+the in-process runtime records it. A call whose prompt crossed the target's
+long-prompt threshold is priced at the long-prompt rate, and a call that went
+through the Batches API at the batch rate, as it would be on the target.
+
+The body carries `calls`, `ok_calls`, `recorded_cost_usd` (what the calls cost
+as recorded, on the models they ran on), `estimated_cost_usd`, both per
+completed call (`null` without one), the four token sums in `tokens`,
+`cached_input_share`, and two flags:
+
+- `no_prompt_cache`: the target does not cache prompts (an admin-set price
+  without `cache_read`, or a bundled price with no cache discount), so its
+  cached reads and cache writes are priced as uncached input. A workload that
+  reads most of its input from the cache can then cost more on a model with a
+  lower list price.
+- `unpriced`: the target has no price anywhere, so the estimate uses the
+  default price; add it to `ai.prices` first.
+
+It is an estimate, and `notes` always opens by saying so: it assumes the new
+model would get the same tokens, when a different model writes longer or
+shorter answers, the window may mix calls from before and after a config
+change, and the ledger does not record which calls came from an agent whose
+own model wins over routes. `422` answers a key that is not `workload` or
+`workload/purpose` (`bad_key`), a workload not in `WORKLOADS`
+(`unknown_workload`), a key whose route no call follows, the same keys the
+routes view warns `route_not_followed` for (`route_not_followed`), the
+standing-instruction capture (`owner_only_purpose`: every aggregate counts its
+calls under `chat/completion`, so they are never shown on their own, and a
+`chat` preview leaves them out), or a blank target (`empty_target`).

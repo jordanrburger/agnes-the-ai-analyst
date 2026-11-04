@@ -108,6 +108,24 @@ def _persist_server(explicit: str | None, resolved: str) -> None:
         save_config({"server": resolved})
 
 
+_PASSWORD_LOGIN_TOKEN_DAYS = 30
+
+
+def _store_personal_token(session_token: str, email: str) -> None:
+    resp = api_post(
+        "/auth/tokens",
+        json={
+            "name": f"Agnes CLI ({socket.gethostname()})"[:80],
+            "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+        },
+        headers={"Authorization": f"Bearer {session_token}"},
+    )
+    if resp.status_code != 201:
+        typer.echo(f"Login failed: could not create a personal access token: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    save_token(resp.json()["token"], email)
+
+
 def _login_with_password() -> None:
     """Terminal-only email+password login (no browser).
 
@@ -119,7 +137,7 @@ def _login_with_password() -> None:
     resp = api_post("/auth/token", json=body)
     if resp.status_code == 200:
         data = resp.json()
-        save_token(data["access_token"], data["email"])
+        _store_personal_token(data["access_token"], data["email"])
         typer.echo(f"Logged in as {data['email']}")
         return
     try:
@@ -947,6 +965,14 @@ def import_token(
         typer.echo("No token given.", err=True)
         raise typer.Exit(1)
 
+    resolved_email = email
+    try:
+        payload = pyjwt.decode(token, options={"verify_signature": False})
+        resolved_email = resolved_email or payload.get("email")
+    except Exception as e:
+        typer.echo(f"Could not decode token as JWT: {e}", err=True)
+        raise typer.Exit(1)
+
     # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
         save_config({"server": server})
@@ -960,15 +986,6 @@ def import_token(
                 err=True,
             )
             raise typer.Exit(1)
-
-    # 2) Decode JWT without signature verification — we only need the claims.
-    resolved_email = email
-    try:
-        payload = pyjwt.decode(token, options={"verify_signature": False})
-        resolved_email = resolved_email or payload.get("email")
-    except Exception as e:
-        typer.echo(f"Could not decode token as JWT: {e}", err=True)
-        raise typer.Exit(1)
 
     # 3) Server-side verification. The server has no dedicated /auth/me — we
     #    use /api/catalog/tables which is the lightest endpoint that every

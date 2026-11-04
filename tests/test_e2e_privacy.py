@@ -29,8 +29,12 @@ runner = CliRunner()
 
 
 class _FakeResp:
-    def __init__(self, status_code: int = 200) -> None:
+    def __init__(self, status_code: int = 200, body: dict | None = None) -> None:
         self.status_code = status_code
+        self._body = body or {"status": "ok"}
+
+    def json(self) -> dict:
+        return self._body
 
 
 class _FakeHealthResp:

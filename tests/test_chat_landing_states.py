@@ -29,7 +29,7 @@ import json
 
 import pytest
 
-from app.web import router as web_router
+from app.web import chrome_state
 
 # ---------------------------------------------------------------------------
 # Who is reading
@@ -56,7 +56,7 @@ class TestTheAudience:
         ],
     )
     def test_role(self, is_admin, owns_agents, expected):
-        assert web_router._chat_landing_role(is_admin=is_admin, owns_agents=owns_agents) == expected
+        assert chrome_state.chat_landing_role(is_admin=is_admin, owns_agents=owns_agents) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ class TestThePageState:
     )
     def test_page_state(self, role, nothing_registered, reachable_tables, returning, expected):
         assert (
-            web_router._chat_landing_state(
+            chrome_state.chat_landing_state(
                 role=role,
                 nothing_registered=nothing_registered,
                 reachable_tables=reachable_tables,
@@ -103,7 +103,7 @@ class TestThePageState:
             for empty in (True, False):
                 for tables in (0, 7, None):
                     for returning in (True, False):
-                        got = web_router._chat_landing_state(
+                        got = chrome_state.chat_landing_state(
                             role=role,
                             nothing_registered=empty,
                             reachable_tables=tables,
@@ -187,7 +187,7 @@ class TestTheAgentState:
     )
     def test_agent_state(self, declared, resolved, blocked, starters, expected):
         assert (
-            web_router._chat_agent_state(declared=declared, resolved=resolved, blocked=blocked, starters=starters)
+            chrome_state.chat_agent_state(declared=declared, resolved=resolved, blocked=blocked, starters=starters)
             == expected
         )
 
@@ -210,13 +210,13 @@ class TestTheOfferRule:
         in cannot arrive ungated.
         """
         for kind in ("data_package", "metric_value", "metric", "collection", "memory_domain"):
-            starter = web_router._chat_starter("q?", kind=kind, name="X")
+            starter = chrome_state.chat_starter("q?", kind=kind, name="X")
             assert starter["requires"], kind
 
     def test_the_instance_tool_floor_carries_what_a_data_question_needs(self):
         """The gate is only meaningful if the ordinary case passes it. `query`
         is in `FOUNDATION_TOOL_NAMES`, which every chat session gets."""
-        floor = web_router._chat_tool_floor()
+        floor = chrome_state.chat_tool_floor()
         assert floor is not None
         assert {"query", "glossary_search", "collection_get", "knowledge_search"} <= floor
 
@@ -228,7 +228,7 @@ class TestTheOfferRule:
             ("Revenue Core", ["r1", "r2", "r3", "r4", "r5"]),
             ("Customer 360", ["c1", "c2"]),
         ]
-        out = web_router._chat_round_robin(pools, frozenset({"query"}))
+        out = chrome_state.chat_round_robin(pools, frozenset({"query"}))
         assert [s["text"] for s in out] == ["r1", "c1", "r2", "c2"]
 
 
@@ -402,7 +402,7 @@ def reach(monkeypatch):
             run.metric_reads += 1
             return _Metrics(metrics or [])
 
-        monkeypatch.setattr(web_router, "metric_repo", _metric_repo)
+        monkeypatch.setattr(chrome_state, "metric_repo", _metric_repo)
         monkeypatch.setattr(
             api_metrics, "_first_inaccessible_table",
             lambda m, allowed: next(
@@ -412,7 +412,7 @@ def reach(monkeypatch):
             ),
         )
         try:
-            return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
+            return chrome_state.chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
         finally:
             run.package_gets = pkg_fake.gets
 
@@ -538,8 +538,8 @@ class TestTensOfBuckets:
     def test_the_line_names_a_few_and_counts_the_rest(self, reach):
         rows, pkgs = self._many(25)
         block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
-        assert len(block["reach"]) == web_router.CHAT_REACH_NAME_CAP
-        assert block["reach_more"] == 25 - web_router.CHAT_REACH_NAME_CAP, (
+        assert len(block["reach"]) == chrome_state.CHAT_REACH_NAME_CAP
+        assert block["reach_more"] == 25 - chrome_state.CHAT_REACH_NAME_CAP, (
             "the remainder is counted off the DECLARED total, so the ids past the resolution cap are included"
         )
         assert block["state"] == "ready"
@@ -548,15 +548,15 @@ class TestTensOfBuckets:
         rows, pkgs = self._many(1)
         rows[0]["plugins"] = json.dumps([f"m/skill-{i:02d}" for i in range(15)])
         block = reach(rows, pkgs, status={"p0": "ready"})["revenue"]
-        assert len(block["skills"]) == web_router.CHAT_SKILL_NAME_CAP
-        assert block["skills_more"] == 15 - web_router.CHAT_SKILL_NAME_CAP
+        assert len(block["skills"]) == chrome_state.CHAT_SKILL_NAME_CAP
+        assert block["skills_more"] == 15 - chrome_state.CHAT_SKILL_NAME_CAP
 
     def test_a_partial_look_never_claims_everything_is_broken(self, reach):
         """`scope_gone` and the all-blocked states each say "everything this
         agent has is unusable". Past the resolution cap we stopped looking, so
         an agent whose resolved prefix happens to be blocked must not report
         that the rest is too."""
-        n = web_router.CHAT_AGENT_RESOLVE_CAP + 6
+        n = chrome_state.CHAT_AGENT_RESOLVE_CAP + 6
         rows, pkgs = self._many(n)
         block = reach(rows, pkgs, status={p["id"]: "source_unreadable" for p in pkgs})["revenue"]
         assert block["state"] in {"ready", "unauthored"}, block["state"]
@@ -604,7 +604,7 @@ def plain(monkeypatch):
         import src.repositories as repos
 
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages))
-        monkeypatch.setattr(web_router, "metric_repo", lambda: _Metrics(metrics))
+        monkeypatch.setattr(chrome_state, "metric_repo", lambda: _Metrics(metrics))
         # `None` is god mode, so every metric's tables are reachable — the
         # grant gate has its own tests; this fixture is about the questions.
         # `None` is god mode; a set is the caller's EFFECTIVE stack, which is
@@ -633,7 +633,7 @@ def plain(monkeypatch):
                 None,
             ),
         )
-        return web_router._chat_default_starters(None, {"id": "u1"}, None, tools=tools, accessible=accessible)
+        return chrome_state.chat_default_starters(None, {"id": "u1"}, None, tools=tools, accessible=accessible)
 
     return run
 
@@ -976,15 +976,15 @@ class TestWhenTheGrantReadFails:
             raise RuntimeError("system db is closed")
 
         monkeypatch.setattr(rbac, "get_accessible_ids", _boom)
-        got = web_router._chat_accessible_packages(user={"id": "u1"}, conn=None)
-        assert got is web_router._CHAT_REACH_UNKNOWN
+        got = chrome_state.chat_accessible_packages(user={"id": "u1"}, conn=None)
+        assert got is chrome_state.CHAT_REACH_UNKNOWN
         assert got is not None, "`None` means every package — the failure must not borrow it"
 
     def test_the_plain_chats_questions_are_withheld(self, plain):
         out = plain(
             [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
             [MRR],
-            accessible=web_router._CHAT_REACH_UNKNOWN,
+            accessible=chrome_state.CHAT_REACH_UNKNOWN,
         )
         assert out["starters"] == []
         assert out["state"] == "unknown"
@@ -996,7 +996,7 @@ class TestWhenTheGrantReadFails:
         out = plain(
             [{**PKG, "example_questions": [secret]}],
             [MRR],
-            accessible=web_router._CHAT_REACH_UNKNOWN,
+            accessible=chrome_state.CHAT_REACH_UNKNOWN,
         )
         assert secret not in json.dumps(out)
 
@@ -1030,7 +1030,7 @@ class TestWhenTheGrantReadFails:
 
         monkeypatch.setattr(rbac, "get_accessible_ids", _boom)
         monkeypatch.setattr(scope_intersection, "identity_ids_for_type", lambda *a, **k: None)
-        out = web_router._chat_agent_reach({"id": "u1"}, None, conn=None, tools=frozenset({"query"}))
+        out = chrome_state.chat_agent_reach({"id": "u1"}, None, conn=None, tools=frozenset({"query"}))
         assert out, "a failed reader-reach read must not take the agent blocks down with it"
         assert all(b.get("state") != "all_revoked" for b in out.values()), (
             "a read that failed was rendered as a revocation"

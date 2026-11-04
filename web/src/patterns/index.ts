@@ -54,9 +54,11 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderMessage,
   type BuilderPreview,
   type BuilderShellContent,
   type BuilderShellProps,
@@ -67,6 +69,7 @@ export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
+export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
@@ -145,6 +148,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
@@ -371,6 +375,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,
@@ -391,6 +396,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'
@@ -433,6 +440,8 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export { pluralize, pluralWord } from './pluralize'
+export { formatBytes, formatNumber, formatPercent, formatUsd } from './numberFormat'
 export {
   Composer,
   type ComposerHandle,
@@ -462,9 +471,14 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatFootHover,
+  ChatSourceList,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,
   type ChatStarterChip,
+  type ChatSourceGroup,
+  type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'

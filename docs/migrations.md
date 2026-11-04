@@ -199,6 +199,19 @@ fall through to a paid model call). Every other role/process is
 unaffected. The resolved pool settings are logged once, at engine
 creation.
 
+When a caller gives up waiting for a connection, the process logs a warning,
+`database connection wait timed out`, at most once a minute per connection pool
+(a process normally has one). It lists everything holding or waiting for a
+connection in that pool, grouped by the code that asked for it, with the oldest
+age in each group: `held` has a connection,
+`connecting` has passed the thread limit and is waiting on the pool or its
+liveness check, `waiting` has not passed the thread limit yet. The
+`connection_holds` field repeats this per connection with its thread and request
+id. Many old `held` entries from one place point at that code; many `connecting`
+entries and few `held` ones point at the database not answering, where a larger
+pool would not help. The line holds code locations and ids, never SQL or
+parameters.
+
 Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
 worker, and any thread running its own `asyncio.run` loop) share all but two
 of those connections; the last two are kept for code running on the app's
@@ -264,7 +277,13 @@ old parent, and renumbers it itself when merging `main` conflicts in
 1. *select* lists them, reading revision files as data. A fork, a pull request
    based on another branch, an id `main` now holds with other content, and the
    `no-auto-renumber` label each leave a pull request to the notice below.
-2. *prepare* merges `main` at the commit that triggered the run and runs
+2. *prepare* first refuses a branch with a symlink that `main` does not have at
+   the same path with the same target (added, retargeted, or gone from `main`).
+   It decides from git objects, before reading or writing a file, because the
+   renumber follows symlinks and runs again in the job that holds the push
+   token; the tree it would push is checked the same way. A pull request that
+   adds a symlink, such as a new `.agents/skills/` link, is renumbered by hand.
+   Then it merges `main` at the commit that triggered the run and runs
    `renumber_migration.py --merge` on the branch with `main`'s copy of the
    script. It refuses, untouched, a merge that conflicts outside
    `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
@@ -277,17 +296,28 @@ old parent, and renumbers it itself when merging `main` conflicts in
    `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
    suite uses, so no container image is pulled.
 4. *push*, in the `migration-renumber` environment, prepares again with
-   `main`'s script, without running the branch's code, and pushes only a merge
-   commit whose parents are the selected head and `main` and whose tree is the
-   proven one. The push is a fast-forward: a branch that moved meanwhile is
-   left alone. It comments the old and new ids, the repair files and the proof
-   on the pull request.
+   `main`'s script, without running the branch's code, and commits only a merge
+   whose parents are the selected head and `main` and whose tree is the proven
+   one. The pull request's checkout and everything up to here use the Actions
+   token. The commit is copied into a new bare repository the pull request never
+   touched. Only then does the job mint a one-hour GitHub App token, limited to
+   contents and workflows on this repository, and hand it to the one step that
+   pushes from that repository. The push is a fast-forward: a branch that moved
+   meanwhile is left alone. It comments the old and new ids, the repair files and
+   the proof on the pull request. If the token cannot be minted, or the push is
+   rejected though the branch did not move, the pull request gets the notice and
+   the run goes red.
 
-The new head needs CI and an approval again, and the author pulls before their
-next push. Anything the workflow refuses gets the notice below, with the reason
-on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
-branch other than `main`, it pushes nothing and only comments: a push with the
-default Actions token would start no CI on the new head.
+CI runs again on the new head. A person's approval carries over, because
+`main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
+Devin's verdict is withdrawn and comes back once Devin has analysed the new
+head clean. The author pulls before their next push. Anything the workflow
+refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
+`MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
+`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:
+a push with the default Actions token would start no CI on the new head. The
+environment allows only `main`, so a manual dispatch from another branch has its
+`push` job refused by GitHub, while `select` and `notice` still run.
 
 Otherwise, the same workflow's notice job
 (`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every

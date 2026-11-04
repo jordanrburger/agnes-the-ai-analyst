@@ -88,8 +88,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          prune-cache: true
+          enable-cache: false
 
       - name: Merge main and renumber, reading the branch as data
         id: prepare
@@ -143,15 +142,16 @@ jobs:
       - name: Decide whether this run may push
         id: guard
         run: |
-          if [ "$REF" = "refs/heads/main" ] && [ -n "$TOKEN" ]; then
+          if [ "$REF" = "refs/heads/main" ] && [ -n "$APP_CLIENT_ID" ] && [ "$APP_KEY_IS_SET" = "true" ]; then
             echo "can_push=true" >> "$GITHUB_OUTPUT"
           else
-            echo "pushes only from main with MIGRATION_RENUMBER_TOKEN; $REF will comment instead"
+            echo "pushes only from main with the migration-renumber GitHub App; $REF will comment instead"
             echo "can_push=false" >> "$GITHUB_OUTPUT"
           fi
         env:
           REF: ${{ github.ref }}
-          TOKEN: ${{ secrets.MIGRATION_RENUMBER_TOKEN }}
+          APP_CLIENT_ID: ${{ vars.MIGRATION_RENUMBER_APP_CLIENT_ID }}
+          APP_KEY_IS_SET: ${{ secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY != '' }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,7 +164,6 @@ jobs:
           ref: ${{ matrix.target.head_sha }}
           path: pr
           fetch-depth: 0
-          token: ${{ steps.guard.outputs.can_push == 'true' && secrets.MIGRATION_RENUMBER_TOKEN || github.token }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
@@ -172,13 +171,15 @@ jobs:
           name: renumber-${{ matrix.target.number }}
           path: ${{ runner.temp }}/out
 
-      - name: Push the proven renumber, or comment why not
+      - name: Commit the proven renumber without the push token, or comment why not
+        id: commit
         working-directory: trusted
         run: |
           set -euo pipefail
           push=()
           if [ "$CAN_PUSH" = "true" ]; then push=(--can-push); fi
-          python3 -m scripts.ci.migration_auto_renumber push --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --prepared "$RUNNER_TEMP/out/prepared.json" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" "${push[@]}"
+          mkdir -p "$RUNNER_TEMP/push"
+          python3 -m scripts.ci.migration_auto_renumber commit --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --prepared "$RUNNER_TEMP/out/prepared.json" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" --push-dir "$RUNNER_TEMP/push" "${push[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -188,3 +189,55 @@ jobs:
           NUMBER: ${{ matrix.target.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CAN_PUSH: ${{ steps.guard.outputs.can_push }}
+
+      - name: Read the commit to push from a step that prints nothing from the pull request
+        id: ready
+        run: |
+          if sha=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/push/commit.json" 2>/dev/null); then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint the push token, limited to contents and workflows on this repository
+        id: app-token
+        if: steps.ready.outputs.sha != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.MIGRATION_RENUMBER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Push that commit from the clean repository, the only use of the push token
+        id: push
+        if: steps.app-token.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C "$RUNNER_TEMP/push/repo.git" push -q "https://github.com/$REPO.git" "$SHA:refs/heads/$BRANCH"
+        env:
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ matrix.target.branch }}
+          SHA: ${{ steps.ready.outputs.sha }}
+
+      - name: Comment the outcome of the push
+        if: steps.ready.outputs.sha != ''
+        working-directory: trusted
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ci.migration_auto_renumber report --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" --push-dir "$RUNNER_TEMP/push" --push-outcome "$OUTCOME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ matrix.target.branch }}
+          HEAD_SHA: ${{ matrix.target.head_sha }}
+          BASE_SHA: ${{ needs.select.outputs.base_sha }}
+          NUMBER: ${{ matrix.target.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ steps.push.outcome }}

@@ -59,7 +59,8 @@ export function DescriptionDialog({
           <Button
             type="button"
             variant={save.isPending || text.trim() === current.trim() ? 'secondary' : 'primary'}
-            disabled={save.isPending || text.trim() === current.trim()}
+            disabled={save.isPending}
+            disabledReason={text.trim() === current.trim() ? 'Nothing to save yet.' : undefined}
             onClick={() => save.mutate()}
           >
             {save.isPending ? 'Saving…' : 'Save'}

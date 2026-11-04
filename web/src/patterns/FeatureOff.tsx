@@ -31,6 +31,7 @@ export function FeatureOff({ name, what, settingHref, askHref }: FeatureOffProps
         state="empty"
         size="page"
         icon={<ToggleLeftIcon aria-hidden />}
+        titleAs="h1"
         title={`${name} isn’t turned on here`}
         message={`${what} ${after}`}
         action={action}

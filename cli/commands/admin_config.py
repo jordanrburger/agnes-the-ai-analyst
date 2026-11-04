@@ -18,6 +18,7 @@ reference is not itself a secret and is left alone.
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ import yaml
 
 from cli.client import api_get, api_post
 from cli.lib.user_input import read_user_text
+from src.overlay_merge import deep_merge
 
 admin_config_app = typer.Typer(help="Export/apply the server-config overlay as reviewable YAML", no_args_is_help=True)
 
@@ -49,6 +51,10 @@ def _fail(resp) -> None:
     )
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
+
+
+_MASKED_PLACEHOLDERS = frozenset({"***", "<empty>"})
+_NOT_EXPORTED = "<not exported>"
 
 
 def _is_env_ref(value: Any) -> bool:
@@ -87,8 +93,10 @@ def _scrub_secrets(value: Any, secret_patterns: list[str], warned: list[str], pa
         for k, v in value.items():
             child_path = f"{path}.{k}" if path else k
             k_lower = k.lower()
-            is_secret_key = not k_lower.endswith("_env") and any(p in k_lower for p in secret_patterns)
-            if is_secret_key and not isinstance(v, (bool, int, float)) and not _is_env_ref(v):
+            matches_secret = any(p in k_lower for p in secret_patterns)
+            is_secret_key = matches_secret and not k_lower.endswith("_env")
+            is_masked = matches_secret and isinstance(v, str) and v in _MASKED_PLACEHOLDERS
+            if is_masked or (is_secret_key and not isinstance(v, (bool, int, float)) and not _is_env_ref(v)):
                 warned.append(child_path)
                 continue
             out[k] = _scrub_secrets(v, secret_patterns, warned, child_path)
@@ -96,6 +104,23 @@ def _scrub_secrets(value: Any, secret_patterns: list[str], warned: list[str], pa
     if isinstance(value, list):
         return [_scrub_secrets(item, secret_patterns, warned, path) for item in value]
     return value
+
+
+def _with_unexported(overlay: dict[str, Any], paths: list[str]) -> dict[str, Any]:
+    out = copy.deepcopy(overlay)
+    for dotted in paths:
+        if "[" in dotted:
+            continue
+        *parents, leaf = dotted.split(".")
+        node = out
+        for key in parents:
+            child = node.setdefault(key, {})
+            if not isinstance(child, dict):
+                break
+            node = child
+        else:
+            node.setdefault(leaf, _NOT_EXPORTED)
+    return out
 
 
 def _diff(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
@@ -185,7 +210,9 @@ def _drop_retired_keys(sections: dict[str, Any], retired: list[str]) -> list[str
 @admin_config_app.command("apply")
 def apply_config(
     file: Path = typer.Argument(..., help="YAML file previously produced by `agnes admin config export`"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show the diff vs the current overlay; write nothing"),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what the apply would change in the current overlay; write nothing"
+    ),
     confirm_danger: bool = typer.Option(
         False,
         "--confirm-danger",
@@ -207,6 +234,12 @@ def apply_config(
 
     It goes through the same
     validated path as the admin UI: POST /api/admin/server-config.
+
+    A partial file changes only what it names: a key left out of the file
+    keeps its current value, and a key set to null is removed (a secret-named
+    key is never sent, null included). --dry-run previews that merge on the
+    exported overlay; a stored value the export leaves out shows as
+    '<not exported>'.
 
     Section allowlisting, deep-merge, danger-zone confirmation, and audit
     logging all happen server-side exactly as they would for a form save —
@@ -279,9 +312,14 @@ def apply_config(
     overlay_resp = api_get("/api/admin/server-config/overlay")
     if overlay_resp.status_code != 200:
         _fail(overlay_resp)
-    current_overlay = overlay_resp.json().get("sections", {})
+    overlay_body = overlay_resp.json()
+    retired_keys = overlay_body.get("retired_keys", [])
+    current_overlay = _with_unexported(
+        overlay_body.get("sections", {}),
+        [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])],
+    )
 
-    skipped = _drop_retired_keys(sections, overlay_resp.json().get("retired_keys", []))
+    skipped = _drop_retired_keys(sections, retired_keys)
     if skipped:
         typer.echo(
             f"Skipping retired key(s) the server ignores: {', '.join(skipped)} (set them to null to remove a leftover value).",
@@ -294,7 +332,8 @@ def apply_config(
         raise typer.Exit(1)
 
     diff_current = {section: current_overlay.get(section, {}) for section in sections}
-    diff_rows = _diff(diff_current, sections)
+    merged = deep_merge(diff_current, sections)
+    diff_rows = _diff(diff_current, {section: merged.get(section, {}) for section in sections})
 
     if dry_run:
         if as_json:

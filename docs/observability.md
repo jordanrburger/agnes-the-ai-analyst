@@ -114,6 +114,7 @@ person or the conversation. All three paths run the same code
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
 | `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
+| `agent_run_shadows` (a shadow run's answer, its reviews and the judge's reasons) | deleted | deleted with the account's conversations | kept (their source is `chat_messages`, which stays) |
 | `client_sessions`, `client_session_events`, `telemetry_batches`, `otlp_inbox`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, and so are its batches still waiting in the inbox, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
@@ -753,7 +754,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`, `home`, `voice_summary`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -762,7 +763,10 @@ builder, a document id for extraction, a session id for auto-title) — plus
 the four token kinds, `cost_usd`, and `priced_as`: the rates the row was priced at
 (`src/llm_pricing.py`), stored beside the figure so any row can be
 re-derived rather than taken on trust. An unknown model prices at the same
-`DEFAULT_PRICE` every other surface uses, and `priced_as` says so.
+`DEFAULT_PRICE` every other surface uses, and `priced_as` says so
+(`price_key: default`). With the `llm_model_routing` switch on, an admin can
+give such a model its own price in `ai.prices`; a row priced from it says
+`price_key: admin:<model id>` (see [Admin-set prices](llm-routing.md#admin-set-prices)).
 
 ### Reading it
 
@@ -777,7 +781,14 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
-  taken on trust).
+  taken on trust). `calls` counts only the calls that completed;
+  `failed_calls` counts the ones that errored, `incomplete_calls` the ones
+  that were interrupted before finishing, and `error_types` lists the distinct
+  error types the group's failures carried. Tokens and `cost_usd` cover every
+  call, completed or not, and `totals` carries the same `failed_calls` and
+  `incomplete_calls`. A group whose calls all failed therefore shows
+  `calls: 0` with its failures beside it, instead of passing for a free
+  success.
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
   (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
@@ -785,6 +796,15 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
   telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+- `GET /api/admin/telemetry/shadow-runs?window=1d|7d|30d|all` (`agnes admin
+  telemetry shadow-runs`) — how shadow runs on other models compared with
+  the real agent runs, per setup and run length; see
+  [Run review and shadow runs](agents.md#run-review-and-shadow-runs).
+- `GET /api/admin/telemetry/llm-routes` and `.../llm-routes/preview`
+  (`agnes admin telemetry llm-routes`, `llm-route-preview`) — which model each
+  workload and purpose routes to, and an estimate of what one would cost on
+  another model from its recorded token mix; see
+  [Cost preview](llm-routing.md#cost-preview).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -819,6 +839,27 @@ never the signal, the turns or the conversation, and on Postgres migration
 app-state is frozen and keeps them). A call to a tool in `OWNER_ONLY_TOOLS`
 (`remember_standing_instruction`) writes no `mcp.tool_call` or `chat.tool_call`
 row naming the tool: the capture route's own owner-only row is its audit.
+
+**Standing-instruction capture calls.** The model call that reads a person's
+message for a standing instruction (`OWNER_ONLY_PURPOSES` in
+`src/observability/llm_context.py`: `standing_instruction_capture`) keeps its
+`session_id` and `turn_id`, so a session's total, the broker's run budgets,
+workflow step figures and check runners count it exactly. Its row is listed
+only to the person and to a holder of the transcript right for a conversation
+they may read (one no knowledge repository was opened in; while super-admin
+mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
+leave it out for anyone else, and for an admin viewing as the person. The
+`agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page, the route
+cost preview and `agnes_ops_llm_daily`) counts it under chat's ordinary
+`completion` label, and the cost preview refuses to price it on its own, so a
+rolling window shows chat spend moving, not an instruction being captured; the
+totals are unchanged. The latest-chat-turn model on the server overview and a
+turn's failure in product events leave the call out. The tool call that
+triggers it (any tool in `OWNER_ONLY_TOOLS`) is not recorded as a usage event:
+no `usage_events` row, and the session summary's tool counts and the daily tool
+rollups leave it out, so every count still matches the rows it summarizes. The
+person and transcript-right holders still see the call in the conversation.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501
@@ -1192,7 +1233,7 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Only its 5xx series are shipped to Datadog, as `agnes.http.requests.count`, without `replica`. |
 | `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as `agnes.http.request.duration.sum` and `.count`, without buckets. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
@@ -1251,9 +1292,15 @@ two groups of series, each its own check instance in the label:
   at about the bucket's lower bound;
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
-  `process_role`) and `agnes.http.requests.count` (the same plus `status`).
+  `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx
+  only: `exclude_metrics_by_labels` in the label drops every status not
+  starting with 5, so a count by route comes from `.duration.count`).
   `path_template` is the matched route template, so a dashboard reads latency
-  and errors per endpoint. The recorded duration is the time until the
+  and errors per endpoint. A page's first document load is labelled with the
+  page's route from `web/pages/` (`/admin/users`, `/catalog/{table_id}`) even
+  when the shell catch-all serves it; only a path no page matches stays
+  `/{full_path:path}`. Navigation inside the web app makes no document load,
+  so it shows up as the `/api/...` templates of the calls each page makes. The recorded duration is the time until the
   response headers are sent (the middleware stops the clock when the route
   returns), so a streamed body is not included; `sum / count` is the exact mean
   of that, including requests longer than the histogram's largest bucket
@@ -1261,7 +1308,7 @@ two groups of series, each its own check instance in the label:
   shipped: as a distribution they would cost five custom metrics per
   route-and-method combination and could not place anything above 10 s, while
   `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
-  combinations and 230 with status, so about 650 custom metrics. No
+  combinations, so about 400 custom metrics plus the few 5xx series. No
   percentiles or maximum per endpoint. The `replica` label is dropped; every
   module VM runs one app process.
 
@@ -1654,7 +1701,9 @@ One record per session:
 | `deployment_environment` | the instance label the logs and spans carry |
 | `conversation_start`, `conversation_end`, `duration_seconds` | first and last message timestamps |
 | `turn_count`, `message_count`, `tool_call_count`, `tool_calls_sequence` | derived from messages and parts |
-| `llm_run_count`, `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost`, `primary_model`, `provider` | summed from the session's `llm_calls` rows; fallback to `chat_messages` token columns when no `llm_calls` row exists |
+| `llm_run_count` | the session's completed (`ok`) `llm_calls` rows; failed and interrupted calls are not counted |
+| `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
+| `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
 | `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
 | `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
@@ -1809,7 +1858,7 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 |---|---|---|
 | Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
-| Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
+| Recent lists | `llm_errors_recent`, `llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures, chat turns and sessions, one row each, with opaque trace, span, turn, session, correlation and job ids; `llm_error_links_recent` joins a failed call to its turn and counts the calls of the same purpose around it, `turn_outcomes_recent` gives each turn's outcome and total call cost (private conversations left out); no account, prompt or response |
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
 | Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_checks_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only, with the sample size and cost of each proposal's latest check and, per day, how many check evaluations ended with both arms at 0 %; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
@@ -1862,9 +1911,9 @@ all its columns through the Storage import service: the daily tables are deleted
 for this instance's recent days and re-sent, so a status that moved leaves no
 stale row, and the snapshot and list tables are upserted (the `_active` list is replaced like a daily table). Each table has its own
 watermark, so one failing table neither stops the others nor widens their
-windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
+windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`, `project_id`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. A token starting with `kbc_pat_` (a Keboola personal access token) is sent as `Authorization: Bearer <token>` with `X-KBC-ProjectId: <ops_export.project_id>` to both Storage hosts, so `project_id` is then required (`422 project_id_required` on provisioning and on `PUT .../token`; the run refuses with `reason=project_id_required`); any other token is sent as `X-StorageApi-Token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. `llm_routes` is computed from the model-routing settings and the last 30 days of the `llm_calls` ledger and written as a snapshot on every run: one row per tier (`route_kind` `tier`, the tier name in `workload`, the `model` it resolves to) and one row per workload and purpose (`route_kind` `route`, with the `model` it routes to, its `cascade_model`, the `source` that chose it, and its `format_failures` and `escalations`); the table is sent only while `llm_model_routing` is on, so its absence means routing is off, and each run appends one snapshot per UTC day (`as_of` is part of the key), the latest `as_of` being the current routing. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

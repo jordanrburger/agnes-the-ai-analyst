@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
+_FALLBACK_MODEL = "claude-haiku-5-5"
 _EXT_MEDIA = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -29,10 +29,16 @@ def image_transcription_enabled() -> bool:
     return bool(switch_value("image_transcription"))
 
 
-def _model() -> str:
+def legacy_model() -> str:
     from connectors.llm.factory import resolve_model_tier
 
     return resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
+
+
+def _model() -> str:
+    from connectors.llm.routing import route_model
+
+    return route_model("vision", "image_caption", legacy_model=legacy_model())
 
 
 def vision_available() -> bool:
@@ -99,6 +105,7 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
             resp = client.messages.create(
                 model=model,
                 max_tokens=4096,
+                thinking={"type": "disabled"},
                 messages=[
                     {
                         "role": "user",

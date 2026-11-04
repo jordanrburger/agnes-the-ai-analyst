@@ -109,7 +109,7 @@ export const Composer = ({
   return (
     <div
       style={chatColumn}
-      className={`tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()

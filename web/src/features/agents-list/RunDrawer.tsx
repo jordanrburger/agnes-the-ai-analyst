@@ -26,6 +26,7 @@ import { fixesConnection, plainError } from './errors'
 import { agentDisplayName, answerHref, type AgentIndexRow } from './model'
 import { Transcript } from './Transcript'
 import { elapsed } from './when'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export const runLabel = (status: string, reportKind?: ReportKind | null) =>
   runStatus(status, reportKind).label
@@ -234,7 +235,7 @@ export function RunDrawer({
         : took
           ? `Took ${took}`
           : null,
-      run.cost_usd ? `$${Number(run.cost_usd).toFixed(2)}` : null,
+      run.cost_usd ? formatUsd(Number(run.cost_usd)) : null,
     ]
       .filter(Boolean)
       .join(' · ')
@@ -352,7 +353,7 @@ export function RunDrawer({
                     variant="invisible"
                     size="icon-sm"
                     aria-label="Newer run"
-                    disabled={at <= 0}
+                    disabledReason={at <= 0 ? 'This is the newest run.' : undefined}
                     onClick={() => step(-1)}
                   >
                     <ChevronUpIcon aria-hidden size={16} />
@@ -361,7 +362,9 @@ export function RunDrawer({
                     variant="invisible"
                     size="icon-sm"
                     aria-label="Older run"
-                    disabled={at < 0 || at >= siblings.length - 1}
+                    disabledReason={
+                      at < 0 || at >= siblings.length - 1 ? 'This is the oldest run.' : undefined
+                    }
                     onClick={() => step(1)}
                   >
                     <ChevronDownIcon aria-hidden size={16} />

@@ -23,6 +23,7 @@ class OpsExportStatus(BaseModel):
     provisioned_at: datetime | None
     endpoint_host: str | None
     bucket: str | None
+    project_id: str | None
     instance: str | None
     token_set: bool
     include_recent: bool
@@ -41,6 +42,7 @@ class OpsExportSetupBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=200)
     bucket: str = Field(min_length=1, max_length=120)
     instance_slug: str = Field(min_length=1, max_length=63)
+    project_id: str = Field(default="", max_length=64)
     token: str = Field(min_length=1, max_length=512, repr=False)
     interval_hours: int | None = Field(default=None, ge=1, le=168)
 

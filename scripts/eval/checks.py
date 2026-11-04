@@ -22,6 +22,8 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.a3r import evidence_block
 from scripts.eval.arms import AnthropicArm, ArmExecutionError, ChatSurface
+from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
+from scripts.eval.extraction_score import score_extraction, score_markdown
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn
@@ -41,7 +43,7 @@ from src.corporate_memory.check_scoring import (
     score_evaluation,
 )
 from src.llm_pricing import aggregate_cost_usd, call_cost_usd
-from src.tool_call_capture import ToolCall
+from src.tool_call_capture import ToolCall, bare_tool_name
 
 TIER_PROPOSAL = "proposal"
 TIER_COMPARISON = "comparison"
@@ -107,6 +109,28 @@ REGISTRY_KEYS = (
     "size_bytes",
     "md5",
 )
+GRAPH_KIND = "graph"
+GRAPH_TOOLS = frozenset(
+    {
+        "graph_search",
+        "graph_type_map",
+        "graph_facets",
+        "graph_neighbors",
+        "graph_claims",
+        "graph_edges",
+        "fact_search",
+        "fact_type_map",
+        "fact_facets",
+        "fact_neighbors",
+        "fact_claims",
+        "fact_edges",
+    }
+)
+_GRAPH_COMMAND = re.compile(r"\bagnes\s+graph\b|/api/(?:graph|facts)/")
+_GRAPH_CONTENT_KEYS = ("subjects", "nodes", "edges", "claims", "types", "edge_types", "facets")
+GRAPH_USE_OK = "ok"
+GRAPH_USE_RARE = "graph_rarely_used"
+GRAPH_USE_OFF_ARM = "graph_off_arm_used_graph"
 _CASE_ID = re.compile(r"^(?=.{1,200}$)[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
 _CLAIM = re.compile(r"EXPECTED CLAIM:\n(.*?)\nANSWER:\n(.*)\nEND DATA", re.DOTALL)
 
@@ -184,6 +208,8 @@ class CheckResult:
     grounded: dict[str, float | None] = field(default_factory=dict)
     test: dict[str, Any] | None = None
     notes: tuple[str, ...] = ()
+    graph_tool_use: dict[str, Any] | None = None
+    extraction_score: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -220,6 +246,7 @@ class Settings:
     seed: int
     estimate: dict[str, int]
     test_bars: dict[str, float] = field(default_factory=lambda: dict(TEST_BARS))
+    graph_min_candidate_share: float | None = None
 
 
 BASELINE_STACK = "stack"
@@ -631,6 +658,9 @@ def settings_from(lock: Lock) -> Settings:
         seed=int(raw.get("seed") or 0),
         estimate={**DEFAULT_ESTIMATE, **{k: int(v) for k, v in (raw.get("estimate") or {}).items()}},
         test_bars={**TEST_BARS, **{k: float(v) for k, v in (thresholds.get("test_bars") or {}).items()}},
+        graph_min_candidate_share=(
+            float(thresholds["graph_tool_use"]["min_candidate_share"]) if thresholds.get("graph_tool_use") else None
+        ),
     )
 
 
@@ -1043,10 +1073,82 @@ def _by_case(answers: Iterable[Answer]) -> dict[tuple[str, str], list[Answer]]:
     return out
 
 
+def _is_graph_call(name: str, arguments: Mapping[str, Any] | None = None) -> bool:
+    if bare_tool_name(name) in GRAPH_TOOLS:
+        return True
+    return bool(_GRAPH_COMMAND.search(str((arguments or {}).get("command") or "")))
+
+
+def _graph_payload_has_content(value: Any) -> bool:
+    if isinstance(value, str):
+        try:
+            return _graph_payload_has_content(json.loads(value))
+        except ValueError:
+            return False
+    if isinstance(value, list):
+        return any(_graph_payload_has_content(item) for item in value)
+    if not isinstance(value, dict):
+        return False
+    if any(value.get(key) for key in _GRAPH_CONTENT_KEYS):
+        return True
+    return any(_graph_payload_has_content(value.get(key)) for key in ("structuredContent", "content", "text"))
+
+
+def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:
+    done = [a for a in answers if not a.error]
+    called = [a for a in done if any(_is_graph_call(c.name, c.arguments) for c in a.tool_calls)]
+    answered = [
+        a
+        for a in done
+        if any(
+            _is_graph_call(str(r.get("tool") or "")) and not r.get("is_error") and _graph_payload_has_content(r.get("content"))
+            for r in a.tool_results
+        )
+    ]
+    return {
+        "answers": len(done),
+        "called_graph_tool": len(called),
+        "got_graph_result": len(answered),
+        "share_got_graph_result": round(len(answered) / len(done), 4) if done else None,
+    }
+
+
+def graph_tool_use(baseline: Sequence[Answer], candidate: Sequence[Answer], *, min_candidate_share: float) -> dict[str, Any]:
+    off, on = _arm_graph_use(baseline), _arm_graph_use(candidate)
+    finding = GRAPH_USE_OK
+    reading = "both arms behaved as designed: graph-off made no graph call and graph-on used the graph"
+    if off["called_graph_tool"]:
+        finding = GRAPH_USE_OFF_ARM
+        reading = f"the graph-off arm called a graph tool in {off['called_graph_tool']} answers, so the arms are not distinct"
+    elif not on["answers"] or (on["share_got_graph_result"] or 0.0) < min_candidate_share:
+        finding = GRAPH_USE_RARE
+        reading = (
+            f"graph-on got a graph result in {on['got_graph_result']} of {on['answers']} answers, under the locked "
+            f"{min_candidate_share:.0%}, so no difference here means the agent did not use the graph, "
+            "not that the graph has no value"
+        )
+    return {
+        ARM_BASELINE: off,
+        ARM_CANDIDATE: on,
+        "min_candidate_share": min_candidate_share,
+        "finding": finding,
+        "reading": reading,
+    }
+
+
 def standing_line(test: Mapping[str, Any]) -> str:
     return (
         f"- **Test verdict:** `{test['verdict']}`, mean {test['mean_diff']:+.3f} "
         f"interval [{test['low']:+.3f}, {test['high']:+.3f}] over {test['n_questions']} cases, bar {test['bar']:+.2f}"
+    )
+
+
+def graph_use_line(use: Mapping[str, Any]) -> str:
+    off, on = use[ARM_BASELINE], use[ARM_CANDIDATE]
+    return (
+        f"- **Graph tool use (`{use['finding']}`):** graph-off {off['called_graph_tool']} of {off['answers']} answers "
+        f"called a graph tool; graph-on {on['called_graph_tool']} of {on['answers']} called one and "
+        f"{on['got_graph_result']} got a result. {use['reading']}."
     )
 
 
@@ -1061,6 +1163,7 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Regression drop:** {result.regression_drop} interval {result.regression_interval}",
         f"- **Judge agreement:** {result.judge_agreement}",
         *([standing_line(result.test)] if result.test else []),
+        *([graph_use_line(result.graph_tool_use)] if result.graph_tool_use else []),
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
@@ -1072,7 +1175,10 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Baseline fingerprint:** `{result.baseline_fingerprint}`",
     ]
     lines += [f"- {note}" for note in result.notes]
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    if result.extraction_score:
+        text += "\n" + score_markdown(result.extraction_score)
+    return text
 
 
 def write_outputs(out: Path, result: CheckResult, answers: Sequence[Answer]) -> None:
@@ -1167,9 +1273,28 @@ def run_check(
             region=request.vertex_region,
         )
     driver, tokens = connect(request.base_url, request.instance_dir, transport=transport)
+    if kind.name == GRAPH_KIND:
+        try:
+            require_graph_on(driver, lock)
+        except BuildRefused as exc:
+            raise CheckRefused(str(exc)) from exc
     missing = sorted({c.asker for c in cases.values()} - set(tokens))
     if missing:
-        raise CheckRefused(f"askers not provisioned on the stack: {', '.join(missing)}; provision the company first")
+        raise CheckRefused(
+            f"askers not provisioned on the stack: {', '.join(missing)}; provision the company first "
+            "(`run_eval load-build` does it for a lock that pins a build)"
+        )
+    extraction_block: dict[str, Any] | None = None
+    if kind.name == GRAPH_KIND:
+        if settings.graph_min_candidate_share is None:
+            raise CheckRefused(f"{lock.path.name} sets no thresholds.graph_tool_use.min_candidate_share")
+        try:
+            built = require_built_graph(driver, tokens, lock, {c.asker for c in cases.values()}, scripted=scripted)
+        except BuildRefused as exc:
+            raise CheckRefused(str(exc)) from exc
+        fixture = load_fixture(lock)
+        extraction_block = score_extraction(fixture.facts, built.extracted, fixture.heldout_facts)
+        extraction_block["build_provider"] = built.manifest.get("provider")
     ensure_askers_group(driver, (c.asker for c in cases.values()))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
     baseline_slug = kind.baseline_slug(settings.eval_agent)
@@ -1338,6 +1463,13 @@ def run_check(
         verdict = decide_proposal(results, leaks, margin=settings.margin)
     if candidate_arm.error:
         verdict = replace(verdict, status="unverified", reason="error")
+    tool_use: dict[str, Any] | None = None
+    if kind.name == GRAPH_KIND and settings.graph_min_candidate_share is not None:
+        tool_use = graph_tool_use(baseline, candidate, min_candidate_share=settings.graph_min_candidate_share)
+        if tool_use["finding"] == GRAPH_USE_OFF_ARM:
+            verdict = replace(verdict, status="unverified", reason="arms_not_distinct")
+        if verdict.test is not None and tool_use["finding"] != GRAPH_USE_OK:
+            verdict = replace(verdict, test={**verdict.test, "caveat": tool_use["reading"]})
     ungraded = sum(1 for a in answers if a.graded is None)
     result = replace(
         verdict,
@@ -1360,6 +1492,8 @@ def run_check(
             ARM_CANDIDATE: _grounded_share(candidate),
         },
         notes=tuple(notes),
+        graph_tool_use=tool_use,
+        extraction_score=extraction_block,
     )
     if request.out is not None:
         write_outputs(request.out, result, answers)

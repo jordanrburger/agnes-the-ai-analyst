@@ -43,8 +43,9 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - vip = true
-    - vip flag
+    - vip customers get free
+    - vip = true in the customers table
+    - free return shipping goes to
     tables:
     - customers
     metrics: []
@@ -56,8 +57,9 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - vip = true
-    - vip flag
+    - vip customers get free
+    - vip = true in the customers table
+    - free return shipping goes to
     tables:
     - customers
     metrics: []
@@ -69,8 +71,9 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - vip = true
-    - vip flag
+    - vip customers get free
+    - vip = true in the customers table
+    - free return shipping goes to
     tables:
     - customers
     metrics: []

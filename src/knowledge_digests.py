@@ -156,14 +156,14 @@ def _make_extractor():
     it explicitly (fail-visible, not fail-silent, #176 precedent).
     """
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("knowledge", purpose="digest", ai_config=ai_config)
 
 
 # ── fingerprint ──────────────────────────────────────────────────────────

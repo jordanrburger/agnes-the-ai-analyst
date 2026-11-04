@@ -93,7 +93,7 @@ def test_view_as_keeps_404(hosts, monkeypatch):
 def test_reader_host_document_routes_redirect(hosts):
     reader = _reader_session(hosts)
     _revoke()
-    for path in (f"/p/{SHARE}", f"/p/{SHARE}/review"):
+    for path in (f"/p/{SHARE}", f"/p/{SHARE}/review", f"/p/{SHARE}/pages/research"):
         response = reader.get(path, headers=_browser(), follow_redirects=False)
         assert response.status_code == 302, path
         assert response.headers["location"] == f"{MAIN_URL}{PAGE}"
@@ -102,7 +102,17 @@ def test_reader_host_document_routes_redirect(hosts):
 def test_reader_host_other_routes_keep_404(hosts):
     reader = _reader_session(hosts)
     _revoke()
-    for path in (f"/p/{SHARE}/raw", f"/p/{SHARE}/meta", f"/p/{SHARE}/export/markdown", f"/p/{SHARE}/source"):
+    for suffix in (
+        "/raw",
+        "/meta",
+        "/export/markdown",
+        "/source",
+        "/pages/research/v/1",
+        "/pages/research/raw",
+        "/pages/research/v/1/raw",
+        "/pages/research/export/markdown",
+    ):
+        path = f"/p/{SHARE}{suffix}"
         response = reader.get(path, headers=_browser(), follow_redirects=False)
         assert response.status_code == 404, path
 

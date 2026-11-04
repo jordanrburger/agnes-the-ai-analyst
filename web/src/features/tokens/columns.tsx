@@ -186,17 +186,17 @@ const TRASH_SVG = (
 export function tokenRowActions(
   t: AdminToken,
   onRevoke: (t: AdminToken) => void,
-  disabled: boolean,
+  pending: boolean,
 ) {
   const email = ownerEmailOf(t)
   return (
     <button
       type="button"
       className="revoke-btn"
-      style={disabled || t.revoked_at ? REVOKE_BUTTON_DISABLED : REVOKE_BUTTON}
-      disabled={disabled || Boolean(t.revoked_at)}
+      style={pending || t.revoked_at ? REVOKE_BUTTON_DISABLED : REVOKE_BUTTON}
+      disabled={pending || Boolean(t.revoked_at)}
       aria-label={`Revoke token ${t.name} owned by ${email}`}
-      title="Revoke token"
+      title={t.revoked_at ? 'Already revoked' : 'Revoke token'}
       onClick={() => onRevoke(t)}
     >
       {TRASH_SVG}

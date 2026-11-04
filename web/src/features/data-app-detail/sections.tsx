@@ -78,6 +78,8 @@ import {
   type DataAppPatchResult,
   type DataAppTable,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -115,10 +117,10 @@ const IDLE_TIMEOUT_CUSTOM = 'custom'
 function formatIdleTimeout(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return hours === 1 ? '1 hour' : `${hours} hours`
+    return pluralize(hours, 'hour')
   }
   const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  return pluralize(minutes, 'minute')
 }
 
 const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
@@ -786,7 +788,8 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         <Button
           type="submit"
           variant={save.isPending || !name || !value ? 'secondary' : 'primary'}
-          disabled={save.isPending || !name || !value}
+          disabled={save.isPending}
+          disabledReason={!name ? 'Enter a name.' : !value ? 'Enter a value.' : undefined}
         >
           {secret ? 'Save secret' : 'Save variable'}
         </Button>
@@ -855,12 +858,6 @@ function FileThumbnail({ file }: { file: DataAppFile }) {
   )
 }
 
-function bytesLabel(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function FilesSection({
   api,
   app,
@@ -874,6 +871,7 @@ export function FilesSection({
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
   const [destPath, setDestPath] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   const { query: list, unavailableReason } = useFilesQuery(api, app.slug)
   const unavailable = unavailableReason !== null
@@ -895,6 +893,7 @@ export function FilesSection({
   const remove = useMutation({
     mutationFn: (path: string) => client.deleteFile(app.slug, path),
     onSuccess: () => {
+      setDeleting(null)
       toast('File deleted', 'success')
       return invalidate()
     },
@@ -903,7 +902,7 @@ export function FilesSection({
 
   const columns: Column<DataAppFile>[] = [
     { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
-    { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
+    { id: 'size', header: 'Size', cell: (f) => formatBytes(f.size_bytes) },
     { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
     { id: 'updated', header: 'Updated', cell: (f) => <Timestamp value={f.updated_at} /> },
     {
@@ -915,7 +914,7 @@ export function FilesSection({
           size="small"
           disabled={remove.isPending}
           label={`Delete file ${f.path}`}
-          onClick={() => remove.mutate(f.path)}
+          onClick={() => setDeleting(f.path)}
         >
           <Trash2 aria-hidden size={14} />
         </IconButton>
@@ -1039,12 +1038,31 @@ export function FilesSection({
           <Button
             type="submit"
             variant="primary"
-            disabled={upload.isPending || !picked || !destPath.trim()}
+            disabled={upload.isPending}
+            disabledReason={
+              !picked
+                ? 'Choose a file first.'
+                : !destPath.trim()
+                  ? 'Enter where to put it.'
+                  : undefined
+            }
           >
             {upload.isPending ? 'Uploading…' : 'Upload'}
           </Button>
         </form>
       )}
+      <ConfirmAction
+        open={deleting !== null}
+        title={`Delete ${deleting ?? ''}?`}
+        body="The app can no longer read it, and its link stops working. This cannot be undone."
+        confirmLabel="Delete file"
+        busyLabel="Deleting…"
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting)
+        }}
+      />
     </div>
   )
 }

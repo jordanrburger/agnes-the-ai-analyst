@@ -401,6 +401,11 @@ use `require_collection_edit`, which runs the read gate first and then
 `{"reason": "collection_edit_required", "collection_id", "hint"}`. The MCP
 tools reach these routes through REST and inherit the gate.
 
+Moving the last file out of a collection deletes the emptied collection and its
+grants only when the caller may delete it (its owner or an admin) and no source
+connection feeds it. For an edit grantee the empty collection stays with its
+owner.
+
 Restricted principals: an `AgentPrincipal` may edit only when the collection
 is in its intersection and its owner (and its caller, when it has one) can
 edit without the admin short-circuit; every other principal is read-only.
@@ -418,7 +423,8 @@ asking for `edit` answers the typed `501`.
 Collections are private to their creator by default — without a grant, only
 the owner (and admins on a full-surface credential, via god-mode; a
 narrowed `surface='stack'` admin credential reaches collections like any
-analyst) can see an upload, in every surface at
+analyst, so the Library offers it no Share or Manage control and the
+web-chat sandbox prompt does not name the collection) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
@@ -459,6 +465,19 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Admin routes and feature switches
+
+An admin route checks that the caller is an admin before it checks the
+route's feature switch. A non-admin gets `403` whether the feature is on or
+off, so an admin route never tells them which features are switched off; an
+admin gets the feature-off answer (`404 <feature>_disabled`, or
+`409 feature_disabled`). Put `Depends(require_admin)` first in the route's
+`dependencies`, or serve the admin routes of a feature from an admin router
+whose dependencies start with it; a router-level feature gate resolves before
+anything the route declares.
+`tests/test_route_auth_guard.py::test_admin_check_resolves_before_feature_gates_on_admin_routes`
+fails when anything other than authentication resolves before the admin check.
+
 ### Exists but not shared: what a refused caller learns
 
 A member who opens a table, data package, memory domain or data app that
@@ -476,9 +495,9 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one) and `GET /api/v2/schema/{table_id}`
-with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line.
+unregistered one), and `GET /api/v2/schema/{table_id}` and
+`GET /api/v2/sample/{table_id}` with the MCP `schema` and `describe` tools and
+`agnes schema` (403 "not in your stack", 404 not found) draw the same line.
 
 Collections do not. A collection's slug is built from its name, and a folder
 is often named after a client, so confirming that a slug exists can disclose
@@ -492,6 +511,16 @@ open a collection but is neither its owner nor an admin keeps `PATCH` and
 `DELETE`'s 403 `collection_not_owned`. A non-admin who opens
 `/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
 when they can read the package.
+
+A metric draws the same line without naming its tables:
+`GET /api/metrics/{metric_id}` and `GET /api/chat/citation` with `kind=metric`
+answer 403 "Metric '<id>' reads data that is not shared with you" when the
+caller cannot read one of the metric's tables, and 404 (or `status: missing`)
+for an unknown metric. The metric approval routes refuse anyone but the
+metric's owner or an admin with 403 `approval_forbidden` first; an owner or
+admin who cannot read one of the tables gets the same metric sentence. The
+detail names only the metric id the caller sent, never the backing table,
+which the caller did not ask about and the metric list hides from them.
 
 `POST /api/query`, `/api/data/{table_id}/check-access`,
 `/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the

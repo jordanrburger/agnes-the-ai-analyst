@@ -15,7 +15,12 @@
 
 from __future__ import annotations
 
+import base64
+import zlib
 from pathlib import Path
+from random import Random
+from string import ascii_letters, digits
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -85,7 +90,6 @@ def test_a_reader_with_comments_closed_is_not(reader, reader_state, monkeypatch)
     assert 'data-may-comment="0"' in page
 
 
-
 def test_a_view_as_session_is_not(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, reader_menu=True, comments_open=True)
     page = _session(reader, ANALYST, view_as=True, viewer=ADMIN).get(f"/p/{SHARE}", headers=HTML).text
@@ -131,10 +135,81 @@ def _sign_in_through_handoff(shared_app, seeded_app, reader: TestClient, path: s
     return _mint_and_redeem(shared_app, seeded_app, reader)
 
 
-def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_app, reader, reader_state):
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "/review?v=2&t=abc",
+        "/v/1?"
+        + urlencode(
+            {
+                "space": "parent-share",
+                "q": "漢" * 200,
+                "space_q": "🌍" * 200,
+                "space_offset": 100000,
+                "space_limit": 100,
+                "space_position": 10000000,
+            }
+        ),
+    ],
+)
+def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_app, reader, reader_state, suffix):
     reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
-    location = _sign_in_through_handoff(shared_app, seeded_app, reader, f"/p/{SHARE}/review?v=2&t=abc")
-    assert location == f"/p/{SHARE}/review?v=2&t=abc"
+    destination = f"/p/{SHARE}{suffix}"
+    location = _sign_in_through_handoff(shared_app, seeded_app, reader, destination)
+    assert location == destination
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"/p/otherShare/review",
+        b"https://untrusted.invalid/",
+        b"x" * 100000,
+        b"\xff",
+    ],
+)
+def test_long_handoff_continuation_invalid_cookie_stays_on_its_artifact(
+    shared_app, seeded_app, reader, reader_state, payload, monkeypatch
+):
+    from app.coordination.factory import coordination
+
+    reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
+    path = f"/p/{SHARE}/v/1?" + urlencode({"space_q": "🌍" * 200})
+    with monkeypatch.context() as guard:
+        guard.setattr(
+            coordination(), "kv_set", lambda *args, **kwargs: pytest.fail("a sign-in challenge wrote KV state")
+        )
+        challenge = reader.get(path, headers=HTML)
+    assert challenge.status_code == 401
+    assert all(len(header) < 4096 for header in challenge.headers.get_list("set-cookie"))
+    cookie = "z." + base64.urlsafe_b64encode(zlib.compress(payload)).decode("ascii").rstrip("=")
+    reader.cookies.set(HANDOFF_RETURN_COOKIE, cookie, domain=HOST)
+    assert _mint_and_redeem(shared_app, seeded_app, reader) == f"/p/{SHARE}"
+
+
+def test_compressed_continuation_is_bounded_and_rejects_malformed_streams():
+    from app.artifacts.reader_auth import decode_return_cookie, encode_return_cookie
+
+    query = urlencode(
+        {
+            "q": "".join(chr(0x10000 + i) for i in range(200)),
+            "space_q": "".join(chr(0x1F300 + i) for i in range(200)),
+        }
+    )
+    destination = f"/p/{SHARE}/v/1?space=parent-share&{query}"
+    encoded = encode_return_cookie(destination, SHARE)
+    assert encoded is not None and len(encoded) <= 3500
+    assert decode_return_cookie(encoded, SHARE) == destination
+    stream = zlib.compress(destination.encode("ascii"))
+    for malformed in (
+        "z.!",
+        "z." + "A" * 3500,
+        "z." + base64.urlsafe_b64encode(stream[:-1]).decode("ascii"),
+        "z." + base64.urlsafe_b64encode(stream + b"trailing").decode("ascii"),
+    ):
+        assert decode_return_cookie(malformed, SHARE) is None
+    random_query = "".join(Random(23).choices(ascii_letters + digits, k=8000))
+    assert encode_return_cookie(f"/p/{SHARE}?q={random_query}", SHARE) is None
 
 
 def test_sign_in_on_the_document_itself_still_lands_there(shared_app, seeded_app, reader, reader_state):
@@ -170,19 +245,8 @@ def test_a_planted_return_cookie_cannot_leave_the_artifact(shared_app, seeded_ap
         "/p/sharE1/review?next=https://evil.example",
         "/p/sharE1/review\r\nLocation: https://evil.example",
         "/p/sharE1/" + "a" * 2048,
+        "/p/sharE1?q=" + "a" * 8192,
     ],
 )
 def test_the_return_path_is_refused_unless_it_stays_in_this_artifact(value):
     assert safe_return_path(value, SHARE) is None
-
-
-# -- 3. one role vocabulary in People & access --------------------------------
-
-
-def test_a_newly_added_group_uses_the_same_role_labels():
-    js = (STATIC / "js" / "artifacts.js").read_text()
-    assert 'const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };' in js
-    assert "opt.textContent = LEVEL_LABELS[lv];" in js
-    assert "lv.charAt(0).toUpperCase()" not in js
-    template = (ROOT / "app" / "web" / "templates" / "artifact_detail.html").read_text()
-    assert "'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor'" in template

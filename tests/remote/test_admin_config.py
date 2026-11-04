@@ -39,6 +39,11 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
+    "artifact_space_map": (
+        "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
+        "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
+    ),
+    "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -58,6 +63,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
     "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
@@ -84,6 +90,7 @@ EXCLUDED_FROM_SWEEP = {
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
+    "llm_model_routing": "adds no route; it only changes which model a server-side LLM call resolves to while the other tests make them",
 }
 
 
@@ -143,7 +150,16 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
+    "agent_exchanges": SweptFlag(
+        ("features", "agent_exchanges_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+    ),
+    "agent_handoffs": SweptFlag(
+        ("features", "agent_handoffs_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
+    ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
+    "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -199,7 +215,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "graph": SweptFlag(
         ("graph", "enabled"),
-        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="facts_disabled"),),
+        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="graph_disabled"),),
     ),
     "sharepoint": SweptFlag(
         ("sharepoint", "enabled"),
@@ -328,6 +344,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_usage_numbers": SweptFlag(
+        ("features", "home_usage_numbers"),
+        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
+        surface_needs_on=("home_dashboard", "artifacts"),
+    ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
         (
@@ -344,10 +365,20 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
+    "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
+    "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
+    ),
+    "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
+    "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
+    "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
+    "issue_participants": SweptFlag(("features", "issue_participants")),
+    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
+    "issue_duplicates": SweptFlag(
+        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
     ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
@@ -407,6 +438,14 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
     ),
+    "session_analysis_skill_proposals": SweptFlag(
+        ("session_analysis", "skill_proposals", "enabled"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings"),
+    ),
+    "session_analysis_skill_apply": SweptFlag(
+        ("session_analysis", "skill_proposals", "apply"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings", "session_analysis_skill_proposals"),
+    ),
     "agent_instruction_proposals": SweptFlag(
         ("features", "agent_instruction_proposals"),
         inert_while_off=("session_analysis", "session_analysis_topic_findings"),
@@ -433,6 +472,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
+    "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
 }
 
 

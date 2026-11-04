@@ -30,7 +30,6 @@ export {
   type AgentNameProps,
   type PersonNameProps,
 } from './Identity'
-export { copyText } from './copy'
 export { RowMenu, type RowMenuItem, type RowMenuProps } from './RowMenu'
 export { SortHeader, type SortHeaderProps, type SortOrder } from './SortHeader'
 export { MetricLabel, type MetricLabelProps } from './MetricLabel'

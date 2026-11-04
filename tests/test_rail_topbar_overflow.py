@@ -25,6 +25,8 @@ import pytest
 
 from app.auth import access
 
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_CSS = ROOT / "app/web/static/css/rail.css"
 

@@ -288,6 +288,40 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
     },
+    "query.internal_max_concurrent": {
+        "label": "Built-in table queries at once",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to its memory limit, so raise it only together with the app's memory limit.",
+    },
+    "query.internal_memory_limit_mb": {
+        "label": "Built-in table query memory",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MB",
+        "control": "number",
+        "help": "Memory DuckDB may use for one query over built-in tables before it spills to disk.",
+    },
+    "query.internal_max_queued": {
+        "label": "Built-in table queries waiting",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may wait for a free slot. One more is refused at once with 429.",
+    },
+    "query.internal_queue_timeout_s": {
+        "label": "Built-in table query wait",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "control": "number",
+        "help": "How long a query over built-in tables waits for a free slot before it is refused with 429, never longer than the query timeout.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -314,6 +348,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
+    },
+    "chat.vertex_background_model": {
+        "label": "Model for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
+        "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
+        "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
+        "the next chat session.",
     },
     "chat.broker_admin_reads": {
         "label": "Admin reads inside chat sandbox",
@@ -677,6 +723,15 @@ FIELDS: dict[str, _Field] = {
         "overdue until the sweep next runs.",
         "control": "text",
     },
+    "telemetry.export_statement_timeout_s": {
+        "label": "Telemetry export time limit",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long each database read of a telemetry export may take before it "
+        "fails with a timeout. 0 removes the limit.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -704,6 +759,29 @@ FIELDS: dict[str, _Field] = {
         "unit": "backups",
         "help": "How many nightly backups of Agnes's own settings and records are kept.",
         "control": "number",
+    },
+    "backup.daily_schedule": {
+        "label": "Daily backup time",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When the nightly backup and its quick restore check run, as a systemd calendar "
+        "expression. The time is UTC unless the expression names another time zone.",
+    },
+    "backup.full_restore_schedule": {
+        "label": "Full restore test schedule",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When and how often the newest backup is restored in full, as a systemd calendar "
+        "expression. The default runs every Sunday at 19:00 UTC.",
+    },
+    "backup.quick_check_skip_table_data": {
+        "label": "Tables skipped by the quick check",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
@@ -939,6 +1017,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
     },
+    "ops_export.project_id": {
+        "label": "Storage project id",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The Storage project id: the numeric id of the Keboola project that holds the bucket. Needed when the Storage token is a "
+        "personal access token (kbc_pat_...), which is sent as a Bearer token with this project id; "
+        "leave empty for a bucket-scoped token. Fixed once the export is provisioned.",
+    },
     "ops_export.interval_hours": {
         "label": "Export every",
         "area": "integrations",
@@ -1084,6 +1171,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
         "cap deletes one before starting another.",
+    },
+    "artifacts.limits.max_transfer_bytes": {
+        "label": "Largest artifact ZIP",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact ZIP export or import may hold, 1 MiB to 4 GiB. An export over it "
+        "is refused.",
+    },
+    "artifacts.limits.max_transfer_manifest_bytes": {
+        "label": "Largest artifact ZIP metadata",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes the metadata part of one artifact ZIP (comments, replies, decisions, version "
+        "records) may hold, 1 MiB to 1 GiB. An export over it is refused.",
     },
     "artifacts.limits.max_working_copy_bytes": {
         "label": "Largest working copy",
@@ -1443,6 +1546,20 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
+    },
+    "session_analysis.skill_proposals.enabled": {
+        "label": "Draft skills for failing Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each Topic check, decide for every Topic where work keeps failing whether a missing procedure is the cause and, if so, draft a skill for an admin to review on the Improvement page. Nothing is applied. One LLM call per flagged Topic. Off by default.",
+    },
+    "session_analysis.skill_proposals.apply": {
+        "label": "Check and publish drafted skills",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Run each drafted skill on the default agent with and without it, inside the daily check budget, and let an admin publish an approved one to the Store for the groups they pick. Nothing is published without an admin. Off by default.",
     },
     "session_analysis.findings.agent.gap_points": {
         "label": "Success gap that flags an agent",
@@ -1935,6 +2052,15 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
+    "features.library_upload_scan_ocr": {
+        "label": "Read scanned PDFs uploaded to collections",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
+        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
@@ -2069,7 +2195,17 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. "
+        "Left unset, it comes with the new look. Off: people land in Chat.",
+        "control": "toggle",
+    },
+    "features.home_usage_numbers": {
+        "label": "Usage numbers on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
+        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2077,7 +2213,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Navigation & home",
         "tier": "advanced",
-        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it. "
+        "It includes the Home page unless Home page is set on its own.",
         "control": "seg",
         "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },
@@ -2316,6 +2453,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.unsaved_changes_guard": {
+        "label": "Ask before discarding typed input",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
+        "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -2334,6 +2480,25 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_precision_notice": {
+        "label": "Mark partitioned Keboola tables whose numbers lose precision",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
+        "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.native_table_definition_push": {
+        "label": "Use the native Keboola table definition",
+        "area": "integrations",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "The metadata push writes the saved column descriptions into the Keboola table definition, and "
+        "the connector reads the column types of a typed table from it instead of the column metadata. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.issue_triage": {
         "label": "Triage issue reports before the support tracker",
         "area": "integrations",
@@ -2342,6 +2507,65 @@ FIELDS: dict[str, _Field] = {
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
         "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
         "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_responders": {
+        "label": "Responder queues for issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
+        "to their group on My reports, and can reassign them. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_withdraw": {
+        "label": "Withdraw issue reports from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
+        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
+        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_relink": {
+        "label": "Send released issue reports back to the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
+        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
+        "intake that takes relinks. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_participants": {
+        "label": "Participants on issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
+        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_awaiting_reporter": {
+        "label": "Mark issue reports as waiting on the reporter",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_duplicates": {
+        "label": "Mark issue reports as duplicates",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
+        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
+        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
         "control": "toggle",
     },
     "issue_triage.model": {
@@ -2474,7 +2698,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Navigation & home",
         "tier": "advanced",
         "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. Off by default, which keeps the menu as it is today.",
+        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -3589,6 +3813,55 @@ FIELDS: dict[str, _Field] = {
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
         "control": "toggle",
     },
+    "features.llm_model_routing_enabled": {
+        "label": "Route AI calls by task",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Lets each AI call take its model from the routes and tiers you set, so light tasks can use a "
+        "cheaper model and hard ones a stronger one. Also lets Agnes repeat a sample of agent runs that only read "
+        "data in the background on other models and compare the answers (shadow runs), once a sample rate and a "
+        "daily budget are set; nothing is shown to people. Off by default.",
+        "control": "toggle",
+    },
+    "agent_review.reviewer_model": {
+        "label": "Run review model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that checks an agent run's answer before it is delivered. Set here for the whole "
+        "instance, never taken from the agent's own model setting; a model route for agent_review/run_review wins.",
+    },
+    "agent_review.shadow.sample_rate": {
+        "label": "Shadow run sample rate",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "Share of eligible agent runs, from 0 to 1, repeated as shadow runs. 0 turns them off.",
+    },
+    "agent_review.shadow.daily_budget_usd": {
+        "label": "Shadow run daily budget",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most all shadow runs, their reviews and the judge may spend in a UTC day. 0 turns them off.",
+    },
+    "agent_review.shadow.arms": {
+        "label": "Shadow run models",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "One shadow run per entry: a Claude model id, optionally followed by +review or +review@ and the "
+        "model id that reviews it.",
+    },
+    "agent_review.shadow.judge_model": {
+        "label": "Shadow run judge model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that compares a shadow run's answer with the real one.",
+    },
     "ai.model": {
         "label": "AI model",
         "area": "ai",
@@ -3629,6 +3902,41 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
+    },
+    "ai.tiers": {
+        "label": "Model tiers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "The model behind each tier: light, standard and heavy. An unset tier keeps "
+        "today's default. Used while Route AI calls by task is on.",
+    },
+    "ai.routes": {
+        "label": "Model routes",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Which tier or model each kind of AI work uses. Key a workload, or "
+        "workload/purpose; the value is a tier or a model id. Used while Route AI calls by task is on.",
+    },
+    "ai.cascades": {
+        "label": "Model cascades",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tier or model that reruns a call once when its "
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
+        "and a model with no built-in price needs one in Admin-set prices.",
+    },
+    "ai.prices": {
+        "label": "Admin-set prices",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "What a model with no built-in price costs, so its calls are not costed at Claude Opus "
+        "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
+        "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
+        "caching prompts.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -3822,6 +4130,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
         "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.artifact_space_reader": {
+        "label": "Published Spaces",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Spaces have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the Space. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "control": "toggle",
+    },
+    "features.artifact_space_map": {
+        "label": "Space maps",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers can explore Space structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Spaces.",
         "control": "toggle",
     },
     "features.artifact_knowledge_spaces": {
@@ -4332,6 +4658,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
+    "features.chief_of_staff_enabled": {
+        "label": "Give everyone a Chief of Staff",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Every person in the personal agent audience gets one personal agent of their own, lands on it after sign-in and reaches it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
+    },
     "personal_agent.model": {
         "label": "Personal agent model",
         "area": "server",
@@ -4496,13 +4829,22 @@ FIELDS: dict[str, _Field] = {
         "place, a laptop or a run in Agnes, may take it over.",
     },
     "features.knowledge_repository_capture": {
-        "label": "Deliver notes drawn from repositories",
+        "label": "Notes from repositories",
         "area": "knowledge",
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
-        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
-        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "help": "Reads each person's changed repository pages into their own personal notes after every push, and "
+        "delivers them only to their own private conversations on their default agent or an agent they own. Needs "
+        "repository hosting and chat user memory. Off by default.",
         "control": "toggle",
+    },
+    "knowledge_repository.capture_max_per_run": {
+        "label": "Notes per push",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "The most personal notes one push may add from a person's repository. The rest wait for the next "
+        "push or the person's own backfill.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
@@ -4552,6 +4894,76 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
+    },
+    "features.agent_exchanges_enabled": {
+        "label": "Let people's agents ask each other",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "One person's agent asks another person's agent, which answers within its owner's sharing rules. Off by default.",
+    },
+    "features.agent_handoffs_enabled": {
+        "label": "Let an agent hand work to its owner's other agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
+    },
+    "agent_exchanges.checkin_minutes": {
+        "label": "Minutes before an asking agent first reports back",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Minutes after a question until the asking agent first tells its owner how it stands. Later notes wait twice as long, at most 8 hours.",
+    },
+    "agent_exchanges.max_consults_per_run": {
+        "label": "Agents an answering agent may consult",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Other agents of its owner an answering agent may consult in one run.",
+    },
+    "agent_exchanges.max_per_day": {
+        "label": "Questions one agent may ask per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask other people's agents in 24 hours.",
+    },
+    "agent_exchanges.max_turns_per_thread": {
+        "label": "Questions per thread",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask in one thread of an Agent Channel.",
+    },
+    "agent_exchanges.wait_days": {
+        "label": "Days an asking agent waits for a reply",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Days the asking agent keeps watching the thread and posting status notes before it stops waiting for a reply.",
+    },
+    "agent_handoffs.max_open": {
+        "label": "Open handoffs per agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may have open at once.",
+    },
+    "agent_handoffs.max_per_day": {
+        "label": "Handoffs per agent per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may start in 24 hours.",
+    },
+    "agent_handoffs.wait_hours": {
+        "label": "Hours a task waits for handed-off work",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Hours a task that handed work off waits for the result before it continues without it.",
     },
     "chat_channels.max_members": {
         "label": "People per channel",
@@ -4636,6 +5048,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "How many times an agent may ask a contact about one task.",
+    },
+    "autonomous_agent.task_wait_max_days": {
+        "label": "Days ahead an agent may pause its task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The furthest an agent may put off its own task with task_wait, or wait for a reply from another person's agent or for work it handed off; a later time is refused.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
@@ -4781,6 +5200,20 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.auto_audience_hints": {
+        "label": "Knowledge applied automatically",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Which knowledge automatic approval may apply, by who it was learned to concern. Knowledge "
+        "about one person always waits for a reviewer. An item applied this way reaches who its proposal "
+        "names, usually everyone, without a reviewer narrowing it to a group.",
+        "control": "checks",
+        "option_labels": {
+            "org-wide": ["Everyone in the organization", ""],
+            "team": ["One team, group or project", ""],
+        },
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
@@ -4910,11 +5343,15 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
-    (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (
+        ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),
+        {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]},
+    ),
     (
         ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
         {"key": "company_decisions.enabled", "values": [True]},

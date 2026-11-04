@@ -472,6 +472,9 @@ def test_pending_uploads_without_configured_workspace_root(tmp_path, monkeypatch
 class _UploadOk:
     status_code = 200
 
+    def json(self) -> dict:
+        return {"status": "ok"}
+
 
 def test_pending_uploads_count_only_what_push_would_upload(tmp_path, monkeypatch):
     from cli.commands.doctor import _collect_workspace

@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import type { StatusTone } from '../../patterns/statusWords'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 
 export type Trigger = components['schemas']['TriggerOut']
 export type TriggerWithSecret = components['schemas']['TriggerWithSecretOut']
@@ -99,6 +101,8 @@ export const MESSAGES: Record<string, string> = {
   agent_not_found: 'This agent no longer exists on the server — reload the page.',
   tools_runtime_unavailable:
     'Tools only is off on this instance, so this agent keeps running in a sandbox.',
+  run_review_unavailable:
+    'Answer review is off on this instance, so this agent delivers its answers unreviewed.',
   not_available_to_agent_session: 'This can only be changed from an interactive login.',
 }
 
@@ -133,7 +137,7 @@ export function formatCost(value: number | string | null | undefined): string {
   if (value == null) return ''
   const n = Number(value)
   if (!Number.isFinite(n)) return ''
-  return `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`
+  return formatUsd(n, n < 0.01 && n > 0 ? 4 : 2)
 }
 
 export function addChips(list: readonly string[], draft: string): string[] {
@@ -373,15 +377,23 @@ export function approvalsSummary(working: readonly string[] | null, dirty: boole
 }
 
 export const staleText = (count: number): string =>
-  `${count} earlier approval${count === 1 ? ' is' : 's are'} for tools this agent can no longer reach. They stay inert and are kept unless you clear them.`
+  `${count} earlier ${pluralWord(count, 'approval is', 'approvals are')} for tools this agent can no longer reach. They stay inert and are kept unless you clear them.`
 
 export const areaMeta = (count: number, approved: number): string =>
-  `${count} tool${count === 1 ? '' : 's'}${approved ? ` · ${approved} approved` : ''}`
+  `${pluralize(count, 'tool')}${approved ? ` · ${approved} approved` : ''}`
 
 export type Runtime = 'sandbox' | 'tools'
 
+export type RunReview = 'off' | 'background' | 'always'
+
+const RUN_REVIEWS: readonly RunReview[] = ['off', 'background', 'always']
+
+export const runReviewOf = (value: unknown): RunReview =>
+  RUN_REVIEWS.find((option) => option === value) ?? 'off'
+
 export interface ExecForm {
   runtime: Runtime
+  runReview: RunReview
   template: string
   hosts: string[]
   hostsDraft: string
@@ -394,9 +406,14 @@ export interface ExecForm {
 const numberText = (value: number | null | undefined): string =>
   value == null ? '' : String(value)
 
-export function execFormFrom(profile: Execution['profile'] | null, runtime: Runtime): ExecForm {
+export function execFormFrom(
+  profile: Execution['profile'] | null,
+  runtime: Runtime,
+  runReview: RunReview = 'off',
+): ExecForm {
   return {
     runtime,
+    runReview,
     template: profile?.sandbox_template ?? '',
     hosts: [...(profile?.egress_allow ?? [])],
     hostsDraft: '',
@@ -419,6 +436,7 @@ export const execIsBlank = (form: ExecForm): boolean =>
 export function execPending(form: ExecForm, saved: ExecForm): boolean {
   if (form.hostsDraft.trim()) return true
   if (form.runtime !== saved.runtime) return true
+  if (form.runReview !== saved.runReview) return true
   return (
     form.template !== saved.template ||
     form.maxTurns.trim() !== saved.maxTurns ||
@@ -430,7 +448,7 @@ export function execPending(form: ExecForm, saved: ExecForm): boolean {
 }
 
 export const canResetExec = (form: ExecForm, data: Execution): boolean =>
-  (!!data.profile && !execIsBlank(form)) || form.runtime === 'tools'
+  (!!data.profile && !execIsBlank(form)) || form.runtime === 'tools' || form.runReview !== 'off'
 
 function optionalNumber(
   raw: string,
@@ -497,10 +515,12 @@ export function executionSummary(
   runtime: Runtime,
   toolsRuntime: boolean,
   dirty: boolean,
+  reviewed = false,
 ): string {
   if (!data) return '…'
-  const shown =
+  const base =
     toolsRuntime && runtime === 'tools' ? 'Tools only' : data.profile ? 'Customized' : 'Defaults'
+  const shown = reviewed ? `${base} · answers reviewed` : base
   return dirty ? `${shown} · not saved` : shown
 }
 
@@ -510,11 +530,19 @@ export function runtimeHint(runtime: Runtime): string {
     : 'Each scheduled, triggered, API and delegated run starts a sandbox with a shell, files, skills and plugins, like a chat.'
 }
 
+export function runReviewHint(runReview: RunReview): string {
+  if (runReview === 'background')
+    return 'A reviewer model checks the answer of every scheduled, triggered or background API run before it is delivered, and the agent revises it once if the reviewer finds a problem. Runs someone waits for are not reviewed. The review is paid from the run’s budgets.'
+  if (runReview === 'always')
+    return 'A reviewer model checks every answer before it is delivered, and the agent revises it once if the reviewer finds a problem. A run someone waits for takes longer, by one or two model calls. The review is paid from the run’s budgets.'
+  return 'Answers are delivered as the agent writes them. Turn it on to have a reviewer model check each answer first.'
+}
+
 export function runsSummary(rows: readonly Run[] | undefined, hasMore: boolean): string {
   if (!rows) return '…'
   if (!rows.length) return 'None yet'
   const asking = rows.filter((row) => row.asks_owner).length
-  if (asking) return `${asking} need${asking === 1 ? 's' : ''} you`
+  if (asking) return `${pluralize(asking, 'needs', 'need')} you`
   return `${rows.length}${hasMore ? '+' : ''} recent`
 }
 
@@ -582,6 +610,7 @@ export interface AgentFacts {
   model: string
   tokenBudgetMonthly: number | null
   runtime: Runtime
+  runReview: RunReview
   ownerUserId: string
   scoped: boolean
   policiedTables: { name: string; rowsVisible: number | null }[]
@@ -596,6 +625,7 @@ export function parseAgentFacts(raw: unknown): AgentFacts {
     model: text(row.model),
     tokenBudgetMonthly: budget > 0 ? budget : null,
     runtime: row.runtime === 'tools' ? 'tools' : 'sandbox',
+    runReview: runReviewOf(row.run_review),
     ownerUserId: text(row.owner_user_id),
     scoped: ['plugins_mode', 'connections_mode', 'tables_mode', 'memory_mode'].every(
       (field) => row[field] === 'selected',
@@ -615,8 +645,8 @@ export function parseAgentFacts(raw: unknown): AgentFacts {
   }
 }
 
-const usd = (n: number): string => `$${n.toFixed(2)}`
-const tokens = (n: number): string => n.toLocaleString('en-US')
+const usd = (n: number): string => formatUsd(n)
+const tokens = (n: number): string => formatNumber(n)
 
 export const dailyCap = (limits: DailyLimit | null | undefined): number => {
   const cap = Number(limits?.daily_cap_usd)
@@ -693,7 +723,7 @@ export function scopeItems(facts: Pick<AgentFacts, 'policiedTables' | 'collectio
       (table) =>
         `${table.name} (table) — ${
           table.rowsVisible != null
-            ? `only the ${table.rowsVisible} row${table.rowsVisible === 1 ? '' : 's'} you can see`
+            ? `only the ${pluralize(table.rowsVisible, 'row')} you can see`
             : 'filtered by an access policy'
         }`,
     ),

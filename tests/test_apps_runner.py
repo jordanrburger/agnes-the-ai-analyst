@@ -1,3 +1,5 @@
+import contextlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -29,23 +31,33 @@ class FakeVolumes:
     `networks_created`."""
 
     def __init__(self):
-        self.names: set[str] = set()
+        self.labels: dict[str, dict] = {}
+        self.created: list[str] = []
+
+    @property
+    def names(self) -> set[str]:
+        return set(self.labels)
 
     def get(self, name):
-        if name not in self.names:
+        if name not in self.labels:
             import docker.errors
 
             raise docker.errors.NotFound(name)
-        return _FakeVolume(name)
+        return _FakeVolume(self, name)
 
-    def create(self, name, **kw):
-        self.names.add(name)
-        return _FakeVolume(name)
+    def create(self, name, labels=None, **kw):
+        self.labels[name] = dict(labels or {})
+        self.created.append(name)
+        return _FakeVolume(self, name)
 
 
 class _FakeVolume:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, store, name):
+        self.store, self.name = store, name
+        self.attrs = {"Name": name, "Labels": store.labels[name] or None}
+
+    def remove(self, force=False):
+        del self.store.labels[self.name]
 
 
 class FakeDocker:
@@ -65,8 +77,6 @@ class FakeDocker:
         self.run_calls.append((image, kw))
         name = kw.get("name")
         if name is None:
-            # Anonymous, synchronous fixup container (e.g. the cache-volume
-            # chown in `_ensure_cache_volume`) — nothing to track by name.
             return None
         c = FakeContainer(name)
         self.by_name[name] = c
@@ -489,3 +499,91 @@ def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
     monkeypatch.setenv("APPS_RUNNER_DOCKER_TIMEOUT", "900")
     api._docker()
     assert seen.get("timeout") == 900
+
+
+TOKEN = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+
+
+def test_up_does_not_reuse_a_cache_volume_left_by_another_app(client):
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {"agnes.data-app": "app_deleted"}
+    stale = FakeContainer("agnes-dataapp-s")
+    fake.by_name["agnes-dataapp-s"] = stale
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 200
+    assert stale.removed
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+    assert fake.volumes.labels["agnes-dataapp-cache-s"] == {"agnes.data-app": "app_1"}
+
+
+def test_up_does_not_reuse_an_unlabelled_cache_volume(client):
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {}
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 200
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+    assert fake.volumes.labels["agnes-dataapp-cache-s"] == {"agnes.data-app": "app_1"}
+
+
+def test_up_reuses_the_cache_volume_of_the_same_app(client):
+    c, fake, tmp = client
+    for _ in range(2):
+        r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+        assert r.status_code == 200
+
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+
+
+@pytest.mark.parametrize("with_container", [True, False])
+def test_stop_purge_removes_the_container_and_the_cache_volume(client, with_container):
+    c, fake, tmp = client
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+    assert r.status_code == 200
+    container = fake.by_name["agnes-dataapp-s"]
+    if not with_container:
+        del fake.by_name["agnes-dataapp-s"]
+
+    r = c.post("/apps/s/stop", headers=TOKEN, json={"mode": "purge"})
+
+    assert r.status_code == 200
+    assert r.json() == {"status": "purged"}
+    assert container.removed is with_container
+    assert fake.volumes.names == set()
+
+
+def test_stop_recreate_keeps_the_cache_volume(client):
+    c, fake, tmp = client
+    c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    r = c.post("/apps/s/stop", headers=TOKEN, json={"mode": "recreate"})
+
+    assert r.json() == {"status": "removed"}
+    assert fake.volumes.names == {"agnes-dataapp-cache-s"}
+
+
+def test_up_keeps_the_running_app_when_the_replacement_is_not_admitted(client, monkeypatch):
+    from fastapi import HTTPException
+
+    from services.apps_runner import api
+
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {}
+    running = FakeContainer("agnes-dataapp-s")
+    fake.by_name["agnes-dataapp-s"] = running
+
+    @contextlib.contextmanager
+    def refuse(*a, **kw):
+        raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded")
+        yield
+
+    monkeypatch.setattr(api, "admission", refuse)
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 503
+    assert not running.removed
+    assert fake.volumes.names == {"agnes-dataapp-cache-s"}

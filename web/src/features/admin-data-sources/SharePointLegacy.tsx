@@ -18,7 +18,6 @@ import {
   consolidateBody,
   consolidatePreview,
   looseFilesText,
-  plural,
   mergePreview,
   splitApplyBody,
   splitPlan,
@@ -29,6 +28,8 @@ import {
   type SplitForm,
   type SplitPlanView,
 } from './spLegacy'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -132,7 +133,7 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
         const created = Array.isArray((body as { connections?: unknown })?.connections)
           ? (body as { connections: unknown[] }).connections.length
           : 0
-        toast.success(`Created ${created} ${created === 1 ? 'connection' : 'connections'}.`)
+        toast.success(`Created ${pluralize(created, 'connection')}.`)
         onDone()
         onClose()
       })
@@ -154,9 +155,7 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
           </Button>
           {plan && plan.parts.length > 0 ? (
             <Button type="button" variant="primary" disabled={busy} onClick={create}>
-              {busy
-                ? 'Creating…'
-                : `Create ${plan.parts.length} ${plan.parts.length === 1 ? 'connection' : 'connections'}`}
+              {busy ? 'Creating…' : `Create ${pluralize(plan.parts.length, 'connection')}`}
             </Button>
           ) : (
             <Button type="button" variant="primary" disabled={busy} onClick={preview}>
@@ -256,7 +255,7 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
               facts={plan.parts.map((p) => ({
                 key: p.key,
                 label: p.name,
-                value: `${plural(p.folders, 'folder')} · ${plural(p.documents, 'document')}`,
+                value: `${pluralize(p.folders, 'folder')} · ${pluralize(p.documents, 'document')}`,
               }))}
             />
           ) : (
@@ -265,7 +264,7 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
               site, or use Consolidate or Merge back for a site already split.
             </Note>
           )}
-          <p>{`Total documents across all folders: ${plan.total.toLocaleString()}`}</p>
+          <p>{`Total documents across all folders: ${formatNumber(plan.total)}`}</p>
           {plan.collection && <p>{plan.collection}</p>}
           {loose && <Note tone="warn">{loose}</Note>}
           {plan.parts.length > 0 && (
@@ -310,7 +309,7 @@ function ConsolidateDialog({ client, connectionId, onClose, onDone }: DialogProp
         }
         const r = raw as { sources?: unknown[]; target?: { name?: string }; files_moved?: number }
         toast.success(
-          `Folded ${plural((r.sources ?? []).length, 'collection')} into “${r.target?.name ?? name}” (${plural(r.files_moved ?? 0, 'document')}).`,
+          `Folded ${pluralize((r.sources ?? []).length, 'collection')} into “${r.target?.name ?? name}” (${pluralize(r.files_moved ?? 0, 'document')}).`,
         )
         onDone()
         onClose()
@@ -342,7 +341,7 @@ function ConsolidateDialog({ client, connectionId, onClose, onDone }: DialogProp
                 disabled={busy}
                 onClick={() => setConfirming(true)}
               >
-                {`Execute — fold ${plural(preview.sources, 'collection')}`}
+                {`Execute — fold ${pluralize(preview.sources, 'collection')}`}
               </Button>
             ) : (
               <Button type="button" variant="primary" disabled={busy} onClick={() => run(true)}>
@@ -440,7 +439,7 @@ function MergeDialog({ client, connectionId, onClose, onDone }: DialogProps) {
         }
         const r = raw as { siblings?: unknown[]; target?: { name?: string } }
         toast.success(
-          `Merged ${plural((r.siblings ?? []).length, 'sibling connection')} into “${r.target?.name ?? target}”.`,
+          `Merged ${pluralize((r.siblings ?? []).length, 'sibling connection')} into “${r.target?.name ?? target}”.`,
         )
         onDone()
         onClose()
@@ -470,7 +469,7 @@ function MergeDialog({ client, connectionId, onClose, onDone }: DialogProps) {
                 disabled={busy}
                 onClick={() => setConfirming(true)}
               >
-                {`Execute — merge ${plural(preview.siblings, 'connection')}`}
+                {`Execute — merge ${pluralize(preview.siblings, 'connection')}`}
               </Button>
             ) : (
               <Button type="button" variant="primary" disabled={busy} onClick={() => run(true)}>

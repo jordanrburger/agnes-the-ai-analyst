@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import type { Nav } from '../../bootstrap'
+import { validationMessage } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
 import { RenameField } from '../../features/chats/RenameField'
 import { AppLink } from '../../patterns/AppLink'
@@ -34,6 +35,7 @@ import {
   startSessionStatus,
   useStatusVersion,
 } from './sessionStatus'
+import { pluralize } from '../../patterns/pluralize'
 
 export const RAIL_SESSIONS_KEY = ['chat', 'sessions'] as const
 const CHATS_OVERVIEW_KEY = ['chats', 'overview'] as const
@@ -369,7 +371,9 @@ export function RailHistory({
     document.dispatchEvent(new CustomEvent('agnes:chat-session-changed', { detail: change }))
 
   const failedToast = (what: string, err: unknown) =>
-    toast.error(`${what}: ${err instanceof Error ? err.message : String(err)}`)
+    toast.error(
+      `${what}: ${validationMessage(err) ?? (err instanceof Error ? err.message : String(err))}`,
+    )
 
   const setPinned = async (s: SessionRow, next: boolean) => {
     try {
@@ -504,7 +508,7 @@ export function RailHistory({
                   data-attention={attentionAttr}
                   aria-label={
                     attentionCount > 0
-                      ? `Chats, ${attentionCount}${attentionCount === 1 ? ' needs' : ' need'} you`
+                      ? `Chats, ${pluralize(attentionCount, 'needs', 'need')} you`
                       : undefined
                   }
                   onClick={() => {

@@ -329,6 +329,7 @@ class TestRequestIsNoninteractive:
 # instead of going quiet.
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     """A paused admin renders as a non-admin, and says so."""
     c = seeded_app["client"]
@@ -432,7 +433,6 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/data_apps_tables.py": 3,
     "app/api/design_systems.py": 1,
     "app/api/home.py": 1,
-    "app/api/home_day.py": 1,
     "app/api/issues.py": 1,
     "app/api/marketplace.py": 6,
     "app/api/mcp/tools_generator.py": 1,
@@ -460,7 +460,8 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/chat/workspace_prompt.py": 1,
     "app/services/library_sharing.py": 1,
     "app/services/semantic_layer_list.py": 1,
-    "app/web/router.py": 8,
+    "app/web/chrome_state.py": 2,
+    "app/web/server_routes.py": 1,
     "src/access_policy.py": 3,
     "src/agent_scope_intersection.py": 1,
     "src/agent_tool_preflight.py": 1,

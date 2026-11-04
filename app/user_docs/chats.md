@@ -225,6 +225,10 @@ point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
 
+### If {{ brand }} restarts while an answer is being written
+
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. If the page cannot reconnect in that time, reload it.
+
 ### Stopping an answer
 
 Press **Stop** while an answer is being written. When your administrator has
@@ -290,6 +294,8 @@ backoff, not a fixed delay.
 
 When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
 
+With the new look, what opens beside the conversation takes the room it needs: a preview of an artifact, a deck or an app gets half the chat area, a source's detail or the agent panel a narrower column. Drag the divider to change the width; it is kept for each kind until you reload the page. On a screen narrower than 1280 pixels a preview folds the navigation to icons while it is open and brings it back when you close it; if you open the navigation yourself in the meantime, it stays as you left it.
+
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
@@ -345,7 +351,9 @@ Labels on a row tell you more about it:
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
-to something you will recognize later.
+to something you will recognize later. A title is plain text of up to 200
+characters: line breaks, control characters and invisible formatting
+characters (such as right-to-left overrides or zero-width spaces) are refused.
 
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
@@ -370,8 +378,8 @@ You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
 After you send, the conversation shows the file as a chip with your question,
-and the file appears in the **Files** panel straight away, even if the panel is
-already open. **Show original text** under the message reveals what was sent
+and the file appears in the **Files** panel (in the new look, the **Artifacts and
+files** list) straight away, even if it is already open. **Show original text** under the message reveals what was sent
 to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
@@ -390,7 +398,8 @@ artifact.
 Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
-  is listed under `uploads/` in that conversation's **Files** panel. To use
+  is listed under `uploads/` in that conversation's **Files** panel (in the new
+  look, the **Artifacts and files** list). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - A file you attach before sending your first message stays on the message
@@ -462,7 +471,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   to preview it. Each file has a **Download** button, and its **⋮** menu shows
   the full name with **Preview**, **Download**, **Save to Library** (**Open in
   Library** once saved) and, for HTML and Markdown files, **Publish as
-  artifact**.
+  artifact**. In the new look the same files, with the same ⋮ menu, are in the
+  **Files** section of the **Artifacts and files** list at the top of the
+  conversation; there is no separate **Download** button on a row.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -477,7 +488,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
-  HTML or Markdown file in the Files panel also has a **Publish** action that
+  HTML or Markdown file in the Files panel (or the **Artifacts and files** list)
+  also has a **Publish** action that
   turns it into a page with its own link. See
   [Artifacts](/documentation/artifacts).
 
@@ -525,6 +537,15 @@ in two places:
   disappears — once those recent messages no longer touch any artifact,
   except in a conversation opened from an artifact, which always keeps
   that artifact as **discussed**.
+- **In the new look**, there is no strip and no Files side panel. The
+  **Artifacts and files** button at the top of the conversation counts both
+  and opens one list: artifacts first, writes on top, each saying what
+  happened (**Published vN**, **Commented on vN**, **Discussed** or
+  **Read vN**), then the conversation's files. Click an artifact to open it
+  in a new tab, or a file to preview it beside the chat. The ⋮ menu has
+  **Open comments**, **Show beside chat** where available, and the file
+  actions (**Preview**, **Download**, **Save to Library**, **Publish as
+  artifact**). Past six entries a filter appears at the top.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read

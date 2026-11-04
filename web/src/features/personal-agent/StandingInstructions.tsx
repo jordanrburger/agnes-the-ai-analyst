@@ -19,6 +19,7 @@ import {
   type StandingApi,
   type StandingInstruction,
 } from './standing'
+import { formatNumber } from '../../patterns/numberFormat'
 
 interface EditFailure {
   message: string
@@ -120,7 +121,8 @@ function AddInstruction({
           type="button"
           variant="primary"
           size="small"
-          disabled={text === '' || adding}
+          disabled={adding}
+          disabledReason={text === '' ? 'Write the instruction first.' : undefined}
           onClick={submit}
         >
           Add
@@ -371,8 +373,8 @@ export function StandingInstructions({
         </LongList>
       )}
       <p>
-        {limits.count} of {limits.max_count} instructions · {limits.chars.toLocaleString('en')} of{' '}
-        {limits.max_chars.toLocaleString('en')} characters used.
+        {limits.count} of {limits.max_count} instructions · {formatNumber(limits.chars)} of{' '}
+        {formatNumber(limits.max_chars)} characters used.
       </p>
       {editing && (
         <EditInstructionDialog

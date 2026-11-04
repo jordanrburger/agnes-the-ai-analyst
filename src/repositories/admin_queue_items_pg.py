@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -236,7 +236,8 @@ class AdminQueueItemsPgRepository:
     def owner_waiting(self, metric_id: str) -> dict[str, list[dict[str, Any]]]:
         findings_sql = (
             "SELECT p.id, p.target_kind, COALESCE(NULLIF(p.payload ->> 'title', ''), p.subject) AS title, "
-            "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, p.created_at "
+            "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, "
+            "COALESCE(p.payload -> 'domain_ids', '[]'::jsonb) AS domain_ids, p.created_at "
             "FROM improvement_proposals p "
             f"WHERE (p.target_kind = 'semantic_model' OR ({_FIX_GAP})) "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
@@ -283,14 +284,16 @@ class AdminQueueItemsPgRepository:
             for r in rows
         }
 
-    def routed_fix_gap_count(self, metric_ids: Sequence[str]) -> int:
-        ids = sorted(set(metric_ids))
+    def routed_fix_gap_count(self, owner_domains: Mapping[str, frozenset[str]]) -> int:
+        ids = sorted(owner_domains)
         if not ids:
             return 0
         sql = (
-            f"SELECT count(*) FROM improvement_proposals p WHERE {_FIX_GAP} "
+            "SELECT p.payload ->> 'metric_id' AS metric_id, COALESCE(p.payload -> 'domain_ids', '[]'::jsonb) AS domain_ids "
+            f"FROM improvement_proposals p WHERE {_FIX_GAP} "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = ANY(CAST(:ids AS text[]))"
         )
         with self._engine.connect() as conn:
-            return int(conn.execute(sa.text(sql), {"ids": ids}).scalar() or 0)
+            rows = conn.execute(sa.text(sql), {"ids": ids}).mappings().all()
+        return sum(1 for r in rows if set(r["domain_ids"] or []) <= owner_domains[str(r["metric_id"])])

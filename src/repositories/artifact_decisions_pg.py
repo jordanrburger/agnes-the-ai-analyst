@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.artifacts.ids import prefixed
@@ -69,6 +70,7 @@ class ArtifactDecisionsPgRepository:
         source_thread_ids: list[str],
         supersedes_id: str | None,
         recorded_by: str | None,
+        before_write: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         decision_id = prefixed("adc")
         params = {
@@ -88,6 +90,8 @@ class ArtifactDecisionsPgRepository:
         }
         try:
             with self._engine.begin() as conn:
+                if before_write is not None:
+                    before_write(conn)
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
@@ -185,7 +189,14 @@ class ArtifactDecisionsPgRepository:
                 ).scalar_one()
             )
 
-    def update(self, artifact_id: str, decision_id: str, **fields: Any) -> dict[str, Any] | None:
+    def update(
+        self,
+        artifact_id: str,
+        decision_id: str,
+        *,
+        before_write: Callable[[Connection], None] | None = None,
+        **fields: Any,
+    ) -> dict[str, Any] | None:
         unknown = set(fields) - _UPDATABLE
         if unknown:
             raise ValueError(f"not updatable: {', '.join(sorted(unknown))}")
@@ -202,6 +213,8 @@ class ArtifactDecisionsPgRepository:
                 params[key] = value
         try:
             with self._engine.begin() as conn:
+                if before_write is not None:
+                    before_write(conn)
                 result = conn.execute(
                     sa.text(
                         f"UPDATE artifact_decisions SET {', '.join(assignments)}, updated_at = current_timestamp "
@@ -215,8 +228,12 @@ class ArtifactDecisionsPgRepository:
             return None
         return self.get(artifact_id, decision_id)
 
-    def delete(self, artifact_id: str, decision_id: str) -> bool:
+    def delete(
+        self, artifact_id: str, decision_id: str, *, before_write: Callable[[Connection], None] | None = None
+    ) -> bool:
         with self._engine.begin() as conn:
+            if before_write is not None:
+                before_write(conn)
             result = conn.execute(
                 sa.text("DELETE FROM artifact_decisions WHERE id = :id AND artifact_id = :artifact_id"),
                 {"id": decision_id, "artifact_id": artifact_id},

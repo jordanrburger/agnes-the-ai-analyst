@@ -149,6 +149,29 @@ class FileCorporaPgRepository:
                 {"id": corpus_id},
             )
 
+    def retire_if_empty(self, corpus_id: str) -> bool:
+        with self._engine.begin() as conn:
+            live = conn.execute(
+                sa.text("SELECT id FROM file_corpora WHERE id = :id AND deleted_at IS NULL FOR UPDATE"),
+                {"id": corpus_id},
+            ).first()
+            if live is None:
+                return False
+            has_files = conn.execute(
+                sa.text("SELECT 1 FROM corpus_files WHERE corpus_id = :id LIMIT 1"),
+                {"id": corpus_id},
+            ).first()
+            if has_files is not None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE file_corpora SET deleted_at = CURRENT_TIMESTAMP, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": corpus_id},
+            )
+        return True
+
     def restore(self, corpus_id: str) -> None:
         """Clear ``deleted_at`` (soft_delete's inverse). Idempotent — see the
         DuckDB sibling for why only automatic soft-deletes may be undone."""

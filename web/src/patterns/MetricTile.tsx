@@ -1,6 +1,6 @@
-import { Button, Skeleton, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, ButtonInline, Skeleton, Tooltip, TooltipProvider } from '@keboola/design'
 import { Check, CircleAlert, Pin, PinOff, Plus, Sparkles } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { CtaTile } from './ConnectTile'
 import { DeltaChip, type DeltaMovement, type DeltaTone } from './DeltaChip'
@@ -18,6 +18,7 @@ export interface MetricChange {
   text: string
   short?: string
   against?: 'previous' | 'target'
+  size?: { amount: number; unit: '%' | 'pt' }
 }
 
 export interface MetricProblem {
@@ -46,6 +47,8 @@ export type MetricTileState =
       message?: ReactNode
       detail?: string
       action?: ReactNode
+      hint?: string
+      technical?: string
       last?: string
     }
 
@@ -119,6 +122,8 @@ function Problem({ problem }: { problem: MetricProblem }) {
 }
 
 function Unavailable({ state }: { state: Extract<MetricTileState, { kind: 'unavailable' }> }) {
+  const [open, setOpen] = useState(false)
+  const technicalId = useId()
   return (
     <div className="metric-tile__unavailable">
       {state.last && <p className="metric-tile__value metric-tile__value--last">{state.last}</p>}
@@ -127,7 +132,27 @@ function Unavailable({ state }: { state: Extract<MetricTileState, { kind: 'unava
         {state.title}
       </p>
       {state.message && <p className="metric-tile__unavailable-line">{state.message}</p>}
-      {state.action && <div className="metric-tile__unavailable-actions">{state.action}</div>}
+      {state.hint && <p className="metric-tile__unavailable-hint">{state.hint}</p>}
+      {(state.action || state.technical) && (
+        <div className="metric-tile__unavailable-actions">
+          {state.action}
+          {state.technical && (
+            <ButtonInline
+              color="link"
+              aria-expanded={open}
+              aria-controls={technicalId}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? 'Hide details' : 'Show details'}
+            </ButtonInline>
+          )}
+        </div>
+      )}
+      {state.technical && open && (
+        <p id={technicalId} className="metric-tile__technical">
+          {state.technical}
+        </p>
+      )}
     </div>
   )
 }
@@ -327,16 +352,24 @@ export function MetricTileGrid({ label, children }: { label: string; children: R
   return <MetricCardGrid label={label}>{children}</MetricCardGrid>
 }
 
+export interface MetricTileAddAction {
+  label: string
+  onClick: () => void
+  ask?: boolean
+}
+
 export function MetricTileAdd({
   label,
   hint,
   onClick,
+  actions,
   disabled,
   first = false,
 }: {
   label: string
   hint?: string
-  onClick: () => void
+  onClick?: () => void
+  actions?: MetricTileAddAction[]
   disabled?: boolean
   first?: boolean
 }) {
@@ -348,6 +381,24 @@ export function MetricTileAdd({
       hint={hint}
       onClick={onClick}
       disabled={disabled}
+      actions={
+        actions?.length ? (
+          <>
+            {actions.map((action) => (
+              <Button
+                key={action.label}
+                variant="secondary"
+                size="small"
+                disabled={disabled}
+                onClick={action.onClick}
+              >
+                {action.ask && <Sparkles size={14} aria-hidden />}
+                {action.label}
+              </Button>
+            ))}
+          </>
+        ) : undefined
+      }
     />
   )
 }

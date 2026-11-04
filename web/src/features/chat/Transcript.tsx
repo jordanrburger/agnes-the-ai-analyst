@@ -1,7 +1,7 @@
-import { chatColumn } from '../../patterns'
-import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
+import { ChatThinking, chatColumn } from '../../patterns'
+import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
-import { activityLabel } from './activityLabel'
+import { activityLabel, activityMoment } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
 import {
   AssistantMessage,
@@ -229,7 +229,7 @@ export const Transcript = ({
           if (hidden > 0) flush()
           else if (hasOlder) onOlder()
         }}
-        className={`tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
+        className={`chat-gutter tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"
@@ -245,7 +245,12 @@ export const Transcript = ({
             </Fragment>
           ))}
           {cardsAt(END)}
-          {thinking && <ThinkingIndicator label={activityLabel(state.activity)} />}
+          {thinking && (
+            <ChatThinking
+              label={activityLabel(state.activity)}
+              moment={activityMoment(state.activity)}
+            />
+          )}
         </div>
       </div>
       <JumpToLatest

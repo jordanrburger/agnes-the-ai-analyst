@@ -17,6 +17,7 @@ import type {
   AuthoringSuggestion,
   SuggestionStatus,
 } from '../../../features/studio-suggestions/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
@@ -62,6 +63,7 @@ function StudioSuggestionsRoute() {
   // another's buttons — React Query's own `isPending` reports only the most
   // recent mutation call (see mcp-sources.tsx for the same reasoning).
   const [writing, setWriting] = useState<readonly string[]>([])
+  const [term, setTerm] = useState('')
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 
@@ -95,7 +97,7 @@ function StudioSuggestionsRoute() {
   }, [targetId, suggestions.data])
 
   useEffect(() => {
-    if (suggestions.error) toast('Failed to load: ' + suggestions.error.message, 'error')
+    if (suggestions.error) toast('Failed to load: ' + humanError(suggestions.error), 'error')
   }, [suggestions.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
@@ -108,7 +110,7 @@ function StudioSuggestionsRoute() {
       toast(`Approved: ${s.id}`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Failed: ${humanError(e)}`, 'error'),
   })
 
   const reject = useMutation({
@@ -119,7 +121,7 @@ function StudioSuggestionsRoute() {
       toast(`Rejected: ${s.id}`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Failed: ${humanError(e)}`, 'error'),
   })
 
   return (
@@ -142,6 +144,18 @@ function StudioSuggestionsRoute() {
         isPending: suggestions.isPending,
         isError: suggestions.isError,
         error: suggestions.error,
+      }}
+      search={{
+        label: 'Search suggestions',
+        placeholder: 'Search by domain, author or content…',
+        value: term,
+        onChange: setTerm,
+        searchText: (s: AuthoringSuggestion) => [
+          s.domain,
+          s.id,
+          s.created_by ?? '',
+          JSON.stringify(s.payload),
+        ],
       }}
       body={{
         columns: SUGGESTION_COLUMNS,

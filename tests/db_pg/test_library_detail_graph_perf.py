@@ -86,9 +86,9 @@ def test_library_detail_admin_skips_exact_visibility_cte(tmp_path, monkeypatch, 
     sharing ONE `visible` CTE) must also run exactly once — never the
     pre-fix four separate round trips."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_admin", owner="uploader1")
 
@@ -125,9 +125,9 @@ def test_library_detail_admin_type_counts_skip_facts_join_when_maintained(tmp_pa
     BEFORE the fast path exists (the pre-fix code always ran this
     aggregate, regardless of whether a maintained table existed)."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_typecounts", owner="uploader1")
 
@@ -162,10 +162,10 @@ def test_library_detail_non_admin_runs_exact_cte_at_most_once(tmp_path, monkeypa
     legitimately runs — RBAC narrowing genuinely needs it — but at most
     ONCE per render, not once per sub-query the way it used to."""
     from app.auth.jwt import create_access_token
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_nonadmin", owner="uploader1")
     _make_group_with_grant(
@@ -203,9 +203,9 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     other half of the production regression — and it stays a regression now
     that the fragment is what gets re-requested."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_cache", owner="uploader1")
 
@@ -243,10 +243,10 @@ def test_library_detail_non_admin_parity_on_small_fixture(tmp_path, monkeypatch,
     the HTTP layer since the route goes through the TTL cache and the
     combined statement."""
     from app.auth.jwt import create_access_token
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_detail_small", created_by="uploader1")
@@ -298,9 +298,9 @@ def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engin
     if the route still called through, which is exactly the vacuous green
     this guard exists to avoid."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_lazy", owner="uploader1")
 
@@ -335,9 +335,9 @@ def test_library_facts_fragment_is_empty_for_a_collection_with_no_facts(tmp_path
     facts, and the lazy one has to reach the same DOM — the client removes
     the placeholder only if what comes back is blank."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_detail_nofacts", created_by="uploader1")
@@ -356,9 +356,9 @@ def test_library_facts_fragment_404s_for_a_collection_the_caller_cannot_read(tmp
     from app.auth.jwt import create_access_token
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    from app.web.router import _reset_facts_summary_cache
+    from app.web.library_state import reset_facts_summary_cache
 
-    _reset_facts_summary_cache()
+    reset_facts_summary_cache()
     client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_private", owner="uploader1")
 

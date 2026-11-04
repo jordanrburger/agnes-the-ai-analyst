@@ -47,14 +47,13 @@ def _is_shell(resp) -> bool:
     return 'id="agnes-spa"' in resp.text and 'id="agnes-bootstrap"' in resp.text
 
 
-def test_admin_gets_the_spa_shell_and_no_legacy_twin_exists(seeded_app):
+def test_admin_gets_the_spa_shell(seeded_app):
     _, slug = _seed_pkg()
     client = seeded_app["client"]
     headers = _auth(seeded_app["admin_token"])
     resp = client.get(f"/catalog/p/{slug}", headers=headers)
     assert resp.status_code == 200
     assert _is_shell(resp)
-    assert client.get(f"/_legacy/catalog/p/{slug}", headers=headers).status_code == 404
 
 
 def test_granted_analyst_gets_the_spa_shell(seeded_app):

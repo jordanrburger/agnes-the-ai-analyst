@@ -206,7 +206,7 @@ def api(monkeypatch, no_human_grants):
     ds_row = {"id": "ds-1", "slug": "alice-ds", "owner_user_id": OWNER, "head_version": 1}
     ds_repo = SimpleNamespace(
         get=lambda ref: ds_row if ref in ("ds-1", "alice-ds") else None,
-        list=lambda owner_user_id=None: [ds_row],
+        list=lambda owner_user_id=None, limit=200: [ds_row],
         list_versions=lambda _id: [],
         update_meta=lambda *a, **k: ds_row,
         delete=lambda _id: [],

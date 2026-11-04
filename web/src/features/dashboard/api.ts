@@ -12,6 +12,8 @@ export type HomePin = components['schemas']['HomePin']
 export type HomePinFromQuery = components['schemas']['HomePinFromQuery']
 export type HomePinList = components['schemas']['HomePinList']
 export type TileCandidate = components['schemas']['TileCandidate']
+export type TileCandidateList = components['schemas']['TileCandidateList']
+export type UsageCandidate = components['schemas']['UsageCandidate']
 export type TileData = components['schemas']['ArtifactQueryResult']
 export type ScheduleRun = components['schemas']['ScheduleRunOut']
 export type InboxItem = components['schemas']['NotificationItem']
@@ -19,10 +21,16 @@ export type AdminSignal = components['schemas']['DashboardSignal']
 export type DayFeed = components['schemas']['DayFeed']
 export type DayFeedKind = 'meetings' | 'tasks'
 export type DayBrief = components['schemas']['DayBrief']
+export type IssueDetail = components['schemas']['LinearIssueDetail']
 export type BriefRequest = components['schemas']['BriefRequest']
 
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
 export type ArtifactRow = components['schemas']['ArtifactListItem']
+
+export interface ArtifactAccess {
+  canEdit: boolean
+  ownerName: string | null
+}
 
 export const PINS_KEY = ['home-dashboard', 'pins'] as const
 const RECENT_ARTIFACTS = 4
@@ -54,6 +62,8 @@ export interface HomeFeatures {
 export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
 
 const NO_PINS: HomePinList = { pins: [], limit: 0 }
+
+const NO_CANDIDATES: TileCandidateList = { candidates: [], usage: [] }
 
 export const isFeatureOff = (error: unknown) => apiErrorCode(error) === 'artifacts_disabled'
 
@@ -112,6 +122,10 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           },
         }),
       ),
+    issue: (key: string, fresh = false): Promise<IssueDetail> =>
+      unwrap(
+        api.GET('/api/me/home/day/tasks/{key}', { params: { path: { key }, query: { fresh } } }),
+      ),
     brief: (body: Omit<BriefRequest, 'tz'>): Promise<DayBrief> =>
       unwrap(
         api.POST('/api/me/home/day/brief', {
@@ -149,18 +163,40 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
       }
       return { pin: data, reused: response.status === 200 }
     },
+    pinUsage: (key: string): Promise<HomePin> =>
+      unwrap(api.POST('/api/me/home/pins/usage', { body: { key } })),
+    repin: (pin: HomePin): Promise<HomePin> =>
+      pin.kind === 'usage'
+        ? unwrap(api.POST('/api/me/home/pins/usage', { body: { key: pin.query_name } }))
+        : unwrap(
+            api.POST('/api/me/home/pins', {
+              body: { artifact_id: pin.artifact_id, query_name: pin.query_name },
+            }),
+          ),
     unpin: (pinId: string) =>
       unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
     reorder: (ids: string[]): Promise<HomePinList> =>
       unwrap(api.PUT('/api/me/home/pins/order', { body: { ids } })),
-    candidates: (): Promise<TileCandidate[]> =>
-      artifacts(async () => (await unwrap(api.GET('/api/me/home/tile-candidates'))).candidates, []),
+    candidates: (): Promise<TileCandidateList> =>
+      artifacts(() => unwrap(api.GET('/api/me/home/tile-candidates')), NO_CANDIDATES),
+    usageData: (key: string): Promise<TileData> =>
+      unwrap(api.GET('/api/me/home/usage/{key}', { params: { path: { key } } })),
     tileData: (artifactId: string, name: string): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {
           params: { path: { artifact_id: artifactId, name } },
         }),
       ),
+    artifactAccess: async (artifactId: string): Promise<ArtifactAccess> => {
+      const { data } = await unwrap(
+        api.GET('/api/artifacts', { params: { query: { id: artifactId, limit: 1 } } }),
+      )
+      const row = data[0]
+      return {
+        canEdit: row?.capabilities?.edit ?? false,
+        ownerName: row?.owner_name ?? null,
+      }
+    },
     layout: (): Promise<SavedLayout> => unwrap(api.GET('/api/me/home/layout')),
     saveLayout: (
       layout: Record<string, unknown>,

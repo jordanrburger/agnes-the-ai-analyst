@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Select } from '@keboola/design'
 import {
+  AppLink,
   IndexBody,
   Note,
   RowActions,
@@ -13,7 +14,7 @@ import {
 import { ApiError } from '../../api/errors'
 import type { ViewState } from '../../patterns/StateView'
 import type { StatusTone } from '../../patterns/statusWords'
-import { plural } from '../admin-users/format'
+
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
 import type {
@@ -30,6 +31,7 @@ import type {
   UserToken,
   ViaGroup,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface Loaded<T> {
   data: T | undefined
@@ -184,7 +186,8 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
       <Button
         variant="primary"
         size="small"
-        disabled={!picked || busy}
+        disabled={busy}
+        disabledReason={picked ? undefined : 'Pick a group.'}
         onClick={() => {
           onAdd(picked)
           setPicked('')
@@ -406,7 +409,7 @@ function tableVerdict(entry: TableAccess): { label: string; tone: VerdictTone; d
       detail: policy.note ?? undefined,
     }
   const rows = policy.rows_visible
-  return { label: plural(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
+  return { label: pluralize(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
 }
 
 function VerdictWord({ verdict }: { verdict: { label: string; tone: VerdictTone } }) {
@@ -579,7 +582,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={offset === 0}
+        disabledReason={offset === 0 ? 'This is the first page.' : undefined}
         onClick={() => onOffset(Math.max(0, offset - LOG_PAGE_SIZE))}
       >
         Previous
@@ -587,7 +590,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={end >= total}
+        disabledReason={end >= total ? 'This is the last page.' : undefined}
         onClick={() => onOffset(offset + LOG_PAGE_SIZE)}
       >
         Next
@@ -736,7 +739,7 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     {
       id: 'groups',
       title: 'Groups',
-      meta: memberships ? plural(memberships.length, 'group', 'groups') : undefined,
+      meta: memberships ? pluralize(memberships.length, 'group', 'groups') : undefined,
       body: <GroupsBody {...inputs.groups} />,
     },
     {
@@ -755,7 +758,7 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     {
       id: 'tokens',
       title: 'Access tokens',
-      meta: tokenCount == null ? undefined : plural(tokenCount, 'active token', 'active tokens'),
+      meta: tokenCount == null ? undefined : pluralize(tokenCount, 'active token', 'active tokens'),
       body: <TokensBody {...inputs.tokens} />,
     },
     {
@@ -777,6 +780,23 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       body: <ActivityBody {...inputs.activity} />,
     },
+    relatedViewsSection(user.id, brand),
   ]
   return sections.filter((section) => !hidden.has(section.id))
+}
+
+export function relatedViewsSection(userId: string, brand: string): DetailSection {
+  return {
+    id: 'related-views',
+    title: '',
+    frame: false,
+    body: (
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Groups and their grants live in <AppLink href="/admin/access">Access</AppLink> · every token
+        on the instance in <AppLink href="/admin/tokens">Tokens</AppLink> · what this person
+        actually does with {brand} in{' '}
+        <AppLink href={`/admin/adoption/users/${encodeURIComponent(userId)}`}>Adoption</AppLink>.
+      </p>
+    ),
+  }
 }

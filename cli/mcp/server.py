@@ -53,6 +53,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
+from cli.api_paths import encode_segment
 from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
@@ -594,7 +595,7 @@ def schema(table_id: str) -> dict:
     casting errors and helps pick the right SQL dialect.
     """
     try:
-        return api_get_json(f"/api/v2/schema/{table_id}")
+        return api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"schema({table_id})", exc)) from exc
 
@@ -620,8 +621,8 @@ def describe(table_id: str, rows: int = 5) -> dict:
     """
     rows = min(max(1, rows), 50)
     try:
-        sch = api_get_json(f"/api/v2/schema/{table_id}")
-        sam = api_get_json(f"/api/v2/sample/{table_id}", n=rows)
+        sch = api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
+        sam = api_get_json(f"/api/v2/sample/{encode_segment(table_id)}", n=rows)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"describe({table_id})", exc)) from exc
     return ensure_output_size(
@@ -1124,8 +1125,8 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -
     """List your own issue reports.
 
     status: active (not resolved, the default) | open | awaiting_customer |
-    resolved | all. ``awaiting_customer`` is set by the support tracker and
-    means the reporter is the one being waited on.
+    resolved | all. ``awaiting_customer`` is set by the support tracker or
+    staff and means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """

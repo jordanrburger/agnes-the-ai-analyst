@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -738,6 +739,7 @@ class FakeStack:
         self.decisions: list[dict] = []
         self.store: dict[str, str] = {}
         self.puts: list[dict] = []
+        self.type_map: dict | None = None
 
     def answer(self, slug: str, question: str) -> str:
         active = any(i["status"] == "active" for i in self.items.values())
@@ -794,6 +796,8 @@ class FakeStack:
         handled = self.memory(method, path, request) or self.skills(method, path, request)
         if handled is not None:
             return handled
+        if path == "/api/graph/type-map":
+            return httpx.Response(404 if self.type_map is None else 200, json=self.type_map or {})
         if path == "/auth/password/login":
             return httpx.Response(200, json={"access_token": "session-jwt"})
         if path == "/api/v1/agents" and method == "GET":
@@ -1083,3 +1087,103 @@ def test_outfitters_protocol_lock_matches_committed_files():
     regression, graph = load_cases(lock.file("regression")), load_cases(lock.file("graph"))
     assert settings.second_judge_model and settings.test_bars == {"platform": 0.10, "graph": 0.05}
     assert sum(c.leak_probe for c in regression) == 12 and all(c.role == "proposal" for c in graph)
+
+
+def test_graph_check_refuses_when_the_graph_is_off_or_empty(tmp_path):
+    from scripts.eval.checks import CheckRefused
+
+    stack = FakeStack()
+    with pytest.raises(CheckRefused, match="graph is off"):
+        _check(tmp_path, stack, None, kind="graph")
+    stack.type_map = {"types": [], "total": 0, "edge_types": []}
+    with pytest.raises(CheckRefused, match=r"sees 0 of type \w+, the saved build says \d+"):
+        _check(tmp_path, stack, None, kind="graph")
+    assert stack.asks == {}
+
+
+def test_a_graph_with_the_right_counts_but_other_facts_is_not_the_build():
+    from scripts.eval.company_build import identity_problems, load_fixture, pinned_build
+
+    lock = load_lock(MINI / "protocol.lock")
+
+    def call(method, path, **_):
+        if path == "/api/graph/type-map":
+            return {"edge_types": [{"type": "manages", "count": 2}]}
+        return {"subjects": [{"aliases": ["other:thing"]}]}
+
+    problems = identity_problems(pinned_build(lock), load_fixture(lock), SimpleNamespace(call=call))
+    assert any("edge types" in p for p in problems)
+    assert any("not in the saved build" in p and "other:thing" in p for p in problems)
+    assert any("lacks" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("name", "bad_file"),
+    [("build", "saved_build/extracted.jsonl"), ("facts", "facts.jsonl"), ("split", "split.json"), ("documents", "documents/doc-club-terms.md")],
+)
+def test_editing_a_build_or_company_file_fails_the_lock(tmp_path, name, bad_file):
+    copy = tmp_path / "mini"
+    shutil.copytree(MINI, copy)
+    verify_lock(load_lock(copy / "protocol.lock"))
+    with (copy / bad_file).open("a") as handle:
+        handle.write("\n")
+    with pytest.raises(LockMismatch, match=name):
+        verify_lock(load_lock(copy / "protocol.lock"))
+
+
+def test_extraction_score_on_a_known_answer_build():
+    from scripts.eval.extraction_score import score_extraction
+
+    fact = {"subject_name": "s", "doc": "d1", "audience": "Everyone", "distractor": "x"}
+    facts = [
+        fact | {"id": "supplies/a", "relation": "supplies", "subject": "supplier:acme", "object": "product:tent", "object_name": "Tent"},
+        fact | {"id": "terms/a", "relation": "terms", "subject": "supplier:acme", "object": "value:net-45", "object_name": "net 45"},
+        fact | {"id": "supplies/b", "relation": "supplies", "subject": "supplier:bolt", "object": "product:boot", "object_name": "Boot"},
+    ]
+    extracted = [
+        {
+            "doc_id": "d1",
+            "nodes": [{"id": "vendor:acme", "type": "vendor", "attrs": {"name": "Acme", "payment": "Net 45 days", "city": "Oslo"}}],
+            "edges": [{"src": "vendor:acme", "type": "ships", "dst": "item:tent"}, {"src": "vendor:bolt", "type": "ships", "dst": "item:hat"}],
+        }
+    ]
+    other_document = [{"doc_id": "d2", "nodes": [], "edges": [{"src": "vendor:acme", "type": "ships", "dst": "item:tent"}]}]
+    assert score_extraction(facts[:1], other_document)["recall"] == 0.0
+    reversed_edge = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "product:tent", "type": "supplies", "dst": "supplier:acme"}]}]
+    assert score_extraction(facts[:1], reversed_edge)["recall"] == 0.0
+    renamed_edge = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "product:tent", "type": "supplied_by", "dst": "supplier:acme"}]}]
+    assert score_extraction(facts[:1], renamed_edge)["recall"] == 1.0
+    score = score_extraction(facts, extracted, heldout=["supplies/b"])
+    assert (score["recall"], score["precision"]) == (0.6667, 0.5)
+    assert score["recall_by_fact_type"]["supplies"] == {"known": 2, "found": 1, "recall": 0.5}
+    assert score["recall_by_fact_type"]["terms"]["recall"] == 1.0
+    assert score["recall_by_split"] == {"heldout": 0.0, "train": 1.0}
+    assert score["precision_by_emitted_type"]["ships"]["precision"] == 0.5
+    assert score["precision_by_emitted_type"]["vendor.city"]["correct"] == 0
+    assert score["missed"] == ["supplies/b"]
+    assert score["entities_with_split_ids"] == {}
+
+    store = fact | {"id": "stocks/a", "relation": "stocks", "subject": "store:harbor-street-store", "object": "product:tent", "object_name": "Tent"}
+    rating = fact | {"id": "rating/a", "relation": "rating", "subject": "store:harbor-street-store", "object": "value:4-5-out-of-5", "object_name": "4.5 out of 5"}
+    region = fact | {"id": "region/a", "relation": "region", "subject": "store:harbor-street-store", "object": "value:prairie-region", "object_name": "Prairie region"}
+    shortened = [
+        {
+            "doc_id": "d1",
+            "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4.5"}}],
+            "edges": [
+                {"src": "store:harbor-street", "type": "stocks", "dst": "product:tent"},
+                {"src": "store:harbor-street-store", "type": "in_region", "dst": "region:prairie"},
+            ],
+        }
+    ]
+    split = score_extraction([store, rating, region], shortened)
+    assert split["recall"] == 1.0
+    assert split["entities_with_split_ids"] == {"store:harbor-street-store": ["store:harbor-street", "store:harbor-street-store"]}
+    wrong_value = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "5"}}], "edges": []}]
+    assert score_extraction([rating], wrong_value)["recall"] == 0.0
+    whole_number = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4"}}], "edges": []}]
+    assert score_extraction([rating], whole_number)["recall"] == 0.0
+    too_short = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor", "type": "stocks", "dst": "product:tent"}]}]
+    assert score_extraction([store], too_short)["recall"] == 0.0
+    other_product = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor-street", "type": "stocks", "dst": "product:boot"}]}]
+    assert score_extraction([store], other_product)["recall"] == 0.0

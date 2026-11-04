@@ -30,6 +30,7 @@ import { BreakdownControls } from '../../features/admin-extraction/BreakdownCont
 import { CompletenessPanel } from '../../features/admin-extraction/CompletenessPanel'
 import { fmtCost, fmtNum, fmtRate } from '../../features/admin-extraction/format'
 import type { FleetRow, ProviderCondition, Scope } from '../../features/admin-extraction/types'
+import { humanError } from '../../api/errorMessages'
 
 const FLEET_KEY = ['admin-extraction', 'fleet'] as const
 const BREAKDOWN_KEY = ['admin-extraction', 'breakdown'] as const
@@ -136,7 +137,7 @@ function AdminExtractionRoute() {
       toast(result ? queuedMessage(label, result) : `${label}: done`, 'success')
       return refresh()
     },
-    onError: (e: Error, { label }) => toast(`${label} failed: ${e.message}`, 'error'),
+    onError: (e: Error, { label }) => toast(`${label} failed: ${humanError(e)}`, 'error'),
   })
 
   const setSearch = (patch: Partial<ExtractionSearch>) =>

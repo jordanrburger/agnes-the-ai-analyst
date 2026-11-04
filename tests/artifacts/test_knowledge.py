@@ -77,12 +77,28 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         knowledge.links_view, "public_links", lambda links: {"related": [{"id": "x" * 24, "title": "t" * 100}] * 30}
     )
     pub = {"id": "abc", "title": "T" * 500, "head_version": 40, "data_mode": "none"}
+    space = {
+        "pages": [
+            {"id": str(n), "title": "p" * 500, "head_version": 1, "mcp": "read", "cli": "read"} for n in range(80)
+        ],
+        "space": {
+            "is_space": True,
+            "partial": True,
+            "index_error": "space_index_too_large",
+            "members": [{"id": str(n), "title": "m" * 500, "mcp": "read", "cli": "read"} for n in range(80)],
+        },
+    }
     for max_chars in (5_000, 8_000, 30_000):
-        bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars)
+        bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars, space=space)
         assert knowledge._size(bundle) <= max_chars
+        assert bundle["space"]["partial"]
+        assert bundle["space"]["index_error"] == "space_index_too_large"
+        assert any(o["section"] == "space.members" and o["reason"] == "cap" for o in bundle["omitted"])
+        assert any(o["section"] == "space.members" for o in bundle["omitted"])
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
-    roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000)
-    assert roomy["versions"]["data"]
+    roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000, space=space)
+    assert roomy["versions"]["data"] and roomy["outline"]["headings"]
+    assert roomy["space"]["index_error"] == "space_index_too_large"
     assert any(o["section"] == "versions.note" for o in roomy["omitted"])
 
 

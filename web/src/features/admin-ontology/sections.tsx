@@ -17,6 +17,7 @@ import {
   type SampleEntry,
   type TypeDefs,
 } from './api'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export type PendingState = 'imported' | 'edited' | null
 
@@ -520,7 +521,7 @@ function freezeSection(deps: SectionDeps): FormPageSection {
     (sum, id) => sum + (deps.files.get(id)?.total ?? 0),
     0,
   )
-  const cost = (scoped * COST_PER_DOCUMENT).toFixed(2)
+  const cost = formatNumber(scoped * COST_PER_DOCUMENT, { digits: 2, fixed: true })
   return {
     id: 'freeze-summary',
     title: 'Freeze summary',
@@ -540,8 +541,8 @@ function freezeSection(deps: SectionDeps): FormPageSection {
         <Note tone="neutral">
           Attribute = free — picked up on the next document processed, nothing is re-read. New type
           = re-extraction over {scoped} document(s) in the sample's collections ≈ ${cost}{' '}
-          (placeholder estimate — ${COST_PER_DOCUMENT.toFixed(2)}/document, not tied to actual LLM
-          pricing).
+          (placeholder estimate — ${formatNumber(COST_PER_DOCUMENT, { digits: 2, fixed: true })}
+          /document, not tied to actual LLM pricing).
         </Note>
       </>
     ),

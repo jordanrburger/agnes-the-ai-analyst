@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { Nav } from '../bootstrap'
+import { useRailBell } from '../features/notifications/railBadge'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
@@ -27,6 +28,8 @@ import {
 import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
 import { useRailTab } from './useRailTab'
+import { useRailUnread } from './useRailUnread'
+import { pluralWord } from '../patterns/pluralize'
 
 const COLLAPSED_KEY = 'agnes.rail.collapsed'
 const LAST_APP_URL_KEY = 'agnes.rail.lastAppUrl'
@@ -62,10 +65,6 @@ function editable(target: EventTarget | null): boolean {
 
 function count(n: number, cap: number) {
   return n < cap ? String(n) : `${cap - 1}+`
-}
-
-function plural(n: number, one: string, many: string) {
-  return n === 1 ? one : many
 }
 
 interface RowProps {
@@ -127,7 +126,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const on = activeRows(nav, place)
   const is = (row: RailRow) => on.has(row)
   const navRef = useRef<HTMLElement>(null)
-  const menus = useRailMenu(navRef)
+  const menus = useRailMenu(navRef, pathname + searchStr)
   const tabRef = useRef<HTMLSpanElement>(null)
   useRailTab(navRef, tabRef)
   const [collapsed, setCollapsed] = useState(storedCollapsed)
@@ -135,14 +134,15 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [navOpen, setNavOpen] = useState(false)
   const can = nav.can
   const named = can.named_browse_destinations === true
-  const bell = nav.bell
+  const bell = useRailBell(nav.bell)
+  useRailUnread(can.can_notifications === true)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
   const sectioned = can.home_dashboard === true
   const review = nav.memory_review ?? null
   const reviewHint = review
-    ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
+    ? `${review.ready} ${pluralWord(review.ready, 'proposal', 'proposals')} ready to decide`
     : ''
   const holderOn = holderActiveHref(nav.holders, pathname)
   const history = can.can_chat === true && !named
@@ -177,15 +177,14 @@ export function AppRail({ nav }: { nav: Nav }) {
   const overflow = usePopover(placeOverflow)
 
   const toggleCollapsed = () => {
+    const next = held ? false : !collapsed
     setHeld(false)
-    setCollapsed((was) => {
-      try {
-        localStorage.setItem(COLLAPSED_KEY, was ? '0' : '1')
-      } catch {
-        return !was
-      }
-      return !was
-    })
+    setCollapsed(next)
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0')
+    } catch {
+      return
+    }
   }
 
   useEffect(() => {
@@ -323,7 +322,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     .join(' ')
 
   const agentsHint = nav.agent_attention
-    ? `${nav.agent_attention} ${plural(nav.agent_attention, 'schedule needs', 'schedules need')} you`
+    ? `${nav.agent_attention} ${pluralWord(nav.agent_attention, 'schedule needs', 'schedules need')} you`
     : ''
   const workflowsRow = can.can_workflows ? (
     <Row
@@ -378,7 +377,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         e.stopPropagation()
-        chats.trigger.onClick()
+        chats.trigger.onClick(e)
       }}
     />
   ) : null
@@ -408,9 +407,9 @@ export function AppRail({ nav }: { nav: Nav }) {
   const inboxRow = can.can_notifications ? (
     <Row
       id="nav-notifications"
-      href={adminMode ? '/inbox?from=admin' : '/inbox'}
+      href="/inbox"
       on={is('inbox')}
-      icon={<Glyphs.bell />}
+      icon={icon('inbox', is('inbox'))}
       label="Inbox"
       ariaLabel={bell.label || 'Inbox'}
     >
@@ -425,7 +424,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             .join(' ')}
           data-rail-badge="notifications"
           aria-hidden="true"
-          title={`${bell.needs_you} ${plural(bell.needs_you, 'item needs', 'items need')} you`}
+          title={`${bell.needs_you} ${pluralWord(bell.needs_you, 'item needs', 'items need')} you`}
         >
           {count(bell.needs_you, 100)}
         </span>
@@ -444,11 +443,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       data-brand-short={nav.brand.short}
     >
       <div className="rail-logo-row">
-        <AppLink
-          className="rail-logo"
-          href={adminMode ? '/admin' : nav.home}
-          aria-label={adminMode ? 'Admin overview' : 'Home'}
-        >
+        <AppLink className="rail-logo" href={nav.home} aria-label="Home">
           <RailLogo nav={nav} adminMode={adminMode} />
         </AppLink>
         <button
@@ -548,10 +543,9 @@ export function AppRail({ nav }: { nav: Nav }) {
                 <Glyphs.exit />
                 <span className="rail-i-label">Exit admin</span>
               </AppLink>
-              {inboxRow}
               {searchRow}
             </div>
-            <AdminRailNav admin={nav.admin} path={pathname} docsMenu={menus.menu('docs')} />
+            <AdminRailNav admin={nav.admin} path={pathname} />
           </>
         ) : (
           <>
@@ -757,16 +751,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 }}
               />
             ) : null}
-            {nav.user.admin ? (
-              <div className="rail-admin">
-                <Row
-                  href="/admin"
-                  on={is('admin')}
-                  icon={<UiIcon name="settings" size={18} />}
-                  label="Admin"
-                />
-              </div>
-            ) : nav.user.admin_paused ? (
+            {!nav.user.admin && nav.user.admin_paused ? (
               <div className="rail-admin">
                 <AppLink
                   className="rail-i rail-i--muted"
@@ -879,7 +864,6 @@ function RailLogo({ nav, adminMode }: { nav: Nav; adminMode: boolean }) {
         {adminMode ? (
           <>
             <span className="rail-logo-name">Admin</span>
-            <span className="rail-logo-sub">{brand.instance || brand.name}</span>
           </>
         ) : (
           <>

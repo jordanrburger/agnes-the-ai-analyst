@@ -1,5 +1,6 @@
 import type { AgentReach } from '../agents-list/api'
 import { possessive } from '../agents-list/reachWords'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export interface ViaGroup {
   name: string
@@ -153,7 +154,7 @@ export function chatBlocked(info: AboutInfo, viewer: ChatViewer): string {
 }
 
 export const toolsTitle = (count: number): string =>
-  count === 1 ? '1 tool isn’t available to you' : `${count} tools aren’t available to you`
+  pluralize(count, 'tool isn’t available to you', 'tools aren’t available to you')
 
 export type ReachArea = AgentReach['areas'][number]
 
@@ -186,8 +187,7 @@ export interface ReachView {
 
 const hiddenText = (area: ReachArea): string => {
   if (area.hidden_label) return area.hidden_label
-  if (area.hidden_count)
-    return `${area.hidden_count} ${area.hidden_count === 1 ? 'item' : 'items'} you can’t see`
+  if (area.hidden_count) return `${pluralize(area.hidden_count, 'item')} you can’t see`
   return ''
 }
 
@@ -264,11 +264,8 @@ export function reachView(reach: AgentReach, info: AboutInfo): ReachView {
   if (hiddenActors > 0)
     callouts.push({
       kind: 'acts-as-hidden',
-      title:
-        hiddenActors === 1
-          ? `1 connection you can’t see acts as ${first}`
-          : `${hiddenActors} connections you can’t see act as ${first}`,
-      body: `Anything changed through ${hiddenActors === 1 ? 'it is' : 'them is'} changed under ${possessive(first)} account.`,
+      title: `${pluralize(hiddenActors, 'connection')} you can’t see ${pluralWord(hiddenActors, 'acts', 'act')} as ${first}`,
+      body: `Anything changed through ${pluralWord(hiddenActors, 'it', 'them')} is changed under ${possessive(first)} account.`,
     })
   return {
     heading,

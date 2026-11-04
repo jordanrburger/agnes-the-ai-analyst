@@ -25,8 +25,8 @@ export function BindingNote({ row }: { row: Decision }) {
 export function StatementSection({ row }: { row: Decision }) {
   return (
     <>
-      <p>{row.statement}</p>
-      {row.rationale && <p>{row.rationale}</p>}
+      <p className="tw:wrap-anywhere">{row.statement}</p>
+      {row.rationale && <p className="tw:wrap-anywhere">{row.rationale}</p>}
     </>
   )
 }

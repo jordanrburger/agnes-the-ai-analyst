@@ -1,5 +1,5 @@
 import { Button, Skeleton } from '@keboola/design'
-import { ChevronRight, Circle, CircleDot, Sparkles } from '@keboola/design/icons'
+import { ChevronRight, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AppLink, ListRow, clock, toDate } from '../../patterns'
 import { ConnectTile } from '../../patterns/ConnectTile'
@@ -25,6 +25,7 @@ import {
   DAY_EMPTY,
   DAY_HEADING,
   NEEDS_EMPTY,
+  NEEDS_SHOWN,
   canJoin,
   isExternal,
   needsYouMore,
@@ -36,11 +37,12 @@ import {
   type DayGroup,
   type DayItem,
   type DaySource,
-  type TaskStatus,
 } from './dayModel'
 import { canPrepare, meetingFact, nextToPrepare, taskFact } from './rowFacts'
 import { useOpenDayItem } from './DayPanel'
 import { FactBadge } from './FactBadge'
+import { IssueStage } from './IssueStage'
+import { PRIORITY_WORD, STAGE_WORD, stageWord, taskSections, type Task } from './tasks'
 
 const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
   failed: 'error',
@@ -68,10 +70,24 @@ const CONNECTED: Record<'meeting' | 'task', { line: string; ask: string; questio
 
 const AGENT_RUNS: DayGroup = { kind: 'agent', source: AGNES_SOURCE, state: 'ready', items: [] }
 
-const TASK_MARK: Record<TaskStatus, { icon: ReactNode; label: string }> = {
-  todo: { icon: <Circle size={16} />, label: 'To do' },
-  in_progress: { icon: <CircleDot size={16} />, label: 'In progress' },
-  blocked: { icon: <Circle size={16} />, label: 'Blocked' },
+export function helpQuestion(task: Task): string {
+  return `Help me with ${task.key ? `${task.key}: ` : ''}${task.title}`
+}
+
+function HelpButton({ task }: { task: Task }) {
+  return (
+    <span className="landing-day__action landing-day__prepare" data-later>
+      <Button
+        variant="secondary"
+        size="small"
+        aria-label={`Help me with ${task.title}`}
+        onClick={() => void askInChat(helpQuestion(task), [], task.about)}
+      >
+        <Sparkles size={14} aria-hidden />
+        <span className="landing-day__prepare-label">Help me</span>
+      </Button>
+    </span>
+  )
 }
 
 function PrepareButton({
@@ -200,23 +216,28 @@ export function NeedItemRow({
     )
   }
   if (item.kind === 'task') {
-    const mark = TASK_MARK[item.status]
     const fact = taskFact(item, now)
     const due = fact?.due ? null : dueLabel(item.due, now)
+    const word = stageWord(item)
+    const priority = item.priority ? PRIORITY_WORD[item.priority] : undefined
+    const sub = [
+      item.stage !== 'blocked' && word,
+      priority && `${priority} priority`,
+      due,
+      item.key,
+    ]
     return (
       <ListRow
         size="large"
-        mark={
-          <span className="landing-day__status" data-status={item.status} title={mark.label}>
-            {mark.icon}
-          </span>
-        }
+        mark={<IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />}
         title={item.title}
-        sub={[due, item.project, item.context].filter(Boolean).join(' · ')}
+        sub={sub.filter(Boolean).join(' · ')}
         clamp={1}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         {...target}
-        trailing={chevron}
+        action={item.stage === 'in_review' ? undefined : <HelpButton task={item} />}
+        actionReveal="hover"
+        trailing={item.stage === 'in_review' ? chevron : undefined}
       />
     )
   }
@@ -399,14 +420,14 @@ export function NeedsYouCard({
   now = new Date(),
   onRetry,
 }: {
-  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean }
+  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean; inboxTotal?: number }
   total?: number
   now?: Date
   onRetry?: () => void
 }) {
   const count = group.state === 'ready' ? (total ?? group.items.length) : 0
   const shown = group.state === 'ready' ? group.items : []
-  const more = group.counts ? needsYouMore(group.counts, shown) : []
+  const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
   const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard
@@ -420,7 +441,7 @@ export function NeedsYouCard({
       )}
       {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you" actions="hover">
+          <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
             {shown.map((item) => (
               <NeedItemRow key={item.id} item={item} now={now} opensRow />
             ))}
@@ -530,9 +551,61 @@ export function TasksCard({
       id={TASKS_ID}
       title="Tasks"
       link={group.more ? { label: 'All issues', href: group.more } : undefined}
-      count={ready ? group.items.length || undefined : undefined}
+      count={
+        ready
+          ? taskSections(group.items, now).find((s) => s.key === 'move')?.items.length
+          : undefined
+      }
     >
-      <GroupBody group={group} now={now} onRetry={onRetry} />
+      <TasksBody group={group} now={now} onRetry={onRetry} />
     </LandingCard>
+  )
+}
+
+function TasksBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
+  if (group.state !== 'ready' || group.unreadable || group.items.length === 0)
+    return (
+      <>
+        <GroupBody group={group} now={now} onRetry={onRetry} />
+        <BacklogLink group={group} />
+      </>
+    )
+  const sections = taskSections(group.items, now)
+  return (
+    <div className="landing-day landing-tasks">
+      {sections[0]?.key !== 'move' && <Calm>Nothing is waiting on you right now.</Calm>}
+      {sections.map((section) => (
+        <LandingGroup
+          key={section.key}
+          title={
+            section.key === 'move' ? section.title : `${section.title} · ${section.items.length}`
+          }
+        >
+          <LandingList label={section.title}>
+            {section.items.map((item) => (
+              <NeedItemRow key={item.id} item={item} now={now} />
+            ))}
+          </LandingList>
+        </LandingGroup>
+      ))}
+      <BacklogLink group={group} />
+    </div>
+  )
+}
+
+function BacklogLink({ group }: { group: DayGroup }) {
+  if (group.state !== 'ready' || !group.backlog) return null
+  const words = `${group.backlog} more in Backlog`
+  return group.more ? (
+    <AppLink
+      href={group.more}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="landing-card__more landing-day__later"
+    >
+      {words}
+    </AppLink>
+  ) : (
+    <p className="landing-card__more landing-day__later">{words}</p>
   )
 }

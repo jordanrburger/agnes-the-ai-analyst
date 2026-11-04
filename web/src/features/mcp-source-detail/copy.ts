@@ -1,4 +1,5 @@
 import type { MCPSourceDetail, MCPSourceTestResult, MySecretStatus, MySecretTest } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const AUTH_LABEL: Record<string, string> = {
   '': 'No auth needed',
@@ -32,7 +33,7 @@ export function day(iso: string | null | undefined): string {
 }
 
 export function toolCountText(count: number): string {
-  return `${count} tool${count === 1 ? '' : 's'}`
+  return pluralize(count, 'tool')
 }
 
 export function endpointText(source: MCPSourceDetail): string {

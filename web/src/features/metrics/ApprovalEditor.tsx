@@ -415,7 +415,7 @@ export function ApprovalEditor({
                 onChange={(rows) => set({ predicates: rows })}
                 dirty={predicatesDirty}
                 onDirtyChange={setPredicatesDirty}
-                disabled={busy}
+                pending={busy}
               />
               <FieldProblems messages={findingsFor(findings, 'required_predicates')} />
             </FormGroup>
@@ -433,7 +433,7 @@ export function ApprovalEditor({
                 onChange={(rows) => set({ dimensions: rows })}
                 dirty={dimensionsDirty}
                 onDirtyChange={setDimensionsDirty}
-                disabled={busy}
+                pending={busy}
               />
               <FieldProblems messages={findingsFor(findings, 'dimensions')} />
             </FormGroup>
@@ -488,7 +488,22 @@ export function ApprovalEditor({
         <div className="tw:flex tw:gap-2">
           <Button
             type="button"
-            disabled={!canApprove}
+            disabled={busy}
+            disabledReason={
+              canApprove || busy
+                ? undefined
+                : stale
+                  ? 'This metric changed meanwhile. Reload to see the latest.'
+                  : !hasOwner
+                    ? 'Assign an owner first.'
+                    : predicatesDirty || dimensionsDirty
+                      ? 'Apply or discard your edits first.'
+                      : hasBlankRow
+                        ? 'Fill in or remove the empty row.'
+                        : draft.time_column.trim() === ''
+                          ? 'Pick the time column.'
+                          : 'Confirm you reviewed the metric.'
+            }
             isLoading={busy}
             onClick={() => void approve()}
           >
@@ -517,8 +532,15 @@ export function ApprovalEditor({
         onCancel={() => setRevokeOpen(false)}
         onConfirm={() => void revoke()}
       >
-        <Label htmlFor="ma-revoke-reason">Reason</Label>
-        <TextInput id="ma-revoke-reason" value={reason} maxLength={500} onValueChange={setReason} />
+        <FormGroup>
+          <Label htmlFor="ma-revoke-reason">Reason</Label>
+          <TextInput
+            id="ma-revoke-reason"
+            value={reason}
+            maxLength={500}
+            onValueChange={setReason}
+          />
+        </FormGroup>
       </ConfirmAction>
     </div>
   )

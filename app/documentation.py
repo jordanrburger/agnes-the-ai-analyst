@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from markdown_it import MarkdownIt
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,12 @@ def _gate_chat_channels() -> bool:
     from src.chat_channels.config import channels_enabled
 
     return _gate_agent_profiles() and channels_enabled()
+
+
+def _gate_chief_of_staff() -> bool:
+    from src.chief_of_staff.provisioning import enabled
+
+    return _gate_agent_profiles() and enabled()
 
 
 def _gate_agent_panel() -> bool:
@@ -272,6 +279,18 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
+def _gate_agent_exchanges() -> bool:
+    from src.agent_exchanges.settings import enabled
+
+    return enabled()
+
+
+def _gate_agent_handoffs() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.nav_availability import company_decisions_available
 
@@ -304,6 +323,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
+    "chief_of_staff": _gate_chief_of_staff,
     "standing_instructions": _gate_standing_instructions,
     "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,
@@ -316,6 +336,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "knowledge_repository": _gate_knowledge_repository,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
+    "agent_exchanges": _gate_agent_exchanges,
+    "agent_handoffs": _gate_agent_handoffs,
 }
 
 
@@ -439,10 +461,45 @@ GATED_PATHS: dict[str, str] = {
     "/channels/new": "chat_channels",
 }
 
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
+LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
+_CODE_SPAN_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)", re.DOTALL)
+_BLOCK_PARSER = MarkdownIt("commonmark")
 
 
-def _link_is_live(target: str, visible_slugs: set[str]) -> bool:
+def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
+    starts = [0, *(m.end() for m in re.finditer(r"\r\n|\r|\n", markdown)), len(markdown)]
+    blocks = [
+        (t.type, starts[min(t.map[0], len(starts) - 1)], starts[min(t.map[1], len(starts) - 1)])
+        for t in _BLOCK_PARSER.parse(markdown)
+        if t.type in ("fence", "code_block", "inline") and t.map
+    ]
+    out: list[str] = []
+    pos = 0
+    for kind, start, end in blocks:
+        block = markdown[start:end]
+        out += [fn(markdown[pos:start]), _outside_code_spans(block, fn) if kind == "inline" else block]
+        pos = end
+    out.append(fn(markdown[pos:]))
+    return "".join(out)
+
+
+def _outside_code_spans(markdown: str, fn: Callable[[str], str]) -> str:
+    spans: list[str] = []
+
+    def _mask(m: re.Match[str]) -> str:
+        spans.append(m.group(0))
+        return f"\x00{len(spans) - 1}\x00"
+
+    masked = _CODE_SPAN_RE.sub(_mask, markdown.replace("\x00", "\ufffd"))
+    return re.sub("\x00([0-9]+)\x00", lambda m: spans[int(m.group(1))], fn(masked))
+
+
+def live_slugs() -> set[str]:
+    return {p.slug for p in visible_pages()} | RESERVED_SLUGS
+
+
+def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path, _, anchor = target.partition("#")
     path = path.split("?", 1)[0].rstrip("/") or "/"
     if path.startswith("/documentation/"):
@@ -457,12 +514,14 @@ def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
     substituted, and a link whose destination is switched off here — a hidden
     docs page, or an in-app page in :data:`GATED_PATHS` — reduced to its
     text, so no page links into a 404 or a redirect home."""
-    visible = {p.slug for p in visible_pages()} | RESERVED_SLUGS
+    return substitute(drop_dead_links(page.body, live_slugs()), brand=brand, server_url=server_url)
 
+
+def drop_dead_links(markdown: str, visible_slugs: set[str]) -> str:
     def _link(m: re.Match[str]) -> str:
-        return m.group(0) if _link_is_live(m.group(2), visible) else m.group(1)
+        return m.group(0) if link_is_live(m.group(2), visible_slugs) else m.group(1)
 
-    return substitute(_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
+    return outside_code(markdown, lambda part: _LINK_RE.sub(_link, part))
 
 
 # ── Rendering ────────────────────────────────────────────────────────────

@@ -100,6 +100,8 @@ What an agent step may and may not do:
 - Where a tool looks (a Linear project, for example) is fixed by the step's
   input, not chosen by the agent. If the agent has its own limits on a tool,
   those still apply.
+- It runs only where chat sandboxes use the docker provider; on any other
+  provider the readiness check is red and the workflow cannot be activated.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
   data than the listed tools. Where your administrator has turned it on, a step
   before it can read {{ brand }} tables or a collection and pass the result in as
@@ -359,7 +361,7 @@ and tools say workflows are not turned on.
 A `human` step hands one piece of work to a named person: `human: $bindings.reviewer`, a `task` that says what
 to decide, and the shape of the answer in `output_schema` (for example `{verdict: ["yes", "no"], "note?": string}`).
 When a run reaches it, that person gets a question in their {{ brand }} Inbox under "Needs you" and under
-**Waiting for you** on the workflow page; the Inbox item opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
+**Waiting for you** on the workflow page; the notification opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
 A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.
 
 - Only the person the binding names can answer, in their own signed-in web session. The owner, a deputy,

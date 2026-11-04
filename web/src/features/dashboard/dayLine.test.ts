@@ -22,6 +22,7 @@ const task = (id: string, due: string): DayItem => ({
   kind: 'task',
   id,
   status: 'todo',
+  stage: 'todo',
   due: new Date(due).toISOString(),
   title: id,
   action,

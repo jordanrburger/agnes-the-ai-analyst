@@ -25,7 +25,9 @@ import {
   type TelemetryHealth,
   type UnassignedIdentity,
 } from './api'
-import { OUTCOME_WORDS, count, duration, percent, plural, seconds } from './format'
+import { OUTCOME_WORDS, duration, percent, seconds } from './format'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const WINDOW_LABELS: Record<HealthWindow, { label: string; title: string }> = {
   '1h': { label: '1h', title: 'Last hour' },
@@ -77,7 +79,7 @@ function VerdictBlock({ report }: { report: TelemetryHealth }) {
           ...report.verdict.evidence.map((item) => ({
             key: item.code,
             label: item.text,
-            value: item.count > 0 ? count.format(item.count) : undefined,
+            value: item.count > 0 ? formatNumber(item.count) : undefined,
           })),
           {
             key: 'loss',
@@ -100,22 +102,22 @@ function requestTiles(report: TelemetryHealth): KpiTile[] {
   return [
     {
       label: 'Requests counted',
-      value: count.format(total),
-      footnote: `${report.requests.by_signal.map((row) => `${row.signal} ${count.format(row.requests)}`).join(' · ') || 'none yet'}`,
+      value: formatNumber(total),
+      footnote: `${report.requests.by_signal.map((row) => `${row.signal} ${formatNumber(row.requests)}`).join(' · ') || 'none yet'}`,
     },
     {
       label: 'Refused',
-      value: count.format(refused),
+      value: formatNumber(refused),
       footnote: total ? `${percent(refused / total)} of requests` : 'of requests',
     },
     {
       label: 'Client left',
-      value: count.format(left),
-      footnote: `${count.format(outcomes.client_gone_stored ?? 0)} stored · ${count.format(outcomes.client_gone_lost ?? 0)} not confirmed`,
+      value: formatNumber(left),
+      footnote: `${formatNumber(outcomes.client_gone_stored ?? 0)} stored · ${formatNumber(outcomes.client_gone_lost ?? 0)} not confirmed`,
     },
     {
       label: 'Turned away, token refused',
-      value: count.format(outcomes.unauthorized ?? 0),
+      value: formatNumber(outcomes.unauthorized ?? 0),
       footnote: 'see tokens below',
     },
   ]
@@ -145,7 +147,7 @@ function RequestsBlock({ report, window }: { report: TelemetryHealth; window: He
           { dataKey: 'left', name: 'Client left', color: 3 },
           { dataKey: 'unauthorized', name: 'Token refused', color: 5 },
         ]}
-        valueFormatter={(value) => count.format(value)}
+        valueFormatter={(value) => formatNumber(value)}
         empty="No requests were counted in this period."
       />
       {outcomes.length > 0 && (
@@ -154,7 +156,7 @@ function RequestsBlock({ report, window }: { report: TelemetryHealth; window: He
           facts={outcomes.map((row) => ({
             key: row.outcome,
             label: OUTCOME_WORDS[row.outcome] ?? row.outcome,
-            value: `${count.format(row.requests)} · ${percent(row.share)}`,
+            value: `${formatNumber(row.requests)} · ${percent(row.share)}`,
           }))}
         />
       )}
@@ -191,16 +193,16 @@ function headroomTiles(report: TelemetryHealth): KpiTile[] {
     {
       label: 'Requests per minute',
       value: String(h.requests_per_minute.mean),
-      footnote: `mean · peak ${count.format(h.requests_per_minute.peak)} · week peak ${count.format(h.week.requests_per_minute_peak)}`,
+      footnote: `mean · peak ${formatNumber(h.requests_per_minute.peak)} · week peak ${formatNumber(h.week.requests_per_minute_peak)}`,
     },
     {
       label: 'Minutes close to the limit',
-      value: count.format(h.hot_minutes),
+      value: formatNumber(h.hot_minutes),
       footnote: `slots at least ${percent(h.thresholds.utilisation)} busy or a ${duration(h.thresholds.wait_ms)} wait`,
     },
     {
       label: 'Waiting on a database lock',
-      value: count.format(h.lock_waits.peak_waiters),
+      value: formatNumber(h.lock_waits.peak_waiters),
       footnote: h.lock_waits.minutes
         ? `backends at most · longest ${duration(h.lock_waits.longest_ms)} · ${h.lock_waits.minutes} min`
         : 'backends at most · none seen',
@@ -241,13 +243,13 @@ function freshnessTiles(report: TelemetryHealth): KpiTile[] {
       label: 'Reports include everything until',
       value: <Timestamp value={f.reports_current_until} />,
       footnote: f.sessions_behind
-        ? `${plural(f.sessions_behind, 'session')} received but not yet in the reports`
+        ? `${pluralize(f.sessions_behind, 'session')} received but not yet in the reports`
         : 'every session received is in the reports',
     },
     {
       label: 'Projection jobs waiting',
-      value: count.format(f.queued_jobs),
-      footnote: `${count.format(f.running_jobs)} running`,
+      value: formatNumber(f.queued_jobs),
+      footnote: `${formatNumber(f.running_jobs)} running`,
     },
     {
       label: 'Past their scheduled time',
@@ -256,7 +258,7 @@ function freshnessTiles(report: TelemetryHealth): KpiTile[] {
     },
     {
       label: 'Projections failed',
-      value: count.format(f.failed_jobs_in_period),
+      value: formatNumber(f.failed_jobs_in_period),
       footnote: 'in the period',
     },
   ]
@@ -286,7 +288,7 @@ const PERSON_COLUMNS: Column<RequiredPerson>[] = [
 const IDENTITY_COLUMNS: Column<UnassignedIdentity>[] = [
   { id: 'kind', header: 'Kind', cell: (row) => row.kind },
   { id: 'value', header: 'Identity', cell: (row) => row.value },
-  { id: 'sessions', header: 'Sessions in the period', cell: (row) => count.format(row.sessions) },
+  { id: 'sessions', header: 'Sessions in the period', cell: (row) => formatNumber(row.sessions) },
   { id: 'seen', header: 'Last seen', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
 
@@ -303,7 +305,7 @@ const TOKEN_COLUMNS: Column<RejectedToken>[] = [
   },
   { id: 'token', header: 'Token', cell: (row) => row.token_name || row.token_id || '—' },
   { id: 'reason', header: 'Why it is refused', cell: (row) => row.reason_text },
-  { id: 'requests', header: 'Requests', cell: (row) => count.format(row.requests) },
+  { id: 'requests', header: 'Requests', cell: (row) => formatNumber(row.requests) },
   { id: 'seen', header: 'Last seen', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
 
@@ -313,25 +315,25 @@ function RequiredBlock({ report }: { report: TelemetryHealth }) {
   const tiles: KpiTile[] = [
     {
       label: 'People who sent',
-      value: count.format(senders.sent),
+      value: formatNumber(senders.sent),
       footnote: 'in the period, anyone with an account',
     },
     {
       label: 'New senders',
-      value: count.format(senders.new_senders),
+      value: formatNumber(senders.new_senders),
       footnote: 'first session of any kind, telemetry or upload, arrived in the period',
     },
     ...(required.people > 0
       ? [
           {
             label: 'Required people who sent',
-            value: `${count.format(required.sent)} of ${count.format(required.people)}`,
+            value: `${formatNumber(required.sent)} of ${formatNumber(required.people)}`,
             footnote: 'in the period',
           },
           {
             label: 'Never sent',
-            value: count.format(required.never_sent),
-            footnote: `${count.format(required.quiet)} sent earlier but not in the period`,
+            value: formatNumber(required.never_sent),
+            footnote: `${formatNumber(required.quiet)} sent earlier but not in the period`,
           },
         ]
       : []),
@@ -376,17 +378,17 @@ function WithoutAccountBlock({ report }: { report: TelemetryHealth }) {
         tiles={[
           {
             label: 'Sessions in the period',
-            value: count.format(nobody.sessions_in_period),
+            value: formatNumber(nobody.sessions_in_period),
             footnote: 'count toward nobody until an identity is assigned',
           },
           {
             label: 'Without any identity',
-            value: count.format(nobody.sessions_in_period_without_identity),
+            value: formatNumber(nobody.sessions_in_period_without_identity),
             footnote: 'sent with a shared token and nothing to tell who',
           },
           {
             label: 'In all',
-            value: count.format(nobody.sessions_total),
+            value: formatNumber(nobody.sessions_total),
             footnote: 'sessions that count toward nobody',
           },
         ]}
@@ -421,8 +423,8 @@ function RejectedBlock({ report }: { report: TelemetryHealth }) {
         }}
       />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {count.format(rejected.identified_requests)} requests came from a known token and{' '}
-        {count.format(rejected.anonymous_requests)} from a token the server cannot read or none at
+        {formatNumber(rejected.identified_requests)} requests came from a known token and{' '}
+        {formatNumber(rejected.anonymous_requests)} from a token the server cannot read or none at
         all.
       </p>
     </div>
@@ -461,6 +463,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'headroom',
+      frame: false,
       title: 'Headroom',
       meta: 'How close the receiver is to the point where it starts refusing',
       body: <HeadroomBlock report={report} window={window} />,
@@ -468,6 +471,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'freshness',
+      frame: false,
       title: 'Report freshness',
       meta: 'The state now, not the period: how far the usage reports are behind what was received',
       body: <KpiTiles label="Report freshness" tiles={freshnessTiles(report)} columns={4} />,
@@ -487,6 +491,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'without-account',
+      frame: false,
       title: 'Sessions without an account',
       meta: 'Data that arrived but counts toward nobody',
       body: <WithoutAccountBlock report={report} />,

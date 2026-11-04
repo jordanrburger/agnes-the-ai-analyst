@@ -92,7 +92,7 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -674,6 +674,14 @@ def runner_model(agent_id: str | None) -> str:
     return model.strip() if isinstance(model, str) else ""
 
 
+def vertex_background_env(llm_provider: str) -> dict[str, str]:
+    from app.instance_config import get_value
+
+    value = get_value("chat", "vertex_background_model", default="") if llm_provider == "vertex" else ""
+    model = value.strip() if isinstance(value, str) else ""
+    return {"ANTHROPIC_DEFAULT_HAIKU_MODEL": model} if model else {}
+
+
 def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
@@ -905,6 +913,16 @@ _STATUS_FRAME_TYPES = frozenset(
 _DELEGATION_TIMEOUT_S = 180
 
 
+def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
+    try:
+        from src.agent_exchanges.service import consult_verdict
+
+        return consult_verdict(chat_id, target_slug, caller_user_id)
+    except Exception:
+        logger.warning("agent exchange: consult check failed for %s", chat_id, exc_info=True)
+        return "consult_check_failed"
+
+
 @dataclass
 class SinkEntry:
     """One output target for a live session's frames. Duck-typed sink:
@@ -940,6 +958,7 @@ class LiveSession:
     # chat activity per surface without a chat_sessions join.
     surface: str = Surface.WEB.value
     crash_count: int = 0
+    restart_count: int = 0
     turn_sandbox_restarts: dict[str, int] = field(default_factory=dict)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: list[asyncio.Task] = field(default_factory=list)
@@ -987,6 +1006,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
+    own_settings_version: str | None = None
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -4368,9 +4388,7 @@ class ChatManager:
             except CompanionRefused as refused:
                 self._audit_companion_denied(session, refused.reason, stage=stage)
                 raise
-            session_dir = self._workdir_mgr.prepare_session_dir(
-                session.user_email, live.chat_id, profile=designer_prof
-            )
+            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=designer_prof)
             live.session_dir = session_dir
             return session_dir
         if not is_artifact_bound(session):
@@ -4616,6 +4634,13 @@ class ChatManager:
                     )
                 except Exception:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
+            from src.session_analysis.skill_checks import check_session_skill
+
+            check_skill = await asyncio.to_thread(check_session_skill, chat_id, session.user_email)
+            if check_skill is not None:
+                self._workdir_mgr.materialize_preview_skill(
+                    session_dir, session.user_email, check_skill.name, check_skill.text
+                )
 
         standing_version: str | None = None
         narrowed_subject: Any = None
@@ -4701,6 +4726,7 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
+            live.own_settings_version = await self._own_settings_version_of(agent_row, channel_seat)
             recorded = tool_fingerprint
             if getattr(self._provider, "sandbox_outlives_handle", False) is True and live.turn_id is not None:
                 recorded = self._engine_tool_fingerprint.get(chat_id)
@@ -6358,6 +6384,7 @@ class ChatManager:
             "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
             "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
             "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
+            **vertex_background_env(getattr(self._config, "llm_provider", "anthropic")),
             # Docker-provider egress policy (chat.docker_egress_mode), forwarded
             # so the runner's boot-time skill-dependency warm-up (#1977) can
             # tell there is no route to PyPI under `none` without importing
@@ -7926,7 +7953,22 @@ class ChatManager:
                 )
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
-            # Crash path
+            if self._shutting_down:
+                logger.info(
+                    "session %s: runner exited during server shutdown (rc=%s, sandbox=%s); not counted as a crash",
+                    live.chat_id,
+                    rc,
+                    getattr(live.handle, "sandbox_id", None),
+                )
+                await self._save_crashed_lifetime(live, reason=crash_recovery.RESTART_REASON)
+                self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
+                if live.turn_in_flight:
+                    await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
+                    self._close_turn(live, {"type": "done"}, reason=crash_recovery.RESTART_REASON)
+                    live.turn_in_flight = False
+                    self._publish_status(live, state="idle")
+                return
+            runner_outage = rc == RUNNER_UNREACHABLE_RC
             logger.warning(
                 "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
                 live.chat_id,
@@ -7934,19 +7976,25 @@ class ChatManager:
                 getattr(live.handle, "sandbox_id", None),
                 live.crash_count + 1,
             )
-            await self._save_crashed_lifetime(live)
-            self._interrupt_bound_turns(live, "runner_gone")
-            live.crash_count += 1
+            await self._save_crashed_lifetime(
+                live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
+            )
+            self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
+            if runner_outage:
+                live.restart_count += 1
+            else:
+                live.crash_count += 1
             holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
+            will_respawn = max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease
             await self._broadcast(
                 live,
                 {
                     "type": "error",
-                    "kind": "subprocess_crashed",
-                    "auto_respawn": live.crash_count < 3 and not holds_repository_lease,
+                    "kind": crash_recovery.RESTART_REASON if runner_outage and will_respawn else "subprocess_crashed",
+                    "auto_respawn": will_respawn,
                 },
             )
-            if live.crash_count >= 3 or holds_repository_lease:
+            if not will_respawn:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
@@ -8013,6 +8061,8 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                if runner_outage:
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
                 raise
             await self._install_runner(live, new_handle)
             live.tool_set_fingerprint = tool_fingerprint
@@ -8449,6 +8499,9 @@ class ChatManager:
                 )
                 if standing_note:
                     wire_text = f"{standing_note}\n{wire_text}"
+                setup_version, setup_note = await self._own_settings_turn(live)
+                if setup_note:
+                    wire_text = f"{setup_note}\n{wire_text}"
                 frame = {
                     "type": "user_msg",
                     "text": wire_text,
@@ -8483,6 +8536,8 @@ class ChatManager:
                 await live.handle.stdin.drain()
                 if standing_version is not None:
                     live.standing_instructions_version = standing_version
+                if setup_version is not None:
+                    live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
@@ -8991,6 +9046,40 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    @staticmethod
+    async def _own_settings_version_of(agent_row: dict | None, channel_seat: bool) -> str | None:
+        if agent_row is None or channel_seat or not agent_row.get("id"):
+            return None
+        from app.api.agent_self_settings import own_settings_version
+
+        try:
+            return await asyncio.to_thread(own_settings_version, str(agent_row["id"]))
+        except Exception:
+            logger.warning("own settings version unavailable for agent %s", agent_row.get("id"), exc_info=True)
+            return None
+
+    async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return None, ""
+        from app.api.agent_self_settings import own_settings_turn_note, own_settings_version
+
+        try:
+            version = await asyncio.to_thread(own_settings_version, str(live.agent_id))
+        except Exception:
+            logger.warning("own settings could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, ""
+        told = live.own_settings_version
+        if version == told or (version == "empty" and told is None):
+            return None, ""
+        if version == "empty":
+            return version, ""
+        try:
+            note = await asyncio.to_thread(own_settings_turn_note, str(live.agent_id))
+        except Exception:
+            logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, ""
+        return version, note
 
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
@@ -9510,7 +9599,19 @@ class ChatManager:
                 "answer": None,
                 "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
             }
-        if live.delegated_this_turn:
+        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, target_slug, caller_user_id)
+        if consult is not None and consult != "ok":
+            return {
+                "status": "denied",
+                "reason": consult,
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": (
+                    "Your owner does not let you consult this agent while you prepare an answer for another "
+                    "person's agent."
+                ),
+            }
+        if live.delegated_this_turn and consult is None:
             return {
                 "status": "denied",
                 "reason": "already_delegated_this_turn",
@@ -10887,7 +10988,7 @@ class ChatManager:
             marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
         )
 
-    async def _save_crashed_lifetime(self, live: LiveSession) -> None:
+    async def _save_crashed_lifetime(self, live: LiveSession, *, reason: str = crash_recovery.CRASH_REASON) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
             return
         pump = live.current_pump
@@ -10906,7 +11007,7 @@ class ChatManager:
             if not live.turn_buffer:
                 return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-        if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
+        if await self._persist_interrupted_message(live, reason=reason, content=partial):
             live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:

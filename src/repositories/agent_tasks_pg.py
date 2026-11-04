@@ -14,7 +14,7 @@ ALL_STATES = (*OPEN_STATES, *TERMINAL_STATES)
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, state, origin_prompt, failures, "
-    "dispatch_generation, next_attempt_at, result_message_id, end_code, created_at, updated_at, finished_at"
+    "dispatch_generation, next_attempt_at, resume_note, arrived_note, result_message_id, end_code, created_at, updated_at, finished_at"
 )
 _RUN_COLUMNS = "run_id, task_id, generation, bound_at, yielded_at, yield_kind, yield_receipt"
 _ACTIVE_RUN_STATUSES = "('queued', 'running')"
@@ -133,7 +133,7 @@ def claim_on(conn: Connection, task_id: str, *, now: datetime, due_only: bool = 
     row = conn.execute(
         sa.text(
             "UPDATE agent_tasks SET state = 'running', dispatch_generation = dispatch_generation + 1, "
-            "updated_at = :now WHERE id = :id AND state = 'queued'"
+            "arrived_note = NULL, updated_at = :now WHERE id = :id AND state = 'queued'"
             + (" AND next_attempt_at <= :now" if due_only else "")
             + " RETURNING dispatch_generation"
         ),
@@ -147,6 +147,14 @@ def bind_run_on(conn: Connection, *, run_id: str, task_id: str, generation: int,
         sa.text("INSERT INTO agent_task_runs (run_id, task_id, generation, bound_at) VALUES (:r, :t, :g, :now)"),
         {"r": run_id, "t": task_id, "g": generation, "now": now},
     )
+
+
+def unbind_run_on(conn: Connection, *, run_id: str, task_id: str) -> bool:
+    res = conn.execute(
+        sa.text("DELETE FROM agent_task_runs WHERE run_id = :r AND task_id = :t AND yielded_at IS NULL"),
+        {"r": run_id, "t": task_id},
+    )
+    return bool(res.rowcount)
 
 
 def task_run_on(conn: Connection, run_id: str, *, lock: bool = False) -> dict[str, Any] | None:
@@ -205,6 +213,17 @@ def requeue_on(conn: Connection, task_id: str, *, failures: int, next_attempt_at
     return bool(res.rowcount)
 
 
+def hold_on(conn: Connection, task_id: str, *, until: datetime, note: str, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET state = 'queued', next_attempt_at = :until, resume_note = :note, arrived_note = NULL, "
+            "updated_at = :now WHERE id = :id AND state = 'running'"
+        ),
+        {"until": until, "note": note or None, "now": now, "id": task_id},
+    )
+    return bool(res.rowcount)
+
+
 def finish_on(
     conn: Connection, task_id: str, *, state: str, end_code: str, now: datetime, failures: int | None = None
 ) -> bool:
@@ -233,6 +252,20 @@ def finish_on(
                 conn, "agent_question", "agent_question", withdrawn, resolution="Withdrawn"
             )
     return finished
+
+
+def append_note_and_resume_on(conn: Connection, task_id: str, text: str, *, now: datetime) -> str | None:
+    row = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET resume_note = left(concat_ws(E'\\n', resume_note, CAST(:text AS TEXT)), 4000), "
+            "arrived_note = CASE WHEN state = 'running' "
+            "THEN left(concat_ws(E'\\n', arrived_note, CAST(:text AS TEXT)), 4000) ELSE arrived_note END, "
+            "next_attempt_at = CASE WHEN state = 'queued' THEN :now ELSE next_attempt_at END, updated_at = :now "
+            "WHERE id = :id AND state IN ('queued', 'running') RETURNING state"
+        ),
+        {"text": text, "now": now, "id": task_id},
+    ).first()
+    return None if row is None else str(row[0])
 
 
 def set_waiting_on(conn: Connection, task_id: str, *, now: datetime) -> bool:

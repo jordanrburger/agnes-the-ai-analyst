@@ -35,7 +35,7 @@ describe('urgentSections', () => {
       now,
     })
     expect(found.map((f) => f.section)).toEqual(['needs', 'today'])
-    expect(found[0]!.reason).toBe('Daily report failed')
+    expect(found[0]!.reason).toBe('your agent Daily report failed')
     expect(found[1]!.reason).toMatch(/^Standup starts at /)
   })
 
@@ -63,7 +63,7 @@ describe('urgentSections', () => {
 
   it('names a blocked agent', () => {
     const [found] = urgentSections({ needs: [agent('Sync', false, true)], meetings: [], now })
-    expect(found).toEqual({ section: 'needs', reason: 'Sync is blocked' })
+    expect(found).toEqual({ section: 'needs', reason: 'your agent Sync is blocked' })
   })
 })
 

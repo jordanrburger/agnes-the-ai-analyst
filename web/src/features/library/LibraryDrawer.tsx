@@ -41,6 +41,7 @@ import {
 import { isFolder, isMovable, type Entry } from './types'
 import { UsedBy, usedByText } from './UsedBy'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface DrawerHandlers {
   instanceName: string
@@ -129,7 +130,7 @@ const madeByYou = (entry: Entry) =>
 
 function teammates(entry: Entry): string {
   const n = (entry.page.usage?.installed ?? 0) - (entry.page.stack_state === 'in_stack' ? 1 : 0)
-  return n > 0 ? `${n} ${n === 1 ? 'teammate' : 'teammates'}` : ''
+  return n > 0 ? pluralize(n, 'teammate') : ''
 }
 
 export function catalogFacts(
@@ -216,8 +217,6 @@ const firstSentence = (text: string | null | undefined) => {
   return first.length > 110 ? `${first.slice(0, 107).trimEnd()}…` : first
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
 function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient }) {
   const detail = useQuery({
     queryKey: KEYS.plugin(entry.detailPath),
@@ -226,14 +225,14 @@ function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient
   const data = detail.data
   const skills = data?.skills ?? []
   const extras = [
-    data?.agents.length ? plural(data.agents.length, 'agent', 'agents') : '',
-    data?.commands.length ? plural(data.commands.length, 'command', 'commands') : '',
-    data?.mcps.length ? plural(data.mcps.length, 'tool connection', 'tool connections') : '',
+    data?.agents.length ? pluralize(data.agents.length, 'agent', 'agents') : '',
+    data?.commands.length ? pluralize(data.commands.length, 'command', 'commands') : '',
+    data?.mcps.length ? pluralize(data.mcps.length, 'tool connection', 'tool connections') : '',
   ].filter(Boolean)
   if (detail.isSuccess && data === null) return null
   return (
     <SidePanelSection
-      title={data ? `Includes ${plural(skills.length, 'skill', 'skills')}` : 'Includes'}
+      title={data ? `Includes ${pluralize(skills.length, 'skill', 'skills')}` : 'Includes'}
       description={extras.length ? `Also ${extras.join(', ')}.` : undefined}
     >
       {detail.isPending && (

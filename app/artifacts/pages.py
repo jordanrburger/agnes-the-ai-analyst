@@ -42,7 +42,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -757,6 +757,271 @@ site is not affected.</p>
     )
 
 
+def space_return_path(parent: dict) -> str:
+    href = "/p/" + quote(parent["share_id"], safe="")
+    query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
+    chain = str(parent.get("path") or parent["share_id"]).split(",")[:-1]
+    if "position" in parent and not chain:
+        query["space_position"] = parent["position"]
+    if chain:
+        query.update({"space": chain[-1], "space_path": ",".join(chain)})
+    return href + ("?" + urlencode(query) if query else "")
+
+
+def space_context_query(parent: dict) -> dict[str, str]:
+    query = {"space": parent["share_id"]}
+    if parent.get("path"):
+        query["space_path"] = parent["path"]
+    query.update(
+        {"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
+    )
+    return query
+
+
+def space_reader_script_tag(
+    share_id: str,
+    *,
+    parent: dict | None,
+    authored_home: bool,
+    index_home: bool = False,
+    home_title: str | None = None,
+    navigation_enabled: bool = True,
+    current_title: str | None = None,
+    page_title: str | None = None,
+    space_scope: bool = False,
+) -> str:
+    attrs = f' data-share="{html.escape(share_id, quote=True)}"'
+    chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
+    attrs += f' data-space-path="{html.escape(",".join(chain), quote=True)}"'
+    if parent:
+        context_query = urlencode(space_context_query(parent))
+        attrs += f' data-space-query="{html.escape(context_query, quote=True)}"'
+    if space_scope:
+        attrs += ' data-space-scope="1"'
+    if page_title is not None:
+        attrs += ' data-page-reader="1"'
+    if authored_home:
+        attrs += ' data-authored-home="1"'
+    if index_home:
+        attrs += ' data-index-home="1"'
+    crumbs = []
+    if parent is not None:
+        ancestors = parent.get("ancestors") or [parent]
+        for index, item in enumerate(ancestors):
+            query = {}
+            if index:
+                prefix = chain[:index]
+                query = {"space": prefix[-1], "space_path": ",".join(prefix)}
+            href = "/p/" + quote(item["share_id"], safe="")
+            if index == len(ancestors) - 1:
+                href = space_return_path(parent)
+            elif query:
+                href += "?" + urlencode(query)
+            crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(item["title"])}</a>')
+    title = current_title or home_title or "Document"
+    if page_title is not None:
+        href = "/p/" + quote(share_id, safe="")
+        if parent is not None:
+            href += "?" + urlencode(space_context_query(parent))
+        crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        title = page_title
+    crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
+    header = (
+        '<header class="pubspace-return" data-agnes-chrome="">'
+        '<nav aria-label="Breadcrumb">'
+        + '<span aria-hidden="true"> / </span>'.join(crumbs)
+        + '</nav><span data-reader-menu-slot=""></span></header>'
+        if navigation_enabled
+        else ""
+    )
+    return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
+
+
+def reader_document_list(
+    title: str,
+    items: list[dict],
+    *,
+    previous: str | None = None,
+    following: str | None = None,
+    filter_url: str | None = None,
+    q: str = "",
+) -> str:
+    rows = "".join(
+        '<li><a href="'
+        + html.escape(item["url"], quote=True)
+        + '">'
+        + html.escape(item["title"])
+        + "</a>"
+        + ("<p>" + html.escape(str(item["note"])) + "</p>" if item.get("note") else "")
+        + "</li>"
+        for item in items
+    )
+    links = "".join(
+        '<a href="' + html.escape(url, quote=True) + '">' + label + "</a> "
+        for label, url in (("Previous", previous), ("Next", following))
+        if url
+    )
+    filters = ""
+    if filter_url is not None:
+        target = urlsplit(filter_url)
+        fields = "".join(
+            '<input type="hidden" name="'
+            + html.escape(key, quote=True)
+            + '" value="'
+            + html.escape(value, quote=True)
+            + '">'
+            for key, value in parse_qsl(target.query)
+        )
+        filters = (
+            '<form method="get" action="' + html.escape(target.path, quote=True) + '">'
+            '<label>Filter Pages <input type="search" name="q" maxlength="200" value="'
+            + html.escape(q, quote=True)
+            + '"></label>'
+            + fields
+            + '<button type="submit">Apply filter</button> <a href="'
+            + html.escape(filter_url, quote=True)
+            + '">Clear filter</a></form>'
+        )
+    return _page(
+        title,
+        "",
+        "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
+    )
+
+
+def space_index_page(
+    projection: dict,
+    *,
+    share_id: str,
+    previous: str | None,
+    following: str | None,
+    markdown_url: str,
+    parent: dict | None,
+    q: str = "",
+    filter_url: str = "",
+) -> str:
+    escape = html.escape
+    groups = []
+    count = 0
+    for group in projection["groups"]:
+        items = []
+        sizes = (
+            "(max-width: 35.75rem) calc(100vw - 2.5rem), "
+            "(max-width: 53rem) calc((100vw - 3.75rem) / 2), "
+            "(max-width: 60rem) calc((100vw - 5rem) / 3), 18.333rem"
+        )
+        if len(group["items"]) == 1:
+            sizes = "(max-width: 60rem) calc(100vw - 2.5rem), 57.5rem"
+        elif len(group["items"]) == 2:
+            sizes = (
+                "(max-width: 35.75rem) calc(100vw - 2.5rem), (max-width: 60rem) calc((100vw - 3.75rem) / 2), 28.125rem"
+            )
+        for item in group["items"]:
+            count += 1
+            cover = (
+                f'<img src="{escape(item["cover_url"], quote=True)}?w=480" '
+                f'srcset="{escape(item["cover_url"], quote=True)}?w=480 480w, '
+                f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
+                f'sizes="{html.escape(sizes, quote=True)}" '
+                'alt="" loading="lazy" decoding="async" width="1200" height="630">'
+                if item.get("cover_url") and projection["index_layout"] in {"cards", "compact"}
+                else ""
+            )
+            summary = f"<p>{escape(item['summary'])}</p>" if item.get("summary") else ""
+            items.append(
+                "<li data-index-item>"
+                f'<a href="{escape(item["url"], quote=True)}">{cover}'
+                f"<div><h3>{escape(item['title'])}</h3>{summary}</div></a></li>"
+            )
+        heading = escape(str(group["label"] or "Other documents"))
+        groups.append(f"<section data-index-group><h2>{heading}</h2><ul>{''.join(items)}</ul></section>")
+    filter_path = urlsplit(filter_url)
+    filter_fields = "".join(
+        f'<input type="hidden" name="{escape(key, quote=True)}" value="{escape(value, quote=True)}">'
+        for key, value in parse_qsl(filter_path.query)
+    )
+    filters = (
+        f'<form method="get" action="{escape(filter_path.path, quote=True)}" class="pubindex-filter">'
+        '<label for="pubindex-query">Filter documents</label>'
+        f'<input id="pubindex-query" type="search" name="q" value="{escape(q, quote=True)}" '
+        'maxlength="200" autocomplete="off" aria-controls="pubindex-documents">'
+        f'{filter_fields}<button type="submit">Apply filter</button>'
+        f'<a href="{escape(filter_url, quote=True)}">Clear filter</a></form>'
+        if count or q or previous or following
+        else ""
+    )
+    empty = (
+        (
+            '<p role="status">No documents match. Clear the filter to see the space.</p>'
+            if q
+            else "<p>No documents are available on this page. Ask the space owner about access or use the previous page.</p>"
+        )
+        if count == 0
+        else ""
+    )
+    partial = "<p>Some connected artifacts are unavailable.</p>" if projection["partial"] else ""
+    pagination = []
+    if previous:
+        pagination.append(f'<a rel="prev" href="{escape(previous, quote=True)}">Previous documents</a>')
+    if following:
+        pagination.append(f'<a rel="next" href="{escape(following, quote=True)}">Next documents</a>')
+    navigation = f'<nav class="pubindex-pagination" aria-label="Index pages">{"".join(pagination)}</nav>'
+    body = (
+        '<main class="pubindex">'
+        f"<header><h1>{escape(projection['title'])}</h1>"
+        "<p>Explore the documents in this space.</p>"
+        f'<a href="{escape(markdown_url, quote=True)}">Read as Markdown</a></header>'
+        f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
+        f"{''.join(groups)}{empty}</div>"
+        f"{partial}{navigation}</main>"
+        + space_reader_script_tag(
+            share_id,
+            parent=parent,
+            authored_home=False,
+            index_home=True,
+            home_title=str(projection["title"]),
+            space_scope=True,
+            navigation_enabled=bool(
+                parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
+            ),
+        )
+    )
+    css = """
+.pubindex { padding-bottom: 8rem; }
+.pubindex header { margin-bottom: 2rem; }
+.pubindex h1, .pubindex h2, .pubindex h3 { overflow-wrap: anywhere; }
+.pubindex section { margin-block: 2rem; }
+.pubindex ul { list-style: none; padding: 0; margin: 0; }
+.pubindex li { min-width: 0; }
+.pubindex li a { display: block; height: 100%; color: var(--ink); text-decoration: none; }
+.pubindex li a:hover h3 { text-decoration: underline; }
+.pubindex li h3 { margin: 0; }
+.pubindex li p { font-size: .9rem; margin-bottom: 0; overflow-wrap: anywhere; }
+.pubindex-cards ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; }
+.pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.pubindex-cards li a > div { padding: 1rem; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.pubindex-compact li a > div { padding: .65rem; }
+.pubindex-compact img { display: block; width: 100%; height: 5rem; object-fit: cover; }
+.pubindex-compact li h3 { font-size: 1rem; }
+.pubindex-compact li p { margin-top: .4rem; font-size: .8rem; }
+.pubindex-list li { border-bottom: 1px solid var(--line); }
+.pubindex-list li a { padding-block: 1rem; }
+.pubindex-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.pubindex-filter label { width: 100%; }
+.pubindex-filter input { min-width: 0; flex: 1; padding: .6rem; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-filter button { padding: .6rem; font: inherit; color: var(--accent-ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-pagination { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 2rem; }
+.pubindex [hidden] { display: none; }
+"""
+    head = f'<link rel="alternate" type="text/markdown" href="{escape(markdown_url, quote=True)}">'
+    return _page(projection["title"], css, body, head_prefix=head)
+
+
 def reader_menu_script_tag(
     share_id: str,
     *,
@@ -776,6 +1041,11 @@ def reader_menu_script_tag(
     edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
+    space_parent: dict | None = None,
+    space_home: bool = False,
+    copy_path: str | None = None,
+    page_id: str | None = None,
+    pages_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -882,6 +1152,18 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
+    if space_parent is not None:
+        return_path = space_return_path(space_parent)
+        attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'
+        attrs += f' data-space-return="{html.escape(return_path, quote=True)}"'
+    if space_home:
+        attrs += ' data-space-home="1"'
+    if page_id:
+        attrs += f' data-page="{html.escape(page_id, quote=True)}"'
+    if pages_url:
+        attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
+    if copy_path:
+        attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
     return attrs + "></script>"
 
 
@@ -1053,7 +1335,13 @@ def live_data_script_tag(
 
 
 def unlock_page(
-    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = ""
+    share_id: str,
+    error: str | None,
+    *,
+    csrf_token: str,
+    base_url: str = "",
+    instructions: str = "",
+    next_path: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1061,7 +1349,13 @@ def unlock_page(
     ``base_url`` it carries the same hidden :func:`agent_note` as the
     artifact page — including the header the password goes in.
     """
-    safe_id = html.escape(share_id, quote=True)
+    action = f"/p/{share_id}/unlock"
+    next_field = ""
+    if len(next_path) > 512:
+        next_field = f'<input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">'
+    elif next_path:
+        action += "?" + urlencode({"next": next_path})
+    safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
@@ -1072,8 +1366,9 @@ def unlock_page(
 <div class="card">
 <h1>Password required</h1>
 <p>This artifact is protected. Enter its password to continue.</p>
-<form method="post" action="/p/{safe_id}/unlock">
+<form method="post" action="{safe_action}">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
+{next_field}
 <label for="password">Password</label>
 <input type="password" id="password" name="password"
   autocomplete="current-password" autofocus required>

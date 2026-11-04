@@ -5,6 +5,8 @@ tests/db_pg/test_mutation_status_parity_sweep.py
 tests/db_pg/test_repo_method_parity.py
 tests/db_pg/test_repo_module_pg_first_ratchet.py
 tests/db_pg/test_schema_parity.py
+tests/test_admin_configure_api.py::TestDocumentedServerConfigKeysAreWritable
+tests/test_admin_elevation.py::test_no_new_read_path_asks_is_user_admin_instead_of_admin_reach
 tests/test_admin_server_config_known_fields.py
 tests/test_agent_tool_approvals_mapping.py
 tests/test_alembic_revision_ratchet.py
@@ -24,6 +26,7 @@ tests/test_changelog_integrity.py
 tests/test_chat_approval_actions.py
 tests/test_chat_citation_copresence_models.py
 tests/test_chat_citation_panel.py
+tests/test_claude_md_router.py::test_router_stays_small
 tests/test_cli_admin_sharepoint_routes.py
 tests/test_cli_help_panels.py
 tests/test_clients_docs.py
@@ -33,18 +36,19 @@ tests/test_compose_overlays_parse.py
 tests/test_config_key_env_var_agreement.py
 tests/test_config_reference_coverage.py
 tests/test_connection_specs_fields.py
+tests/test_corpus_gen.py::TestSmallFixtureInSync
 tests/test_data_apps_response_models.py
 tests/test_data_source_vocabulary.py
 tests/test_design_system_contract.py
 tests/test_event_loop_offload_guard.py
 tests/test_exhaustiveness_gate.py
 tests/test_feature_flags.py
-tests/test_frontend_mirrors.py
 tests/test_head_requests.py
 tests/test_mcp_reserved_tool_names.py
 tests/test_mcp_tool_parity.py
 tests/test_mcp_transport_auth_parity.py
 tests/test_min_python_syntax.py
+tests/test_native_foundation_mcp.py::test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations
 tests/test_openapi_snapshot.py
 tests/test_page_registry.py
 tests/test_pagination_bounds_guard.py

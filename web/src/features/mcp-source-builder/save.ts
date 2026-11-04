@@ -8,6 +8,7 @@ import {
   type BuilderTool,
   type McpDraft,
 } from './draft'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface SaveInput {
   draft: McpDraft
@@ -55,7 +56,7 @@ export function registerLabel(
     Boolean,
   )
   const detail = parts.length ? `; ${parts.join(' and ')} stay admin-only` : ''
-  return `Register and give ${who} ${shared} read-only ${shared === 1 ? 'tool' : 'tools'}${detail}`
+  return `Register and give ${who} ${shared} read-only ${pluralWord(shared, 'tool')}${detail}`
 }
 
 async function step(prefix: string, savedId: string, run: () => Promise<unknown>): Promise<void> {
@@ -124,7 +125,7 @@ function memberAccessGroups(groupIds: string[], groups: Group[]): string[] {
   return everyone ? [everyone.id] : []
 }
 
-function updatePayload(draft: McpDraft) {
+export function updatePayload(draft: McpDraft) {
   const stdio = draft.transport === 'stdio'
   const connection = connectionPayload(draft)
   return {

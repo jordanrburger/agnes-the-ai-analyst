@@ -229,6 +229,8 @@ def _live_data_block(pub: dict, level: str) -> dict | None:
 def _calls(aid: str) -> dict[str, tuple[str, str]]:
     ref = json.dumps(aid)
     return {
+        "pages": (f"artifact_page_list(artifact_id={ref})", f"agnes artifact page list {aid}"),
+        "space": (f"artifact_space_members(artifact_id={ref})", f"agnes artifact space members {aid}"),
         "artifact": (f"artifact_get(artifact_id={ref})", f"agnes artifact show {aid} --json"),
         "outline": (
             f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
@@ -250,7 +252,79 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
     }
 
 
-def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
+def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
+    from src.artifacts.spaces import reader_enabled
+    from src.artifacts.spaces import service as spaces_service
+    from src.artifacts.pages import ArtifactPagesService
+
+    aid = pub["id"]
+    pages = ArtifactPagesService(svc).list(actor=actor, artifact_id=aid)
+    page_items = []
+    for page in pages:
+        if page.get("head_version") is None:
+            continue
+        page_id = page["id"]
+        page_items.append(
+            {
+                "id": page_id,
+                "title": page["title"],
+                "head_version": page["head_version"],
+                "reader_url": page.get("reader_url"),
+                "source_type": page.get("source_type", "markdown"),
+                "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
+                "cli": f"agnes artifact page read {aid} {page_id}",
+            }
+        )
+    spaces = spaces_service()
+    is_space = spaces.repo.get(aid) is not None
+    members, partial = (
+        spaces.list_members(user=user, artifact_id=aid) if is_space and not reader_enabled() else ([], False)
+    )
+    reader_context = {}
+    if is_space and reader_enabled():
+        projection = spaces.knowledge_index(user=user, artifact_id=aid)
+        members = [item for group in projection["groups"] for item in group["items"]]
+        partial = projection["partial"]
+        reader_context = {
+            "home_mode": projection["home_mode"],
+            "index_layout": projection["index_layout"],
+            "navigation_enabled": projection["navigation_enabled"],
+            "revision": projection["revision"],
+            "index_error": projection.get("index_error"),
+            "next_offset": projection["next_offset"],
+            "index_mcp": f'artifact_space_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
+            "index_cli": f"agnes artifact space index {aid} --markdown --offset 0",
+        }
+    return {
+        "pages": page_items,
+        "space": {
+            **reader_context,
+            "is_space": is_space,
+            "partial": partial,
+            "members": [
+                {
+                    "id": member["id"],
+                    "title": member["title"],
+                    **({"url": member.get("url"), "group_label": member.get("group_label")} if reader_context else {}),
+                    "mcp": f"artifact_knowledge(artifact_id={json.dumps(member['id'])})",
+                    "cli": f"agnes artifact knowledge {member['id']}",
+                }
+                for member in members
+            ],
+        },
+    }
+
+
+def build(
+    svc: Any,
+    user: Any,
+    pub: dict,
+    level: str,
+    actor: dict,
+    *,
+    max_chars: int = DEFAULT_MAX_CHARS,
+    space: dict | None = None,
+) -> dict:
     max_chars = max(MIN_MAX_CHARS, min(int(max_chars), MAX_MAX_CHARS))
     aid = pub["id"]
     calls = _calls(aid)
@@ -284,9 +358,15 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     }
     live = _live_data_block(pub, level)
 
+    page_items = (space or {}).get("pages", [])
+    space = (space or {}).get("space", {"is_space": False, "partial": False, "members": []})
+    if space.get("index_mcp"):
+        calls["space"] = (space["index_mcp"], space["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
+        "pages": {"total": len(page_items), "data": []},
+        "space": {**space, "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -299,6 +379,8 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     }
 
     plan: list[tuple[str, str, list, str, str]] = [
+        ("pages", "pages", page_items, "pages", "data"),
+        ("space", "space.members", space["members"], "space", "members"),
         ("outline", "outline.headings", headings, "outline", "headings"),
         ("decisions", "decisions", current, "decisions", "current"),
         ("comments.open", "comments.open", open_threads, "comments", "open"),
@@ -329,6 +411,8 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
             bundle[key][slot] = kept
             if len(kept) < len(items):
                 omit(call, section, len(items) - len(kept), "budget")
+        if space.get("index_error"):
+            omit("space", "space.members", 0, "cap")
         for section in artifact_cuts:
             omit("artifact", section, 1, "truncated")
         if superseded:

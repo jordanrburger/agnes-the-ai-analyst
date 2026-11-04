@@ -244,6 +244,24 @@ def test_delete_records_a_deleted_event_with_name_path_and_stable_id(pg_repos):
     assert deleted["file_id"] == file_id
 
 
+def test_sync_delete_records_a_deleted_event(pg_repos):
+    from connectors.sharepoint.crawler import _Ingestor
+
+    sources_repo = pg_repos.corpus_file_sources_repo()
+    events_repo = pg_repos.corpus_file_events_repo()
+
+    file_id, *_ = _upsert(pg_repos, sources_repo, filename="a.md", sha256="sha-a", path="docs/a.md")
+
+    assert _Ingestor().delete(CORPUS_ID, "graph:item1") is True
+
+    assert pg_repos.corpus_files_repo().get(file_id) is None
+    items, _ = events_repo.list_for_corpus_ids([CORPUS_ID])
+    assert [(i["change"], i["file_id"], i["path"], i["source_stable_id"]) for i in items] == [
+        ("added", file_id, "docs/a.md", "graph:item1"),
+        ("deleted", file_id, "docs/a.md", "graph:item1"),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # HTTP round-trip — the wizard-to-feed wiring end-to-end
 # ---------------------------------------------------------------------------

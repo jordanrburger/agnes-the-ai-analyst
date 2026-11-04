@@ -22,10 +22,11 @@ import {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapPanel,
+  type KnowledgeMapView,
 } from '../../patterns'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useMotionEnv } from '../../patterns/motion'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import {
   claimsByDocument,
   documentLabel,
@@ -50,6 +51,7 @@ import {
   type KnowledgeOverview,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -60,8 +62,6 @@ const FACET_OF_TYPE: Record<string, FacetParam> = {
 
 const COLLAPSED_KEY = 'library-knowledge-map-collapsed'
 const STALE_MS = 5 * 60_000
-
-const fmt = new Intl.NumberFormat()
 
 export interface KnowledgeFolder {
   name: string
@@ -111,7 +111,7 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 type Knowledge = ReturnType<typeof useKnowledge>
 
 const summary = (overview: KnowledgeOverview) =>
-  `${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read.`
+  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the documents you can read.`
 
 const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview
@@ -126,11 +126,15 @@ export function KnowledgeMapCard({
   overview,
   failed,
   onDive,
+  view,
+  onViewChange,
 }: {
   brand: string
   overview: KnowledgeOverview | undefined
   failed: boolean
   onDive: (entityId: string | null) => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   return (
@@ -157,6 +161,8 @@ export function KnowledgeMapCard({
         writeCollapsed(next)
       }}
       height={340}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }
@@ -181,6 +187,8 @@ interface ExplorerArgs {
   onBack: (steps: number) => void
   linkTo: (entityId: string) => string
   onClose: () => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }
 
 const SEARCH_DELAY_MS = 220
@@ -244,13 +252,11 @@ function useDebounced(value: string, delay: number) {
   return settled
 }
 
-async function copyLink(href: string, name: string) {
-  try {
-    await navigator.clipboard.writeText(href)
-    toast.success(`Link to ${name} copied`)
-  } catch {
-    toast.error('The link could not be copied. Copy it from the address bar instead.')
-  }
+function copyLink(href: string, name: string) {
+  return copyText(href, {
+    copied: `Link to ${name} copied`,
+    failed: 'The link could not be copied. Copy it from the address bar instead.',
+  })
 }
 
 export function KnowledgeExplorer({
@@ -266,6 +272,8 @@ export function KnowledgeExplorer({
   onBack,
   linkTo,
   onClose,
+  view,
+  onViewChange,
 }: ExplorerArgs) {
   const overview = knowledge.overview.data
   const neighbourhood = knowledge.neighbourhood.data
@@ -416,6 +424,8 @@ export function KnowledgeExplorer({
       results={results}
       resultsNote={resultsNote}
       onAsk={(question) => askAgnes(question)}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }

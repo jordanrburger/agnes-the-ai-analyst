@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import type { DataSource, SpScope } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ConnectionAccessStatus = components['schemas']['ConnectionAccessStatus']
 export type ConsentCheckReport = components['schemas']['ConsentCheckReport']
@@ -17,7 +18,7 @@ export function walkOutcome(r: PermissionWalkStarted): JobOutcome {
   if (r.jobs.length > 0)
     return {
       queued: true,
-      text: `Permission Walk queued for ${plural(r.jobs.length, 'drive')}.`,
+      text: `Permission Walk queued for ${pluralize(r.jobs.length, 'drive')}.`,
     }
   const sites = r.sites_without_drives
   return {
@@ -31,7 +32,7 @@ export function refreshOutcome(r: PermissionRefreshStarted): JobOutcome {
   if (started.length > 0)
     return {
       queued: true,
-      text: `Permission Refresh queued for ${plural(started.length, 'drive')}.`,
+      text: `Permission Refresh queued for ${pluralize(started.length, 'drive')}.`,
     }
   return {
     queued: false,
@@ -68,7 +69,6 @@ export interface AclSnapshot {
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function aclSnapshotFrom(raw: unknown): AclSnapshot {
   const body = rec(raw)
@@ -101,9 +101,9 @@ export function aclSnapshotFrom(raw: unknown): AclSnapshot {
 export function aclSnapshotText(snapshot: AclSnapshot): string | null {
   if (snapshot.scopesCaptured === 0) return null
   return [
-    plural(snapshot.entraGroups, 'Entra group'),
-    plural(snapshot.siteGroups, 'site group'),
-    `${plural(snapshot.orgLinkFolders, 'folder')} with organization links`,
+    pluralize(snapshot.entraGroups, 'Entra group'),
+    pluralize(snapshot.siteGroups, 'site group'),
+    `${pluralize(snapshot.orgLinkFolders, 'folder')} with organization links`,
   ].join(' · ')
 }
 
@@ -114,10 +114,10 @@ export function sharedWithText(source: DataSource): { text: string; warn: boolea
     return { text: 'Everyone can search this source', warn: false }
   const names = fs.group_names.length
     ? fs.group_names.join(', ')
-    : plural(fs.groups_matched, 'group')
+    : pluralize(fs.groups_matched, 'group')
   if (fs.collections_no_group)
     return {
-      text: `${names} · ${plural(fs.collections_no_group, 'folder')} hidden`,
+      text: `${names} · ${pluralize(fs.collections_no_group, 'folder')} hidden`,
       warn: true,
     }
   return { text: names, warn: false }
@@ -138,7 +138,7 @@ export function grantsLines(scopes: readonly SpScope[]): string[] {
   const lines: string[] = []
   if (managed.length)
     lines.push(
-      `${plural(managed.length, 'folder')} you manage${noGroup ? ` · ${noGroup} with no group yet` : ''}`,
+      `${pluralize(managed.length, 'folder')} you manage${noGroup ? ` · ${noGroup} with no group yet` : ''}`,
     )
   if (mirrored.length) {
     const sync = mirrored.map((s) => s.acl_sync_last_run).find(Boolean)
@@ -148,7 +148,7 @@ export function grantsLines(scopes: readonly SpScope[]): string[] {
         ? ` · ${sync.matched} matched${sync.unmatched ? `, ${sync.unmatched} not` : ''}`
         : ''
     lines.push(
-      `Mirrored on ${mirrored.length} of ${plural(all.length, 'folder')} · last sync ${when}${match}`,
+      `Mirrored on ${mirrored.length} of ${pluralize(all.length, 'folder')} · last sync ${when}${match}`,
     )
   }
   return lines

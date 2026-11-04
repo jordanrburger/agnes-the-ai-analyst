@@ -27,6 +27,7 @@ from src.access_policy import (
 from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.db import _open_duckdb
+from src.query_error_hints import without_catalog_suggestion
 from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,
@@ -351,7 +352,8 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
         raise TableNotPreviewableError(
             table_id,
             f"live sample through the server's analytics view failed "
-            f"({type(exc).__name__}: {str(exc)[:200]}); " + _not_previewable_detail(table_id, query_mode="remote"),
+            f"({type(exc).__name__}: {without_catalog_suggestion(str(exc))[:200]}); "
+            + _not_previewable_detail(table_id, query_mode="remote"),
         )
     finally:
         conn.close()
@@ -476,7 +478,12 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
-        from app.api.query import internal_rows_shared, internal_rows_unscoped, internal_transcript_derived_withheld
+        from app.api.query import (
+            internal_reads_transcripts,
+            internal_rows_shared,
+            internal_rows_unscoped,
+            internal_transcript_derived_withheld,
+        )
         from app.auth.session_principal import PRINCIPAL_TYPES
         from app.auth.super_admin import reads_transcript_derived
         from connectors.internal.access import (
@@ -499,6 +506,7 @@ def build_sample(
             internal_rows_unscoped(user, table_id, conn),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
             shared=internal_rows_shared(user, table_id, conn),
+            reads_transcripts=internal_reads_transcripts(user, conn),
         )
         # The source rows live in the active state backend (DuckDB or Postgres);
         # sample_internal_rows dispatches on use_pg() so the preview is correct

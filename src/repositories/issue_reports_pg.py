@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Iterator, Sequence
+import unicodedata
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -21,7 +22,52 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.issue_triage import Decline
+from src.issue_duplicates import (
+    MOVE_DUPLICATE,
+    MOVE_DUPLICATE_RECEIVED,
+    REFUSED_HAS_DUPLICATES,
+    REFUSED_ORIGINAL_IS_DUPLICATE,
+    REFUSED_ORIGINAL_RESOLVED,
+    REFUSED_SAME_REPORT,
+    SKIPPED_LIMIT,
+    SKIPPED_NO_ACCESS,
+    DuplicateRefused,
+    LeftOut,
+    MarkedDuplicate,
+    resolution_note,
+)
+from src.issue_participants import (
+    EVENT_ADDED,
+    EVENT_LEFT,
+    EVENT_NOT_ON_TICKET,
+    EVENT_REMOVED,
+    EVENT_SKIPPED,
+    MAX_PARTICIPANTS,
+    may_see,
+    participants_on,
+)
+from src.issue_responders import ResponderScope
+from src.issue_triage import (
+    MOVE_AWAIT_REPORTER,
+    MOVE_AWAIT_UNDONE,
+    MOVE_DECLINE,
+    MOVE_REPORTER_REPLIED,
+    MOVE_RESOLVE,
+    MOVE_SUPPORT_FOLLOW_UP,
+    MOVE_SUPPORT_REOPEN,
+    MOVE_SUPPORT_RESOLVE,
+    MOVE_WITHDRAW,
+    PASSED_ON_MOVES,
+    RECEIVED_MOVES,
+    REFUSED_CHANGED,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
+    REFUSED_RESOLVED,
+    REFUSED_WITHDRAW,
+    RESOLVED_MOVES,
+    Decline,
+    Responder,
+)
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
@@ -29,13 +75,42 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.repositories.issue_triage_pg import (
+    KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
+    TRACKER_HOLDS_SQL,
+    insert_move,
+    lock_triage,
     record_decline,
+    record_status_move,
+    release_for_withdraw,
+    responder_scope_sql,
+    set_responder,
     tracker_triage,
     write_initial_triage,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _accent_table() -> tuple[str, str]:
+    accented, plain = [], []
+    for code in range(0xC0, 0x250):
+        letter = chr(code)
+        base = unicodedata.normalize("NFD", letter)[0]
+        if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():
+            accented.append(letter)
+            plain.append(base)
+    return "".join(accented), "".join(plain)
+
+
+_ACCENTED, _PLAIN = _accent_table()
+_FOLDED_TITLE = "translate(lower(r.title), :accented, :plain)"
+_HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
+
+
+class UnknownHistoryCursor(LookupError):
+    pass
+
 
 #: Whether an upload may already be on the tracker. Not only "it has an id":
 #: a send that timed out counts as a transient failure and leaves the id NULL,
@@ -107,6 +182,10 @@ class IssueRepliesClosed(Exception):
     pass
 
 
+class IssueChangedMeanwhile(Exception):
+    pass
+
+
 class IssueExternallyManaged(Exception):
     """``resolve()`` on a report an external tracker owns.
 
@@ -119,6 +198,12 @@ class IssueExternallyManaged(Exception):
     def __init__(self, external_key: str):
         super().__init__(external_key)
         self.external_key = external_key
+
+
+class IssueStatusNotMovable(Exception):
+    def __init__(self, issue_id: str, *, status: str):
+        super().__init__(issue_id)
+        self.status = status
 
 
 class IssueNotExternallyManaged(Exception):
@@ -166,6 +251,30 @@ def _with_status(where: str, params: dict[str, Any], status: str | None) -> tupl
     return f"{where} AND r.status = :status", {**params, "status": status}
 
 
+class IssueParticipantsFull(Exception):
+    def __init__(self, cap: int):
+        super().__init__(cap)
+        self.cap = cap
+
+
+class IssueParticipantIsReporter(Exception):
+    pass
+
+
+_ORIGINAL_OF_SQL = "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id WHERE d.issue_id = "
+
+_RESOLVED_SET_SQL = (
+    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
+    "updated_at = current_timestamp, last_activity_at = current_timestamp"
+)
+
+
+class IssueMarkedDuplicate(IssueRepliesClosed):
+    def __init__(self, original_number: int):
+        super().__init__(original_number)
+        self.original_number = original_number
+
+
 def _without_surface(
     where: str, params: dict[str, Any], surface: str | None, pages: str | None = None
 ) -> tuple[str, dict[str, Any]]:
@@ -174,6 +283,9 @@ def _without_surface(
     if surface is None:
         return where, params
     return f"{where} AND r.source_surface <> :excluded_surface", {**params, "excluded_surface": surface}
+
+
+_SHARED_WITH = "r.id IN (SELECT p.issue_id FROM issue_participants p WHERE p.user_id = :uid)"
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -309,8 +421,803 @@ class IssueReportsPgRepository:
         where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
         return self._list(where, params, status=status, limit=limit)
 
+    def list_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
+
+    def count_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> int:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._count(where, params, status)
+
+    def triage_load(
+        self,
+        *,
+        per_responder: int,
+        waiting: int,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(
+            *_with_status("TRUE", {"per": per_responder, "waiting": waiting}, ISSUE_STATUS_ACTIVE),
+            exclude_surface,
+            exclude_pages,
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT * FROM (
+                              SELECT r.id, r.number, r.title, r.created_at, t.state, t.responder_id, t.set_at,
+                                     count(*) OVER (PARTITION BY t.responder_id) AS responder_open,
+                                     row_number() OVER (PARTITION BY t.responder_id ORDER BY r.created_at, r.id)
+                                       AS responder_rank
+                                FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id
+                               WHERE {where}
+                            ) ranked
+                            WHERE responder_rank <= CASE WHEN responder_id IS NULL THEN :waiting ELSE :per END
+                            ORDER BY created_at, id"""
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _history_where(
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None,
+        exclude_pages: str | None,
+    ) -> tuple[str, dict[str, Any]]:
+        return _without_surface(
+            "m.created_at >= :since AND m.created_at < :until",
+            {"since": since, "until": until},
+            exclude_surface,
+            exclude_pages,
+        )
+
+    def responder_history(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        responder_id: str | None = None,
+        moves: Sequence[str] = (),
+        search: str | None = None,
+        limit: int,
+        cursor: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        if responder_id:
+            where += " AND (m.to_responder_id = :responder OR m.from_responder_id = :responder)"
+            params["responder"] = responder_id
+        if moves:
+            where += " AND m.move = ANY(:moves)"
+            params["moves"] = list(moves)
+        terms = (search or "").split()
+        if terms:
+            params |= {"accented": _ACCENTED, "plain": _PLAIN}
+        for i, term in enumerate(terms):
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params[f"term{i}"] = f"%{escaped}%"
+            match = f"{_FOLDED_TITLE} LIKE translate(lower(:term{i}), :accented, :plain) ESCAPE '\\'"
+            number = _NUMBER_RE.match(term)
+            if number:
+                where += f" AND ({match} OR r.number = :number{i})"
+                params[f"number{i}"] = int(number.group(1))
+            else:
+                where += f" AND {match}"
+        with self._engine.connect() as conn:
+            if cursor:
+                at = conn.execute(
+                    sa.text("SELECT created_at FROM issue_responder_moves WHERE id = :cursor"), {"cursor": cursor}
+                ).scalar()
+                if at is None:
+                    raise UnknownHistoryCursor(cursor)
+                where += " AND (m.created_at, m.id) < (:cursor_at, :cursor)"
+                params |= {"cursor_at": at, "cursor": cursor}
+            source = f"{_HISTORY_FROM} WHERE {where}"
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT m.id, m.issue_id, r.number, r.title, m.move, m.from_responder_id,
+                                   m.to_responder_id, m.to_responder_kind, m.confidence, m.reason, m.actor_id,
+                                   m.actor_name, m.created_at,
+                                   (SELECT o.number FROM issue_reports o WHERE o.id = m.related_issue_id)
+                                     AS related_number
+                              {source}
+                             ORDER BY m.created_at DESC, m.id DESC
+                             LIMIT :limit"""
+                    ),
+                    {**params, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+            total = None if cursor else int(conn.execute(sa.text(f"SELECT count(*) {source}"), params).scalar_one())
+        return [dict(r) for r in rows], total
+
+    def responder_summary(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT x.responder_id, max(x.kind) AS kind,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:received))
+                                     AS received,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = ANY(:passed))
+                                     AS passed_on,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
+                                     AS declined,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND (m.move = :withdraw
+                                     OR (m.move = :duplicate AND EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
+                                     AS withdrawn,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND (m.move = ANY(:resolved)
+                                     OR (m.move = :duplicate AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
+                                     AS resolved
+                              {_HISTORY_FROM}
+                             CROSS JOIN LATERAL (
+                               VALUES (m.to_responder_id, m.to_responder_kind, 'to'), (m.from_responder_id, NULL, 'from')
+                             ) x(responder_id, kind, side)
+                             WHERE x.responder_id IS NOT NULL AND {where}
+                             GROUP BY x.responder_id"""
+                    ),
+                    {
+                        **params,
+                        "received": list(RECEIVED_MOVES),
+                        "passed": list(PASSED_ON_MOVES),
+                        "decline": MOVE_DECLINE,
+                        "withdraw": MOVE_WITHDRAW,
+                        "duplicate": MOVE_DUPLICATE,
+                        "resolved": list(RESOLVED_MOVES),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
+
+    def list_shared_with(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
+
+    def count_shared_with(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> int:
+        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        return self._count(where, params, status)
+
+    def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
+        with self._engine.begin() as conn:
+            owner = conn.execute(
+                sa.text("SELECT created_by FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).scalar()
+            if owner is None:
+                raise KeyError(issue_id)
+            if owner == user_id:
+                raise IssueParticipantIsReporter(issue_id)
+            listed = conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": issue_id}
+            ).scalars()
+            present = set(listed)
+            if user_id in present:
+                return False
+            if len(present) >= cap:
+                raise IssueParticipantsFull(cap)
+            self._insert_participant(conn, issue_id, user_id, added_by=added_by)
+        return True
+
+    @classmethod
+    def _insert_participant(cls, conn: Any, issue_id: str, user_id: str, *, added_by: str) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
+                "VALUES (:id, :uid, :by, current_timestamp)"
+            ),
+            {"id": issue_id, "uid": user_id, "by": added_by},
+        )
+        cls._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
+        cls._queue_participant_send(conn, issue_id, user_id, "add")
+
+    def duplicate_of(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT o.id, o.number {_ORIGINAL_OF_SQL}:id"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def mark_duplicate(
+        self,
+        issue_id: str,
+        *,
+        original_id: str,
+        reason: str,
+        actor_id: str,
+        resolved_by: str,
+        version: int,
+        default_responder: Responder,
+        allow_withdraw: bool,
+        cap: int = MAX_PARTICIPANTS,
+    ) -> MarkedDuplicate:
+        if issue_id == original_id:
+            raise DuplicateRefused(REFUSED_SAME_REPORT)
+        with self._engine.begin() as conn:
+            reports = {
+                row["id"]: dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT id, number, status, external_key, created_by, source_surface, page_url "
+                        "FROM issue_reports WHERE id IN (:d, :n) ORDER BY id FOR UPDATE"
+                    ),
+                    {"d": issue_id, "n": original_id},
+                ).mappings()
+            }
+            duplicate, original = reports.get(issue_id), reports.get(original_id)
+            if duplicate is None or original is None:
+                raise KeyError(issue_id if duplicate is None else original_id)
+            triage = {rid: lock_triage(conn, rid) for rid in sorted(reports)}
+            current = triage[issue_id]
+            if current is None or current["state"] == "waiting":
+                raise DuplicateRefused(REFUSED_NOT_TRIAGED)
+            if current["version"] != version:
+                raise DuplicateRefused(REFUSED_CHANGED)
+            if duplicate["status"] == "resolved":
+                raise DuplicateRefused(REFUSED_RESOLVED)
+            root = conn.execute(sa.text(f"SELECT o.number {_ORIGINAL_OF_SQL}:id"), {"id": original_id}).scalar()
+            if root is not None:
+                raise DuplicateRefused(REFUSED_ORIGINAL_IS_DUPLICATE, original_number=int(root))
+            if original["status"] == "resolved":
+                raise DuplicateRefused(REFUSED_ORIGINAL_RESOLVED)
+            if conn.execute(
+                sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+            ).first():
+                raise DuplicateRefused(REFUSED_HAS_DUPLICATES)
+            relinking = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND error IS NULL "
+                    "FOR UPDATE"
+                ),
+                {"id": issue_id},
+            ).first()
+            if relinking is not None:
+                raise DuplicateRefused(REFUSED_RELINK_PENDING)
+            key = duplicate["external_key"]
+            released = key is not None and (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM issue_released_keys WHERE issue_id = :id AND external_key = :key FOR UPDATE"
+                    ),
+                    {"id": issue_id, "key": key},
+                ).first()
+                is not None
+            )
+            withdraws = key is not None and not released
+            on_tracker = current["responder_kind"] == "support_tracker"
+            if withdraws and not (allow_withdraw and on_tracker):
+                raise DuplicateRefused(REFUSED_WITHDRAW)
+            target = (
+                default_responder
+                if on_tracker
+                else Responder(
+                    id=str(current["responder_id"]), name="", description="", kind=str(current["responder_kind"])
+                )
+            )
+            new_version, move_id = set_responder(
+                conn,
+                issue_id,
+                current,
+                state="decided",
+                responder=target,
+                confidence=None,
+                reason=reason,
+                actor_id=actor_id,
+                move=MOVE_DUPLICATE,
+                related_issue_id=original_id,
+            )
+            if withdraws:
+                release_for_withdraw(conn, issue_id, str(key), move_id)
+            conn.execute(
+                sa.text(f"UPDATE issue_reports SET {_RESOLVED_SET_SQL} WHERE id = :id"),
+                {"id": issue_id, "by": resolved_by, "note": resolution_note(int(original["number"]))},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO issue_duplicates (issue_id, original_id, move_id, marked_at) "
+                    "VALUES (:id, :original, :move_id, current_timestamp) "
+                    "ON CONFLICT (issue_id) DO UPDATE SET original_id = EXCLUDED.original_id, "
+                    "move_id = EXCLUDED.move_id, marked_at = EXCLUDED.marked_at"
+                ),
+                {"id": issue_id, "original": original_id, "move_id": move_id},
+            )
+            merged_into = triage[original_id]
+            if merged_into is not None and merged_into["responder_id"] is not None:
+                insert_move(
+                    conn,
+                    original_id,
+                    move=MOVE_DUPLICATE_RECEIVED,
+                    from_responder_id=None,
+                    to_id=merged_into["responder_id"],
+                    to_kind=merged_into["responder_kind"],
+                    confidence=None,
+                    reason=reason,
+                    actor_id=actor_id,
+                    related_issue_id=issue_id,
+                )
+            added, left_out = self._merge_people(conn, duplicate, original, actor_id=actor_id, cap=cap)
+        return MarkedDuplicate(
+            version=new_version,
+            withdrawn_key=str(key) if withdraws else None,
+            added=tuple(added),
+            left_out=tuple(left_out),
+        )
+
+    def _merge_people(
+        self, conn: Any, duplicate: Mapping[str, Any], original: Mapping[str, Any], *, actor_id: str, cap: int
+    ) -> tuple[list[str], list[LeftOut]]:
+        people = (
+            conn.execute(
+                sa.text(
+                    """SELECT u.id, u.email FROM (
+                              SELECT :reporter AS user_id, 0 AS rank, CAST(NULL AS timestamptz) AS added_at
+                              UNION ALL
+                              SELECT p.user_id, 1, p.added_at FROM issue_participants p WHERE p.issue_id = :d
+                           ) c
+                           JOIN users u ON u.id = c.user_id
+                          WHERE u.active
+                          ORDER BY c.rank, c.added_at, c.user_id"""
+                ),
+                {"reporter": duplicate["created_by"], "d": duplicate["id"]},
+            )
+            .mappings()
+            .all()
+        )
+        present = set(
+            conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": original["id"]}
+            ).scalars()
+        )
+        added: list[str] = []
+        left_out: list[LeftOut] = []
+        for person in people:
+            user_id = str(person["id"])
+            if user_id == original["created_by"] or user_id in present:
+                continue
+            if not may_see(original, user_id):
+                reason = SKIPPED_NO_ACCESS
+            elif len(present) >= cap:
+                reason = SKIPPED_LIMIT
+            else:
+                self._insert_participant(conn, original["id"], user_id, added_by=actor_id)
+                present.add(user_id)
+                added.append(user_id)
+                continue
+            left_out.append(LeftOut(user_id=user_id, email=person["email"], reason=reason))
+            self._participant_event(
+                conn, original["id"], EVENT_SKIPPED, user_id=user_id, actor_id=actor_id, reason=reason
+            )
+        return added, left_out
+
+    def remove_participant(self, issue_id: str, user_id: str, *, actor_id: str) -> bool:
+        with self._engine.begin() as conn:
+            key = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).scalar()
+            gone = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM issue_participants WHERE issue_id = :id AND user_id = :uid "
+                        "RETURNING external_participant_id"
+                    ),
+                    {"id": issue_id, "uid": user_id},
+                )
+                .mappings()
+                .first()
+            )
+            if gone is None:
+                return False
+            event = EVENT_LEFT if actor_id == user_id else EVENT_REMOVED
+            self._participant_event(conn, issue_id, event, user_id=user_id, actor_id=actor_id)
+            if key is None:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                        "AND answered_at IS NULL AND error IS NULL"
+                    ),
+                    {"id": issue_id, "uid": user_id},
+                )
+            if key is not None or gone["external_participant_id"] or self._reached_ticket(conn, issue_id, user_id):
+                self._queue_participant_send(
+                    conn, issue_id, user_id, "remove", external_participant_id=gone["external_participant_id"]
+                )
+        return True
+
+    @staticmethod
+    def _reached_ticket(conn: Any, issue_id: str, user_id: str) -> bool:
+        last = (
+            conn.execute(
+                sa.text(
+                    "SELECT action, outcome FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND answered_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": issue_id, "uid": user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return last is not None and last["action"] == "add" and last["outcome"] == "added"
+
+    @staticmethod
+    def _queue_participant_send(
+        conn: Any, issue_id: str, user_id: str, action: str, *, external_participant_id: str | None = None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                """INSERT INTO issue_participant_sends
+                          (id, issue_id, user_id, action, email, display_name, external_participant_id,
+                           created_at, next_attempt_at)
+                   SELECT :sid, :id, u.id, :action, u.email, u.name, :ext, clock_timestamp(), current_timestamp
+                     FROM users u WHERE u.id = :uid AND u.email IS NOT NULL"""
+            ),
+            {
+                "sid": f"ips_{uuid4().hex[:16]}",
+                "id": issue_id,
+                "uid": user_id,
+                "action": action,
+                "ext": external_participant_id,
+            },
+        )
+
+    @staticmethod
+    def _participant_event(
+        conn: Any,
+        issue_id: str,
+        event: str,
+        *,
+        user_id: str | None = None,
+        actor_id: str | None = None,
+        email: str | None = None,
+        source: str = "agnes",
+        reason: str | None = None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_participant_events "
+                "(id, issue_id, event, user_id, email, actor_id, source, reason, at) "
+                "VALUES (:eid, :id, :event, :uid, :email, :actor, :source, :reason, clock_timestamp())"
+            ),
+            {
+                "eid": f"ipe_{uuid4().hex[:16]}",
+                "id": issue_id,
+                "event": event,
+                "uid": user_id,
+                "email": email,
+                "actor": actor_id,
+                "source": source,
+                "reason": reason,
+            },
+        )
+
+    def list_pending_participant_sends(self, *, limit: int = 20, issue_id: str | None = None) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT * FROM (
+                              SELECT s.*, r.external_key, r.source_surface, r.page_url,
+                                     ROW_NUMBER() OVER (
+                                         PARTITION BY s.issue_id, s.user_id ORDER BY s.created_at, s.id
+                                     ) AS rn
+                                FROM issue_participant_sends s
+                                JOIN issue_reports r ON r.id = s.issue_id
+                               WHERE s.answered_at IS NULL AND s.error IS NULL
+                                 AND (CAST(:issue AS text) IS NULL OR s.issue_id = CAST(:issue AS text))
+                                 AND r.external_key IS NOT NULL
+                                 AND r.external_error IS NULL
+                                 AND {KEY_NOT_RELEASED_SQL}
+                                 AND NOT EXISTS (SELECT 1 FROM issue_relinks l
+                                                  WHERE l.issue_id = r.id AND l.answered_at IS NULL)
+                                 AND NOT (r.external_replies_closed AND EXISTS (
+                                     SELECT 1 FROM issue_comments c
+                                      WHERE c.issue_id = r.id AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
+                                        AND c.external_comment_id IS NULL AND c.external_error IS NULL))
+                            ) q
+                            WHERE rn = 1 AND next_attempt_at <= current_timestamp
+                            ORDER BY created_at, id
+                            LIMIT :limit"""
+                    ),
+                    {"issue": issue_id, "limit": max(1, min(int(limit), 200))},
+                )
+                .mappings()
+                .all()
+            )
+        return [{k: v for k, v in dict(r).items() if k != "rn"} for r in rows]
+
+    def record_participant_send_answer(
+        self, send_id: str, *, outcome: str, external_participant_id: str | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            send = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participant_sends SET answered_at = current_timestamp, outcome = :outcome "
+                        "WHERE id = :id AND answered_at IS NULL RETURNING issue_id, user_id, action, email"
+                    ),
+                    {"id": send_id, "outcome": outcome},
+                )
+                .mappings()
+                .first()
+            )
+            if send is None:
+                return False
+            if send["action"] == "add" and outcome == "added" and external_participant_id:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participants SET external_participant_id = :ext "
+                        "WHERE issue_id = :id AND user_id = :uid"
+                    ),
+                    {"ext": external_participant_id, "id": send["issue_id"], "uid": send["user_id"]},
+                )
+            if outcome == "no_account":
+                self._participant_event(
+                    conn,
+                    send["issue_id"],
+                    EVENT_NOT_ON_TICKET,
+                    user_id=send["user_id"],
+                    email=send["email"],
+                    source="support_tracker",
+                    reason=outcome,
+                )
+        return True
+
+    def record_failed_participant_send(self, send_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """UPDATE issue_participant_sends
+                              SET attempts = attempts + 1,
+                                  next_attempt_at = current_timestamp + make_interval(
+                                      secs => LEAST(:max_seconds, :base_seconds * (2 ^ LEAST(attempts, 12))))
+                            WHERE id = :id
+                        RETURNING attempts"""
+                    ),
+                    {"id": send_id, "base_seconds": max(1, int(base_seconds)), "max_seconds": max(1, int(max_seconds))},
+                ).scalar()
+                or 0
+            )
+
+    def mark_participant_send_error(self, send_id: str, *, error: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_participant_sends SET error = :error WHERE id = :id AND answered_at IS NULL"),
+                {"id": send_id, "error": error[:1000]},
+            )
+
+    def tracker_participants_not_users(self, participants: Sequence[Mapping[str, Any]]) -> list[str]:
+        emails = sorted({str(p["email"]).lower() for p in participants if p.get("email")})
+        if not emails:
+            return []
+        with self._engine.connect() as conn:
+            users = set(
+                conn.execute(
+                    sa.text("SELECT lower(email) FROM users WHERE lower(email) = ANY(:emails) AND active"),
+                    {"emails": emails},
+                ).scalars()
+            )
+        return [e for e in emails if e not in users]
+
+    def _apply_tracker_participants(
+        self, conn: Any, issue_id: str, key: str, participants: Sequence[Mapping[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        report = (
+            conn.execute(
+                sa.text("SELECT created_by, source_surface, page_url FROM issue_reports WHERE id = :id"),
+                {"id": issue_id},
+            )
+            .mappings()
+            .one()
+        )
+        owner = report["created_by"]
+        held = [
+            dict(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT p.user_id, p.external_participant_id, p.tracker_key, lower(u.email) AS email "
+                    "FROM issue_participants p LEFT JOIN users u ON u.id = p.user_id WHERE p.issue_id = :id"
+                ),
+                {"id": issue_id},
+            ).mappings()
+        ]
+        by_ext = {p["external_participant_id"]: p for p in held if p["external_participant_id"]}
+        by_email = {p["email"]: p for p in held if p["email"]}
+        count = len(held)
+        seen: set[str] = set()
+        skipped: list[dict[str, Any]] = []
+        added: list[str] = []
+        for item in participants:
+            ext = item.get("id")
+            email = str(item["email"]).lower() if item.get("email") else None
+            match = by_ext.get(ext)
+            if match is not None and email and match["email"] and match["email"] != email:
+                match = None
+            match = match or (by_email.get(email) if email else None)
+            if match is not None:
+                seen.add(match["user_id"])
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participants SET tracker_key = :key, "
+                        "external_participant_id = COALESCE(external_participant_id, :ext) "
+                        "WHERE issue_id = :id AND user_id = :uid"
+                    ),
+                    {"key": key, "ext": ext, "id": issue_id, "uid": match["user_id"]},
+                )
+                continue
+            if email is None:
+                continue
+            user_id = conn.execute(
+                sa.text(
+                    "SELECT id FROM users WHERE lower(email) = :email AND active "
+                    "ORDER BY created_at NULLS LAST, id LIMIT 1"
+                ),
+                {"email": email},
+            ).scalar()
+            if user_id is not None and (user_id == owner or self._removal_pending(conn, issue_id, user_id)):
+                continue
+            reason = (
+                "not_a_user"
+                if user_id is None
+                else "no_access"
+                if not may_see(report, user_id)
+                else "limit"
+                if count >= MAX_PARTICIPANTS
+                else None
+            )
+            if reason is not None:
+                skipped.append({"email": item["email"], "reason": reason})
+                self._skipped_once(conn, issue_id, email, reason)
+                continue
+            conn.execute(
+                sa.text(
+                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at, source, "
+                    "external_participant_id, tracker_key) "
+                    "VALUES (:id, :uid, NULL, current_timestamp, 'support_tracker', :ext, :key)"
+                ),
+                {"id": issue_id, "uid": user_id, "ext": ext, "key": key},
+            )
+            self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, source="support_tracker")
+            added.append(user_id)
+            seen.add(user_id)
+            by_email[email] = {"user_id": user_id, "email": email}
+            count += 1
+        for gone in (p for p in held if p["tracker_key"] == key and p["user_id"] not in seen):
+            conn.execute(
+                sa.text("DELETE FROM issue_participants WHERE issue_id = :id AND user_id = :uid"),
+                {"id": issue_id, "uid": gone["user_id"]},
+            )
+            self._participant_event(conn, issue_id, EVENT_REMOVED, user_id=gone["user_id"], source="support_tracker")
+        return skipped, added
+
+    @staticmethod
+    def _removal_pending(conn: Any, issue_id: str, user_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND action = 'remove' AND answered_at IS NULL AND error IS NULL"
+                ),
+                {"id": issue_id, "uid": user_id},
+            ).first()
+            is not None
+        )
+
+    def _skipped_once(self, conn: Any, issue_id: str, email: str, reason: str) -> None:
+        known = conn.execute(
+            sa.text(
+                "SELECT 1 FROM issue_participant_events WHERE issue_id = :id AND event = :event "
+                "AND lower(email) = :email AND reason = :reason"
+            ),
+            {"id": issue_id, "event": EVENT_SKIPPED, "email": email, "reason": reason},
+        ).first()
+        if known is None:
+            self._participant_event(conn, issue_id, EVENT_SKIPPED, email=email, source="support_tracker", reason=reason)
+
+    def is_participant(self, issue_id: str, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_participants WHERE issue_id = :id AND user_id = :uid"),
+                    {"id": issue_id, "uid": user_id},
+                ).first()
+                is not None
+            )
+
+    def list_participants(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT p.user_id, u.email, u.name, COALESCE(u.active, FALSE) AS active, p.source,
+                                  p.added_by, a.name AS added_by_name, a.email AS added_by_email, p.added_at
+                             FROM issue_participants p
+                             LEFT JOIN users u ON u.id = p.user_id
+                             LEFT JOIN users a ON a.id = p.added_by
+                            WHERE p.issue_id = :id
+                            ORDER BY p.added_at, p.user_id"""
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def participant_history(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT e.event, e.user_id, COALESCE(u.email, e.email) AS email, u.name, e.actor_id,
+                                  a.name AS actor_name, a.email AS actor_email, e.source, e.reason, e.at
+                             FROM issue_participant_events e
+                             LEFT JOIN users u ON u.id = e.user_id
+                             LEFT JOIN users a ON a.id = e.actor_id
+                            WHERE e.issue_id = :id
+                            ORDER BY e.at, e.id"""
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     def count_all(
         self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
@@ -541,7 +1448,12 @@ class IssueReportsPgRepository:
             from src.repositories.jobs_pg import notify_job_waiters
 
             notify_job_waiters(self._engine)
-        return self.get(issue_id)  # type: ignore[return-value]
+        row = self.get(issue_id)
+        if triage is not None and triage.responder is not None and row is not None:
+            from app.services.issue_responders import announce_assignment
+
+            announce_assignment(row, triage.responder, 1)
+        return row  # type: ignore[return-value]
 
     def add_comment(
         self,
@@ -553,6 +1465,7 @@ class IssueReportsPgRepository:
         body: str,
         attachments_expected: int = 0,
         replies_on_closed: bool = False,
+        reopens_awaiting: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -570,8 +1483,9 @@ class IssueReportsPgRepository:
             report = (
                 conn.execute(
                     sa.text(
-                        "SELECT created_by, external_replies_closed, external_key FROM issue_reports "
-                        "WHERE id = :id FOR UPDATE"
+                        "SELECT r.created_by, r.external_replies_closed, r.external_key, r.status, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
+                        "WHERE r.id = :id FOR UPDATE OF r"
                     ),
                     {"id": issue_id},
                 )
@@ -580,6 +1494,8 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
+            if report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             if not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
@@ -613,6 +1529,20 @@ class IssueReportsPgRepository:
                 ),
                 {"id": issue_id},
             )
+            if (
+                reopens_awaiting
+                and author_kind in ("reporter", "participant")
+                and report["status"] == "awaiting_customer"
+            ):
+                reopened = conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports r SET status = 'open' "
+                        f"WHERE r.id = :id AND r.status = 'awaiting_customer' AND NOT {TRACKER_HOLDS_SQL}"
+                    ),
+                    {"id": issue_id, "bound_after": None},
+                ).rowcount
+                if reopened:
+                    record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
             row = (
                 conn.execute(sa.text("SELECT * FROM issue_comments WHERE id = :id"), {"id": comment_id})
                 .mappings()
@@ -620,7 +1550,15 @@ class IssueReportsPgRepository:
             )
         return dict(row)
 
-    def resolve(self, issue_id: str, *, resolved_by: str, resolution_note: str | None) -> dict[str, Any] | None:
+    def resolve(
+        self,
+        issue_id: str,
+        *,
+        resolved_by: str,
+        resolution_note: str | None,
+        actor_id: str | None = None,
+        triage_version: int | None = None,
+    ) -> dict[str, Any] | None:
         """Close one report. Exactly one concurrent caller wins.
 
         The guarded ``UPDATE`` is the whole decision — deliberately NOT a
@@ -649,11 +1587,13 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             updated = conn.execute(
                 sa.text(
-                    """
-                    UPDATE issue_reports
-                       SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
-                           resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
-                     WHERE id = :id AND status <> 'resolved' AND external_key IS NULL
+                    f"""
+                    UPDATE issue_reports r
+                       SET {_RESOLVED_SET_SQL}
+                     WHERE id = :id AND status <> 'resolved'
+                       AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
+                       AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id
+                                       AND l.answered_at IS NULL AND l.error IS NULL)
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
@@ -661,7 +1601,13 @@ class IssueReportsPgRepository:
             if not updated:
                 row = (
                     conn.execute(
-                        sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+                        sa.text(
+                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned, "
+                            "(SELECT l.from_key FROM issue_relinks l WHERE l.issue_id = r.id "
+                            "AND l.answered_at IS NULL AND l.error IS NULL LIMIT 1) AS relinking "
+                            "FROM issue_reports r WHERE id = :id"
+                        ),
+                        {"id": issue_id},
                     )
                     .mappings()
                     .first()
@@ -671,9 +1617,65 @@ class IssueReportsPgRepository:
                 # Ownership first: a report that is BOTH externally managed
                 # and already resolved is the tracker's either way, and
                 # "resolve it over there" is the actionable answer.
-                if row["external_key"]:
+                if row["external_key"] and row["owned"]:
                     raise IssueExternallyManaged(row["external_key"])
+                if row["relinking"] and row["status"] != "resolved":
+                    raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
+            if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
+                raise IssueChangedMeanwhile(issue_id)
+        return self.get(issue_id)
+
+    def tracker_holds(self, issue_id: str, *, bound_after: datetime | None = None) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(f"SELECT {TRACKER_HOLDS_SQL} FROM issue_reports r WHERE r.id = :id"),
+                    {"id": issue_id, "bound_after": bound_after},
+                ).scalar()
+            )
+
+    def set_awaiting(
+        self,
+        issue_id: str,
+        *,
+        waiting: bool,
+        actor_id: str | None,
+        triage_version: int | None = None,
+        bound_after: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        before, after = ("open", "awaiting_customer") if waiting else ("awaiting_customer", "open")
+        with self._engine.begin() as conn:
+            updated = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE issue_reports r
+                       SET status = :after, updated_at = current_timestamp, last_activity_at = current_timestamp
+                     WHERE r.id = :id AND r.status = :before AND NOT {TRACKER_HOLDS_SQL}
+                    """
+                ),
+                {"id": issue_id, "before": before, "after": after, "bound_after": bound_after},
+            ).rowcount
+            if not updated:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            f"SELECT r.status, r.external_key, {TRACKER_HOLDS_SQL} AS held "
+                            "FROM issue_reports r WHERE r.id = :id"
+                        ),
+                        {"id": issue_id, "bound_after": bound_after},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if row is None:
+                    return None
+                if row["held"]:
+                    raise IssueExternallyManaged(row["external_key"] or "")
+                raise IssueStatusNotMovable(issue_id, status=row["status"])
+            move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
+            if not record_status_move(conn, issue_id, move=move, actor_id=actor_id, version=triage_version):
+                raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
 
     def apply_external_change(
@@ -693,8 +1695,12 @@ class IssueReportsPgRepository:
         removed_attachments: Sequence[str] = (),
         external_replies_closed: bool = False,
         decline: Decline | None = None,
+        participants: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
+
+        ``participants`` is the ticket's whole list of request participants, applied only with the snapshot;
+        the answer's ``skipped_participants`` names the listed people this report did not take.
 
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
@@ -734,7 +1740,8 @@ class IssueReportsPgRepository:
                         "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
                         "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
                         "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
-                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
+                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key) "
+                        "OR (r.external_key IS NULL AND k.cause = 'withdraw'))) AS released "
                         "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),
                     {"id": issue_id, "key": external_key},
@@ -766,6 +1773,15 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
+            if external_key is not None and self._stale_for_relink(
+                conn, issue_id, external_key, status=status, declined_at=decline.at if decline else None
+            ):
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the report was sent to support again after it",
+                    issue_id,
+                    external_key,
+                )
+                return self._not_applied("stale", linked_key=prior_key)
             from_responder_id = None
             if decline is not None and prior:
                 with_tracker, from_responder_id = tracker_triage(conn, issue_id)
@@ -858,7 +1874,17 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
+                if participants is not None and released_key is not None and participants_on():
+                    outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
+                        conn, issue_id, str(released_key), participants
+                    )
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
+            if applied and decline is None and prior and (prior["status"] == "resolved") != (status == "resolved"):
+                record_status_move(
+                    conn,
+                    issue_id,
+                    move=MOVE_SUPPORT_RESOLVE if status == "resolved" else MOVE_SUPPORT_REOPEN,
+                )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)
                 record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
@@ -866,7 +1892,35 @@ class IssueReportsPgRepository:
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
+        if outcome["declined"] and decline is not None:
+            self._announce_decline(issue_id, decline)
+        elif (outcome.get("current") or {}).get("status") == "resolved":
+            from app.services.issue_responders import RESOLVED, close_items
+
+            close_items(issue_id, RESOLVED)
         return outcome
+
+    @staticmethod
+    def _stale_for_relink(conn: Any, issue_id: str, key: str, *, status: str, declined_at: datetime | None) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key "
+                    "AND (released_at >= CAST(:at AS timestamptz) "
+                    "OR ((:resolved OR fence_old_key) AND answered_at IS NULL))"
+                ),
+                {"id": issue_id, "key": key, "at": declined_at, "resolved": status == "resolved"},
+            ).first()
+            is not None
+        )
+
+    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+        from app.services.issue_responders import announce_assignment
+        from src.repositories import issue_triage_repo
+
+        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
+        if row is not None and triage is not None:
+            announce_assignment(row, decline.responder, int(triage["version"]))
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -1251,12 +2305,18 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text("SELECT external_replies_closed, external_key FROM issue_reports WHERE id = :id FOR SHARE"),
+                    sa.text(
+                        "SELECT r.external_replies_closed, r.external_key, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of "
+                        "FROM issue_reports r WHERE r.id = :id FOR SHARE OF r"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
                 .first()
             )
+            if report and report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
@@ -1422,6 +2482,7 @@ class IssueReportsPgRepository:
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
                        AND NOT r.external_replies_closed
+                       AND {KEY_NOT_RELEASED_SQL}
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
@@ -1534,6 +2595,33 @@ class IssueReportsPgRepository:
     #: read and write of the request, not the whole of it, so a large file on
     #: a slow link can take far longer than one timeout; the same margin as
     #: the delivery lease, which is only ever waited out after a crash.
+    _PARTICIPANT_LEASE_SECONDS = 120
+
+    @contextmanager
+    def claim_participant_send(self, send_id: str) -> Iterator[bool]:
+        with self._row_lease(
+            "issue_participant_sends", "claimed_until", send_id, self._PARTICIPANT_LEASE_SECONDS
+        ) as won:
+            yield won
+
+    def participant_send_due(self, send_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        """SELECT 1 FROM issue_participant_sends s
+                            WHERE s.id = :id AND s.answered_at IS NULL AND s.error IS NULL
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM issue_participant_sends o
+                                   WHERE o.issue_id = s.issue_id AND o.user_id = s.user_id
+                                     AND o.answered_at IS NULL AND o.error IS NULL
+                                     AND (o.created_at, o.id) < (s.created_at, s.id))"""
+                    ),
+                    {"id": send_id},
+                ).first()
+                is not None
+            )
+
     _UPLOAD_LEASE_SECONDS = 600
 
     @contextmanager
@@ -1846,11 +2934,13 @@ class IssueReportsPgRepository:
             return bool(
                 conn.execute(
                     sa.text(
-                        "UPDATE issue_reports "
+                        "UPDATE issue_reports AS r "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
+                        "       status = CASE WHEN r.external_key IS NULL AND r.status = 'awaiting_customer' "
+                        "                     THEN 'open' ELSE r.status END, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND external_error IS NULL "
-                        "   AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = issue_reports.id) "
+                        " WHERE r.id = :id AND r.external_error IS NULL "
+                        f"  AND {NOT_HELD_FROM_TRACKER_SQL} "
                         "   AND ((external_key IS NULL AND status <> 'resolved') "
                         "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
@@ -2155,6 +3245,7 @@ class IssueReportsPgRepository:
                                AND c.external_error IS NULL
                                AND r.external_key IS NOT NULL
                                AND r.external_error IS NULL
+                               AND {KEY_NOT_RELEASED_SQL}
                         ) ranked
                          WHERE rn <= :per_issue
                            AND thread_due <= current_timestamp
@@ -2315,54 +3406,138 @@ class IssueReportsPgRepository:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
-    def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
-        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
+    def record_withdraw_answer(self, issue_id: str, *, key: str, outcome: str, answered_key: str | None) -> bool:
         with self._engine.begin() as conn:
-            if from_key == to_key:
-                return bool(
-                    conn.execute(
-                        sa.text(
-                            "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
-                            "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
-                        ),
-                        params,
-                    ).rowcount
-                )
-            moved = conn.execute(
+            linked = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            move_id = conn.execute(
                 sa.text(
-                    """
-                    UPDATE issue_reports
-                       SET external_key = :to_key,
-                           external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
-                           external_replies_closed = false,
-                           removed_attachment_ids = NULL,
-                           last_activity_at = current_timestamp,
-                           updated_at = current_timestamp
-                     WHERE id = :id AND external_key = :from_key
-                    """
+                    """UPDATE issue_released_keys
+                          SET withdraw_answered_at = current_timestamp, withdraw_outcome = :outcome,
+                              withdraw_next_attempt_at = NULL, withdraw_error = NULL
+                        WHERE issue_id = :id AND external_key = :key AND cause = 'withdraw'
+                          AND withdraw_answered_at IS NULL
+                    RETURNING move_id"""
                 ),
-                params,
-            ).rowcount
-            if not moved:
+                {"id": issue_id, "key": key, "outcome": outcome},
+            ).scalar()
+            if move_id is None:
                 return False
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
-                    "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
-                ),
-                params,
+            if answered_key and answered_key != key:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO issue_released_keys
+                             (issue_id, external_key, cause, move_id, released_at, withdraw_answered_at,
+                              withdraw_outcome)
+                           VALUES (:id, :key, 'withdraw', :move_id, current_timestamp, current_timestamp, :outcome)
+                           ON CONFLICT (issue_id, external_key) DO NOTHING"""
+                    ),
+                    {"id": issue_id, "key": answered_key, "move_id": move_id, "outcome": outcome},
+                )
+            if linked is not None and linked[0] == key:
+                self._detach(conn, issue_id, history_key=key)
+        return True
+
+    def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
+        with self._engine.begin() as conn:
+            return self._rebind(conn, issue_id, from_key=from_key, to_key=to_key)
+
+    @staticmethod
+    def _rebind(conn: Any, issue_id: str, *, from_key: str, to_key: str) -> bool:
+        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
+        if from_key == to_key:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
+                        "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
+                    ),
+                    params,
+                ).rowcount
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
-                    "       attempts = 0, next_attempt_at = current_timestamp "
-                    "  FROM issue_comments c "
-                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                    "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
-                    "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
-                ),
-                params,
+        moved = conn.execute(
+            sa.text(
+                """
+                UPDATE issue_reports
+                   SET external_key = :to_key,
+                       external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
+                       external_replies_closed = false,
+                       removed_attachment_ids = NULL,
+                       last_activity_at = current_timestamp,
+                       updated_at = current_timestamp
+                 WHERE id = :id AND external_key = :from_key
+                """
+            ),
+            params,
+        ).rowcount
+        if not moved:
+            return False
+        reopened = conn.execute(
+            sa.text(
+                "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+                "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
+            ),
+            params,
+        ).rowcount
+        if reopened:
+            record_status_move(conn, issue_id, move=MOVE_SUPPORT_FOLLOW_UP, reason=f"follow-up ticket {to_key}")
+        conn.execute(
+            sa.text(
+                "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                "       attempts = 0, next_attempt_at = current_timestamp "
+                "  FROM issue_comments c "
+                " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
+            ),
+            params,
+        )
+        return True
+
+    def record_relink_answer(self, issue_id: str, *, from_key: str, answered_key: str) -> bool:
+        with self._engine.begin() as conn:
+            report = (
+                conn.execute(
+                    sa.text("SELECT external_key, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
             )
+            answered = conn.execute(
+                sa.text(
+                    """UPDATE issue_relinks
+                          SET answered_at = current_timestamp, answered_key = :to_key, error = NULL,
+                              next_attempt_at = NULL
+                        WHERE issue_id = :id AND from_key = :from_key AND answered_at IS NULL
+                    RETURNING issue_id"""
+                ),
+                {"id": issue_id, "from_key": from_key, "to_key": answered_key},
+            ).first()
+            if answered is None or report is None:
+                return False
+            linked = report["external_key"]
+            if linked is None and report["status"] == "resolved":
+                logger.warning(
+                    "issue %s was resolved here while support took it again as %s; not linking it",
+                    issue_id,
+                    answered_key,
+                )
+            elif linked is None or linked == answered_key:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_key = :to_key, "
+                        "external_filed_at = COALESCE(external_filed_at, current_timestamp), "
+                        "external_key_history = array_remove(external_key_history, CAST(:to_key AS text)), "
+                        "last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+                    ),
+                    {"id": issue_id, "to_key": answered_key},
+                )
+            elif linked != from_key or not self._rebind(conn, issue_id, from_key=from_key, to_key=answered_key):
+                logger.warning(
+                    "issue %s is linked to %s, so the relink's answer %s was not linked", issue_id, linked, answered_key
+                )
         return True
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:

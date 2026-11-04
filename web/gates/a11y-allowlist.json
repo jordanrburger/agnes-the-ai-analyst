@@ -6,6 +6,13 @@
         "target": ".kd-pointer > a[href$=\"access\"]",
         "reason": "link inside a paragraph distinguished from the surrounding text by colour alone; the fix belongs in the design system's link styling."
       }
+    ],
+    "/admin/prompts": [
+      {
+        "id": "scrollable-region-focusable",
+        "target": "#facts-extraction-form > .tw\\:gap-1.tw\\:flex-col.tw\\:flex > .tw\\:min-h-0.tw\\:\\[\\&_\\.cm-mergeViewEditor\\]\\:overflow-visible.tw\\:\\[\\&_\\.cm-mergeViewEditors\\]\\:h-full > .cm-theme > .cm-editor.ͼ1.ͼ2 > .cm-scroller",
+        "reason": "the design system's CodeEditor as shipped: CodeMirror's .cm-scroller wraps a contenteditable role=textbox that takes keyboard focus, which axe does not count as focusable content; the fix belongs in the design system's editor."
+      }
     ]
   }
 }

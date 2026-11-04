@@ -238,7 +238,8 @@ function WatchForm({
         <Button
           type="button"
           variant="primary"
-          disabled={busy || !channels}
+          disabled={busy}
+          disabledReason={channels ? undefined : 'Waiting for your channels to load.'}
           onClick={() => void submit()}
         >
           Watch this artifact

@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from src.audit_context import run_without_request_timing
+from src.audit_events import names_owner_only_tool
 from src.audit_helpers import hash_args  # noqa: F401 — re-exported, see below
 
 logger = logging.getLogger(__name__)
@@ -36,12 +37,6 @@ def _resolve_user_id(user_email: str) -> str:
     resolved = row["id"] if row else user_email
     _EMAIL_ID_CACHE[user_email] = (resolved, now)
     return resolved
-
-
-def _names_owner_only_tool(tool: object) -> bool:
-    from src.audit_events import OWNER_ONLY_TOOLS
-
-    return str(tool or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS
 
 
 def write_audit(
@@ -83,7 +78,7 @@ def write_audit(
     DuckDB system connection, silently dropping chat audit rows on
     Postgres-backed instances.
     """
-    if action == "chat.tool_call" and _names_owner_only_tool(details.get("tool")):
+    if action == "chat.tool_call" and names_owner_only_tool(details.get("tool")):
         return
     try:
         from src.repositories import audit_repo
