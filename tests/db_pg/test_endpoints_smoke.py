@@ -589,10 +589,14 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
-    def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
+    def test_reach_preview_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_decision_effects" and real(name))
         r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}

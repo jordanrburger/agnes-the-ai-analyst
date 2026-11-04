@@ -2459,7 +2459,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
-        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -3361,7 +3361,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. Off by default: the seven tabs.",
+        "page. On by default. Off: the seven tabs.",
         "control": "toggle",
     },
     "features.improvement_review_counts": {
@@ -5274,7 +5274,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. Off by default.",
+        "as Approve without checks, and retired items say who retired them and why. On by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
