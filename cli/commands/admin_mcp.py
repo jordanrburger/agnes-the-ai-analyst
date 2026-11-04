@@ -1158,9 +1158,15 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
+    note = body.get("note")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+        if note:
+            raise typer.Exit(1)
         return
+    if note:
+        typer.echo(f"Nothing was materialized for {name_or_id}: {note}.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():
         if isinstance(val, (list, dict)):

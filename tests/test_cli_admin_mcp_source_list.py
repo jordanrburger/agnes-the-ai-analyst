@@ -75,3 +75,15 @@ def test_list_leaves_a_stdio_row_blank_not_missing():
         result = runner.invoke(app, ["admin", "mcp", "source", "list"])
     assert result.exit_code == 0, result.output
     assert "src_stdio" in result.output
+
+
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+@pytest.mark.parametrize("note", [None, "no materialize tools to run"])
+def test_materialize_exits_nonzero_only_when_the_server_says_nothing_ran(extra, note):
+    body = {"source_name": "s", "tables": [], "errors": [], "carried_forward": [], "note": note}
+    with (
+        patch("cli.commands.admin_mcp._resolve_source_id", return_value="src_1"),
+        patch("cli.commands.admin_mcp.api_post", return_value=_resp(200, body)),
+    ):
+        result = runner.invoke(app, ["admin", "mcp", "source", "materialize", "s", *extra])
+    assert result.exit_code == (1 if note else 0), result.output
