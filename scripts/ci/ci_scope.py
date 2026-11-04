@@ -194,6 +194,43 @@ def select_tests(repo_dir: Path, changed: Iterable[str]) -> list[str]:
     return sorted(selected)
 
 
+def _names_exactly(path: str) -> Matcher:
+    if "/" in path:
+        return lambda literal: path in literal
+    return _file_matcher(path)
+
+
+def select_readers(repo_dir: Path, changed: Iterable[str], readers: dict[str, list[str]]) -> list[str]:
+    changed = list(changed)
+    selected = {path for path in ALWAYS_RUN if (repo_dir / path).is_file()}
+    for path in changed:
+        if path in readers:
+            selected.update(readers[path])
+            continue
+        parent = _parent(path)
+        selected.update(test for read, tests in readers.items() if _parent(read) == parent for test in tests)
+    matchers = [_names_exactly(path) for path in changed if "/" in path or path not in _GENERIC_BASENAMES]
+    if matchers:
+        for path in tracked_test_files(repo_dir):
+            literals = string_literals((repo_dir / path).read_text(encoding="utf-8"))
+            if any(matcher(literal) for literal in literals for matcher in matchers):
+                selected.add(path)
+    return sorted(path for path in selected if (repo_dir / path).is_file())
+
+
+def measured_readers(path: Path | None) -> tuple[dict[str, list[str]] | None, str]:
+    from scripts.ci.markdown_reads import load
+
+    if path is None:
+        return None, "no measured markdown reads, so the tests that name the changed paths"
+    try:
+        reads = load(path)
+    except (OSError, ValueError, TypeError) as error:
+        return None, f"measured markdown reads unusable ({error}), so the tests that name the changed paths"
+    measured = f"read by the tests measured at {str(reads.get('commit', ''))[:10]} on {reads.get('created', '?')}"
+    return reads["readers"], measured
+
+
 def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
     merge_base = _run_git(repo_dir, "merge-base", base_sha, head_sha)
     if merge_base.returncode != 0:
@@ -453,6 +490,7 @@ def decide(
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
+    markdown_reads: Path | None = None,
 ) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
@@ -474,7 +512,8 @@ def decide(
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
         consumer = runtime_consumer(repo_dir, changed)
-        tests = select_tests(repo_dir, changed)
+        readers, source = measured_readers(markdown_reads)
+        tests = select_tests(repo_dir, changed) if readers is None else select_readers(repo_dir, changed, readers)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:
@@ -483,7 +522,7 @@ def decide(
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
         return FULL, [], f"{consumer[0]} is read at runtime by {consumer[1]}"
-    return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
+    return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files: {source}"
 
 
 class Plan(NamedTuple):
@@ -597,6 +636,7 @@ def plan(
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
+    markdown_reads: Path | None = None,
 ) -> Plan:
     lane = selector if impacted else "full"
     scope, tests, reason = decide(
@@ -607,6 +647,7 @@ def plan(
         selector=selector,
         coverage_map=coverage_map,
         sample_hot_scopes=sample_hot_scopes,
+        markdown_reads=markdown_reads,
     )
     extra = sorted(set(also) - set(tests))
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
@@ -689,6 +730,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
     )
+    parser.add_argument(
+        "--markdown-reads",
+        type=Path,
+        help="table from scripts/ci/markdown_reads.py; the markdown lane runs the tests measured reading the changed files",
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     also = args.also_file.read_text(encoding="utf-8").split() if args.also_file else []
@@ -712,6 +758,7 @@ def main(argv: list[str] | None = None) -> int:
             selector=selector,
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
+            markdown_reads=args.markdown_reads,
         )
         try:
             docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))

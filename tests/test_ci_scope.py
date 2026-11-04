@@ -266,6 +266,46 @@ def test_root_contributor_router_named_by_runtime_code_stays_docs(repo: Path, ba
     assert decide(repo, start, head)[0] == DOCS
 
 
+def test_markdown_lane_runs_the_tests_measured_reading_the_change(repo: Path, base: str, tmp_path: Path) -> None:
+    start = _commit(
+        repo,
+        {
+            "tests/test_workspace_prompt.py": 'PROMPT = workspace / "CLAUDE.md"\n',
+            "tests/test_router.py": "ROUTER = ROOT_FILE\n",
+            "tests/test_release_doc.py": 'DOC = "docs/release.md"\n',
+        },
+        "tests",
+    )
+    head = _commit(
+        repo,
+        {".claude/skills/x/SKILL.md": "# x\n", "CLAUDE.md": "# router\n", "docs/release.md": "# r\n"},
+        "markdown",
+    )
+    reads = tmp_path / "markdown-reads.json"
+    readers = {
+        ".claude/skills/x/SKILL.md": ["tests/test_skills_layout.py"],
+        "CLAUDE.md": ["tests/test_router.py"],
+        "docs/guide.md": ["tests/test_docs_links.py", "tests/test_all_markdown.py"],
+        "README.md": ["tests/test_readme.py"],
+    }
+    reads.write_text(json.dumps({"version": 1, "commit": "abc", "created": "2026-11-01", "readers": readers}))
+    scope, tests, reason = decide(repo, start, head, markdown_reads=reads)
+    assert scope == DOCS
+    assert tests == sorted(
+        [
+            ALWAYS_RUN[0],
+            "tests/test_skills_layout.py",
+            "tests/test_router.py",
+            "tests/test_docs_links.py",
+            "tests/test_all_markdown.py",
+            "tests/test_release_doc.py",
+        ]
+    )
+    assert "measured at abc" in reason
+    reads.write_text(json.dumps({"version": 0, "readers": readers}))
+    assert "tests/test_workspace_prompt.py" in decide(repo, start, head, markdown_reads=reads)[1]
+
+
 def test_generic_basename_in_runtime_code_does_not_escalate_tree_file(repo: Path, base: str) -> None:
     # `app/tests/...` is excluded, so name a runtime file that holds the bare
     # basename in an unrelated sense (an allowlist of workspace entries).

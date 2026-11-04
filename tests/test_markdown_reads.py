@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import markdown_reads
+from scripts.ci.markdown_reads_site.markdown_read_hook import Recorder
+
+
+def test_recorder_keeps_only_reads_of_markdown_under_the_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    recorder = Recorder(root, tmp_path / "reads", "gw0")
+    recorder.current = "tests/test_probe.py"
+    for args in (
+        ("docs/read.md", "r", os.O_RDONLY),
+        (str(root / "docs" / "absolute.md"), None, os.O_RDONLY),
+        (b"docs/bytes.md", "rb", os.O_RDONLY),
+        ("docs/written.md", "w", os.O_WRONLY | os.O_CREAT),
+        ("docs/relative.md", None, os.O_RDONLY),
+        (str(tmp_path / "outside.md"), "r", os.O_RDONLY),
+        ("docs/code.py", "r", os.O_RDONLY),
+    ):
+        recorder.hook("open", args)
+    recorder.current = ""
+    recorder.hook("open", ("docs/between.md", "r", os.O_RDONLY))
+    recorder.write()
+    tracked = ["docs/absolute.md", "docs/between.md", "docs/bytes.md", "docs/read.md", "docs/relative.md"]
+    monkeypatch.setattr(markdown_reads, "tracked_markdown", lambda _root: [*tracked, "docs/written.md"])
+
+    readers = markdown_reads.build(tmp_path / "reads", root, "c")["readers"]
+
+    probe = ["tests/test_probe.py"]
+    assert readers == {
+        "docs/absolute.md": probe,
+        "docs/between.md": [],
+        "docs/bytes.md": probe,
+        "docs/read.md": probe,
+        "docs/relative.md": [],
+        "docs/written.md": [],
+    }
