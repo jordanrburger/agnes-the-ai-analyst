@@ -146,12 +146,20 @@ export const MEMORY_ORDERINGS: readonly IndexOrdering<KnowledgeMemoryRow>[] = [
 
 const MARKS = [CONFLICT, WAITING_ON_YOU, OUT_OF_DATE, CHECKED, NOT_CHECKED, 'Retired', 'Dismissed']
 
+export const APPLIES_TO = 'Applies to'
+
 const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   { key: 'status', label: 'Status', values: (row) => [row.state], order: [IN_USE, HISTORY] },
   {
     key: 'area',
     label: 'Subject',
     values: (row) => (row.areas.length > 0 ? row.areas : [NO_AREA]),
+  },
+  {
+    key: 'applies',
+    label: APPLIES_TO,
+    values: (row) => [layerOf(row.item)],
+    order: ['Company'],
   },
   {
     key: 'mark',
@@ -231,10 +239,13 @@ export function areaHref(row: KnowledgeMemoryRow, isAdmin: boolean): string | nu
   return slug && (isAdmin || row.item.reaches_me) ? `/memory/d/${encodeURIComponent(slug)}` : null
 }
 
-export function layerOf(
-  item: Pick<KnowledgeMemoryItem, 'scope'>,
-): 'Company' | 'Group' | 'Just you' {
-  if (item.scope === 'all') return 'Company'
-  if (item.scope.startsWith('group:')) return 'Group'
-  return 'Just you'
+export function appliesDetail(item: Pick<KnowledgeMemoryItem, 'scope' | 'applies_to'>): string {
+  const who = layerOf(item)
+  if (item.scope === 'all') return 'Everyone. Agents use it in every answer.'
+  if (item.scope.startsWith('group:')) return `${who}. Agents use it only for people in this group.`
+  return `${who}. Agents use it only for this person.`
+}
+
+export function layerOf(item: Pick<KnowledgeMemoryItem, 'scope' | 'applies_to'>): string {
+  return item.applies_to || (item.scope === 'all' ? 'Company' : 'A group')
 }

@@ -11,7 +11,7 @@ const NAMES: Record<KnowledgeTabId, string> = {
   topics: 'Topics',
   definitions: 'Definitions',
   decisions: 'Decisions',
-  memory: 'Memory',
+  memory: 'Learned',
   data: 'Data',
   documents: 'Documents',
 }

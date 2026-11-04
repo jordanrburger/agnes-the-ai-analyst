@@ -16,7 +16,8 @@
   data that uses it; items open in a side panel on the topic. A breadcrumb leads back to its subject, and the
   header says who agreed it, when, and who owns it; what agents use names its sources, says agents follow it over
   what they learned or read in documents, and falls back to the definition marked "Not agreed yet". Learned items
-  say who they apply to: Company, Group or Just you. Record a
+  say who they apply to (Company or a group's name) in an Applies to column and filter on Learned and All knowledge,
+  on topic pages and in the item's panel; Learned points to Settings › Memory for what Agnes remembers only for you. Record a
   decision sits in the topic's menu and in ⌘K, opens with the area filled in, and points to an open request on
   the same question. The Library's data and files open as Knowledge's Data and Documents. ⌘K lists matching topics
   first.

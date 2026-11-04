@@ -11,6 +11,8 @@ import {
   foldedFor,
   fromMemoryItem,
   memoryAskSelection,
+  appliesDetail,
+  layerOf,
   memoryFacets,
   memoryGroupings,
   memoryMark,
@@ -32,6 +34,7 @@ function item(over: Partial<KnowledgeMemoryItem>): KnowledgeMemoryItem {
     domain_names: ['Sales'],
     domain_slugs: ['sales'],
     scope: 'all',
+    applies_to: 'Company',
     evidence_count: 0,
     updated_at: '2026-10-03T09:00:00Z',
     retired_at: null,
@@ -120,7 +123,14 @@ describe('memory filters', () => {
   })
 
   it('always offers the status mark filter, since every row has a status', () => {
-    expect(memoryFacets([row({})]).map((f) => f.key)).toEqual(['status', 'area', 'mark'])
+    expect(memoryFacets([row({})]).map((f) => f.key)).toEqual(['status', 'area', 'applies', 'mark'])
+  })
+
+  it('says who an item applies to, in words', () => {
+    expect(layerOf({ scope: 'all', applies_to: 'Company' })).toBe('Company')
+    expect(appliesDetail({ scope: 'group:g1', applies_to: 'Finance team' })).toBe(
+      'Finance team. Agents use it only for people in this group.',
+    )
   })
 
   it('splits an asked-for word into the status or mark filter', () => {

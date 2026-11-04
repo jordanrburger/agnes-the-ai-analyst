@@ -59987,6 +59987,11 @@
       },
       "KnowledgeMemoryItemOut": {
         "properties": {
+          "applies_to": {
+            "description": "Who the item reaches, in words: Company, a group's name, Just you, or Only <person>.",
+            "title": "Applies To",
+            "type": "string"
+          },
           "can_retire": {
             "title": "Can Retire",
             "type": "boolean"
@@ -60148,6 +60153,7 @@
           "domain_names",
           "domain_slugs",
           "scope",
+          "applies_to",
           "evidence_count",
           "updated_at",
           "retired_at",

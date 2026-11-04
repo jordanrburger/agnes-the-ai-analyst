@@ -21,6 +21,8 @@ from src.repositories import (
     memory_domains_repo,
     memory_items_repo,
     use_pg,
+    user_groups_repo,
+    users_repo,
 )
 from src.repositories.improvement_proposals_pg import STATUS_APPLIED
 from src.repositories.memory_items_pg import ItemFilter
@@ -65,6 +67,9 @@ class KnowledgeMemoryItemOut(BaseModel):
     domain_names: list[str]
     domain_slugs: list[str] = Field(description="The area slugs, in the order of `domain_names`.")
     scope: str
+    applies_to: str = Field(
+        description="Who the item reaches, in words: Company, a group's name, Just you, or Only <person>."
+    )
     evidence_count: int
     updated_at: str | None
     retired_at: str | None
@@ -142,9 +147,31 @@ def _proposal_side(proposal: dict[str, Any]) -> KnowledgeMemoryConflictSide | No
     )
 
 
+def _applies_to(scopes: set[str], viewer_id: str | None) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for scope in scopes:
+        if scope == "all":
+            labels[scope] = "Company"
+        elif scope.startswith("group:"):
+            group = user_groups_repo().get(scope.removeprefix("group:"))
+            labels[scope] = str(group.get("name")) if group and group.get("name") else "A group"
+        elif scope.startswith("user:"):
+            owner = scope.removeprefix("user:")
+            if owner == viewer_id:
+                labels[scope] = "Just you"
+            else:
+                person = users_repo().get_by_id(owner)
+                who = (person or {}).get("name") or (person or {}).get("email") or "one person"
+                labels[scope] = f"Only {who}"
+        else:
+            labels[scope] = "Company"
+    return labels
+
+
 def _item_row(
     item: dict[str, Any],
     *,
+    applies: dict[str, str],
     curated: set[str] | None,
     reach_ids: set[str],
     dismissed: set[str],
@@ -197,6 +224,7 @@ def _item_row(
         domain_names=[names[d] for d in domain_ids if d in names],
         domain_slugs=[slugs[d] for d in domain_ids if d in names],
         scope=str(item.get("scope") or "all"),
+        applies_to=applies.get(str(item.get("scope") or "all"), "Company"),
         evidence_count=counts.get(item_id, 0),
         updated_at=_iso(item.get("updated_at")),
         retired_at=_iso(item.get("retired_at")),
@@ -276,6 +304,7 @@ def list_knowledge_memory_items(user: dict = Depends(require_person_credential))
     slugs = {d["id"]: d["slug"] for d in areas}
     counts = items.conversation_counts(list(kept), reader=MemoryReader.organisation()) if kept else {}
     settled = _settled(user, list(kept)) if kept else {}
+    applies = _applies_to({str(i.get("scope") or "all") for i in ordered}, user.get("id"))
     return KnowledgeMemoryItemsOut(
         role=role,
         curated_domain_ids=None if curated is None else sorted(curated),
@@ -283,6 +312,7 @@ def list_knowledge_memory_items(user: dict = Depends(require_person_credential))
         items=[
             _item_row(
                 item,
+                applies=applies,
                 curated=curated,
                 reach_ids=reach_ids,
                 dismissed=dismissed,

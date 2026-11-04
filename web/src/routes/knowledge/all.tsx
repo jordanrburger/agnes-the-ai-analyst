@@ -29,6 +29,7 @@ import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
+import { APPLIES_TO, layerOf } from '../../features/knowledge/memoryGroups'
 
 interface AllSearch {
   q?: string
@@ -52,6 +53,7 @@ interface AllRow {
   title: string
   summary: string
   area: string | null
+  applies: string | null
   mark: { tone: never; label: string } | null
   topic: Topic | undefined
   needsYou: boolean
@@ -89,6 +91,7 @@ function useRows() {
         title: d.name,
         summary: d.glossary?.text || d.summary,
         area: topicOf.get(sel)?.area ?? null,
+        applies: 'Company',
         mark: d.status as AllRow['mark'],
         topic: topicOf.get(sel),
         needsYou: false,
@@ -104,6 +107,7 @@ function useRows() {
         title: d.title,
         summary: d.summary,
         area: d.area ?? 'Organization-wide',
+        applies: 'Company',
         mark: d.mark as AllRow['mark'],
         topic: topicOf.get(sel),
         needsYou: d.needsAction,
@@ -120,6 +124,7 @@ function useRows() {
         title: m.title,
         summary: m.statement,
         area: m.area,
+        applies: layerOf(m.item),
         mark: m.mark as AllRow['mark'],
         topic: topicOf.get(sel),
         needsYou: m.needsAction,
@@ -139,6 +144,7 @@ function useRows() {
           title: entry.name,
           summary: entry.description,
           area: null,
+          applies: null,
           mark: null,
           topic: undefined,
           needsYou: false,
@@ -178,6 +184,7 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
     WIDTH.person,
     HIDE_BELOW.person,
   ),
+  textColumn('applies', APPLIES_TO, (row: AllRow) => row.applies, WIDTH.kind, HIDE_BELOW.updated),
   statusColumn((row: AllRow) => row.mark, null),
 ]
 
@@ -187,6 +194,12 @@ const FACETS: Facet<AllRow>[] = [
     key: 'area',
     label: 'Subject',
     values: (row) => (row.href ? [] : [row.area ?? 'No subject yet']),
+  },
+  {
+    key: 'applies',
+    label: APPLIES_TO,
+    values: (row) => (row.applies ? [row.applies] : []),
+    order: ['Company'],
   },
   {
     key: 'status',

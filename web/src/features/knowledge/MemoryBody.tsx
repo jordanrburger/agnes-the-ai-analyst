@@ -17,7 +17,7 @@ import { itemPath, proposalPath } from '../improvement/paths'
 import { taughtIn } from '../received-memory/columns'
 import { decisionKey } from './decisionGroups'
 import { knowledgePath } from './tabs'
-import { CHECKED, type KnowledgeMemoryRow } from './memoryGroups'
+import { APPLIES_TO, CHECKED, appliesDetail, type KnowledgeMemoryRow } from './memoryGroups'
 import { memoryMenu, type MemoryActions } from './memoryActions'
 import type { ApiClient } from '../../api/client'
 import { OpenReports } from './OpenReports'
@@ -117,6 +117,7 @@ export function MemoryPanelBody({
 }) {
   const { item } = row
   const facts: (Fact | null)[] = [
+    { label: APPLIES_TO, value: appliesDetail(item) },
     { label: 'Where it came from', value: taughtIn(item.evidence_count) },
     item.checked_at && item.verification === 'verified'
       ? { label: 'Checked', value: day(item.checked_at) }
@@ -218,7 +219,7 @@ export function memoryAside({
     lead: <KindTile kind="memory" tone="memory" size={40} />,
     subtitle: (
       <PanelMeta
-        meta={row.areas.length > 0 ? `Memory · ${row.areas.join(', ')}` : 'Memory'}
+        meta={row.areas.length > 0 ? `Learned · ${row.areas.join(', ')}` : 'Learned'}
         status={memoryPanelMark(row)}
       />
     ),

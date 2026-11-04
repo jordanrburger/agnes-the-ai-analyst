@@ -65,6 +65,7 @@ function memory(id: string, title: string, over: Record<string, unknown> = {}) {
     domain_names: ['Finance'],
     domain_slugs: ['finance'],
     scope: 'all',
+    applies_to: 'Company',
     evidence_count: 0,
     updated_at: '2026-10-20T00:00:00Z',
     retired_at: null,

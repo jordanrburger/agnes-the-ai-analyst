@@ -31,6 +31,7 @@ function memoryItem(id: string, title: string, over: Over = {}) {
     domain_names: ['Finance'],
     domain_slugs: ['finance'],
     scope: 'all',
+    applies_to: 'Company',
     evidence_count: 2,
     updated_at: '2026-10-03T09:00:00Z',
     retired_at: null,
@@ -298,7 +299,8 @@ describe('Knowledge memory panel', () => {
   it('shows a member the statement, source, status and the decision that settles it', async () => {
     mount('/knowledge/memory?sel=m1')
     const panel = await screen.findByRole('dialog', { name: FISCAL })
-    expect(within(panel).getByText('Memory · Finance')).toBeInTheDocument()
+    expect(within(panel).getByText('Learned · Finance')).toBeInTheDocument()
+    expect(within(panel).getByText('Everyone. Agents use it in every answer.')).toBeInTheDocument()
     expect(within(panel).getAllByText('Checked')).toHaveLength(2)
     expect(within(panel).getByText('Something wrong or missing?')).toBeInTheDocument()
     expect(within(panel).getByText('Fiscal year start statement.')).toBeInTheDocument()

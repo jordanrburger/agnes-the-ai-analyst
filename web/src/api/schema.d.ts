@@ -56522,6 +56522,11 @@ export interface components {
         };
         /** KnowledgeMemoryItemOut */
         KnowledgeMemoryItemOut: {
+            /**
+             * Applies To
+             * @description Who the item reaches, in words: Company, a group's name, Just you, or Only <person>.
+             */
+            applies_to: string;
             /** Can Retire */
             can_retire: boolean;
             /**

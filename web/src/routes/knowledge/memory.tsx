@@ -50,6 +50,8 @@ import {
   memoryAskVocabulary,
   memoryFacets,
   memoryGroupings,
+  APPLIES_TO,
+  layerOf,
   metaLine,
   type KnowledgeMemoryRow,
 } from '../../features/knowledge/memoryGroups'
@@ -98,6 +100,13 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
     (row: KnowledgeMemoryRow) => row.areas.join(', ') || NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
+  ),
+  textColumn(
+    'applies',
+    APPLIES_TO,
+    (row: KnowledgeMemoryRow) => layerOf(row.item),
+    WIDTH.kind,
+    HIDE_BELOW.updated,
   ),
   statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not reviewed' }),
   updatedColumn((row: KnowledgeMemoryRow) => row.item.updated_at),
@@ -162,7 +171,15 @@ function KnowledgeMemoryRoute() {
 
   return (
     <IndexPage
-      header={knowledgeHeader('memory')}
+      header={{
+        ...knowledgeHeader('memory'),
+        subtitle: (
+          <>
+            What Agnes picked up for the company and its groups. What it remembers only for you is
+            in <AppLink href="/settings/memory">Settings › Memory</AppLink>.
+          </>
+        ),
+      }}
       nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       notice={
