@@ -1133,6 +1133,14 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
+def _materialize_problems(body: dict) -> list[str]:
+    problems = [body["note"]] if body.get("note") else []
+    for entry in body.get("errors") or []:
+        if isinstance(entry, dict) and entry.get("code") != "empty_upstream":
+            problems.append(f"{entry.get('tool', '?')}: {entry.get('error') or entry.get('code')}")
+    return problems
+
+
 @source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
@@ -1158,15 +1166,17 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
-    note = body.get("note")
+    problems = _materialize_problems(body)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
-        if note:
-            raise typer.Exit(1)
-        return
-    if note:
-        typer.echo(f"Nothing was materialized for {name_or_id}: {note}.", err=True)
+    elif problems:
+        typer.echo(f"Materialize did not complete for {name_or_id}:", err=True)
+        for problem in problems:
+            typer.echo(f"  {problem}", err=True)
+    if problems:
         raise typer.Exit(1)
+    if as_json:
+        return
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():
         if isinstance(val, (list, dict)):
