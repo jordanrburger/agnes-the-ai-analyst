@@ -35,7 +35,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
-  format-check failures and of calls that ran on the current cascade model.
+  format-check failures and of successful calls on the current cascade model.
 - **The name of this instance**, on every row, so rows of different instances
   stay apart.
 
