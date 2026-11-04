@@ -98,6 +98,7 @@ CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
+OWNER_OFFERED_KEY = "owner_offered"
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
 RULE_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 MEMORY_DOMAIN_RESOURCE = "memory_domain"
@@ -297,19 +298,20 @@ class _Run:
         payload = proposal.get("payload") or {}
         held = payload.get(DEFINED_TERMS_KEY) or []
         combined = sorted({*held, *hold})
-        if combined == held:
-            return
-        if not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS:
+        if combined != held:
+            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+            named = ", ".join(hold)
+            reason = f"{payload.get('reason') or ''} Touches agreed definitions ({named}), so a person decides."
+            self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
+            if proposal.get("action") == "create":
+                domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
+                self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
+        offerable = not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS
+        if offerable and not payload.get(OWNER_OFFERED_KEY):
             joined = fallback_decision(signal, "")
             title = str(payload.get("title") or joined.title)
             statement = str(payload.get("statement") or joined.statement)
-            self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal)
-        if proposal.get("action") == "create":
-            domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
-            self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
-        reason = f"{payload.get('reason') or ''} Touches agreed definitions ({', '.join(hold)}), so a person decides."
-        self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
-        self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+            self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal, proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         self._bring_definition_hold(proposal_id, signal)
@@ -333,15 +335,17 @@ class _Run:
         everyone = {d["id"] for d in self.domains if EVERYONE in d["readers"]}
         return [domain_id for domain_id in domain_ids if domain_id not in everyone]
 
-    def _offer_to_metric_owner(self, decision: Decision, signal: dict) -> None:
+    def _offer_to_metric_owner(self, decision: Decision, signal: dict, proposal_id: str) -> None:
         gap_signal = {**signal, "signal_kind": SOURCE_GAP}
         statement = normalise(decision.statement)
         reader = MemoryReader.organisation()
-        if self.proposals.open_proposal_with_statement(statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader):
-            return
-        touched = self._last_touched
-        self._write(_fix_gap(decision, gap_signal), gap_signal)
-        self._last_touched = touched
+        if not self.proposals.open_proposal_with_statement(
+            statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader
+        ):
+            touched = self._last_touched
+            self._write(_fix_gap(decision, gap_signal), gap_signal)
+            self._last_touched = touched
+        self.proposals.set_payload_value(proposal_id, OWNER_OFFERED_KEY, True)
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         decision = _report_fallback(decision, signal, self.index)
@@ -401,7 +405,7 @@ class _Run:
         self.stats["created"] += 1
         self._after_write(proposal["id"])
         if defined_terms and decision.action in AUTO_ACTIONS:
-            self._offer_to_metric_owner(decision, signal)
+            self._offer_to_metric_owner(decision, signal, proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
