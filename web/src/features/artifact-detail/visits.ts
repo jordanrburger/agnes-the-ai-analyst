@@ -17,7 +17,7 @@ export function activeTimeText(seconds: number): string {
 }
 
 export function visitLabel(utm: Visit['utm']): string {
-  return utm.content || utm.campaign || utm.source || '–'
+  return utm.content || utm.campaign || utm.source || utm.medium || utm.term || '–'
 }
 
 export function scrollText(visit: Pick<Visit, 'scroll_max_pct' | 'scroll_mode'>): string {

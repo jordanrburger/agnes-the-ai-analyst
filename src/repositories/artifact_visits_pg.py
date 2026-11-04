@@ -52,16 +52,6 @@ class ArtifactVisitsPgRepository:
         interacted: bool,
         max_new_per_hour: int,
     ) -> bool:
-        """Apply one report; ``True`` when it changed the row.
-
-        A stale, duplicate or after-close report changes nothing,
-        ``last_report_at`` included, so it cannot hold a visit open. The first
-        report inserts, unless the artifact is over its hourly admission cap;
-        ``ON CONFLICT DO NOTHING`` keeps a closed visit from being recreated.
-        ``started_epoch`` is the load, from the token's mint time, so active
-        time is bounded from the load on every write. The insert branch holds
-        a per-artifact advisory lock, which makes the cap exact.
-        """
         values = {
             "id": visit_id,
             "pid": artifact_id,
@@ -156,12 +146,6 @@ class ArtifactVisitsPgRepository:
         return bool(inserted)
 
     def close_idle(self, *, close_minutes: int, min_active_seconds: int, batch: int = 500) -> int:
-        """Close one batch of silent visits and freeze their numbers.
-
-        ``SKIP LOCKED`` lets two closers run side by side without touching the
-        same row; ``webhook_pending`` is written in the same statement as
-        ``closed_at``, so a crash cannot close a visit and lose its webhook.
-        """
         with self._engine.begin() as conn:
             return conn.execute(
                 sa.text(
@@ -225,7 +209,6 @@ class ArtifactVisitsPgRepository:
     def list(
         self, artifact_id: str, *, include_uninteracted: bool = False, limit: int = 50, offset: int = 0
     ) -> dict[str, Any]:
-        """One artifact's visits, newest first, with the matching total."""
         params = {
             "pid": artifact_id,
             "every": bool(include_uninteracted),
@@ -260,8 +243,6 @@ class ArtifactVisitsPgRepository:
         return {"total": int(total), "rows": [dict(r) for r in rows]}
 
     def prune_older_than(self, days: int, *, batch: int = 5000) -> int:
-        """Delete visits, closed or stranded open, older than ``days``, one
-        batch per transaction."""
         removed = 0
         while True:
             with self._engine.begin() as conn:

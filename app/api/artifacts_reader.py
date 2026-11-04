@@ -605,9 +605,6 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
 
 
 def _unlock_return_path(candidate: str | None, share_id: str) -> str | None:
-    """Where unlocking returns: the whole path under the Space reader, or the
-    same path keeping only its UTM labels, re-encoded so that a label with a
-    character the strict return rule refuses still survives the unlock."""
     if space_reader_enabled():
         whole = safe_return_path(candidate, share_id)
         if whole:
@@ -2382,12 +2379,6 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
 def _engagement_tail(
     ctx: ReaderContext, request: Request, version_number: int | None, *, page_id: str | None = None
 ) -> bytes:
-    """The engagement tag, for a measured load only.
-
-    Called by name from each measured route (head, version, Page) and never
-    from a shared tail, so no other route can start measuring by accident.
-    Fails open to no tag: a document is never withheld over a measurement.
-    """
     if ctx.actor is not None or ctx.read_only:
         return b""
     try:
@@ -4727,7 +4718,6 @@ def unlock(
 
 
 async def _report_body(request: Request) -> bytes | None:
-    """The report body, or ``None`` past the cap; never buffers more than it."""
     declared = request.headers.get("content-length") or ""
     if declared.isdigit() and int(declared) > engagement.REPORT_MAX_BYTES:
         return None

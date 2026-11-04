@@ -1,11 +1,3 @@
-"""UTM labels on a public artifact link.
-
-A label is what the link says about its channel, never who holds it: anyone
-can edit it and a forwarded link carries the same one. Parsing is lenient, as
-the query is untrusted and a bad value only loses its label. Building is
-strict, as the author should hear about a value the reader side would drop.
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,11 +18,6 @@ def valid_utm_value(value: str) -> bool:
 
 
 def parse_utm(query_params: Any) -> dict[str, str]:
-    """The labels of one request; the first occurrence of a parameter wins.
-
-    ``MAX_UTM_JSON_CHARS`` keeps the signed token inside the 4 KB report limit
-    even when every value is at full length in a script that JSON escapes.
-    """
     labels: dict[str, str] = {}
     spent = 0
     for name in UTM_PARAMS:
@@ -57,8 +44,6 @@ def utm_query(labels: Mapping[str, str]) -> str:
 
 
 def build_utm_link(url: str, labels: Mapping[str, str | None]) -> str:
-    """``url`` with ``labels`` as its only UTM parameters; ``ValueError`` on a
-    value or a set of values the reader would drop, or an empty label set."""
     chosen = {name: labels[name] for name in UTM_PARAMS if labels.get(name)}
     if not chosen:
         raise ValueError("give at least one of source, medium, campaign, term or content")

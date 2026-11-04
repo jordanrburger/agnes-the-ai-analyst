@@ -580,12 +580,6 @@ class ArtifactMetricUsage(Base):
 
 
 class ArtifactVisit(Base):
-    """One measured document load on a public link.
-
-    Written by ``ArtifactVisitsPgRepository`` from the reader script's
-    reports; the row carries no reader identity. See ``docs/artifacts.md`` ->
-    *Access analytics*.
-    """
 
     __tablename__ = "artifact_visits"
 

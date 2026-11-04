@@ -1,12 +1,3 @@
-"""Reader engagement: the write path a document gets for its own numbers.
-
-The reader script, running beside author code in the sandbox, posts cumulative
-reports with a purpose-only token. Everything it sends is untrusted telemetry:
-the server takes identity from the signed token alone and bounds the numbers.
-A rejected report is dropped without a reason, because the only reader of the
-answer is the document. See ``docs/artifacts.md`` -> *Access analytics*.
-"""
-
 from __future__ import annotations
 
 import json
@@ -39,7 +30,6 @@ _DEFAULTS = {
 
 
 def settings() -> dict[str, int]:
-    """``artifacts.engagement.*``, read on every call."""
     from app.instance_config import get_value
 
     configured = {
@@ -62,7 +52,6 @@ def _on_postgres() -> bool:
 
 
 def link_open(artifact: dict) -> bool:
-    """Whether this artifact's public link is measured right now."""
     from app.artifacts.access import artifacts_enabled
     from app.instance_config import artifacts_config
 
@@ -79,7 +68,6 @@ def link_open(artifact: dict) -> bool:
 def mint_visit(
     artifact: dict, *, version_number: int | None, page_id: str | None, utm: dict[str, str]
 ) -> tuple[str, dict[str, int]]:
-    """The token for one fresh load and the settings its script runs on."""
     token = mint_engagement_token(
         artifact, visit_id=str(uuid.uuid4()), version_number=version_number, page_id=page_id, utm=utm
     )
@@ -91,8 +79,6 @@ def _int_in(value: Any, low: int, high: int) -> bool:
 
 
 def parse_report(raw: bytes) -> dict[str, Any] | None:
-    """A well-formed report, or ``None``. Out-of-range numbers are malformed,
-    not clamped: the script never sends them."""
     try:
         report = json.loads(raw)
     except (ValueError, RecursionError):
@@ -136,7 +122,6 @@ def _token_binds(claims: dict, artifact: dict, share_id: str) -> bool:
 
 
 def accept_report(share_id: str, raw: bytes) -> bool:
-    """Apply one report if every binding still holds."""
     from src.repositories import artifact_visits_repo, artifacts_repo
 
     report = parse_report(raw)
@@ -174,7 +159,6 @@ def utm_labels(row: dict) -> dict[str, str]:
 
 
 def public_visit(row: dict) -> dict[str, Any]:
-    """The one serializer for a visit leaving Agnes through the API."""
     return {
         "id": row["id"],
         "page_id": row.get("page_id"),
@@ -196,8 +180,6 @@ def _iso(value: Any) -> str | None:
 
 
 def webhook_body(visit: dict, *, artifact_id: str, url: str | None) -> dict[str, Any]:
-    """Built from the frozen row at send time; ``ts`` is ``closed_at`` so every
-    retry of a delivery is byte-identical."""
     closed_at = _iso(visit.get("closed_at"))
     return {
         "event": "artifact.changed",
@@ -225,8 +207,6 @@ def _deliverable(artifact: dict | None) -> bool:
 
 
 def delivery_body(visit_id: str, artifact_id: str) -> dict[str, Any] | None:
-    """The body of a queued delivery, or ``None`` when it should be dropped:
-    the visit is gone or not closed, or the artifact no longer sends."""
     from app.instance_config import artifacts_config
     from src.artifacts.service import reader_urls_for
     from src.repositories import artifact_visits_repo, artifacts_repo
@@ -257,9 +237,6 @@ def _dispatch_one(svc: Any, visit: dict) -> None:
 
 
 def dispatch_pending(svc: Any) -> int:
-    """Queue the webhooks of closed visits; a failure stays pending for the
-    next tick, so a crash repeats a delivery with its ``event_id`` and never
-    loses one."""
     from src.repositories import artifact_visits_repo
 
     done = 0
@@ -273,8 +250,6 @@ def dispatch_pending(svc: Any) -> int:
 
 
 def run_close_tick(svc: Any) -> dict[str, int]:
-    """One run of ``artifact-visits-close``: close silent visits, then queue
-    their webhooks."""
     from src.repositories import artifact_visits_repo
 
     config = settings()
