@@ -75,11 +75,18 @@ export const useSessionReport = (agentId: string | null, shown: ShownSession | n
 
 export const useArtifactsReport = (
   agentId: string | null,
+  sessionId: string | null,
   artifacts: readonly ConversationArtifact[],
+  beside: boolean,
 ) => {
+  const sent = useRef<string | null>(null)
   useEffect(() => {
-    if (agentId) tellParent({ type: ARTIFACTS_MESSAGE, agentId, artifacts })
-  }, [agentId, artifacts])
+    if (!agentId) return
+    const key = JSON.stringify([agentId, sessionId, beside, artifacts])
+    if (sent.current === key) return
+    sent.current = key
+    tellParent({ type: ARTIFACTS_MESSAGE, agentId, sessionId, artifacts, beside })
+  }, [agentId, sessionId, artifacts, beside])
 }
 
 export const useHistoryPaintedReport = (chatId: string | null, painted: boolean) => {

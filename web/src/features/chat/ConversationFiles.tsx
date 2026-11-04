@@ -18,9 +18,10 @@ import type { LibrarySaves } from './useLibrarySaves'
 import type { SessionFilesState } from './useSessionFiles'
 
 const NOTHING =
-  'Nothing here yet. Artifacts the assistant opens or changes, and files it makes, show up here.'
+  'Nothing here yet. Artifacts the agent opens or changes, and files you upload or it makes, show up here.'
 
 export const FILES_PANEL_BUTTON_ID = 'chat-files-panel-open'
+const FILES_PANEL_ID = 'chat-files-panel'
 
 export interface ArtifactDockAccess {
   can: (item: ConversationArtifact) => boolean
@@ -194,8 +195,9 @@ export const FilesPanelButton = ({
     id={FILES_PANEL_BUTTON_ID}
     variant="invisible"
     size="small"
-    aria-label={count > 0 ? `Files, ${count}` : 'Files'}
+    aria-label={count > 0 ? `Artifacts and files, ${count}` : 'Artifacts and files'}
     aria-expanded={open}
+    aria-controls={open ? FILES_PANEL_ID : undefined}
     title="Artifacts and files from this conversation"
     onClick={onClick}
   >
@@ -213,6 +215,10 @@ export const ConversationFilesPanel = ({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) => {
+  const close = (next: boolean) => {
+    onOpenChange(next)
+    if (!next) document.getElementById(FILES_PANEL_BUTTON_ID)?.focus()
+  }
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -227,7 +233,7 @@ export const ConversationFilesPanel = ({
     <SidePanel
       docked
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={close}
       title="Files"
       closeLabel="Close files"
       bar={{
@@ -243,7 +249,9 @@ export const ConversationFilesPanel = ({
         ),
       }}
     >
-      <ConversationContents {...contents} />
+      <div id={FILES_PANEL_ID}>
+        <ConversationContents {...contents} />
+      </div>
     </SidePanel>
   )
 }

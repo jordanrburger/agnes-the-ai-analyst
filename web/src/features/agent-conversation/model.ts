@@ -9,6 +9,8 @@ import {
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
+import type { ConversationArtifact } from '../chat/model'
+import type { SessionFile } from './api'
 
 export const PANEL_MESSAGE = 'agnes:agent-panel'
 export const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
@@ -24,6 +26,29 @@ export const LOOK_MESSAGE = 'agnes:agent-look'
 export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
 export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
+export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
+
+export type PanelFileAction =
+  | { action: 'preview' | 'save' | 'publish'; file: SessionFile }
+  | { action: 'beside'; artifactId: string; shareId: string | null }
+
+export interface PanelConversation {
+  sessionId: string | null
+  artifacts: readonly ConversationArtifact[]
+  beside: boolean
+}
+
+const isArtifactRow = (value: unknown): value is ConversationArtifact =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof Reflect.get(value, 'artifact_id') === 'string' &&
+  Array.isArray(Reflect.get(value, 'roles'))
+
+export const panelConversationOf = (message: Record<string, unknown>): PanelConversation => ({
+  sessionId: typeof message.sessionId === 'string' ? message.sessionId : null,
+  artifacts: Array.isArray(message.artifacts) ? message.artifacts.filter(isArtifactRow) : [],
+  beside: message.beside === true,
+})
 export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
 export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'
 const PANEL_KEY = 'agnes.agent-conversation.panel'

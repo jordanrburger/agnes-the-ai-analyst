@@ -87,7 +87,9 @@ import { acceptBody, type ComposerSeed } from './nextActions'
 import { useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus } from './api'
+import { chatApi, errorCode, errorStatus, type SessionFile } from './api'
+import { PublishFileDialog } from './PublishFileDialog'
+import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
@@ -139,7 +141,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -180,6 +182,7 @@ const greetingFor = (brand: string) =>
   `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
+const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 
 export const ChatPage = ({
   api,
@@ -783,7 +786,53 @@ export const ChatPage = ({
     }),
   )
   useHistoryPaintedReport(chatId, transcriptShown)
-  useArtifactsReport(transcriptShown ? paneAgentId : null, session.state.artifacts)
+  useArtifactsReport(
+    lookNext ? paneAgentId : null,
+    chatId,
+    transcriptShown ? session.state.artifacts : NO_ARTIFACTS,
+    discuss.dockAvailable,
+  )
+  const [parentPublishing, setParentPublishing] = useState<SessionFile | null>(null)
+  const fileActions = useRef({
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  })
+  fileActions.current = {
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  }
+  useEffect(() => {
+    if (!panelInParent || !lookNext) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      const data: unknown = event.data
+      if (typeof data !== 'object' || data === null) return
+      if (Reflect.get(data, 'type') !== FILE_ACTION_MESSAGE) return
+      const action = Reflect.get(data, 'action')
+      const now = fileActions.current
+      if (action === 'beside') {
+        const id = Reflect.get(data, 'artifactId')
+        const share = Reflect.get(data, 'shareId') ?? null
+        const item = now.artifacts.find(
+          (row) => row.artifact_id === id && (row.share_id ?? null) === share,
+        )
+        if (item && now.discuss.dockAvailable && targetFrom(item, readerOrigin) !== null)
+          now.discuss.showBeside(item)
+        return
+      }
+      const file = sessionFileOf(Reflect.get(data, 'file'))
+      if (!file) return
+      if (action === 'preview') now.openPreview(file)
+      else if (action === 'save') now.save(file, 'chip')
+      else if (action === 'publish') setParentPublishing(file)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [panelInParent, lookNext, readerOrigin])
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -934,10 +983,6 @@ export const ChatPage = ({
 
   const menu: OverflowMenuItem[] = chatId
     ? [
-        {
-          label: 'Copy transcript',
-          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
-        },
         ...(isTopic && !topicClosed
           ? [
               { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
@@ -959,6 +1004,10 @@ export const ChatPage = ({
               },
             ]
           : []),
+        {
+          label: 'Copy transcript',
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
+        },
         ...(threadKind === 'main' && agentId
           ? [
               {
@@ -1083,7 +1132,7 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                sidePane.isOpen('files') ||
+                (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1097,8 +1146,19 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
+              {chatId && parentPublishing && (
+                <PublishFileDialog
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  file={parentPublishing}
+                  publicLinks={publicLinks}
+                  onClose={() => setParentPublishing(null)}
+                />
+              )}
               {chatId && lookNext && !panelInParent && (
                 <ConversationFilesPanel
+                  key={chatId}
                   api={api}
                   client={client}
                   chatId={chatId}

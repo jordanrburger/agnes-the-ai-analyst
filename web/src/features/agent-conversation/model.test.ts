@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
-import { statusLine } from './model'
+import { panelConversationOf, statusLine } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
   ({
@@ -55,5 +55,18 @@ describe('conversation header status line', () => {
       ownership: { kind: 'shared', owner_name: 'Finn Okafor', owner_active: true } as never,
     })
     expect(statusLine(shared, [])).toBe('Shared by Finn Okafor · works when you ask')
+  })
+})
+
+describe('panelConversationOf', () => {
+  it('drops malformed artifact rows from the chat frame', () => {
+    const got = panelConversationOf({
+      sessionId: 's1',
+      beside: true,
+      artifacts: [{ artifact_id: 'a', roles: [] }, { artifact_id: 3 }, null, 'x'],
+    })
+    expect(got.sessionId).toBe('s1')
+    expect(got.beside).toBe(true)
+    expect(got.artifacts).toHaveLength(1)
   })
 })

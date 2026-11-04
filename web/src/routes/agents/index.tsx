@@ -41,7 +41,7 @@ import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
-import type { ConversationArtifact } from '../../features/chat/model'
+import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
@@ -680,10 +680,20 @@ function AgentsRoute() {
   )
   const panelSession =
     openAgent && reported?.agentId === openAgent.id ? reported.sessionId : (search.session ?? null)
-  const [shownArtifacts, setShownArtifacts] = useState<{
-    agentId: string
-    items: readonly ConversationArtifact[]
-  } | null>(null)
+  const [shownConversation, setShownConversation] = useState<
+    (PanelConversation & { agentId: string }) | null
+  >(null)
+  const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
+  const panelConversation =
+    openAgent &&
+    shownConversation?.agentId === openAgent.id &&
+    shownConversation.sessionId === panelSession
+      ? {
+          ...shownConversation,
+          act: (request: PanelFileAction) =>
+            setFileAction((current) => ({ n: (current?.n ?? 0) + 1, request })),
+        }
+      : undefined
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
   useEffect(() => {
@@ -1208,7 +1218,10 @@ function AgentsRoute() {
         onClose={close}
         show={shownRun}
         onRunDetails={openRunDetails}
-        onArtifacts={(items) => setShownArtifacts({ agentId: openAgent.id, items })}
+        onArtifacts={(conversation) =>
+          setShownConversation({ ...conversation, agentId: openAgent.id })
+        }
+        fileAction={fileAction}
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
@@ -1281,7 +1294,7 @@ function AgentsRoute() {
           void queryClient.invalidateQueries({ queryKey: ['agent-runs', openAgent.slug ?? ''] })
         }}
         sessionId={panelSession}
-        artifacts={shownArtifacts?.agentId === openAgent.id ? shownArtifacts.items : undefined}
+        conversation={panelConversation}
         onClose={() => agentPanel.set(false)}
         open={agentPanel.open}
         placement={placement}

@@ -419,6 +419,40 @@ describe('AgentPanel · Files', () => {
     expect(seen).toContain('/api/chat/sessions/s-found/files')
   })
 
+  it('lists the chat artifacts first and hands file actions to the chat', async () => {
+    stubFetch({
+      '/api/chat/sessions/s-live/files': FILES,
+      '/api/chat/agents/a1/runs?session_id=s-live': { items: [], live: true },
+    })
+    const act = vi.fn()
+    mount({
+      sessionId: 's-live',
+      conversation: {
+        sessionId: 's-live',
+        beside: true,
+        act,
+        artifacts: [
+          {
+            artifact_id: 'art-1',
+            share_id: null,
+            title: 'Weekly KPI snapshot',
+            url: 'http://hub.localhost/p/art-1',
+            roles: ['read'],
+          } as never,
+        ],
+      },
+    })
+    await openFiles()
+    const artifacts = screen.getByRole('region', { name: 'Artifacts' })
+    expect(within(artifacts).getByText('Weekly KPI snapshot')).toBeInTheDocument()
+    const mine = await screen.findByRole('region', { name: 'This conversation' })
+    await userEvent.click(within(mine).getByText('brief.pdf'))
+    expect(act).toHaveBeenCalledWith({
+      action: 'preview',
+      file: expect.objectContaining({ path: 'uploads/brief.pdf' }),
+    })
+  })
+
   it('says there are no files yet', async () => {
     stubFetch({
       '/api/chat/sessions/s-live/files': { files: [], truncated: false },
@@ -427,9 +461,7 @@ describe('AgentPanel · Files', () => {
     mount({ sessionId: 's-live' })
     await openFiles()
     expect(
-      await screen.findByText(
-        'Nothing here yet. Artifacts the agent opens or changes, and files you upload or it makes, show up here.',
-      ),
+      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
     ).toBeInTheDocument()
   })
 

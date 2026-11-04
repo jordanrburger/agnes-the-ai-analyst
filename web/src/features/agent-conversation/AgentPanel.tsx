@@ -7,8 +7,7 @@ import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { AboutTab } from './AboutTab'
 import { FilesTab } from './FilesTab'
-import type { ConversationArtifact } from '../chat/model'
-import type { PanelTab } from './model'
+import type { PanelConversation, PanelFileAction, PanelTab } from './model'
 import type { RunStopping } from '../agents-list/runStop'
 import { RunsTab, useRunHistory } from './RunsTab'
 
@@ -22,7 +21,7 @@ export function AgentPanel({
   scheduleClient,
   onSchedulesChanged,
   sessionId = null,
-  artifacts,
+  conversation,
   onClose,
   open = true,
   placement = 'docked',
@@ -43,7 +42,7 @@ export function AgentPanel({
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   sessionId?: string | null
-  artifacts?: readonly ConversationArtifact[]
+  conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
   onClose: () => void
   open?: boolean
   placement?: 'docked' | 'overlay'
@@ -125,7 +124,7 @@ export function AgentPanel({
           />
         </div>
         {tab === 'files' ? (
-          <FilesTab agent={agent} sessionId={sessionId} artifacts={artifacts ?? []} />
+          <FilesTab agent={agent} sessionId={sessionId} conversation={conversation} />
         ) : tab === 'about' ? (
           <AboutTab
             agent={agent}
