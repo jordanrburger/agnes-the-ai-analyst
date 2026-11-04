@@ -238,6 +238,8 @@ def lineage_refusal(
         row = tokens_repo.get_by_id(token_id)
         if not row or row.get("revoked_at") is not None:
             return "pat_parent_revoked"
+        if row.get("scopes") is not None and row["scopes"] not in _RESOLVABLE_STORED_PAT_SCOPES:
+            return "pat_scope_forbidden"
         if check_expiry and pat_is_expired(row):
             return "pat_parent_expired"
     return None
@@ -356,10 +358,16 @@ TELEMETRY_SCOPE = "telemetry"
 _RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
 
 
-def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any]) -> bool:
+def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
     stored = record.get("scopes")
     if stored is None:
-        return False
+        claim = payload.get("scope") or ""
+        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
+            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
+            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
+        if claim != TELEMETRY_SCOPE:
+            return False
+        stored = claim
     if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
         return True
     if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
@@ -379,6 +387,8 @@ def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any]) ->
 # resolved identity as authorized (a preview token minted for one app must
 # never authorize viewing a different one).
 DATA_APP_PREVIEW_SCOPE_PREFIX = "data-app-preview:"
+DATA_APP_PREVIEW_TOKEN_TTL_S = 1800
+_TOKEN_LIFETIME_SLACK_S = 60
 
 # Scope prefix minted by `app.api.data_apps._mint_service_token` for the
 # RUNTIME credential a hosted app calls the Agnes API with (`AGNES_TOKEN`).
@@ -852,7 +862,7 @@ def resolve_token_to_user(
 
     if pat_is_expired(record):
         return None, "pat_expired"
-    if _stored_scope_refused(record, user):
+    if _stored_scope_refused(record, user, payload):
         return None, "pat_scope_forbidden"
 
     # Defense-in-depth: stored token_hash must match sha256(bearer JWT).

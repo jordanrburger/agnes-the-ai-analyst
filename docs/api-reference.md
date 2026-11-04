@@ -7892,7 +7892,11 @@ scope, `telemetry` included, is `400`. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
 route was restricted), or a person's `telemetry` token that has an expiry, gets
 `401` "Token scope does not allow this request" on every route; the row stays
-until revoked.
+until revoked. A token minted here before its scope was stored has no stored
+scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
+that lives longer than the 30-minute preview grant, or a person's `telemetry`
+claim with an expiry, gets the same `401`, and so does any token minted by a
+refused token.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
@@ -7904,8 +7908,8 @@ cannot read data. Minting again for the same device revokes the earlier active
 token named `telemetry · <device>`. The device name is stripped of leading
 and trailing spaces; a name that is empty after that, or outside printable
 ASCII, is `422`. A person may hold at most 20 active (not revoked, not
-expired) telemetry tokens; a
-request that would add a 21st for a new device answers `409` and mints nothing
+expired) telemetry tokens; a request that would add a 21st for a new device
+answers `409` and mints nothing
 (minting again for an existing device still replaces it). Only a signed-in person's own session or
 personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with
