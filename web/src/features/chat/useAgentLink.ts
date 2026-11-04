@@ -23,8 +23,23 @@ export const agentLinkOutcome = (
 }
 
 export interface MainConversationClient {
+  rail: () => Promise<readonly { agent_id: string; agent_slug: string }[]>
   mainConversation: (ref: string) => Promise<{ session_id: string }>
   ensureMainConversation: (ref: string) => Promise<{ session_id: string }>
+}
+
+export const findMainConversation = async (
+  client: Omit<MainConversationClient, 'ensureMainConversation'>,
+  ref: string,
+): Promise<string | null> => {
+  const rows = await client.rail()
+  if (!rows.some((row) => row.agent_id === ref || row.agent_slug === ref)) return null
+  try {
+    return (await client.mainConversation(ref)).session_id
+  } catch (error) {
+    if (errorStatus(error) === 404 && errorCode(error) === 'conversation_not_found') return null
+    throw error
+  }
 }
 
 export const openMainConversation = async (
@@ -32,11 +47,11 @@ export const openMainConversation = async (
   ref: string,
 ): Promise<string | null> => {
   try {
-    return (await client.mainConversation(ref)).session_id
+    return (
+      (await findMainConversation(client, ref)) ??
+      (await client.ensureMainConversation(ref)).session_id
+    )
   } catch (error) {
-    if (errorStatus(error) === 404 && errorCode(error) === 'conversation_not_found') {
-      return (await client.ensureMainConversation(ref)).session_id
-    }
     if (errorStatus(error) === 409 && errorCode(error) === 'agent_conversations_disabled') {
       return null
     }

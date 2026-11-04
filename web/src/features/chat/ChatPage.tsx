@@ -84,7 +84,7 @@ import {
 import { intentOf, type DiscussSearch } from './discussLink'
 import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
-import { useAgentLink } from './useAgentLink'
+import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { seededDraft, useBootHandoffs } from './useBootHandoffs'
 import { chatApi, errorCode, errorStatus } from './api'
@@ -749,11 +749,11 @@ export const ChatPage = ({
   useEffect(() => {
     if (!lookingForMain || embeddedAgent === null) return
     let cancelled = false
-    client.mainConversation(embeddedAgent).then(
-      (main) => {
+    findMainConversation(client, embeddedAgent).then(
+      (sessionId) => {
         if (cancelled) return
         setMainLooked(embeddedAgent)
-        openCreated.current(main.session_id)
+        if (sessionId) openCreated.current(sessionId)
       },
       () => {
         if (!cancelled) setMainLooked(embeddedAgent)
