@@ -871,7 +871,7 @@ def _ai_available() -> bool:
 def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
     from src.repositories import users_repo
 
@@ -911,7 +911,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
         "my_tags": my_tags,
         "ai_available": _ai_available(),
         "level": level,
-        "is_admin": is_user_admin(me),
+        "is_admin": admin_reach(me),
         "owner_name": owner.get("name") or owner.get("email") or None,
         "ask_url": ask_url,
         "may_start_chat": may_chat,

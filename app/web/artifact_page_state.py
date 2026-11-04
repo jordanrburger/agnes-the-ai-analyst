@@ -230,12 +230,12 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     """The settings sheet's server-computed values for the artifact viewer (``include=settings``)."""
     from app.artifacts.access import at_least, human_id
     from app.artifacts.reach_summary import reach_summary_for
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config
     from src.repositories import RequiresPostgresBackend, agents_repo, users_repo
 
     me = human_id(user)
-    page_admin = is_user_admin(me)
+    page_admin = admin_reach(me)
     decorated = svc._decorated(pub)
     owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
     owner_label = owner.get("name") or owner.get("email") or pub["owner_user_id"]
