@@ -8223,6 +8223,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "data_app_labels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_labels_enabled", False),
+            "hint": (
+                "My labels on apps: the private labels Artifacts have, on an app's row in the "
+                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
+            ),
+        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),

@@ -1247,7 +1247,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'labels',
       title: 'My labels',
-      meta: `${app.my_tags.length} ${app.my_tags.length === 1 ? 'label' : 'labels'}`,
+      meta: pluralize(app.my_tags.length, 'label'),
       collapsible: 'open',
       body: <LabelsSection api={ctx.api} app={app} />,
     })
