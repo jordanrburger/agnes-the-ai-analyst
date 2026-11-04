@@ -185,7 +185,10 @@ job with a user-visible effect, a changed behaviour of an existing feature.
 *Not a feature*, so no switch: a bug fix that restores intended behaviour, a
 security fix, a copy or text change, a refactor, internal tooling, CI, tests,
 dev skills and agents, documentation, a performance change with no behaviour
-change. When in doubt, it is a feature.
+change, and an additive low-risk improvement to an existing capability (it adds
+a field, a link or a clearer message and removes or changes nothing a user,
+caller or test relies on) when the PR author judges it so and says why in the
+PR description. Otherwise, when in doubt, it is a feature.
 
 **Every new feature ships behind a rollout switch**: a `Switch` with
 `purpose="rollout"` and `default=False`, whose feature code path is unreachable
@@ -214,7 +217,10 @@ PRs reuses its switch.
    `description`.
 
 A rollout switch with `default=True` whose `default_on_since` is more than 30
-days old is **overdue**.
+days old is **overdue**. A rollout switch still `default=False` more than 60
+days after `introduced` is **stale**: its owner flips the default, removes the
+feature, or reclassifies the switch as `purpose="config"` with a one-line
+reason.
 
 **The fields:**
 
@@ -241,9 +247,10 @@ instead, set `purpose="kill"`, drop `default_on_since` and say why in
 
 **The weekly check.** `.github/workflows/switch-lifecycle.yml` runs every
 Monday and on demand. It runs
-`python3 scripts/dev/switch_lifecycle.py --overdue-days 30`, which lists every
-rollout switch with its age and state (new, default-on, overdue), writes the
-report to the job summary and fails when a switch is overdue. It never runs on
+`python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --stale-days 60`,
+which lists every rollout switch with its age and state (new, stale,
+default-on, overdue), writes the report to the job summary and fails when a
+switch is stale or overdue. It never runs on
 a pull request.
 
 ## How to add a switch

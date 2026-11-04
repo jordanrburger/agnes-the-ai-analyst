@@ -64,7 +64,7 @@ jobs:
           fetch test-health.yml test-health "--branch main"
 
       - name: Report rollout switches
-        run: python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --json > reports/switches.json || [ -s reports/switches.json ]
+        run: python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --stale-days 60 --json > reports/switches.json || [ -s reports/switches.json ]
 
       - name: List new changelog fragments
         run: |
