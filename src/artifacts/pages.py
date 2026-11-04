@@ -19,6 +19,7 @@ from src.artifacts.errors import (
 )
 from src.artifacts.import_context import ImportAborted, ImportMismatch
 from src.artifacts.links import enqueue_page_index
+from src.artifacts.properties import as_map
 from src.artifacts.revision_links import page_links, prepare, record
 from src.artifacts.section_edit import prepare_outline, record_outline
 from src.repositories import artifact_pages_repo
@@ -98,6 +99,15 @@ class ArtifactPagesService:
 
         ArtifactContentAccess(self.artifacts).require_edit(actor, parent)
 
+    def _require_manage(self, actor: Any, parent: dict) -> None:
+        from src.artifacts.errors import InsufficientLevel
+        from src.artifacts.errors import NotFound as _NotFound
+
+        try:
+            self.artifacts._reauthorize(actor, parent, "manage")
+        except (InsufficientLevel, _NotFound):
+            raise InsufficientLevel("Changing properties requires Editor access") from None
+
     @staticmethod
     def _home(artifact: dict) -> dict:
         return {
@@ -143,6 +153,7 @@ class ArtifactPagesService:
             "summary": source.get("summary"),
             "keywords": list(source.get("keywords") or []),
             "summary_source": source.get("summary_source"),
+            "properties": as_map(source.get("properties")),
         }
 
     @staticmethod
@@ -161,7 +172,13 @@ class ArtifactPagesService:
         return {"markdown": markdown}
 
     def _checked(
-        self, title: str, note: str | None, content: dict, summary: Any = None, keywords: Any = None
+        self,
+        title: str,
+        note: str | None,
+        content: dict,
+        summary: Any = None,
+        keywords: Any = None,
+        properties: Any = None,
     ) -> dict:
         from src.artifacts.service import RefChange
 
@@ -170,6 +187,7 @@ class ArtifactPagesService:
             note=note,
             summary=summary,
             keywords=keywords,
+            properties=properties,
             content=content,
             design_systems=self.artifacts._design_repo(content, RefChange.of(None)),
             design_store=self.artifacts.store,
@@ -229,6 +247,7 @@ class ArtifactPagesService:
             from src.artifacts.agent_access import read_content
 
             parent = self._parent(actor, artifact_id)
+            home_meta = self._metadata(parent, page, version or page["head_version"])
             return {
                 **read_content(
                     self.artifacts,
@@ -242,10 +261,9 @@ class ArtifactPagesService:
                 "page_id": "home",
                 "canonical_id": page["canonical_id"],
                 "kind": "home",
-                "source_type": self._metadata(parent, page, version or page["head_version"]).get(
-                    "source_type", "markdown"
-                ),
-                "reader_url": self._metadata(parent, page, version or page["head_version"]).get("reader_url"),
+                "source_type": home_meta.get("source_type", "markdown"),
+                "reader_url": home_meta.get("reader_url"),
+                "properties": home_meta["properties"],
             }
         number = version if version is not None else page["head_version"]
         row = (
@@ -269,6 +287,7 @@ class ArtifactPagesService:
         from src.artifacts.agent_access import asset_fields, page_link_fields
 
         parent = self._parent(actor, artifact_id)
+        page_meta = self._metadata(parent, page, number)
         link_fields = {
             **page_link_fields(
                 self.artifacts, parent, content, representation, self.artifacts._level(actor, parent), self.repo
@@ -285,7 +304,8 @@ class ArtifactPagesService:
             "version": number,
             "representation": representation,
             "source_type": row.get("source_type", "markdown"),
-            "reader_url": self._metadata(self._parent(actor, artifact_id), page, number).get("reader_url"),
+            "reader_url": page_meta.get("reader_url"),
+            "properties": page_meta["properties"],
             "sha256": hashlib.sha256(raw).hexdigest(),
             "total_chars": len(content),
             "offset": offset,
@@ -305,11 +325,16 @@ class ArtifactPagesService:
         markdown_source: str | None = None,
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
+        properties: Any = None,
     ) -> dict:
-        self._parent(actor, artifact_id, write=True)
+        parent = self._parent(actor, artifact_id, write=True)
+        if properties is not None:
+            self._require_manage(actor, parent)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        checked = self._checked(title, None, self._content(markdown, html, markdown_source), summary, keywords)
+        checked = self._checked(
+            title, None, self._content(markdown, html, markdown_source), summary, keywords, properties
+        )
         built = checked["built"]
         page_id = "ap_" + uuid4().hex
         try:
@@ -326,6 +351,7 @@ class ArtifactPagesService:
                 create_page=True,
                 summary=checked["summary"],
                 keywords=checked["keywords"],
+                properties=checked["properties"],
             )
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
@@ -350,10 +376,13 @@ class ArtifactPagesService:
         keywords: builtins.list[str] | None = None,
         summary_source: str | None = None,
         section_hint: Any = None,
+        properties: Any = None,
     ) -> dict:
-        self._parent(actor, artifact_id, write=True)
+        parent = self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
         ref = resolve_page(artifact_id, page_id, repo=self.repo)
+        if properties is not None and not ref.is_home:
+            self._require_manage(actor, parent)
         if ref.is_home:
             return self.artifacts.submit_version(
                 actor=actor,
@@ -366,12 +395,13 @@ class ArtifactPagesService:
                 publish_token=publish_token,
                 summary=summary,
                 keywords=keywords,
+                properties=properties,
             )
         selected_title = title if title is not None else page["title"]
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         checked = self._checked(
-            selected_title, note, self._content(markdown, html, markdown_source), summary, keywords
+            selected_title, note, self._content(markdown, html, markdown_source), summary, keywords, properties
         )
         built = checked["built"]
         return self.artifacts._write_version(
@@ -391,6 +421,7 @@ class ArtifactPagesService:
             inherit_keywords=checked["keywords"] is None,
             summary_source=summary_source if checked["summary"] else None,
             section_hint=section_hint,
+            properties=checked["properties"],
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -493,6 +524,7 @@ class ArtifactPagesService:
         inherit_keywords: bool = False,
         summary_source: str | None = None,
         section_hint: Any = None,
+        properties: dict[str, Any] | None = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -508,6 +540,7 @@ class ArtifactPagesService:
                 create_page=create_page,
                 summary=summary,
                 keywords=keywords,
+                properties=properties,
             )
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
@@ -602,6 +635,7 @@ class ArtifactPagesService:
                 keywords=keywords,
                 summary_source=(summary_source or "author") if summary else None,
                 inherit_keywords=inherit_keywords,
+                properties=properties,
             )
         try:
             self.artifacts._upload_version_blobs(
@@ -623,6 +657,8 @@ class ArtifactPagesService:
                 if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
                     raise NotFound("Page was removed during publication")
                 self._require_edit(actor, parent)
+                if properties is not None:
+                    self._require_manage(actor, parent)
                 self.artifacts._refuse_if_finalized(parent)
                 if not self.repo.finalize(
                     conn,
@@ -660,6 +696,7 @@ class ArtifactPagesService:
         create_page: bool,
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
+        properties: dict[str, Any] | None = None,
     ) -> dict:
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
@@ -706,6 +743,7 @@ class ArtifactPagesService:
                 summary=summary,
                 keywords=keywords,
                 summary_source=imported.summary_source,
+                properties=properties,
             )
             self.repo.set_import_meta(
                 conn,

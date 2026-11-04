@@ -180,7 +180,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
 GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
     "comment": frozenset({"mentions", "page_id"}),
     "reply": frozenset({"mentions"}),
-    "version": frozenset(),
+    "version": frozenset({"properties"}),
 }
 
 #: MCP server segments, per provider — pinned equal to the grants module's
@@ -769,6 +769,7 @@ def _version_dry_run(
         note=payload.get("note"),
         summary=payload.get("summary"),
         keywords=payload.get("keywords"),
+        properties=payload.get("properties"),
         content=content,
         queries=payload.get("queries"),
         actions=payload.get("actions"),
@@ -1101,7 +1102,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             full["content_system"] = None
         if args.get("clear_writing_style") is True:
             full["writing_style"] = None
-        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
+        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"), args.get("properties"))
         preview["require_head"] = args.get("require_head") is not False
         full["require_head"] = preview["require_head"]
         # `require_head` is checked against the service's own newest

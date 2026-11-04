@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from src.artifacts.errors import ArtifactError, TooLarge
 
@@ -32,7 +32,7 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset()
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties"})
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 MAX_ENTRIES = 100_000
@@ -189,7 +189,18 @@ class RevisionEntry(_Model):
     summary: str | None = None
     keywords: list[str] | None = None
     summary_source: str | None = None
-    properties: dict[str, Any] = Field(default_factory=dict, max_length=0)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("properties")
+    @classmethod
+    def _properties_valid(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from src.artifacts.errors import InvalidContent
+        from src.artifacts.properties import validate_properties
+
+        try:
+            return validate_properties(value) or {}
+        except InvalidContent as exc:
+            raise ValueError(str(exc)) from exc
     cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None

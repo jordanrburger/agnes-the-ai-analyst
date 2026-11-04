@@ -230,6 +230,14 @@ class ArtifactCreate(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of "
+            "text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object "
+            "replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch."
+        ),
+    )
     cover: str | None = Field(
         default=None,
         description=(
@@ -293,6 +301,14 @@ class VersionSubmit(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of "
+            "text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object "
+            "replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch."
+        ),
+    )
     require_head: bool = Field(
         default=True,
         description=(
@@ -815,6 +831,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
+            properties=body.properties,
             cover=body.cover,
         )
     except ArtifactError as exc:
@@ -1039,6 +1056,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
+            properties=body.properties,
             require_head=body.require_head,
         )
     except ArtifactError as exc:
@@ -1058,12 +1076,20 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     }
 
 
+def _hide_properties_when_off(version: dict) -> dict:
+    from app.artifacts.knowledge import enabled
+
+    if enabled():
+        return version
+    return {k: v for k, v in version.items() if k != "properties"}
+
+
 @router.get("/{artifact_id}/versions", response_model=ArtifactVersionsResponse, response_model_exclude_unset=True)
 def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
-    versions = svc.repo.list_versions(pub["id"])
+    versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
     return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
@@ -1075,7 +1101,7 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     version = svc.repo.get_version(pub["id"], number)
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
-    return version
+    return _hide_properties_when_off(version)
 
 
 @router.patch(

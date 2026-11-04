@@ -8,6 +8,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts.properties import as_map
+
 
 class AliasCollision(ValueError):
     pass
@@ -280,6 +282,7 @@ class ArtifactPagesPgRepository:
         keywords: builtins.list[str] | None = None,
         summary_source: str | None = None,
         inherit_keywords: bool = False,
+        properties: dict[str, Any] | None = None,
     ) -> None:
         conn.execute(
             sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page AND kind = 'page'"),
@@ -295,11 +298,22 @@ class ArtifactPagesPgRepository:
             ).first()
             if served is not None and served[0]:
                 keywords = builtins.list(served[0])
+        if properties is None:
+            inherited = (
+                conn.execute(
+                    sa.text("SELECT properties FROM artifact_page_versions WHERE page_id = :page AND number = :base"),
+                    {"page": page_id, "base": base_version},
+                ).scalar()
+                if base_version
+                else None
+            )
+            properties = as_map(inherited)
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token, summary, keywords, summary_source) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token, :summary, CAST(:keywords AS jsonb), :summary_source)"
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token, summary, keywords, summary_source, properties) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token, :summary, CAST(:keywords AS jsonb), :summary_source, CAST(:properties AS jsonb))"
             ),
             {
+                "properties": json.dumps(properties),
                 "page_id": page_id,
                 "number": number,
                 "title": title,

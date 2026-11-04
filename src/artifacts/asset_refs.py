@@ -69,6 +69,18 @@ class _Scanner(HTMLParser):
         self._take(tag, attrs)
 
 
+_ATTRIBUTE = re.compile(r"([^\s\"'<>/=]+)(?:\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?")
+
+
+def raw_values(tag: Tag, key: str) -> list[str]:
+    found: list[str] = []
+    for match in _ATTRIBUTE.finditer(tag.raw, 1 + len(tag.name)):
+        value = match.group(2)
+        if match.group(1).lower() == key and value is not None:
+            found.append(value[1:-1] if value[0] in "\"'" else value)
+    return [v.strip() for v in found]
+
+
 def scan(text: str) -> list[Tag]:
     if not _HINT.search(text):
         return []
@@ -88,7 +100,7 @@ def extract(html: str, *, strict: bool = True, limit: int | None = MAX_MARKERS) 
             ref = hash_of(value, strict=strict)
             if ref is None:
                 continue
-            if strict and PREFIX + ref not in tag.raw:
+            if strict and PREFIX + ref not in raw_values(tag, key):
                 raise UnknownAsset(
                     "an asset marker must be spelled literally, not with character references",
                     hint="write agnes-asset:<hash> exactly as the upload returned it",

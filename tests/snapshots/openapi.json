@@ -11436,6 +11436,19 @@
             ],
             "title": "Password"
           },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.",
+            "title": "Properties"
+          },
           "queries": {
             "anyOf": [
               {
@@ -18296,6 +18309,11 @@
             "title": "Number",
             "type": "integer"
           },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
           "queries_hash": {
             "anyOf": [
               {
@@ -18796,6 +18814,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "queries_hash": {
             "anyOf": [
@@ -78785,6 +78808,11 @@
             "title": "Page Id",
             "type": "string"
           },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
           "reader_url": {
             "anyOf": [
               {
@@ -78897,6 +78925,18 @@
               }
             ],
             "title": "Markdown Source"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Properties"
           },
           "summary": {
             "anyOf": [
@@ -79044,6 +79084,11 @@
             "default": 0,
             "title": "Position",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "published_version": {
             "anyOf": [
@@ -79389,6 +79434,18 @@
             ],
             "title": "Note"
           },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Properties"
+          },
           "summary": {
             "anyOf": [
               {
@@ -79562,6 +79619,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "reader_url": {
             "anyOf": [
@@ -118830,6 +118892,19 @@
               }
             ],
             "title": "Note"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.",
+            "title": "Properties"
           },
           "queries": {
             "anyOf": [

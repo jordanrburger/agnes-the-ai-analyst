@@ -205,6 +205,11 @@ def test_a_marker_spelled_with_character_references_is_refused_at_publish():
         with pytest.raises(UnknownAsset):
             asset_refs.extract(f'<img src="{spelling}">')
     assert asset_refs.extract(f'<img alt="&#65;" src="agnes-asset:{A}">') == [A]
+    with pytest.raises(UnknownAsset):
+        asset_refs.extract(f'<img alt="agnes-asset:{A}" src="agnes-&#97;sset:{A}">')
+    with pytest.raises(UnknownAsset):
+        asset_refs.extract(f"<img alt='x src=\"agnes-asset:{A}\"' src=agnes-&#97;sset:{A}>")
+    assert asset_refs.extract(f"<img alt=x src = 'agnes-asset:{A}'>") == [A]
 
 
 @pytest.mark.parametrize(

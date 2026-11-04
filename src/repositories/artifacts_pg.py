@@ -35,6 +35,7 @@ from src.artifacts import ids
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 
@@ -2011,6 +2012,7 @@ class ArtifactsPgRepository:
         writing_style_digest: str | None = None,
         publish_token: str | None = None,
         inherit_keywords: bool = False,
+        properties: dict[str, Any] | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -2029,6 +2031,16 @@ class ArtifactsPgRepository:
             ).first()
             if served is not None and served[0]:
                 keywords = list(served[0])
+        if properties is None:
+            inherited = (
+                conn.execute(
+                    sa.text("SELECT properties FROM artifact_versions WHERE artifact_id = :id AND number = :base"),
+                    {"id": artifact_id, "base": base_version},
+                ).scalar()
+                if base_version
+                else None
+            )
+            properties = as_map(inherited)
         conn.execute(
             sa.text(
                 """
@@ -2036,13 +2048,14 @@ class ArtifactsPgRepository:
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, writing_style_digest,
-                   summary, keywords, summary_source, publish_token)
+                   summary, keywords, summary_source, publish_token, properties)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken)
+                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken, CAST(:properties AS jsonb))
                 """
             ),
             {
+                "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
                 "ssource": "author" if summary else None,
