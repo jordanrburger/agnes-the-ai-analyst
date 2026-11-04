@@ -115,6 +115,13 @@ def agnes_extension_payload(obj: dict) -> dict:
     return merged
 
 
+def document_models(row: dict) -> list[dict]:
+    doc = row.get("document_json") or {}
+    if not isinstance(doc, dict):
+        return []
+    return [m for m in (doc.get("semantic_model") or []) if isinstance(m, dict)]
+
+
 def model_of(row: dict) -> dict:
     """The stored row's ``document_json`` unwrapped into one browsable model —
     ``{}`` when the row has no parsed document.
@@ -129,10 +136,7 @@ def model_of(row: dict) -> dict:
     same row. ``name``/``description`` come from the first model for display;
     the browse UI keys rows by the stored row's own ``slug``/``name`` anyway.
     """
-    doc = row.get("document_json") or {}
-    if not isinstance(doc, dict):
-        return {}
-    models = [m for m in (doc.get("semantic_model") or []) if isinstance(m, dict)]
+    models = document_models(row)
     if not models:
         return {}
     if len(models) == 1:
@@ -255,7 +259,7 @@ def _projected_server_side(model: dict, source: str | None, source_ref: str | No
     return verdicts
 
 
-def warehouse_only_metric_count(model: dict, source: str | None = None, source_ref: str | None = None) -> int:
+def _model_warehouse_only_count(model: dict, source: str | None, source_ref: str | None) -> int:
     from src.semantic.dialect import count_warehouse_only_metrics
     from src.semantic.projection import unknown_dialect_metrics
 
@@ -263,6 +267,12 @@ def warehouse_only_metric_count(model: dict, source: str | None = None, source_r
         model.get("metrics") or [],
         unknown_dialect_metrics(model),
         _projected_server_side(model, source, source_ref),
+    )
+
+
+def warehouse_only_metric_count(row: dict) -> int:
+    return sum(
+        _model_warehouse_only_count(model, row.get("source"), row.get("source_ref")) for model in document_models(row)
     )
 
 
@@ -547,6 +557,7 @@ __all__ = [
     "ai_groups",
     "ai_instructions_and_examples",
     "dataset_field_rows",
+    "document_models",
     "find_object",
     "is_imported",
     "metric_expressions",
