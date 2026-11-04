@@ -158,6 +158,28 @@ def rewrite_stream(chunks: Iterator[bytes], resolve: Callable[[str], str | None]
     return generate()
 
 
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+
+
+def rewrite_markdown(text: str, resolve: Callable[[str], str | None]) -> str:
+    if PREFIX not in text:
+        return text
+    from app.switches import switch_value
+    from src.artifacts.builder import make_markdown
+
+    protected: set[int] = set()
+    for token in make_markdown(math=bool(switch_value("artifact_web_editor"))).parse(text):
+        if token.type in ("fence", "code_block") and token.map:
+            protected.update(range(token.map[0], token.map[1]))
+
+    def swap(match: re.Match[str]) -> str:
+        return resolve(match.group(1)) or match.group(0)
+
+    return "".join(
+        line if index in protected else MARKER_TEXT.sub(swap, line) for index, line in enumerate(_LINE.findall(text))
+    )
+
+
 def markers_in(text: str) -> list[str]:
     seen: dict[str, None] = {}
     for match in MARKER_TEXT.finditer(text):

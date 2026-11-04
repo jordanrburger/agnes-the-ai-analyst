@@ -19,8 +19,8 @@ from urllib.parse import quote
 
 import sqlalchemy as sa
 
-from src.artifacts import transfer
-from src.artifacts.errors import InvalidContent, NotFound
+from src.artifacts import asset_refs, transfer
+from src.artifacts.errors import InvalidContent, NotFound, TooLarge
 from src.artifacts.pages import home_page_id
 from src.artifacts.properties import as_map
 from src.artifacts.transfer import (
@@ -33,6 +33,7 @@ from src.artifacts.transfer import (
     TRASH_ROOT,
     ArchiveWriter,
     ArtifactEntry,
+    AssetEntry,
     SpaceSettings,
     CommentEntry,
     CommentTarget,
@@ -69,6 +70,7 @@ log = logging.getLogger(__name__)
 
 STREAM_CHUNK = 1 << 20
 STALE_EXPORT_SECONDS = 3600
+ASSET_LEASE_SECONDS = 3600
 TEMP_PREFIX = "agnes-export-"
 FETCH_BATCH = 500
 MAX_RELATED = 200
@@ -291,6 +293,7 @@ def snapshot(
                     id=artifact_id,
                 ),
             }
+            snap["assets"] = _assets(conn, budget, artifact_id, snap)
             snap["related"], snap["related_truncated"] = _related(conn, repo, artifact_id, readable)
             user_ids: set[str] = set()
             agent_ids: set[str] = set()
@@ -311,6 +314,43 @@ def snapshot(
             for link in snap["related"]:
                 budget.add(link)
             return snap
+
+
+def _assets(conn: Any, budget: _Budget, artifact_id: str, snap: dict[str, Any]) -> list[dict[str, Any]]:
+    selected = {(home_page_id(artifact_id), int(v["number"])) for v in snap["versions"]}
+    selected |= {(str(v["page_id"]), int(v["number"])) for v in snap["page_versions"]}
+    result = conn.execute(
+        sa.text(
+            "SELECT r.sha256, r.holder_id, r.revision, a.size, a.media_type, a.object_key, a.state "
+            "FROM artifact_asset_refs r JOIN artifact_assets a ON a.artifact_id = r.artifact_id AND a.sha256 = r.sha256 "
+            "WHERE r.artifact_id = :id AND r.holder_kind = 'revision' ORDER BY r.sha256, r.holder_id, r.revision"
+        ),
+        {"id": artifact_id},
+        execution_options={"stream_results": True, "yield_per": FETCH_BATCH},
+    )
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        for mapping in result.mappings():
+            if (str(mapping["holder_id"]), int(mapping["revision"])) not in selected:
+                continue
+            sha = str(mapping["sha256"])
+            entry = found.get(sha)
+            if entry is None:
+                entry = {
+                    "sha256": sha,
+                    "size": int(mapping["size"]),
+                    "media_type": str(mapping["media_type"]),
+                    "object_key": str(mapping["object_key"]),
+                    "state": str(mapping["state"]),
+                    "targets": [],
+                }
+                found[sha] = entry
+                budget.add({k: v for k, v in entry.items() if k != "targets"})
+            entry["targets"].append((str(mapping["holder_id"]), int(mapping["revision"])))
+            budget.add({"t": entry["targets"][-1]})
+    finally:
+        result.close()
+    return list(found.values())
 
 
 def _related(
@@ -360,8 +400,16 @@ class _Builder:
         self.store = store
         self.writer = writer
 
-    def put(self, path: str, key: str, *, compress: bool = True, expect_sha: str | None = None) -> FileRef:
-        ref = self.writer.add_stream(path, _chunks(self.store, key, path), compress=compress)
+    def put(
+        self,
+        path: str,
+        key: str,
+        *,
+        compress: bool = True,
+        expect_sha: str | None = None,
+        file_cap: int | None = None,
+    ) -> FileRef:
+        ref = self.writer.add_stream(path, _chunks(self.store, key, path), compress=compress, file_cap=file_cap)
         if expect_sha and ref.sha256 != expect_sha:
             raise ExportIncomplete(
                 f"{path} changed in the object store since it was published",
@@ -476,9 +524,10 @@ class _Planned:
 
 
 class _Projector:
-    def __init__(self, builder: _Builder, *, rewrite: bool) -> None:
+    def __init__(self, builder: _Builder, *, rewrite: bool, assets: dict[str, str] | None = None) -> None:
         self.builder = builder
         self.rewrite = rewrite
+        self.assets = assets or {}
         self.root_names = NameAllocator((HOME_STEM, README_STEM, COMMENTS_STEM, DECISIONS_STEM))
         self.trash_names = NameAllocator()
         self.entries: list[ProjectionEntry] = []
@@ -531,7 +580,23 @@ class _Projector:
             (self.trash_lines if item.trashed else self.lines).append(line)
         return refs
 
+    def _asset_resolver(self, path: str) -> Callable[[str], str | None]:
+        here = posixpath.dirname(path) or "."
+
+        def resolve(sha256: str) -> str | None:
+            target = self.assets.get(sha256)
+            if target is None:
+                return None
+            return quote(posixpath.relpath(target, here), safe="/")
+
+        return resolve
+
     def _put(self, item: _Planned, live: dict[str, str], known: set[str]) -> FileRef:
+        if self.rewrite and self.assets and item.extension == ".html":
+            return self.builder.writer.add_stream(
+                item.path,
+                asset_refs.rewrite_stream(_chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)),
+            )
         if not (self.rewrite and item.extension == ".md"):
             return self.builder.put(item.path, item.key)
         data = b"".join(_chunks(self.builder.store, item.key, item.path))
@@ -539,6 +604,9 @@ class _Projector:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             return self.builder.writer.add_bytes(item.path, data)
+        if self.assets:
+            text = asset_refs.rewrite_markdown(text, self._asset_resolver(item.path))
+            data = text.encode("utf-8")
         from src.artifacts import page_links
 
         if page_links.too_large(text):
@@ -587,7 +655,7 @@ class _Projector:
         self.extras.append((name, line))
 
     def readme(
-        self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str
+        self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str, assets: int = 0
     ) -> None:
         data = render_readme(
             title=title,
@@ -600,6 +668,7 @@ class _Projector:
             link_rewrite=link_rewrite,
             unresolved=self.unresolved,
             extras=self.extras,
+            assets=assets,
         )
         ref = self.builder.writer.add_bytes(README_NAME, data)
         self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="readme"))
@@ -613,8 +682,10 @@ def _build_manifest(
     exported_at: datetime,
     source: SourceInfo,
     scope: Literal["history", "current"],
+    asset_cap: int = transfer.DEFAULT_MAX_ASSET_BYTES,
 ) -> Manifest:
     art = snap["artifact"]
+    own_home_id = home_page_id(art["id"])
     res = _Resolver(snap)
     by_number = {v["number"]: v for v in snap["versions"]}
     live = set(by_number)
@@ -630,7 +701,9 @@ def _build_manifest(
     from app.artifacts.knowledge import enabled as knowledge_enabled
 
     link_rewrite: Literal["none", "projections"] = "projections" if knowledge_enabled() else "none"
-    projector = _Projector(builder, rewrite=link_rewrite == "projections")
+    asset_rows = sorted(snap.get("assets") or [], key=lambda a: a["sha256"])
+    asset_paths = {a["sha256"]: transfer.asset_path(a["sha256"], a["media_type"]) for a in asset_rows}
+    projector = _Projector(builder, rewrite=link_rewrite == "projections", assets=asset_paths)
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
         revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
@@ -698,6 +771,35 @@ def _build_manifest(
     written = projector.write()
     for entry in pages:
         entry.projection = written.get(entry.id)
+
+    asset_entries: list[AssetEntry] = []
+    total_assets = sum(a["size"] for a in asset_rows)
+    if total_assets > builder.writer.max_bytes:
+        raise TooLarge(
+            f"the artifact's uploaded files are {total_assets} bytes, over the {builder.writer.max_bytes} byte export limit",
+            hint="raise artifacts.limits.max_transfer_bytes in /admin/server-config, or export with scope=current",
+        )
+    for row in asset_rows:
+        path = asset_paths[row["sha256"]]
+        ref = builder.put(path, row["object_key"], compress=False, expect_sha=row["sha256"], file_cap=asset_cap)
+        if ref.size != row["size"]:
+            raise ExportIncomplete(
+                f"{path} changed in the object store since it was uploaded",
+                reason="blob_mismatch",
+                hint="no partial export is produced",
+            )
+        asset_entries.append(
+            AssetEntry(
+                id=row["sha256"],
+                media_type=row["media_type"],
+                size=ref.size,
+                path=path,
+                referenced_by=[
+                    RevisionTarget(page_id=HOME_PAGE_ID if holder == own_home_id else holder, revision=number)
+                    for holder, number in sorted(set(row["targets"]))
+                ],
+            )
+        )
 
     cover = (
         builder.put(
@@ -809,7 +911,12 @@ def _build_manifest(
 
     projector.reports(pages, comments, decisions)
     projector.readme(
-        title=art["title"], scope=scope, exported_at=exported_at, source=source, link_rewrite=link_rewrite
+        title=art["title"],
+        scope=scope,
+        exported_at=exported_at,
+        source=source,
+        link_rewrite=link_rewrite,
+        assets=len(asset_entries),
     )
 
     space = SpaceSettings(**snap["space"][0]) if snap["space"] else None
@@ -827,7 +934,10 @@ def _build_manifest(
         export_id=export_id,
         exported_at=exported_at,
         source=source,
-        required_capabilities=["properties"] if any(r.properties for r in revisions) else [],
+        required_capabilities=[
+            *(["properties"] if any(r.properties for r in revisions) else []),
+            *(["assets"] if asset_entries else []),
+        ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
         omissions=res.omissions,
@@ -853,6 +963,7 @@ def _build_manifest(
         ),
         pages=pages,
         revisions=revisions,
+        assets=asset_entries,
         comments=comments,
         decisions=decisions,
         links=links,
@@ -916,6 +1027,64 @@ def build_export(
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable, scope=scope)
     export_id = str(uuid.uuid4())
     exported_at = datetime.now(UTC)
+    holder = _lease_assets(artifact_id, snap, export_id)
+    try:
+        return _write_export(
+            snap=snap,
+            store=store,
+            artifact_id=artifact_id,
+            base_url=base_url,
+            agnes_version=agnes_version,
+            limits=limits,
+            scope=scope,
+            export_id=export_id,
+            exported_at=exported_at,
+        )
+    finally:
+        if holder is not None:
+            _release_assets(artifact_id, holder)
+
+
+def _lease_assets(artifact_id: str, snap: dict[str, Any], export_id: str) -> str | None:
+    hashes = [a["sha256"] for a in snap.get("assets") or []]
+    if not hashes:
+        return None
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        raise ExportIncomplete("uploaded files cannot be read on this backend", reason="asset_unavailable")
+    holder = f"export:{export_id}"
+    missing = repo.lease_ready(artifact_id, hashes, holder, ASSET_LEASE_SECONDS)
+    if missing:
+        raise ExportIncomplete(
+            f"an uploaded file ({missing[0][:12]}) is no longer stored",
+            reason="asset_unavailable",
+            hint="retry the export; no partial export is produced",
+        )
+    return holder
+
+
+def _release_assets(artifact_id: str, holder: str) -> None:
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        return
+    try:
+        repo.release_lease(artifact_id, holder)
+    except Exception:
+        log.warning("artifacts: could not release the export lease %s", holder, exc_info=True)
+
+
+def _write_export(
+    *,
+    snap: dict[str, Any],
+    store: Any,
+    artifact_id: str,
+    base_url: str,
+    agnes_version: str,
+    limits: TransferLimits,
+    scope: Literal["history", "current"],
+    export_id: str,
+    exported_at: datetime,
+) -> ExportResult:
     path, handle = create_locked_temp()
     try:
         with ArchiveWriter(
@@ -931,6 +1100,7 @@ def build_export(
                 exported_at=exported_at,
                 source=SourceInfo(base_url=base_url.rstrip("/"), artifact_id=artifact_id, agnes_version=agnes_version),
                 scope=scope,
+                asset_cap=limits.max_asset_bytes,
             )
             writer.add_manifest(manifest)
         handle.flush()
