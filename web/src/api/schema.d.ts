@@ -38528,6 +38528,25 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** AgentResponseFailureOut */
+        AgentResponseFailureOut: {
+            /** Code */
+            code?: string | null;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            } | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** AgentResponseRequest */
         AgentResponseRequest: {
             /**
@@ -143092,14 +143111,18 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
             };
             /** @description The turn failed with nothing answered, such as an engine error */
             502: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
             };
         };
     };

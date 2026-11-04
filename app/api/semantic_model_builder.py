@@ -61,8 +61,8 @@ from app.api.builder_core import (
     turn_failure,
     turn_response,
 )
+from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.elevation import admin_reach
 from app.instance_config import get_studio_enabled
 from connectors.bigquery.access import BqAccess, get_bq_access
 
@@ -675,7 +675,7 @@ async def semantic_model_builder_turn(
     an admin, and to anyone else signed in only while the Studio is on
     (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
     """
-    if not get_studio_enabled() and not admin_reach(user):
+    if not get_studio_enabled() and not is_user_admin(user["id"]):
         raise HTTPException(status_code=403, detail={"kind": "studio_disabled"})
     message = (payload.message or "").strip()
     if not message and not is_opening_turn(message, payload.history):

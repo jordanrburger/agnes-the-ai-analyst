@@ -439,6 +439,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/me.py": 3,
     "app/api/memory_review.py": 2,
     "app/api/recipes.py": 2,
+    "app/api/semantic_model_builder.py": 1,
     "app/api/semantic_models.py": 3,
     "app/api/sharing.py": 5,
     "app/api/stack.py": 1,

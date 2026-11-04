@@ -721,6 +721,24 @@ def test_run_due_atomic_claim_under_a_concurrent_sweep(env, owner_client):
     assert second is False
 
 
+def test_a_failed_enqueue_does_not_report_a_last_run(env, admin_client, owner_client, monkeypatch):
+    from app.api import agent_schedules
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+
+    def _refuse(*args, **kwargs):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(agent_schedules, "_enqueue_schedule_job", _refuse)
+
+    assert admin_client.post("/api/v1/agents/run-due").json()["dispatched"] == [created["id"]]
+
+    row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert row["last_status"] == "failed_enqueue"
+    assert row["last_run_at"] is None
+
+
 def test_run_due_one_bad_row_does_not_abort_the_sweep(env, admin_client, owner_client, monkeypatch):
     """A per-row exception is logged and skipped — the sweep must keep
     going and still dispatch every other due row."""

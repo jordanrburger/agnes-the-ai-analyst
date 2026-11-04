@@ -287,6 +287,15 @@ class AgentResponseRequest(BaseModel):
         return v
 
 
+class AgentResponseFailureOut(BaseModel):
+    code: str | None = None
+    message: str | None = None
+    hint: str | None = None
+    session_id: str | None = None
+    usage: dict[str, Any] | None = None
+    detail: dict[str, Any] | None = None
+
+
 def _clamp_timeout(raw: int) -> int:
     return max(_MIN_TIMEOUT_S, min(_MAX_TIMEOUT_S, raw))
 
@@ -550,9 +559,13 @@ def _serialize_job(job: dict) -> dict:
     "/agents/{slug}/responses",
     responses={
         429: {
-            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+            "model": AgentResponseFailureOut,
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit",
         },
-        502: {"description": "The turn failed with nothing answered, such as an engine error"},
+        502: {
+            "model": AgentResponseFailureOut,
+            "description": "The turn failed with nothing answered, such as an engine error",
+        },
     },
 )
 async def create_agent_response(
