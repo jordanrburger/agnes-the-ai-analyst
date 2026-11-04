@@ -1174,7 +1174,7 @@ def test_a_stale_generation_never_gets_a_similarity(state_backend, seeded_app_bo
     owner = artifacts_repo().get(aid)["owner_user_id"]
     assert [e["id"] for e in _memory_hits(owner, sections, config)] == [aid]
 
-    def stale(pool):
+    def stale(pool, full=False):
         out = _memory_scorer_sections(sections, config, pool)
         out["v_generation"] = [g - 1 for g in out["v_generation"]]
         return out
