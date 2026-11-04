@@ -666,8 +666,15 @@ name only the agent's items the credential reaches and count the rest. A
 narrowed admin's lists are therefore partial: the grants themselves
 (`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
 write routes are unchanged, but an item it cannot reach does not appear in the
-picker. Complete grant management needs a full-surface credential: a browser
-session (the `/admin/access` page), a regular PAT or `agnes init --as-admin`.
+picker, and `GET /api/admin/users/{user_id}/effective-access` and the
+overview's `grant_names` show such an item by its id instead of its name.
+In collection mode `GET /api/me/effective-access` still names a file shared
+with the caller on its own, outside any collection they can open. Complete grant management needs
+a full-surface credential: a browser session (the `/admin/access` page), a
+regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
+reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
+on, or an admin who is not a super admin while super-admin mode is on) gets
+the same partial lists.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
 every shareable type): on a stack credential an admin shares only what they own,

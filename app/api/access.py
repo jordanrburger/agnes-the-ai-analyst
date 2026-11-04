@@ -3553,6 +3553,11 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
+    for gr in grants_rows:
+        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
+            granted_file = corpus_files_repo().get(gr["resource_id"])
+            if granted_file:
+                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
