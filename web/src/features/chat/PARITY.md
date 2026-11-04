@@ -62,7 +62,7 @@ mount or absorb them.
 - [x] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg` (decided: design-system diagram toolbar — Fullscreen with Escape, Copy code, Download SVG)
 - [x] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks` (decided: the design system shows the source with "Try again")
 - [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
-- [x] Inline SVG charts sized responsively — `makeResponsiveSvg` (design system)
+- [x] A raw inline SVG document (an XML prolog, doctype or comments may lead) standing alone in its block of an answer renders as the chart, sanitized and sized responsively like a ` ```svg ` fence; one still streaming or sharing its block with prose stays as text, and plans, tool output and user messages never draw it — marked HTML passthrough + `AgnesMarkdown.render`, `makeResponsiveSvg` (React: `fenceRawSvg` turns it into an `svg` fence before parsing; ported, TEAG-1358)
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
