@@ -205,15 +205,27 @@ export function pickerKinds(
   })
 }
 
+function grantsOn(overview: AccessOverview, item: PickerItem): OverviewGrant[] {
+  return overview.grants.filter((g) => g.resource_type === item.kind && g.resource_id === item.id)
+}
+
 export function unavailableFor(overview: AccessOverview, group: OverviewGroup) {
   return (item: PickerItem): string | null => {
-    const grants = overview.grants.filter(
-      (g) => g.resource_type === item.kind && g.resource_id === item.id,
-    )
+    const grants = grantsOn(overview, item)
     if (grants.some((g) => belongsTo(g, group))) return 'Already granted'
     if (group.is_everyone && !takesEveryone(item.kind)) return 'Cannot be given to everyone'
     if (!isTiered(item.kind) && grants.some(isEveryoneScoped)) return 'Everyone already has this'
     return null
+  }
+}
+
+export function heldBy(overview: AccessOverview, group: OverviewGroup) {
+  return (item: PickerItem): boolean => {
+    const grants = grantsOn(overview, item)
+    return (
+      grants.some((g) => belongsTo(g, group)) ||
+      (!isTiered(item.kind) && grants.some(isEveryoneScoped))
+    )
   }
 }
 
