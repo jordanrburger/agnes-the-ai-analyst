@@ -184,9 +184,17 @@ def test_create_schedule_rejects_agent_pat(env):
     assert resp.status_code == 403
 
 
+def test_create_schedule_rejects_an_interval_longer_than_a_year(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": "every 5000000000m"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_schedule"
+
+
 @pytest.mark.parametrize(
     "schedule",
-    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *"],
+    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *", "every " + "9" * 5000 + "m"],
 )
 def test_create_schedule_rejects_invalid_schedule_grammar(owner_client, schedule):
     resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": schedule})
