@@ -8042,7 +8042,10 @@ surface: `agnes app list --linked` / `agnes app set-description` + MCP
 `data_app_set_description` and the `kind` arg on `data_apps_list`.
 A name is trimmed and must be 1 to 100 characters, a description at most 500 (on create, linked create and `PATCH`); a violation answers `422` with `detail.error` `invalid_name` or `invalid_description` plus a `message` and `max_length`. The slugs `detail` and `git` answer `400 reserved_slug`.
 Soft-deleted linked rows (upstream app gone) 404 on every by-slug surface but
-keep their grants for a lossless re-link.
+keep their grants for a lossless re-link. `DELETE /api/data-apps/{slug}` on a
+linked row removes the row and its collaborators only and keeps its
+`(data_app, <slug>)` grants for the same reason, unlike a hosted app, whose
+grants it removes.
 
 Linked rows come from two places, and which one a row came from is the
 `managed` flag:

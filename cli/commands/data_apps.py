@@ -1220,7 +1220,7 @@ def delete_app(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app with the code Agnes hosts for it and its sharing."""
+    """Delete a data app with the code Agnes hosts for it and its sharing; a linked app keeps the groups that can open it."""
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:

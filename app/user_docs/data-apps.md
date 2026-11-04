@@ -222,7 +222,7 @@ groups like any other table. It is a server-only table: people who receive the
 package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
-Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
+Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
 is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
@@ -425,6 +425,12 @@ You can also list an app that is hosted somewhere else — a BI report, a
 static site, an existing internal tool — so it appears in the Library with a
 description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
+
+Deleting a linked app removes it from the Library and removes its
+collaborators, but keeps the groups that can open it: an app linked again
+under the same name, for example when its MCP server lists it again, can be
+opened by the same groups. To stop sharing it, remove those groups before you
+delete it.
 
 When a connected MCP server lists apps of its own, an admin can catalog all
 of them at once on [Linked apps](/admin/linked-apps): choose the server, read
