@@ -139,6 +139,25 @@ read access to the member too. Listing/granting/revoking content grants
 requires the human Artifact owner: agents and agent PATs are refused.
 No grant or membership bypasses existing MCP write approval policy.
 
+### Whole-artifact ZIP
+
+Both need `artifact_knowledge_spaces`, and neither has an MCP tool: the file
+is streamed.
+
+| CLI | REST | What it does |
+|---|---|---|
+| `agnes artifact export ID [-o FILE] [--force] [--scope history\|current] [--json]` | `GET /api/artifacts/{id}/archive?scope=history` | Editor or admin. One ZIP that also opens as an Obsidian vault: a home file, one file per Page, `Comments.md` and `Decisions.md` when they have content, the uploaded assets the selected revisions use (an upload no revision uses is left out) and the history under `.agnes/`. `history` (default) keeps every retained revision and the trashed Pages; `current` takes only what each Page displays now. |
+| `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` | `POST /api/artifacts/imports`, body is the ZIP | A person's credential only, not an agent's. Creates a new artifact you own, with its history. Importing the same file twice returns the first import unless `--as-copy`. Read the printed report of what was not carried over. |
+| `agnes artifact import-status ID [--json]` | `GET /api/artifacts/imports/{id}` | A person's credential only. State, progress and report of your import. |
+
+Sharing, public and password links, webhooks and live-data settings are not
+exported; related-artifact and Space references are, with their ids, titles
+and source URLs, so check them before passing a ZIP on. People appear by
+display name only, and imported queries stay not runnable
+until set up again. The readable files are copies: editing, deleting, renaming
+or adding a file next to `Home.md` makes the import refuse the ZIP and name
+the files. Never edit an export to change content; publish instead.
+
 ## Access and settings
 
 | MCP tool | CLI | REST | Who |

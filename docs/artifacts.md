@@ -5655,7 +5655,7 @@ and given back when the client goes away. Headers on `200`,
 `no-referrer`, `private, no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. There is no presigned
 redirect. The access log drops the query of this route. With the switch on the document CSP adds only that document's own
 `{origin}/p/{share}/assets/` path to `img-src` and `media-src`, never the whole reader origin. SVG `<image href>`,
-`xlink:href`, `srcset` and CSS URLs are not asset positions and stay unsupported. The editor preview and the ZIP export do not carry assets yet.
+`xlink:href`, `srcset` and CSS URLs are not asset positions and stay unsupported.
 
 **Page links and backlinks.** Every revision of the home page and of each Page stores
 the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw
@@ -6639,7 +6639,7 @@ artifact_knowledge_spaces_disabled` while it is off). CLI: `agnes artifact
 export <id> [-o FILE] [--force] [--scope history|current] [--json]`. There is no MCP tool: the response is a
 binary archive.
 
-- **Format** `agnes-artifact-export`, `schema: 2`, defined in
+- **Format** `agnes-artifact-export`, `schema: 3`, defined in
   `src/artifacts/transfer.py`. One archive is both a vault you can read in
   Obsidian and a byte-exact transfer of the whole artifact. At the root: a
   generated `README.md` (what this is, scope, how to open and import it),
@@ -6721,9 +6721,9 @@ binary archive.
   id, title, position, `trashed`, `displayed_revision`, `latest_revision`, the
   projection file and, for `home`, `head_mode`. `revisions[]` holds the page id, original
   number (gaps preserved), `base_revision`, source type, title, note, summary,
-  keywords, `properties` (empty today), system references and digests, author and
+  keywords, `properties`, system references and digests, author and
   date claims with their provenance, and the file paths with sha256 and size.
-  `assets[]` is empty today. `comments[]` carry `target` (`page_id`, `revision`,
+  `comments[]` carry `target` (`page_id`, `revision`,
   `selector`), replies, status and the revision they were addressed in (a revision of
   the target page); `decisions[]` carry an evidence `target` (`page_id` and an optional
   `revision`; a decision about the whole artifact has none, a decision that names a page
