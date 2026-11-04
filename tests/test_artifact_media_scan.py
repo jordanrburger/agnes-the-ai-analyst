@@ -93,7 +93,9 @@ def test_raw_text_media_tags_link_destinations_and_raw_text_are_excluded_and_cou
         found = scan_markdown(f'hello <{tag}><img src="{URI}"></{tag}>\n')
         assert found.spans == [] and found.skipped["raw_text"] == 1
     link = scan_markdown(f"[link]({URI})\n")
-    assert link.spans == [] and link.skipped["link_destination"] == 1
+    assert link.spans == [] and link.skipped["link_target"] == 1
+    anchor = scan_markdown(f'hello <script><a href="{URI}"></a></script>\n')
+    assert anchor.spans == [] and anchor.skipped["raw_text"] == 1
     quoted = scan_markdown(f'hello <script>"{URI}"</script>\n')
     assert quoted.spans == [] and quoted.skipped["raw_text"] == 1
 
@@ -121,7 +123,7 @@ def test_markdown_images_are_selected_but_code_links_and_shared_definitions_are_
     scan = scan_markdown(text)
 
     assert [span.position for span in scan.spans] == ["markdown/image", "markdown/image", "img/src"]
-    assert dict(scan.skipped) == {"reference_definition": 1, "code": 2, "link_destination": 1}
+    assert dict(scan.skipped) == {"reference_definition": 1, "code": 2, "link_target": 1}
     out = _converted(text, scan.spans)
     assert out.count(MARK) == 3
     assert f"![fenced]({URI}-x)" in out and f"`![span]({URI}-y)`" in out and f"[link]({URI})" in out

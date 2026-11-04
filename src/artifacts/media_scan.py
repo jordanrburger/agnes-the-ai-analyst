@@ -378,13 +378,15 @@ def _inline_state(tokens: list, result: Scan) -> tuple[Counter, Counter, Counter
                     open_name = None
                 if _MEDIA_OPEN.match(child.content):
                     (excluded_tags if open_name else tags)[child.content] += 1
+                elif open_name:
+                    _count_excluded(result, "raw_text", child.content)
             elif child.type == "text":
                 if open_name:
                     _count_excluded(result, "raw_text", child.content)
             elif child.type == "link_open":
                 target = child.attrGet("href")
                 if isinstance(target, str) and _is_data(target):
-                    result.skipped["link_destination"] += 1
+                    result.skipped["link_target"] += 1
             elif child.type == "image":
                 source = child.attrGet("src")
                 if isinstance(source, str) and _is_data(source):

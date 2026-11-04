@@ -640,6 +640,12 @@ def test_a_base_ahead_of_the_newest_revision_is_a_conflict_not_a_validation_erro
     assert _assets(aid) == 0 and _live_count(aid, page) == 1
 
 
+def _unfinished(aid: str, page: str) -> int:
+    if page == "home":
+        return _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid)
+    return _one("SELECT count(*) FROM artifact_page_versions WHERE page_id = :p AND state <> 'live'", p=page)
+
+
 @KINDS
 def test_a_conflicting_noop_receipt_stops_the_conversion_before_it_publishes(
     kind, state_backend, seeded_app_both, monkeypatch
@@ -665,6 +671,8 @@ def test_a_conflicting_noop_receipt_stops_the_conversion_before_it_publishes(
 
     assert second["published_version"] is None and second["replayed"] is True
     assert _live_count(aid, page) == 1 and _receipts(aid) == 1
+    assert _unfinished(aid, page) == 0
+    assert _convert(aid, page, key="fresh-key")["published_version"] > 1
 
 
 @KINDS

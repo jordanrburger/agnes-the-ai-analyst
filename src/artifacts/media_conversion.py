@@ -65,6 +65,10 @@ def conversion_slot() -> Iterator[None]:
             _active -= 1
 
 
+class ReceiptReplay(InvalidState):
+    CODE = "publish_in_progress"
+
+
 @dataclass
 class Plan:
     kind: str
@@ -462,9 +466,7 @@ class MediaConverter:
         try:
             _repo().store(conn, artifact_id, ref.canonical_id, token, number, **receipt)
         except ReceiptConflict as exc:
-            raise ArtifactError(
-                "publish_in_progress",
-                409,
+            raise ReceiptReplay(
                 "Another request with this idempotency_key already recorded a result",
                 hint="retry with the same idempotency_key",
             ) from exc
