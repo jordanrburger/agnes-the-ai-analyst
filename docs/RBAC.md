@@ -652,8 +652,10 @@ Admin level.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
 every shareable type): on a stack credential an admin shares only what they own,
-or what no person owns, such as a linked data app or a service account's item.
-Owners keep sharing their own items from any credential.
+or what no person owns and the credential can read through that type's own read
+check, such as a linked data app. A stack credential never shares what it cannot
+read, so sharing cannot become a way to read. Owners keep sharing their own items
+from any credential.
 
 Writing access with admin authority is for a person. A chat or agent sandbox token
 and an MCP connector token (`scope=chat` or `mcp-oauth`) get `403

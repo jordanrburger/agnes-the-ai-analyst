@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 import pytest
+import sqlalchemy as sa
 from fastapi.routing import APIRoute
 
 from tests.db_pg.test_artifact_admin_surface_pg import (
@@ -16,6 +17,7 @@ from tests.db_pg.test_artifacts_api_pg import _auth
 pytestmark = pytest.mark.pg_only
 
 WRITES_A_GRANT = re.compile(r"/(grants|members|memberships|super-admins|transfer-ownership)\b|/share-requests/")
+SERVICE_ID = "svc1"
 ADMIN_GATES = {"require_admin", "require_super_admin", "require_admin_all_surface"}
 
 
@@ -129,10 +131,54 @@ def test_stack_admin_cannot_share_someone_elses_item_and_a_full_session_can(env,
     assert shared.status_code == 200, shared.text
 
 
-def test_stack_admin_keeps_sharing_what_no_person_owns(env):
+def _service_account() -> str:
+    from src.repositories import users_repo
+
+    users_repo().create_service_account(id=SERVICE_ID, email="svc@test.com", name="Service")
+    return SERVICE_ID
+
+
+def _service_artifact(client, session: dict) -> str:
+    created = client.post("/api/artifacts", json={"markdown": "# Service\n\nbody"}, headers=session)
+    assert created.status_code == 201, created.text
+    artifact_id = created.json()["id"]
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET owner_user_id = :owner WHERE id = :id"),
+            {"owner": _service_account(), "id": artifact_id},
+        )
+    return artifact_id
+
+
+def test_stack_admin_keeps_sharing_a_linked_app_it_can_read(env):
     linked_app = _data_app("linked-app", owner="system")
 
     assert env["client"].get(f"/api/sharing/data_app/{linked_app}", headers=_admin_pat("stack")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "credential", [lambda: _admin_pat("stack"), _kai_engine_token], ids=["stack_pat", "kai_engine"]
+)
+def test_stack_credential_cannot_share_what_no_person_owns_when_it_cannot_read_it(env, credential):
+    client = env["client"]
+    artifact_id = _service_artifact(client, env["session"])
+    collection = _collection("service-owned", owner=SERVICE_ID)
+    token = credential()
+
+    assert client.get(f"/api/artifacts/{artifact_id}", headers=token).status_code == 404
+    assert _share_to_everyone(client, "artifact", artifact_id, token).status_code == 404
+    assert client.get(f"/api/artifacts/{artifact_id}", headers=token).status_code == 404
+    assert _share_to_everyone(client, "collection", collection, token).status_code == 404
+    assert client.get(f"/api/collections/{collection}", headers=token).status_code == 403
+
+
+def test_every_shareable_type_has_a_read_check():
+    from app.api.sharing import _SHARE_READERS
+    from app.services.library_sharing import SHAREABLE_TYPES
+
+    assert set(_SHARE_READERS) == set(SHAREABLE_TYPES)
 
 
 def test_owner_on_a_connector_keeps_sharing_their_own_item(env):
