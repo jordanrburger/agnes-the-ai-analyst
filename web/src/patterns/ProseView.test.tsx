@@ -63,7 +63,7 @@ describe('ProseView — document', () => {
   })
 
   it('gives every heading a stable id and a permalink to it', () => {
-    view('## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n')
+    view('## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n\n## {table_id}\n\n## ![Chart](/images/chart.png)\n')
     const first = screen.getAllByRole('heading', { level: 2, name: 'Set up' })
     expect(first.map((h) => h.id)).toEqual(['set-up', 'set-up-1'])
     expect(within(first[0]!).getByRole('link', { name: 'Link to Set up' })).toHaveAttribute(
@@ -78,6 +78,8 @@ describe('ProseView — document', () => {
       '#docs',
     )
     expect(linked.querySelector('a a')).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: '{table_id}' }).id).toBe('table-id')
+    expect(screen.getByRole('link', { name: 'Link to Chart' })).toHaveAttribute('href', '#chart')
   })
 
   it('does not make a heading out of a # line inside a code fence', () => {
