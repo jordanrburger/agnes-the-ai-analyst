@@ -12,11 +12,13 @@
 
 **Enforcement:**
 
-- spa: failure is structural. The one query client (`createQueryClient` in `web/src/api/queryClient.ts`, used by `web/src/main.tsx`) shows an error toast for every failed mutation that has no `onError` of its own, carrying the server's `detail` as-is and saying to try again or reload. A mutation that already shows its error in place sets `meta: { errorShownInline: true }` so the person does not get it twice. Test: `web/src/api/queryClient.test.ts`. Success is review only: a mutation's `onSuccess` either calls `toast` from `patterns/toast` or changes what the page shows (the row moves, the badge changes, the dialog closes onto the new state).
+- spa: failure is structural. The one query client (`createQueryClient` in `web/src/api/queryClient.ts`, used by `web/src/main.tsx`) shows an error toast for every failed mutation that has no `onError` of its own, carrying the server's `detail` as-is and saying to try again or reload. A mutation that already shows its error in place sets `meta: { errorShownInline: true }` so the person does not get it twice. Test: `web/src/api/queryClient.test.ts`. Success is declared: a `useMutation` in routes and features sets `meta: { success: 'What happened.' }`, which the query client shows as a success toast, or `meta: { success: { inPlace: true } }` when the page visibly changes (the row moves, the badge changes, the dialog closes onto the new state), or calls a toast in its own `onSuccess`. There is no generic success toast. Guard: `web/src/patterns/ux-mutation-feedback.test.ts` fails a `useMutation` that does none of these unless its file is a `debt` entry in `web/ux-exemptions.json`; the number of `debt` entries only goes down.
 - jinja: review only. When a Jinja page's action is touched, its failure path shows the server message and its success path a toast or a visible change.
 
 **Known gaps:**
 
 - An `onError` passed per call (`mutate(vars, { onError })`) is not visible to the default, so such a mutation without `meta` gets the default toast as well as its own message: shown twice, never silently.
 - A mutation that sets `meta: { errorShownInline: true }` is trusted to render its error; nothing checks that it does.
-- Success feedback has no guard.
+- `{ inPlace: true }` is trusted: nothing checks that the page really changes.
+- An `onSuccess` passed per call (`mutate(vars, { onSuccess })`) is not seen by the guard.
+- 56 files with 75 mutations are `debt`: written before the guard, they declare nothing yet.

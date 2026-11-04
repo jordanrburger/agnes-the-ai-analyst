@@ -238,5 +238,231 @@
       "kind": "debt",
       "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
     }
+  },
+  "mutation-feedback": {
+    "features/admin-apps/CleanupDialog.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-apps/TransferDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-tables/PolicyPreview.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentDetail.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentLookDialog.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/CodeReviewPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/DecisionsSection.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/SpaceCuration.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/WebhooksSection.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/LiveEditor.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/PublishDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/RebaseDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/WorkingCopiesSection.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewArtifactDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewSpaceDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/ChatPage.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/NotifyOfferCard.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/NewTopicForm.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useReadMarker.ts": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useThreadActions.ts": {
+      "kind": "debt",
+      "reason": "4 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/dashboard/Tiles.tsx": {
+      "kind": "debt",
+      "reason": "7 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/data-apps-index/NewAppDialog.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/phone.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/sections.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/DeclinesPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/SharingDecisionPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/report-action/ReportActionPage.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/ConfirmAccessAction.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/RevokeAccess.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/merchant.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/person.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/mandates/MandatesPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/merchants/MerchantsPanel.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/notices/NoticeWorkflow.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/overview/AttentionQueue.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/purchase-detail/PurchaseContainment.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/NotificationSettings.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/ReconciliationSettings.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/shell/WalletHeaderActions.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/DefinitionTab.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/EventWebhookSection.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/RunsTab.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/WebhookTriggerSection.tsx": {
+      "kind": "debt",
+      "reason": "2 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/chat.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users_.$user_id.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/f/$file_id.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/index.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/mcp-connect.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/me/personal-agent.tsx": {
+      "kind": "debt",
+      "reason": "1 mutation here declares no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/settings/memory.tsx": {
+      "kind": "debt",
+      "reason": "3 mutations here declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    }
   }
 }
