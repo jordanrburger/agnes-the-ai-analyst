@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 import zlib
 from datetime import timedelta
@@ -8,6 +9,7 @@ from typing import Any
 from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from src.db_pg import bounded_statements
 from src.db_transient import is_transient_db_error
 from src.repositories import otlp_inbox_repo, users_repo
 from src.repositories.otlp_inbox_pg import InboxRow
@@ -21,12 +23,19 @@ GZIP = "gzip"
 TRANSIENT_ERRORS = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 _FULL_CHECK_SECONDS = 2.0
+_NEAR_CAP_CHECK_SECONDS = 0.25
+_PENDING_READ_TIMEOUT_MS = 2000
 _NEAR_CAP_BYTES = 64 * 1024 * 1024
 _pending_checked_at = float("-inf")
 _pending = 0
+_pending_read = threading.Lock()
 
 
 class InboxFull(Exception):
+    pass
+
+
+class PendingReadTimeout(OSError):
     pass
 
 
@@ -69,13 +78,25 @@ def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
             return bytes(out)
 
 
-def inbox_is_full(incoming: int = 0) -> bool:
+def _read_pending(check_every: float) -> None:
     global _pending, _pending_checked_at
-    now = time.monotonic()
-    stale = now - _pending_checked_at >= _FULL_CHECK_SECONDS
-    if stale or _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES:
-        _pending = otlp_inbox_repo().pending_bytes()
-        _pending_checked_at = now
+    if not _pending_read.acquire(timeout=_PENDING_READ_TIMEOUT_MS / 1000):
+        raise PendingReadTimeout("another thread is still reading the pending total")
+    try:
+        if time.monotonic() - _pending_checked_at < check_every:
+            return
+        with bounded_statements(_PENDING_READ_TIMEOUT_MS):
+            _pending = otlp_inbox_repo().pending_bytes()
+        _pending_checked_at = time.monotonic()
+    finally:
+        _pending_read.release()
+
+
+def inbox_is_full(incoming: int = 0) -> bool:
+    near_cap = _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES
+    check_every = min(_FULL_CHECK_SECONDS, _NEAR_CAP_CHECK_SECONDS) if near_cap else _FULL_CHECK_SECONDS
+    if time.monotonic() - _pending_checked_at >= check_every:
+        _read_pending(check_every)
     return _pending + incoming > MAX_PENDING_BYTES
 
 

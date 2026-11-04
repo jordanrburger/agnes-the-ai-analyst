@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
 from app.auth.jwt import verify_token_allow_expired
+from src.session_telemetry.inbox import InboxFull
 from src.session_telemetry.ledger import RequestTimings, record_outcome, record_rejected_token
 
 REFUSAL_ATTRIBUTE = "otlp_refusal"
@@ -37,6 +38,8 @@ def classify(exc: HTTPException) -> str:
         return "undecodable"
     if code == "otlp_busy":
         cause = exc.__cause__
+        if isinstance(cause, InboxFull):
+            return "inbox_full"
         return "busy" if cause is None or isinstance(cause, TimeoutError) else "db_unavailable"
     return "failed"
 

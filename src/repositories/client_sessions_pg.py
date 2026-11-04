@@ -480,6 +480,23 @@ class ClientSessionsPgRepository:
                 sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
             )
 
+    def user_by_email_in(self, conn: Connection, email: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "select * from users where lower(email) = lower(:email) order by created_at nulls last, id limit 1"
+                ),
+                {"email": email},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def user_by_id_in(self, conn: Connection, user_id: str) -> dict[str, Any] | None:
+        row = conn.execute(sa.text("select * from users where id = :id"), {"id": user_id}).mappings().first()
+        return dict(row) if row else None
+
     def session_row_id_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
         return conn.execute(
             sa.text("select id from client_sessions where client = :c and client_session_id = :s"),

@@ -482,3 +482,82 @@ def test_erasing_an_account_removes_its_waiting_batches(otlp_client, telemetry_t
     assert len(_inbox(pg_engine)) == 1
     client_sessions_repo().purge_owner("analyst1", "analyst@test.com")
     assert _inbox(pg_engine) == []
+
+
+def test_a_full_inbox_reads_the_pending_total_once_per_interval_and_again_after_a_failed_read(
+    monkeypatch, otlp_client, pg_engine
+):
+    from sqlalchemy.exc import OperationalError
+
+    from src.repositories import otlp_inbox_repo
+    from src.session_telemetry import inbox
+
+    engine = otlp_inbox_repo().engine
+    reads = []
+    fail = [True]
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        if "sum(size_bytes)" not in statement:
+            return
+        reads.append(statement)
+        if fail[0]:
+            fail[0] = False
+            raise OperationalError(statement, {}, Exception("connection lost"))
+
+    sa.event.listen(engine, "before_cursor_execute", count_reads)
+    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 1)
+    monkeypatch.setattr(inbox, "_NEAR_CAP_CHECK_SECONDS", 3600)
+    monkeypatch.setattr(inbox, "_pending", 2)
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+    try:
+        with pytest.raises(OperationalError):
+            inbox.inbox_is_full(1)
+        for _ in range(50):
+            inbox.inbox_is_full(2)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count_reads)
+    assert len(reads) == 2
+
+
+def test_a_request_waits_for_a_read_in_progress_and_then_gives_up(monkeypatch, otlp_client):
+    from src.session_telemetry import inbox
+
+    monkeypatch.setattr(inbox, "_pending", 0)
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+    monkeypatch.setattr(inbox, "_PENDING_READ_TIMEOUT_MS", 10)
+    with inbox._pending_read, pytest.raises(inbox.PendingReadTimeout):
+        inbox.inbox_is_full(1)
+    assert inbox.inbox_is_full(1) is False
+
+
+def test_a_shared_token_batch_resolves_its_owner_on_one_connection(otlp_client, pg_engine):
+    from src.repositories import client_sessions_repo, users_repo
+    from src.session_telemetry.ingest import ingest
+
+    users_repo().create_service_account(id="svc-otlp", email="svc-otlp@test.com", name="Svc")
+    pool = client_sessions_repo().engine.pool
+    held = [0]
+    peak = [0]
+
+    def out(*args):
+        held[0] += 1
+        peak[0] = max(peak[0], held[0])
+
+    def back(*args):
+        held[0] -= 1
+
+    sa.event.listen(pool, "checkout", out)
+    sa.event.listen(pool, "checkin", back)
+    try:
+        result = ingest(
+            "logs",
+            claude_prompt_batch("s-shared", "hello", attrs={"user.email": "analyst@test.com"}),
+            token_user=users_repo().get_by_id("svc-otlp"),
+            token_id=None,
+        )
+    finally:
+        sa.event.remove(pool, "checkout", out)
+        sa.event.remove(pool, "checkin", back)
+    assert result.changed_sessions and peak[0] == 1
+    owner = client_sessions_repo().get(result.changed_sessions[0])["owner_user_id"]
+    assert owner == users_repo().get_by_email_ci("analyst@test.com")["id"]
