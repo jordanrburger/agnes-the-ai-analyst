@@ -1101,6 +1101,31 @@ def test_graph_check_refuses_when_the_graph_is_off_or_empty(tmp_path):
     assert stack.asks == {}
 
 
+def test_graph_tool_use_counts_the_real_engines_tool_names():
+    from scripts.eval.checks import Answer, graph_tool_use
+    from src.tool_call_capture import ToolCall
+
+    def answer(arm: str, tool: str) -> Answer:
+        content = json.dumps({"subjects": [{"id": "x"}]})
+        return Answer(
+            "case",
+            arm,
+            1,
+            "text",
+            tool_results=({"tool": tool, "content": content, "is_error": False},),
+            tool_calls=(ToolCall(name=tool, ordinal=0, arguments={}),),
+        )
+
+    on = answer("candidate", "mcp__host__graph_search")
+    off = answer("baseline", "mcp__host__collections_search")
+    use = graph_tool_use([off], [on], min_candidate_share=0.25)
+    assert use["finding"] == "ok"
+    assert (use["candidate"]["called_graph_tool"], use["candidate"]["got_graph_result"]) == (1, 1)
+    assert use["baseline"]["called_graph_tool"] == 0
+    leaked = graph_tool_use([answer("baseline", "mcp__host__graph_search")], [on], min_candidate_share=0.25)
+    assert leaked["finding"] == "graph_off_arm_used_graph"
+
+
 def test_a_graph_with_the_right_counts_but_other_facts_is_not_the_build():
     from scripts.eval.company_build import identity_problems, load_fixture, pinned_build
 
