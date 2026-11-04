@@ -546,7 +546,15 @@ def _serialize_job(job: dict) -> dict:
     }
 
 
-@router.post("/agents/{slug}/responses")
+@router.post(
+    "/agents/{slug}/responses",
+    responses={
+        429: {
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+        },
+        502: {"description": "The turn failed with nothing answered, such as an engine error"},
+    },
+)
 async def create_agent_response(
     slug: str,
     body: AgentResponseRequest,
@@ -1196,7 +1204,7 @@ def _fulfil_idempotency(
         request_hash,
         json.dumps(result_body),
         status_code,
-        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code in (429, 503) else _idempotency_ttl_s(),
     )
 
 
@@ -1312,7 +1320,7 @@ def _durable_sync_response(
         if error.startswith(_EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
             response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             return 503, serialized
-        return 502, serialized
+        return agent_outcome.turn_failed_status(serialized.get("code")), serialized
     code = "outcome_unknown" if error in UNKNOWN_OUTCOME_ERRORS else "job_failed"
     return 502, {"code": code, "message": error}
 

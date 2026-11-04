@@ -145,6 +145,8 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
+    if not out.get("last_status"):
+        out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
