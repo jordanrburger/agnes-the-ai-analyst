@@ -169419,7 +169419,7 @@
     },
     "/api/artifacts/{artifact_id}/assets/{sha256}": {
       "delete": {
-        "description": "Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.\n\nEditor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating\nthe call is safe and restarts the grace period.",
+        "description": "Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.\n\nEditor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating\nthe call is safe and restarts the grace period; `GET` the asset to see when it is deleted.",
         "operationId": "delete_asset_api_artifacts__artifact_id__assets__sha256__delete",
         "parameters": [
           {
@@ -169459,14 +169459,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AssetItem"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

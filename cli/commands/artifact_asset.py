@@ -11,7 +11,7 @@ from cli.client import api_delete, api_get, api_put
 from cli.commands.artifact_space import _ARTIFACT, _check
 
 asset_app = typer.Typer(
-    help="Store images, video, audio and files for an artifact; a page shows one with its marker.",
+    help="Store and manage images, video, audio and files of an artifact.",
     no_args_is_help=True,
 )
 
@@ -42,7 +42,7 @@ def upload(
     path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="The file to store."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Store a file as an asset of the artifact and print the marker a page uses to show it.
+    """Store a file as an asset and print its marker.
 
     The file is streamed, never read into memory. The type comes from the file's bytes on the server, not from
     its name. Sending the same bytes again returns the existing asset.
@@ -115,15 +115,15 @@ def show(artifact_id: str = _ARTIFACT, sha256: str = _SHA256, as_json: bool = ty
 
 
 @asset_app.command("delete")
-def delete(artifact_id: str = _ARTIFACT, sha256: str = _SHA256, as_json: bool = typer.Option(False, "--json")):
-    """Mark an asset no page uses as unused now; it is deleted after the grace period.
+def delete(artifact_id: str = _ARTIFACT, sha256: str = _SHA256):
+    """Mark an unused asset for deletion after the grace period.
 
     An asset a page still uses is refused. Repeating the command restarts the grace period.
     """
     response = api_delete(f"/api/artifacts/{artifact_id}/assets/{sha256}")
     _check(response, artifact_id)
-    body = response.json()
-    if as_json:
-        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
-        return
-    _show(body)
+    shown = api_get(f"/api/artifacts/{artifact_id}/assets/{sha256}")
+    if shown.status_code == 200 and shown.json().get("delete_after"):
+        typer.echo(f"Marked unused; deleted after {shown.json()['delete_after']}.")
+    else:
+        typer.echo("Marked unused.")

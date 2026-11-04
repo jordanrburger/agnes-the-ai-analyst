@@ -14509,7 +14509,7 @@ export interface paths {
          * @description Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.
          *
          *     Editor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating
-         *     the call is safe and restarts the grace period.
+         *     the call is safe and restarts the grace period; `GET` the asset to see when it is deleted.
          */
         delete: operations["delete_asset_api_artifacts__artifact_id__assets__sha256__delete"];
         options?: never;
@@ -108607,13 +108607,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["AssetItem"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -169,9 +169,8 @@ def test_upload_dedupes_lists_shows_and_deletes_through_the_api(state_backend, s
     assert c.get(f"/api/artifacts/{aid}/assets/{'0' * 64}", headers=tok).status_code == 404
     assert c.get(f"/api/artifacts/{aid}/assets/not-a-hash", headers=tok).status_code == 422
 
-    removed = c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok)
-    assert removed.status_code == 200 and removed.json()["delete_after"] is not None
-    assert c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok).status_code == 204
+    assert c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok).status_code == 204
     assert _row(aid, sha)["state"] == "ready"
     assert c.delete(f"/api/artifacts/{aid}/assets/{'1' * 64}", headers=tok).status_code == 404
 
@@ -515,7 +514,7 @@ def test_the_last_reference_going_away_restarts_the_grace_period_instead_of_usin
     repo = _repo()
     assert repo.candidates(cutoff, now, 10) == []
 
-    assert c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{aid}/assets/{sha}", headers=tok).status_code == 204
 
     assert repo.candidates(cutoff, now, 10) == []
     assert repo.candidates(now + timedelta(days=8) - timedelta(days=7), now + timedelta(days=8), 10) == [(aid, sha)]

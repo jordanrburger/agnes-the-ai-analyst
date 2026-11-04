@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -200,16 +200,16 @@ def show_asset(
     return _item(row, references=assets.ref_count(pub["id"], sha256))
 
 
-@router.delete("/{artifact_id}/assets/{sha256}", response_model=AssetItem)
+@router.delete("/{artifact_id}/assets/{sha256}", status_code=204)
 def delete_asset(
     sha256: str = Path(pattern=_SHA256),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
-) -> dict:
+) -> Response:
     """Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.
 
     Editor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating
-    the call is safe and restarts the grace period.
+    the call is safe and restarts the grace period; `GET` the asset to see when it is deleted.
     """
     user, pub, _level = ctx
     try:
@@ -232,4 +232,4 @@ def delete_asset(
         resource=pub["id"],
         params={"sha256": sha256, "size": int(row["size"])},
     )
-    return _item(row, references=0)
+    return Response(status_code=204)
