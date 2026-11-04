@@ -8531,7 +8531,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Give domain curators the review tools admins have: an Inbox item per curated domain, "
                 "Improvement in the main navigation, their domains' open questions and co-signing "
-                "proposals that name two domains. OFF by default."
+                "proposals that name two domains. ON by default."
             ),
         },
         "connection_agent_tool_grants": {
