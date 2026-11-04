@@ -97,6 +97,13 @@ class TestBatchNumericStats:
         assert result["amount"]["zeros"] == 1
         assert result["amount"]["negative"] == 1
 
+    def test_infinite_column_keeps_other_columns_stats(self):
+        con = duckdb.connect()
+        con.execute("CREATE TABLE tbl AS SELECT * FROM (VALUES (1.0, 'inf'::DOUBLE), (2.0, 5.0), (3.0, 7.0), (4.0, 'nan'::DOUBLE)) AS t(ok, bad)")
+        result = _batch_numeric_stats(con, "tbl", ["ok", "bad"])
+        assert result["ok"]["max"] == 4.0
+        assert result["bad"]["max"] == 7.0
+
     def test_empty(self, con_with_data):
         result = _batch_numeric_stats(con_with_data, "tbl", [])
         assert result == {}
@@ -147,6 +154,19 @@ class TestBatchBooleanStats:
 # Integration test: profile_table output format
 # ---------------------------------------------------------------------------
 class TestProfileTable:
+    def test_histogram_ignores_non_finite_values(self, tmp_path):
+        path = tmp_path / "wide.parquet"
+        con = duckdb.connect()
+        con.execute(
+            f"COPY (SELECT * FROM (VALUES (1, 1.0), (2, 2.0), (3, 'inf'::DOUBLE), (4, 'nan'::DOUBLE), (5, 4.0)) AS t(id, v)) "
+            f"TO '{path}' (FORMAT PARQUET)"
+        )
+        con.close()
+        table = TableInfo(table_id="t.wide", name="wide", description="", primary_key="id", sync_strategy="full")
+        profile = profile_table(table=table, parquet_path=path, all_tables=[table], sync_state={}, metrics_map={})
+        column = next(c for c in profile["columns"] if c["name"] == "v")
+        assert sum(column["numeric_stats"]["histogram"]["counts"]) == 3
+
     def test_output_structure(self, parquet_dir):
         """Verify profile_table produces the expected JSON structure."""
         table = TableInfo(
@@ -204,6 +224,7 @@ class TestProfileTable:
         assert "mean" in ns
         assert "median" in ns
         assert "histogram" in ns
+        assert sum(ns["histogram"]["counts"]) == 4
 
         # String column has string_stats
         name_col = next(c for c in profile["columns"] if c["name"] == "name")
