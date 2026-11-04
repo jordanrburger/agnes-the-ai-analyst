@@ -11,6 +11,7 @@ import {
   AppLink,
   KnowledgeMap,
   KnowledgeMapExplorer,
+  type KnowledgeMapView,
   ListRow,
   StateView,
   StatusMark,
@@ -432,6 +433,24 @@ function readPrefs(): MapPrefs {
   }
 }
 
+const VIEW_KEY = 'library-knowledge-map-view'
+
+function readView(): KnowledgeMapView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === '3d' ? '3d' : '2d'
+  } catch {
+    return '2d'
+  }
+}
+
+function writeView(view: KnowledgeMapView) {
+  try {
+    localStorage.setItem(VIEW_KEY, view)
+  } catch {
+    return
+  }
+}
+
 function writePrefs(prefs: MapPrefs) {
   try {
     localStorage.setItem(MAP_KEY, JSON.stringify(prefs))
@@ -562,6 +581,11 @@ export function KnowledgeMapBody({
   })
   const map = useMapData(topics, usedFor, prefs, graph.data)
   const [full, setFull] = useState(false)
+  const [view, setView] = useState<KnowledgeMapView>(readView)
+  const chooseView = (next: KnowledgeMapView) => {
+    setView(next)
+    writeView(next)
+  }
   const openNode = (id: string | null) => {
     if (!id) return
     if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
@@ -629,6 +653,8 @@ export function KnowledgeMapBody({
         groups={map.groups}
         onSelect={openNode}
         onExplore={() => setFull(true)}
+        view={view}
+        onViewChange={chooseView}
         height={narrow ? 360 : 560}
         legend
       />
@@ -647,6 +673,8 @@ export function KnowledgeMapBody({
         links={map.links}
         groups={map.groups}
         onSelect={openNode}
+        view={view}
+        onViewChange={chooseView}
       />
     </div>
   )
