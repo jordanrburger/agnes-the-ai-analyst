@@ -14124,7 +14124,7 @@ def register_foundation_tools(
         body = await _artifact_call("get", f"{await _artifact_page_path(artifact_id, page_id)}/links")
         return _artifact_page_data(body)
 
-    @tool(read_only=True, title="Outline An Artifact Page")
+    @tool(read_only=True, title="List Artifact Page Sections")
     async def artifact_page_outline(artifact_id: str, page_id: str, version: int | None = None) -> dict:
         """List the sections (headings) of a Markdown page with stable ids and hashes; Reader on the parent artifact.
 
@@ -14164,7 +14164,7 @@ def register_foundation_tools(
         )
         return _artifact_page_data(body)
 
-    @tool(read_only=False, idempotent=True, title="Replace An Artifact Page Section")
+    @tool(read_only=False, idempotent=True, title="Update Artifact Page Section")
     async def artifact_page_section_replace(
         artifact_id: str,
         page_id: str,
