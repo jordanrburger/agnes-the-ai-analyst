@@ -299,17 +299,17 @@ class _Run:
         combined = sorted({*held, *hold})
         if combined == held:
             return
-        self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
-        reason = f"{payload.get('reason') or ''} Touches agreed definitions ({', '.join(hold)}), so a person decides."
-        self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
-        if proposal.get("action") == "create":
-            domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
-            self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
         if not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS:
             joined = fallback_decision(signal, "")
             title = str(payload.get("title") or joined.title)
             statement = str(payload.get("statement") or joined.statement)
             self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal)
+        if proposal.get("action") == "create":
+            domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
+            self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
+        reason = f"{payload.get('reason') or ''} Touches agreed definitions ({', '.join(hold)}), so a person decides."
+        self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
+        self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         self._bring_definition_hold(proposal_id, signal)
