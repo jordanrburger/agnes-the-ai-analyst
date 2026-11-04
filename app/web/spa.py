@@ -1835,12 +1835,13 @@ def build_bootstrap(
     raw_user = user
     user = user or {}
     uid = user.get("id")
+    is_admin = bool(user.get("is_admin", False))
     bootstrap: dict[str, Any] = {
         "user": {
             "id": str(uid) if uid is not None else None,
             "email": user.get("email"),
             "name": user.get("name") or user.get("email"),
-            "is_admin": bool(user.get("is_admin", False)),
+            "is_admin": is_admin,
             "can_chat": can_chat,
         },
         "csrf_token": csrf_token,
@@ -1852,7 +1853,11 @@ def build_bootstrap(
             **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
+        "routes": [
+            _route_entry(r, siblings or {}, layout=nav is not None)
+            for r in routes
+            if is_admin or r.path == route.path or not (r.admin and r.requires == "admin")
+        ],
         "flags": client_flags(request, raw_user),
     }
     switches = {
