@@ -12,7 +12,12 @@ import math
 import re
 from typing import Any
 
-from src.artifacts.errors import InvalidContent
+from src.artifacts.errors import ArtifactError, InvalidContent
+
+
+class PropertiesDisabled(ArtifactError):
+    def __init__(self) -> None:
+        super().__init__("artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled")
 
 MAX_KEYS = 50
 MAX_STRING_CHARS = 2000
@@ -30,10 +35,20 @@ def _refuse(message: str) -> InvalidContent:
     )
 
 
+def _check_text(key: str, text: str) -> None:
+    if "\x00" in text:
+        raise _refuse(f"{key!r} contains a NUL character")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _refuse(f"{key!r} is not valid Unicode text") from None
+
+
 def _check_value(key: str, value: Any) -> None:
     if isinstance(value, bool):
         return
     if isinstance(value, str):
+        _check_text(key, value)
         if len(value) > MAX_STRING_CHARS:
             raise _refuse(f"{key!r} is over {MAX_STRING_CHARS} characters")
         return
@@ -49,6 +64,7 @@ def _check_value(key: str, value: Any) -> None:
         for item in value:
             if not isinstance(item, str):
                 raise _refuse(f"{key!r} may only list text")
+            _check_text(key, item)
             if len(item) > MAX_LIST_ITEM_CHARS:
                 raise _refuse(f"an item of {key!r} is over {MAX_LIST_ITEM_CHARS} characters")
         return
@@ -64,7 +80,7 @@ def validate_properties(value: Any) -> dict[str, Any] | None:
     if len(value) > MAX_KEYS:
         raise _refuse(f"has more than {MAX_KEYS} keys")
     for key, item in value.items():
-        if not isinstance(key, str) or not KEY_PATTERN.match(key):
+        if not isinstance(key, str) or not KEY_PATTERN.fullmatch(key):
             raise _refuse(f"key {key!r} must match {KEY_PATTERN.pattern}")
         if key in RESERVED_KEYS or key.startswith(RESERVED_PREFIXES):
             raise _refuse(f"key {key!r} is reserved")
@@ -85,7 +101,6 @@ def as_map(value: Any) -> dict[str, Any]:
 def refuse_when_off() -> None:
     """Writing a map needs the knowledge-spaces switch; inheriting one never does."""
     from app.artifacts.knowledge import enabled
-    from src.artifacts.errors import ArtifactError
 
     if not enabled():
-        raise ArtifactError("artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled")
+        raise PropertiesDisabled()

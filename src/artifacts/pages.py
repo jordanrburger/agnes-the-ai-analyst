@@ -99,6 +99,14 @@ class ArtifactPagesService:
 
         ArtifactContentAccess(self.artifacts).require_edit(actor, parent)
 
+    def _require_manage(self, actor: Any, parent: dict) -> None:
+        from src.artifacts.errors import InsufficientLevel, NotFound as _NotFound
+
+        try:
+            self.artifacts._reauthorize(actor, parent, "manage")
+        except (InsufficientLevel, _NotFound):
+            raise InsufficientLevel("Changing properties requires Editor access") from None
+
     @staticmethod
     def _home(artifact: dict) -> dict:
         return {
@@ -315,7 +323,9 @@ class ArtifactPagesService:
         keywords: builtins.list[str] | None = None,
         properties: Any = None,
     ) -> dict:
-        self._parent(actor, artifact_id, write=True)
+        parent = self._parent(actor, artifact_id, write=True)
+        if properties is not None:
+            self._require_manage(actor, parent)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         checked = self._checked(
@@ -364,9 +374,11 @@ class ArtifactPagesService:
         section_hint: Any = None,
         properties: Any = None,
     ) -> dict:
-        self._parent(actor, artifact_id, write=True)
+        parent = self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
         ref = resolve_page(artifact_id, page_id, repo=self.repo)
+        if properties is not None and not ref.is_home:
+            self._require_manage(actor, parent)
         if ref.is_home:
             return self.artifacts.submit_version(
                 actor=actor,

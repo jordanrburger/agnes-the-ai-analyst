@@ -49,7 +49,9 @@ def _output(response, artifact_id: str, as_json: bool, *, published: bool = Fals
     if response.status_code == 204:
         typer.echo("Done.")
         return
-    body = response.json()
+    from src.artifacts.agent_access import fence_properties
+
+    body = fence_properties(response.json())
     if as_json:
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
@@ -112,7 +114,9 @@ def read(
         params["version"] = version
     response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/content", params=params)
     _check(response, artifact_id)
-    body = response.json()
+    from src.artifacts.agent_access import fence_properties
+
+    body = fence_properties(response.json())
     body.update(source="server", untrusted=True)
     body["content"] = fence_untrusted(body["content"])
     if as_json:

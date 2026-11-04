@@ -363,3 +363,106 @@ def test_the_downgrade_refuses_while_a_revision_holds_properties(state_backend, 
         conn.execute(sa.text("UPDATE artifact_versions SET properties = '{}'::jsonb"))
     command.downgrade(cfg, "0477_artifact_revision_outlines")
     command.upgrade(cfg, "head")
+
+
+BAD_MAPS = {
+    "newline-key": {"system\n": "x"},
+    "surrogate": {"x": "\ud800"},
+    "nul": {"x": "\u0000"},
+    "nul-in-list": {"x": ["a\u0000"]},
+    "too-many-keys": {f"k{n}": n for n in range(51)},
+    "over-16-kib": {f"k{n}": "y" * 1999 for n in range(9)},
+}
+
+
+@pytest.mark.parametrize("name", list(BAD_MAPS))
+def test_a_map_the_database_or_the_limits_cannot_hold_is_refused_as_invalid_content(
+    state_backend, seeded_app_both, monkeypatch, name
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _create(c, tok, "page")
+    refused = _publish(c, tok, aid, page, 1, properties=BAD_MAPS[name])
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"]["error"] == "invalid_content"
+    assert _stored(aid, page) == [{}]
+
+
+def test_nan_is_refused_and_a_boolean_stays_a_boolean(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _create(c, tok, "home")
+    nan = c.post(
+        f"/api/artifacts/{aid}/versions",
+        content='{"markdown": "# Two", "base_version": 1, "properties": {"k": NaN}}',
+        headers={**tok, "Content-Type": "application/json"},
+    )
+    assert nan.status_code == 400, nan.text
+    assert _publish(c, tok, aid, "home", 1, properties={"flag": True, "off": False, "one": 1}).status_code == 201
+    stored = _sql("SELECT properties FROM artifact_versions WHERE artifact_id = :a AND number = 2", a=aid)[0]
+    assert stored["properties"] == {"flag": True, "off": False, "one": 1}
+    assert stored["properties"]["flag"] is True and stored["properties"]["one"] is not True
+
+
+@pytest.mark.parametrize("kind", ["home", "page"])
+def test_an_agent_without_editor_level_cannot_set_properties(state_backend, seeded_app_both, monkeypatch, kind):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.errors import InsufficientLevel
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.service import ArtifactsService, service
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _create(c, tok, kind, properties=FIRST)
+
+    def deny(self, actor, artifact, required):
+        raise InsufficientLevel("this change needs the manage level")
+
+    monkeypatch.setattr(ArtifactsService, "_reauthorize", deny)
+    pages = ArtifactPagesService(service())
+    with pytest.raises(InsufficientLevel):
+        pages.publish(
+            actor=OWNER, artifact_id=aid, page_id=page, markdown="# Two", base_version=1, properties={"a": 1}
+        )
+    if kind == "page":
+        with pytest.raises(InsufficientLevel):
+            pages.create(actor=OWNER, artifact_id=aid, title="More", markdown="# More", properties={"a": 1})
+    assert _stored(aid, page) == [FIRST]
+
+
+def test_a_switch_turned_off_while_a_home_publish_uploads_publishes_nothing(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.service import ArtifactsService
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _create(c, tok, "home", properties=FIRST)
+    real = ArtifactsService._upload_version_blobs
+
+    def flip(self, **kwargs):
+        real(self, **kwargs)
+        _knowledge(monkeypatch, on=False)
+
+    monkeypatch.setattr(ArtifactsService, "_upload_version_blobs", flip)
+    refused = _publish(c, tok, aid, "home", 1, properties={"kind": "late"})
+    assert refused.status_code == 404, refused.text
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 1
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a", a=aid) == 1
+
+
+def test_a_history_whose_head_is_cleared_still_declares_the_capability(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import io
+    import zipfile
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _create(c, tok, "home", properties=FIRST)
+    assert _publish(c, tok, aid, "home", 1, properties={}).status_code == 201
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(_export(c, tok, aid))).read(".agnes/manifest.json"))
+    assert manifest["required_capabilities"] == ["properties"]
+    assert [r["properties"] for r in manifest["revisions"]] == [FIRST, {}]

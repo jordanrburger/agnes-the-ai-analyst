@@ -125,7 +125,7 @@ from src.artifacts.selectors import (
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
-from src.artifacts.properties import refuse_when_off, validate_properties
+from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
@@ -1040,6 +1040,8 @@ class ArtifactsService:
             self.repo.engine.begin() as conn,
         ):
             self.repo.get_in(conn, artifact_id, for_update=True)
+            if properties is not None:
+                refuse_when_off()
             if design_system_ref is not None and not self.repo.lock_design_system_version(
                 conn, *_split_ref(design_system_ref)
             ):
@@ -1378,7 +1380,7 @@ class ArtifactsService:
     ) -> Iterator[None]:
         try:
             yield
-        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized):
+        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized, PropertiesDisabled):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
             raise
         except Exception:

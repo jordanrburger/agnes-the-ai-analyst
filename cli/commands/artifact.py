@@ -1056,7 +1056,9 @@ def show(
     resp = api_get(path)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
-    row = resp.json()
+    from src.artifacts.agent_access import fence_properties
+
+    row = fence_properties(resp.json())
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
@@ -1083,7 +1085,9 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
     resp = api_get(f"{_BASE}/{artifact_id}/versions")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
-    body = resp.json()
+    from src.artifacts.agent_access import fence_properties
+
+    body = fence_properties(resp.json())
     rows = body.get("data", [])
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
