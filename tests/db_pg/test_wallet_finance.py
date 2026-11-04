@@ -670,6 +670,7 @@ def _wallet_switch(monkeypatch, on):
     monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "wallet" else real(name))
 
 
+@pytest.mark.usefixtures("server_rail")
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_and_rail_for_admin_and_grant_holder(env, monkeypatch, who):
     _wallet_switch(monkeypatch, True)
@@ -733,6 +734,7 @@ def _drop_wallets(env):
             conn.execute(sa.text(f"DELETE FROM {table}"))
 
 
+@pytest.mark.usefixtures("server_rail")
 @pytest.mark.parametrize("who", ["admin", "fin"])
 def test_wallet_page_and_rail_stay_with_switch_off_once_a_wallet_exists(env, monkeypatch, who):
     _wallet_switch(monkeypatch, False)
@@ -760,6 +762,7 @@ def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
     assert page.status_code == 200, page.text[:300]
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     _wallet_switch(monkeypatch, False)
     assert 'href="/wallet"' in env["client"].get("/admin/news", headers=env["admin"]).text

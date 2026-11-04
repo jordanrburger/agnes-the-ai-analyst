@@ -118,7 +118,11 @@ def curate(
     optional map_initially_open and members. Never replace from a partial read.
     At most 1000 members; conflict requires reading and applying changes again.
     """
-    payload = json.loads(read_user_text(file))
+    try:
+        payload = json.loads(read_user_text(file))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Could not read {file}: {exc}", err=True)
+        raise typer.Exit(2) from exc
     response = api_put(f"/api/artifacts/{artifact_id}/space-curation", json=payload)
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))

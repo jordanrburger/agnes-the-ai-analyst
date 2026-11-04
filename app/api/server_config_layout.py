@@ -355,7 +355,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "The Vertex model id the chat CLI uses for background work such as session titles, "
+        "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
         "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
         "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
@@ -2052,6 +2052,15 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
+    "features.library_upload_scan_ocr": {
+        "label": "Read scanned PDFs uploaded to collections",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "advanced",
+        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
+        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
@@ -2188,6 +2197,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A Home page with what needs each person, their meetings and their agents' results. "
         "Left unset, it comes with the new look. Off: people land in Chat.",
+        "control": "toggle",
+    },
+    "features.home_usage_numbers": {
+        "label": "Usage numbers on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
+        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2530,6 +2548,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_awaiting_reporter": {
+        "label": "Mark issue reports as waiting on the reporter",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.issue_duplicates": {
         "label": "Mark issue reports as duplicates",
         "area": "integrations",
@@ -2670,7 +2698,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Navigation & home",
         "tier": "advanced",
         "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. Off by default, which keeps the menu as it is today.",
+        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",

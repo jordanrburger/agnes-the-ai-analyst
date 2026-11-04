@@ -1,21 +1,3 @@
-diff --git a/dist/AIKit-DyysN1kS.js b/dist/AIKit-DyysN1kS.js
-index dcea8ce93f721c87bd447a7c7a9c7bbdac316f1e..01554293dbdea98aab0d7607a03f79a51467cfda 100644
---- a/dist/AIKit-DyysN1kS.js
-+++ b/dist/AIKit-DyysN1kS.js
-@@ -44,7 +44,12 @@ const AnswerCommentInput = ({ placeholder, onSubmit }) => {
- 		const comment = text.trim();
- 		if (!comment || comment === lastSubmittedRef.current) return;
- 		lastSubmittedRef.current = comment;
--		onSubmit(comment);
-+		const forget = () => {
-+			if (lastSubmittedRef.current === comment) lastSubmittedRef.current = "";
-+		};
-+		Promise.resolve(onSubmit(comment)).then((sent) => {
-+			if (sent === false) forget();
-+		}, forget);
- 	};
- 	const handleKeyDown = (event) => {
- 		if (event.key !== "Enter") return;
 diff --git a/dist/ZoomableSvg-CIOqAYpd.js b/dist/ZoomableSvg-CIOqAYpd.js
 index 7656d6baa46c788c3f0ddf2b9a7c24bdcefeee13..a091943d70ad3ea6a469de4d9ace81bd92b7ba99 100644
 --- a/dist/ZoomableSvg-CIOqAYpd.js

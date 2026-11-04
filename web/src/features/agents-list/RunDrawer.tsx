@@ -26,6 +26,7 @@ import { fixesConnection, plainError } from './errors'
 import { agentDisplayName, answerHref, type AgentIndexRow } from './model'
 import { Transcript } from './Transcript'
 import { elapsed } from './when'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export const runLabel = (status: string, reportKind?: ReportKind | null) =>
   runStatus(status, reportKind).label
@@ -234,7 +235,7 @@ export function RunDrawer({
         : took
           ? `Took ${took}`
           : null,
-      run.cost_usd ? `$${Number(run.cost_usd).toFixed(2)}` : null,
+      run.cost_usd ? formatUsd(Number(run.cost_usd)) : null,
     ]
       .filter(Boolean)
       .join(' · ')

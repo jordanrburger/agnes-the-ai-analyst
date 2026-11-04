@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { AppLink, Note, SidePanelSection, StateView } from '../../../patterns'
+import { AppLink, Note, SidePanelSection } from '../../../patterns'
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import type { SharedGroup } from '../../artifact-detail/api'

@@ -17,7 +17,6 @@ import {
   ConfirmAction,
   DialogShell,
   Note,
-  OverflowMenu,
   type OverflowMenuItem,
   StateView,
   relativeAgo,

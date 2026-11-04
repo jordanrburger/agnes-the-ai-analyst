@@ -1,4 +1,5 @@
 import { ApiError, rawDetail } from './errors'
+import { formatBytes as bytesText } from '../patterns/numberFormat'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -9,16 +10,7 @@ const RELOAD = 'Reload the page and try again.'
 
 function formatBytes(value: unknown): string {
   const bytes = Number(value)
-  if (!Number.isFinite(bytes) || bytes <= 0) return ''
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  let size = bytes
-  let unit = 0
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024
-    unit += 1
-  }
-  const digits = unit === 0 || size >= 10 ? 0 : 1
-  return `${size.toFixed(digits)} ${units[unit]}`
+  return Number.isFinite(bytes) && bytes > 0 ? bytesText(bytes) : ''
 }
 
 function reservedName(info: Info): string {

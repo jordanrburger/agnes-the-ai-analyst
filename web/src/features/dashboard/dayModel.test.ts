@@ -141,6 +141,9 @@ describe('needsYouGroup', () => {
     expect(needsYouMore(group.counts, group.items.slice(0, 4))).toEqual([
       { label: '2 more in Inbox', href: '/inbox' },
     ])
+    expect(needsYouMore(group.counts, group.items.slice(0, 4), 9)).toEqual([
+      { label: '5 more in Inbox', href: '/inbox' },
+    ])
   })
 
   it('keeps Inbox and admin rows when agents fail to load, including agent task problems', () => {

@@ -3,6 +3,7 @@ import type { TreeNode } from '../../patterns/TreePicker'
 import { MODE_LABELS } from '../admin-tables/model'
 import type { ConnectionTables, RegisterTableBody } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export type QueryMode = 'materialized' | 'local' | 'remote'
 
@@ -65,7 +66,7 @@ export function suggestName(raw: string): string {
 }
 
 function rowsText(rows: number | null | undefined): string | undefined {
-  return typeof rows === 'number' ? `${rows.toLocaleString('en-US')} rows` : undefined
+  return typeof rows === 'number' ? `${formatNumber(rows)} rows` : undefined
 }
 
 export function bucketNodes(listing: ConnectionTables): TreeNode[] {

@@ -18,6 +18,7 @@ import type {
   WorkflowRun,
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { formatUsd } from '../../patterns/numberFormat'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
 const SETTLED = new Set(['rejected', 'failed', 'cancelled', 'succeeded'])
@@ -261,10 +262,7 @@ export function startedBy(
 export function money(value: string): string {
   const amount = Number(value)
   if (!Number.isFinite(amount)) return `$${value}`
-  if (amount <= 0 || amount >= 1) return `$${amount.toFixed(2)}`
-  const precise = amount.toFixed(4).replace(/0+$/, '')
-  const decimals = precise.split('.')[1] ?? ''
-  return `$${decimals.length < 2 ? amount.toFixed(2) : precise}`
+  return formatUsd(amount, amount > 0 && amount < 1 ? 4 : 2)
 }
 
 const RESERVED_NOTE = 'includes money set aside'

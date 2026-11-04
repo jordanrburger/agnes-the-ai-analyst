@@ -8,7 +8,6 @@ import {
   ConfirmAction,
   KpiTiles,
   ListRow,
-  Note,
   OverflowMenu,
   SidePanelSection,
   StateView,
@@ -156,7 +155,6 @@ export function watchTarget(w: Watch): string | null {
 export function NotificationsSection({
   api,
   id,
-  title,
   manager,
   trashed,
 }: {

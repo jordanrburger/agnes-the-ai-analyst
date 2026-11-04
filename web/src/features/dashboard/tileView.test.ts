@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatValue,
+  failureFix,
+  fixPrompt,
   humanFailure,
   reviewHref,
   tileBlocked,
@@ -197,6 +199,39 @@ describe('number failures in plain words', () => {
     )
     expect(humanFailure({ text: 'Binder Error: column x not found' })).toBe(
       'Something went wrong running this number',
+    )
+  })
+})
+
+describe('what a failing number offers', () => {
+  it('retries a silent source, fixes a broken query, and leaves gates and lost access alone', () => {
+    expect(failureFix({ status: 504, text: 'Gateway Timeout' })).toBe('retry')
+    expect(failureFix({ text: 'Could not reach the server. Check your connection.' })).toBe('retry')
+    expect(failureFix({ status: 500, text: 'Internal Server Error' })).toBe('retry')
+    expect(failureFix({ text: "Conversion Error: Could not convert string 'n/a'" })).toBe(
+      'fix_query',
+    )
+    expect(failureFix({ text: 'Binder Error: column x not found' })).toBe('fix_query')
+    expect(failureFix({ status: 404, text: 'Not found' })).toBe('none')
+    expect(failureFix({ code: 'refresh_quota_exhausted', status: 429 })).toBe('none')
+    expect(failureFix({ code: 'audience_exceeded', status: 409 })).toBe('open')
+  })
+
+  it('asks Agnes to fix the query by name, artifact and error', () => {
+    expect(
+      fixPrompt({
+        query: 'churn_rate',
+        title: 'Churn report',
+        error: 'Binder Error: column n\n\nLINE 1: SELECT n',
+      }),
+    ).toBe(
+      'The live number “churn_rate” in artifact “Churn report” fails with: Binder Error: column n LINE 1: SELECT n. Fix the query so it returns a number.',
+    )
+  })
+
+  it('says when the daily refreshes ran out', () => {
+    expect(tileBlocked('refresh_quota_exhausted').message).toBe(
+      'This artifact used up today’s refreshes; it works again tomorrow.',
     )
   })
 })

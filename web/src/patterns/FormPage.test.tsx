@@ -724,13 +724,13 @@ describe('FormPage — file field', () => {
           {
             ...section,
             fields: section.fields.map((field) =>
-              field.kind === 'file' ? { ...field, maxSize: 1536 } : field,
+              field.kind === 'file' ? { ...field, maxSize: 1500 } : field,
             ),
           },
         ],
       }),
     )
-    expect(await screen.findByText('PNG, up to 1 KB.')).toBeInTheDocument()
+    expect(await screen.findByText('PNG, up to 1.4 KB.')).toBeInTheDocument()
   })
 
   it('hides a test result once a different file is chosen', async () => {

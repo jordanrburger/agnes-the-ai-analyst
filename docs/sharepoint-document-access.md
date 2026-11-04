@@ -4,7 +4,7 @@ How Agnes decides who may read a SharePoint document, how fast a change in
 SharePoint reaches Agnes, and how an admin switches an instance from the
 collection model to the document model and back. This page is written from
 the admin's and the API caller's view. The end-user version is the admin guide
-shipped with the image (`app/user_docs/admin-guide.md` → *SharePoint read
+shipped with the image (`app/user_docs/admin-sharepoint.md` → *SharePoint read
 model* and *SharePoint document permissions*); this page adds the operational
 detail and the known gaps. Design and decisions:
 [`superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`](superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md)
@@ -697,7 +697,7 @@ extraction cost about $0.004 per document with a small model.
 
 ## See also
 
-- `app/user_docs/admin-guide.md` → *SharePoint read model*, *SharePoint
+- `app/user_docs/admin-sharepoint.md` → *SharePoint read model*, *SharePoint
   document permissions* (ships with the image)
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — crawling SharePoint
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md)

@@ -20,7 +20,7 @@ STATE_OVERDUE = "overdue"
 @dataclass(frozen=True)
 class RolloutReport:
     name: str
-    issue: int | None
+    issue: int | str | None
     introduced: str | None
     age_days: int | None
     default_on_since: str | None

@@ -64,6 +64,7 @@ import {
   type SpStatus,
 } from './spOps'
 import type { DataSource } from './types'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -363,13 +364,11 @@ export function SharePointOps({ source, client, api }: Props) {
     {
       label: 'Indexed',
       value:
-        data.indexed_documents === null
-          ? '—'
-          : data.indexed_documents.toLocaleString() + ' documents',
+        data.indexed_documents === null ? '—' : formatNumber(data.indexed_documents) + ' documents',
     },
     {
       label: 'Not indexed',
-      value: notIndexedTotal(data).toLocaleString(),
+      value: formatNumber(notIndexedTotal(data)),
       tone: notIndexedTotal(data) > 0 ? 'warn' : undefined,
     },
     data.content_sync
@@ -403,10 +402,10 @@ export function SharePointOps({ source, client, api }: Props) {
       ? [
           {
             label: 'Spent',
-            value: `$${spent.toFixed(2)}${
+            value: `${formatUsd(spent)}${
               spentByStage(data).length > 1
                 ? ` (${spentByStage(data)
-                    .map((e) => `${e.stage} $${e.usd.toFixed(2)}`)
+                    .map((e) => `${e.stage} ${formatUsd(e.usd)}`)
                     .join(', ')})`
                 : ''
             }`,
@@ -456,7 +455,7 @@ export function SharePointOps({ source, client, api }: Props) {
               label: row.label,
               value: row.action ? (
                 <>
-                  {row.count.toLocaleString()} ·{' '}
+                  {formatNumber(row.count)} ·{' '}
                   <ButtonInline
                     disabled={busy || crawlBusy}
                     onClick={() => row.action && retry(row.action.kind)}
@@ -465,7 +464,7 @@ export function SharePointOps({ source, client, api }: Props) {
                   </ButtonInline>
                 </>
               ) : (
-                row.count.toLocaleString()
+                formatNumber(row.count)
               ),
             }))}
           />
@@ -514,8 +513,14 @@ export function SharePointOps({ source, client, api }: Props) {
             layout="properties"
             label="Knowledge graph"
             facts={[
-              { label: 'Nodes', value: facts.data.facts?.toLocaleString() ?? '—' },
-              { label: 'Edges', value: facts.data.edges?.toLocaleString() ?? '—' },
+              {
+                label: 'Nodes',
+                value: facts.data.facts == null ? '—' : formatNumber(facts.data.facts),
+              },
+              {
+                label: 'Edges',
+                value: facts.data.edges == null ? '—' : formatNumber(facts.data.edges),
+              },
             ]}
           />
         ) : (
@@ -909,8 +914,7 @@ function RejectedClaims({ lastRun }: { lastRun: LastRun | null }) {
             value:
               n > 0 ? (
                 <>
-                  {n.toLocaleString()} ·{' '}
-                  <ButtonInline onClick={() => setOpen(key)}>View</ButtonInline>
+                  {formatNumber(n)} · <ButtonInline onClick={() => setOpen(key)}>View</ButtonInline>
                 </>
               ) : (
                 '0'

@@ -1,6 +1,6 @@
 # unsaved-changes
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** Work a person has typed into a form is never lost without asking: leaving the page, closing or reloading the browser tab, or dismissing the dialog or side panel it sits in (Escape, a click outside, its close button) while it holds unsaved changes asks first; an explicit Cancel, Discard or Save does not.
 

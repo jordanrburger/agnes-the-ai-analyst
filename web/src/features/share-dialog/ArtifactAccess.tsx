@@ -7,14 +7,7 @@ import { CopyValue } from '../../patterns/CopyValue'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { groupAudience } from '../artifact-detail/access'
 import { KEYS, artifactDetailApi } from '../artifact-detail/api'
-import {
-  addPerson,
-  reachChoices,
-  type Person,
-  type PersonHit,
-  type Reach,
-  type Reader,
-} from './artifactReach'
+import { reachChoices, type Person, type PersonHit, type Reach, type Reader } from './artifactReach'
 import { LEVELS, type Row, type ShareGroup } from './model'
 
 const C = {
