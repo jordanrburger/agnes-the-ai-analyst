@@ -2389,6 +2389,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
+    "GET /admin/access/people": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",

@@ -441,6 +441,7 @@ class AccessOverviewResponse(BaseModel):
     mcp_tool_grants: dict[str, dict[str, Any]]
     families: list[AccessOverviewFamily]
     account_total: int
+    grant_names: dict[str, str] = {}
 
 
 @router.get("/access-overview", response_model=AccessOverviewResponse)
@@ -763,6 +764,11 @@ def access_overview(
             key=lambda s: _family_rank[s.family],
         )
     ]
+    listed_types = {r["type_key"] for r in resources}
+    unlisted = {g["resource_type"] for g in grants} - listed_types
+    granted = {(g["resource_type"], str(g["resource_id"])) for g in grants if g["resource_type"] in unlisted}
+    shown_names = _resource_display_index(unlisted, scope) if granted else {}
+    grant_names = {f"{rt}:{rid}": shown_names[(rt, rid)]["name"] for rt, rid in granted if (rt, rid) in shown_names}
     # Section headers travel separately from the types, so a family with
     # nothing granted still renders as an empty section rather than
     # vanishing — "no capabilities yet" and "no such section" are different
@@ -794,6 +800,7 @@ def access_overview(
         # instance with no MCP sources.
         "mcp_tool_grants": _mcp_tool_grants(),
         "families": families,
+        "grant_names": grant_names,
         # Everyone's reach, at O(1) — see the `member_ids` note above. Also
         # the ceiling for any reach figure the UI prints: no set of groups
         # can reach more people than there are accounts.

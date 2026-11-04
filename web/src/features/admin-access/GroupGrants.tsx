@@ -6,6 +6,7 @@ import {
   IndexBody,
   ResourceName,
   ResourcePicker,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
   type Column,
@@ -70,7 +71,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
 
   const tierColumn = selectColumn<GroupGrant, GrantTier>({
     id: 'tier',
-    header: 'Tier',
+    header: <abbr title={TIER_HELP}>How they get it</abbr>,
     options: TIERS,
     value: ({ holder }) => holder.tier,
     label: ({ row }) => `Tier of ${row.name} for ${name}`,
