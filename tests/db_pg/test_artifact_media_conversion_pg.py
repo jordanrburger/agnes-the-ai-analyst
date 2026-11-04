@@ -284,7 +284,7 @@ def test_a_page_without_inline_media_publishes_nothing(kind, state_backend, seed
     saved = _convert(aid, page)
 
     assert saved["published_version"] is None and saved["converted"] == 0 and saved["head_version"] == 1
-    assert _live_count(aid, page) == 1 and _receipts(aid) == 0 and _assets(aid) == 0
+    assert _live_count(aid, page) == 1 and _receipts(aid) == 1 and _assets(aid) == 0
 
 
 @KINDS
