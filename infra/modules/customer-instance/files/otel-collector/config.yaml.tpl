@@ -192,7 +192,7 @@ receivers:
     watch_observers: [docker_observer]
     receivers:
       filelog:
-        rule: type == "container" && port == 0 && labels["agnes.chat-sandbox"] == "" && labels["com.docker.compose.service"] != ""
+        rule: type == "container" && port == 0 && labels["com.docker.compose.project"] == "agnes" && labels["agnes.chat-sandbox"] == "" && labels["com.docker.compose.service"] != ""
         config:
           include: ["/var/lib/docker/containers/`container_id`/`container_id`-json.log"]
           start_at: end
@@ -312,6 +312,10 @@ processors:
           - set(severity_number, SEVERITY_NUMBER_ERROR) where severity_text == "ERROR"
           - set(severity_number, SEVERITY_NUMBER_FATAL) where severity_text == "CRITICAL" or severity_text == "FATAL"
           - delete_matching_keys(attributes, "^(message|msg|severity|level|time|ts|env|service)$")
+          - replace_all_patterns(attributes, "value", "([a-zA-Z][a-zA-Z0-9+.\\-]*)://[^\\s/:@]*:[^\\s/@]+@", "$$1://***:***@")
+          - replace_all_patterns(attributes, "value", "(?i)((?:authorization|x-api-key|x-storageapi-token)[\"']?\\s*[:=]\\s*[\"']?\\s*)(?:bearer|basic|token)?\\s*[A-Za-z0-9._~+/-]{12,}", "$$1***")
+          - replace_all_patterns(attributes, "value", "(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,})", "***")
+          - replace_all_patterns(attributes, "value", "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{8,}", "***")
 
   batch: {}
 

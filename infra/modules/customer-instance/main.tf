@@ -170,7 +170,7 @@ locals {
   otel_collector_version     = "0.163.2"
   otel_collector_deb_sha256  = "5a175c93c5a560368c1bdbf0ec25fdc06e7b7d852f424bf7dbc36da6fd495db7"
   otel_collector_any_enabled = anytrue([for inst in local.all_instances : inst.otel_collector_enabled])
-  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets)) : toset([])
+  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets, toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])
   otel_collector_journald_units = [
     "agnes-db-backup.service",
     "agnes-db-restore-full.service",

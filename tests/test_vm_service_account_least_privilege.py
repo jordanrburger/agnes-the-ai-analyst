@@ -273,7 +273,8 @@ EXPECTED_DEFINITIONS = {
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
     "local.dispatcher_secrets, local.kai_agent_secrets, "
-    "local.per_instance_oauth_secrets, local.datadog_secrets)) : toset([])}",
+    "local.per_instance_oauth_secrets, local.datadog_secrets, "
+    "toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])}",
     (".", "local.per_instance_oauth_secrets"): "${toset(flatten([for k, v in local.per_vm_oauth : [v.id, v.secret]]))}",
     (".", "local.per_vm_oauth"): '${var.oauth_secret_name_template == "" ? {} : {for inst in '
     "local.all_instances : inst.name => {id = "
