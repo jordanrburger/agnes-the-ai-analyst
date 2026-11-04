@@ -10,7 +10,7 @@ import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { fixesConnection, plainError } from '../agents-list/errors'
 import { duration, isFailed, runStuck } from '../agents-list/RunDrawer'
 import { Transcript } from '../agents-list/Transcript'
-import { reviewFacts, reviewNote } from '../agents-list/review'
+import { reviewFacts } from '../agents-list/review'
 import { elapsed } from '../agents-list/when'
 import { conversationApi } from './api'
 import { sectionFix } from './SchedulesList'
@@ -133,15 +133,19 @@ export function RunDetail({
         </ul>
       ) : null}
       {facts ? (
-        <p className="agent-panel-run__facts-line">
-          {[
-            runTone(reported).label,
-            took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
-            run.review ? reviewNote(run.review) : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
+        <>
+          <p className="agent-panel-run__facts-line">
+            {[
+              runTone(reported).label,
+              took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {review.length > 0 ? (
+            <FactList layout="columns" label="Review of its answer" facts={review} />
+          ) : null}
+        </>
       ) : (
         <FactList
           layout="columns"
