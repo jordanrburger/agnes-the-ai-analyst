@@ -682,8 +682,9 @@ SWITCHES: tuple[Switch, ...] = (
             "When a number someone reads with their own account fails because that account is not "
             "connected to the data source, or its connection expired, Home's Connect your account "
             "opens that one connection, and the artifact's data read (API, CLI and MCP) names it. "
-            "Off: Connect your account opens the whole Connections list and the data read does not "
-            "name the connection."
+            "A pinned number that fails this way, or whose technical account is not connected, "
+            "offers the fix instead of Retry. Off: Connect your account opens the whole Connections "
+            "list, the data read does not name the connection and a pinned number offers Retry."
         ),
     ),
     Switch(

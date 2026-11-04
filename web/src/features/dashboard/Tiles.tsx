@@ -172,7 +172,8 @@ function PinnedTile({
   const href =
     pin.kind === 'usage' ? undefined : `/artifacts/${encodeURIComponent(pin.artifact_id)}`
   const retry = () => void data.refetch()
-  const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
+  const linked = client.features.credential_connection_link === true
+  const broken = linked && pin.kind === 'artifact' && data.data?.error ? data.data : undefined
   const fix = useCandidateFix({
     client,
     candidate: pin,
@@ -245,7 +246,7 @@ function PinnedTile({
       />
     )
   }
-  const view = tileView(value, dataModeOf(value))
+  const view = tileView(value, linked ? dataModeOf(value) : undefined)
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile

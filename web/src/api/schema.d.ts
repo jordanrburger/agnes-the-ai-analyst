@@ -54499,6 +54499,11 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
+            /**
+             * Credential Connection Link
+             * @default false
+             */
+            credential_connection_link: boolean;
         };
         /** HomePin */
         HomePin: {

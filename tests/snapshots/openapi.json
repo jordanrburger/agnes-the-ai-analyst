@@ -54995,6 +54995,11 @@
           "artifacts": {
             "title": "Artifacts",
             "type": "boolean"
+          },
+          "credential_connection_link": {
+            "default": false,
+            "title": "Credential Connection Link",
+            "type": "boolean"
           }
         },
         "required": [

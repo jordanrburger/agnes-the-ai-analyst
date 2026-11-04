@@ -59,7 +59,7 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 - A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
 - **Open** goes to the artifact, and **Ask why** starts a chat about the number.
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
-- A pinned number that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above: **Connect your account**, **Change its technical account**, or its owner's name. Any other failure offers **Retry**.
+- A pinned number that fails offers **Retry**. Where your admin has turned it on, a pinned number that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
 
 ## Usage numbers
