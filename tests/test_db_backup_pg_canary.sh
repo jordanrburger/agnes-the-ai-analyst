@@ -78,7 +78,7 @@ case "$cmd" in
             pg_restore)
                 case " ${FAKE_PG_RESTORE_LIST_STOPS_EARLY:-0} $* " in
                     " 1 --list ") ;;
-                    *) cat >/dev/null ;;   # drain stdin so the redirect never blocks
+                    *) cat >/dev/null ;;
                 esac
                 if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -f "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -L "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -s "$FAKE_RESTORE_WATCH_FILE" ]; then
                     echo "restore saw the empty log file" >> "$TRANSCRIPT"
