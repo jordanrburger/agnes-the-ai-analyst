@@ -414,7 +414,7 @@ def _inbox_backlog(inbox: dict[str, Any]) -> dict[str, Any] | None:
         "sentence": (
             f"{_plural(waiting, 'stored batch waits', 'stored batches wait')} to be processed, "
             f"{_megabytes(size)} of the {_megabytes(MAX_PENDING_BYTES)} inbox, and the oldest has waited "
-            f"{_waited(waited)}, so the reports are that far behind. At the cap the receiver refuses every batch."
+            f"{_waited(waited)}, so the reports are that far behind. At the cap the receiver refuses most requests."
         ),
     }
 
