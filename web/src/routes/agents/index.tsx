@@ -41,6 +41,7 @@ import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
+import type { ConversationArtifact } from '../../features/chat/model'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
@@ -679,6 +680,10 @@ function AgentsRoute() {
   )
   const panelSession =
     openAgent && reported?.agentId === openAgent.id ? reported.sessionId : (search.session ?? null)
+  const [shownArtifacts, setShownArtifacts] = useState<{
+    agentId: string
+    items: readonly ConversationArtifact[]
+  } | null>(null)
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
   useEffect(() => {
@@ -1203,6 +1208,7 @@ function AgentsRoute() {
         onClose={close}
         show={shownRun}
         onRunDetails={openRunDetails}
+        onArtifacts={(items) => setShownArtifacts({ agentId: openAgent.id, items })}
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
@@ -1275,6 +1281,7 @@ function AgentsRoute() {
           void queryClient.invalidateQueries({ queryKey: ['agent-runs', openAgent.slug ?? ''] })
         }}
         sessionId={panelSession}
+        artifacts={shownArtifacts?.agentId === openAgent.id ? shownArtifacts.items : undefined}
         onClose={() => agentPanel.set(false)}
         open={agentPanel.open}
         placement={placement}

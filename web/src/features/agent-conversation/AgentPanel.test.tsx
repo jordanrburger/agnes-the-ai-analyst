@@ -427,7 +427,9 @@ describe('AgentPanel · Files', () => {
     mount({ sessionId: 's-live' })
     await openFiles()
     expect(
-      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
+      await screen.findByText(
+        'Nothing here yet. Artifacts the agent opens or changes, and files you upload or it makes, show up here.',
+      ),
     ).toBeInTheDocument()
   })
 

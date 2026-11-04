@@ -7,6 +7,7 @@ import { useLookNext } from '../../patterns/look'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { TopicItem } from '../agent-conversation/model'
 import type { AgentIndexRow } from './model'
+import type { ConversationArtifact } from '../chat/model'
 import {
   AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
@@ -18,6 +19,7 @@ import {
   SCHEDULES_CHANGED_MESSAGE,
   LOOK_MESSAGE,
   SESSION_MESSAGE,
+  ARTIFACTS_MESSAGE,
   SHARE_MESSAGE,
   SHOW_RUN_MESSAGE,
 } from '../agent-conversation/model'
@@ -51,6 +53,7 @@ export function ConversationPane({
   show = null,
   onRunDetails,
   onSession,
+  onArtifacts,
   onSaveTemplate,
   onChangeLook,
   onShare,
@@ -75,6 +78,7 @@ export function ConversationPane({
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string, inChat: boolean) => void
   onSession?: (sessionId: string | null, pinned: boolean) => void
+  onArtifacts?: (artifacts: readonly ConversationArtifact[]) => void
   onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
@@ -218,6 +222,9 @@ export function ConversationPane({
           if (onSession) onSession(reported, pinned)
           else missedSession.current = { sessionId: reported, pinned }
         }
+      } else if (message.type === ARTIFACTS_MESSAGE) {
+        if (message.agentId === agentId && Array.isArray(message.artifacts))
+          onArtifacts?.(message.artifacts as ConversationArtifact[])
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === LOOK_MESSAGE) {
@@ -245,6 +252,7 @@ export function ConversationPane({
       onSaveTemplate,
       onChangeLook,
       onSession,
+      onArtifacts,
       onShare,
       panelOpen,
       sendContext,

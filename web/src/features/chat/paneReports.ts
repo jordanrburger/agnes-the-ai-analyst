@@ -1,6 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { HISTORY_PAINTED_MESSAGE } from '../agents-list/usePaintGate'
-import { HEADER_SHOWN_MESSAGE, SESSION_MESSAGE, tellParent } from '../agent-conversation/model'
+import {
+  ARTIFACTS_MESSAGE,
+  HEADER_SHOWN_MESSAGE,
+  SESSION_MESSAGE,
+  tellParent,
+} from '../agent-conversation/model'
+import type { ConversationArtifact } from './model'
 
 export interface ShownSession {
   sessionId: string | null
@@ -65,6 +71,15 @@ export const useSessionReport = (agentId: string | null, shown: ShownSession | n
     sent.current = key
     tellParent({ type: SESSION_MESSAGE, agentId, sessionId, pinned })
   }, [ready, agentId, sessionId, pinned])
+}
+
+export const useArtifactsReport = (
+  agentId: string | null,
+  artifacts: readonly ConversationArtifact[],
+) => {
+  useEffect(() => {
+    if (agentId) tellParent({ type: ARTIFACTS_MESSAGE, agentId, artifacts })
+  }, [agentId, artifacts])
 }
 
 export const useHistoryPaintedReport = (chatId: string | null, painted: boolean) => {

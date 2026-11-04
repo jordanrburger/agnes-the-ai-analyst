@@ -51,6 +51,7 @@ import { useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
+  useArtifactsReport,
   useHeaderShownReport,
   useHistoryPaintedReport,
   useSessionReport,
@@ -95,7 +96,8 @@ import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
-import { ConversationPopover } from './ConversationPopover'
+import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
+import type { ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
@@ -781,6 +783,7 @@ export const ChatPage = ({
     }),
   )
   useHistoryPaintedReport(chatId, transcriptShown)
+  useArtifactsReport(transcriptShown ? paneAgentId : null, session.state.artifacts)
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -1059,6 +1062,13 @@ export const ChatPage = ({
     />
   )
 
+  const artifactDock = discuss.dockAvailable
+    ? {
+        can: (item: ConversationArtifact) => targetFrom(item, readerOrigin) !== null,
+        show: discuss.showBeside,
+      }
+    : null
+
   return (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
@@ -1073,7 +1083,7 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                (!lookNext && sidePane.isOpen('files')) ||
+                sidePane.isOpen('files') ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1087,6 +1097,21 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
+              {chatId && lookNext && !panelInParent && (
+                <ConversationFilesPanel
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  artifacts={session.state.artifacts}
+                  dock={artifactDock}
+                  files={files}
+                  saves={saves}
+                  publicLinks={publicLinks}
+                  open={sidePane.isOpen('files')}
+                  onOpenChange={(next) => sidePane.set('files', next)}
+                  onPreview={openPreview}
+                />
+              )}
               {chatId && !lookNext && (
                 <SessionFilesPanel
                   api={api}
@@ -1151,49 +1176,37 @@ export const ChatPage = ({
                           }}
                         />
                       )}
-                      {chatId && (
-                        <>
-                          {lookNext ? (
-                            <ConversationPopover
-                              api={api}
-                              client={client}
-                              chatId={chatId}
-                              artifacts={session.state.artifacts}
-                              dock={
-                                discuss.dockAvailable
-                                  ? {
-                                      can: (item) => targetFrom(item, readerOrigin) !== null,
-                                      show: discuss.showBeside,
-                                    }
-                                  : null
-                              }
-                              files={files}
-                              saves={saves}
-                              publicLinks={publicLinks}
-                              onPreview={openPreview}
-                            />
-                          ) : (
-                            <FilesButton
-                              count={files.count}
-                              open={sidePane.isOpen('files')}
-                              onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                            />
-                          )}
-                        </>
+                      {chatId && !lookNext && (
+                        <FilesButton
+                          count={files.count}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
                       )}
                     </>
                   ) : undefined
                 }
                 panelToggle={
-                  panelAgent ? (
-                    <AgentPanelButton
-                      open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
-                      onClick={
-                        panelInParent
-                          ? parentPanel.toggle
-                          : () => sidePane.set('agent', !sidePane.isOpen('agent'))
-                      }
-                    />
+                  (chatId && lookNext && !panelInParent) || panelAgent ? (
+                    <>
+                      {chatId && lookNext && !panelInParent && (
+                        <FilesPanelButton
+                          count={files.count + session.state.artifacts.length}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
+                      )}
+                      {panelAgent && (
+                        <AgentPanelButton
+                          open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
+                          onClick={
+                            panelInParent
+                              ? parentPanel.toggle
+                              : () => sidePane.set('agent', !sidePane.isOpen('agent'))
+                          }
+                        />
+                      )}
+                    </>
                   ) : undefined
                 }
               />
@@ -1258,17 +1271,7 @@ export const ChatPage = ({
                 />
               )}
               {!lookNext && session.state.artifacts.length > 0 && (
-                <ArtifactsStrip
-                  items={session.state.artifacts}
-                  dock={
-                    discuss.dockAvailable
-                      ? {
-                          can: (item) => targetFrom(item, readerOrigin) !== null,
-                          show: discuss.showBeside,
-                        }
-                      : null
-                  }
-                />
+                <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
               )}
               {session.state.companionClosed !== null && (
                 <ChatNotice

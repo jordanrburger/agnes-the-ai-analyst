@@ -6,6 +6,8 @@ import { ApiError } from '../../api/errors'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { SectionHead } from '../agents-list/agentParts'
 import { conversationApi, type SessionFile } from './api'
+import { ConversationArtifactRow } from '../chat/ConversationArtifactRow'
+import type { ConversationArtifact } from '../chat/model'
 import { chipLook, fileKind, momentOf, sourceText, type RunCardItem } from './runCardModel'
 
 const HELPER_SCRIPTS = new Set([
@@ -20,7 +22,8 @@ const HELPER_SCRIPTS = new Set([
   '.ps1',
   '.bat',
 ])
-const EMPTY = 'No files yet. Files you upload or the agent creates show up here.'
+const EMPTY =
+  'Nothing here yet. Artifacts the agent opens or changes, and files you upload or it makes, show up here.'
 
 function suffix(name: string): string {
   const dot = name.lastIndexOf('.')
@@ -66,7 +69,15 @@ const retry = (onRetry: () => void) => (
   </Button>
 )
 
-export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId: string | null }) {
+export function FilesTab({
+  agent,
+  sessionId,
+  artifacts = [],
+}: {
+  agent: AgentIndexRow
+  sessionId: string | null
+  artifacts?: readonly ConversationArtifact[]
+}) {
   const recipient = isRecipient(agent)
   const live = useQuery({
     queryKey: ['agent-panel-live-session', agent.id],
@@ -114,13 +125,29 @@ export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId
     files.isSuccess &&
     (recipient || runs.isSuccess) &&
     mine.length === 0 &&
-    fromRuns.length === 0
+    fromRuns.length === 0 &&
+    artifacts.length === 0
   )
     return <StateView state="empty" message={EMPTY} />
 
   const now = Date.now()
   return (
     <div className="agent-panel-files">
+      {artifacts.length > 0 && (
+        <section aria-label="Artifacts">
+          <SectionHead label="Artifacts" />
+          <div>
+            {artifacts.map((item) => (
+              <ConversationArtifactRow
+                key={`${item.artifact_id}-${item.share_id ?? ''}`}
+                item={item}
+                onPick={() => {}}
+                onShowBeside={null}
+              />
+            ))}
+          </div>
+        </section>
+      )}
       {files.isError && files.error instanceof ApiError && files.error.status === 503 ? (
         <StateView state="empty" message={UNAVAILABLE} />
       ) : files.isError ? (
