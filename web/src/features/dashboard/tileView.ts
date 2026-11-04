@@ -77,13 +77,23 @@ export function formatValue(value: number, unit: string | null): string {
   }).format(value)
 }
 
+const percentSize = (value: number, base: number) => ({
+  amount: Math.abs(((value - base) / Math.abs(base)) * 100),
+  unit: '%' as const,
+})
+
+const pointsSize = (value: number, base: number) => ({
+  amount: Math.abs(value - base),
+  unit: 'pt' as const,
+})
+
 function percent(value: number, base: number): string {
-  const pct = Math.abs(((value - base) / Math.abs(base)) * 100)
+  const pct = percentSize(value, base).amount
   return formatPercent(pct / 100, { digits: pct < 10 ? 1 : 0, fixed: true })
 }
 
 const points = (value: number, base: number) =>
-  `${formatNumber(Math.abs(value - base), { digits: 1, fixed: true })} pt`
+  `${formatNumber(pointsSize(value, base).amount, { digits: 1, fixed: true })} pt`
 
 export function changeOf(
   value: number,
@@ -117,6 +127,7 @@ export function changeOf(
       text: movement === 'flat' ? 'On target' : `${figure} ${word} target`,
       short: shortOf(figure),
       against: 'target',
+      size: share ? pointsSize(value, base) : percentSize(value, base),
     }
   }
   const against = compare.series ? 'vs previous period' : 'vs previous'
@@ -126,6 +137,7 @@ export function changeOf(
       tone,
       text: movement === 'flat' ? `No change ${against}` : `${points(value, base)} ${against}`,
       short: shortOf(points(value, base)),
+      size: pointsSize(value, base),
     }
   if (base === 0) {
     const diff = value - base
@@ -140,6 +152,7 @@ export function changeOf(
     tone,
     text: movement === 'flat' ? `No change ${against}` : `${percent(value, base)} ${against}`,
     short: shortOf(percent(value, base)),
+    size: percentSize(value, base),
   }
 }
 
