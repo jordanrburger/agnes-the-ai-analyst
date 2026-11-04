@@ -117,13 +117,12 @@ class ReadScope:
     def admin_surface_open(self) -> bool:
         return not self.sp_active and self._anchor_reads.every_kind_all
 
-    def readable_document_names(self, conn: Any, fact_ids: list[str]) -> set[tuple[str, str]]:
+    def readable_evidence_files(self, conn: Any, fact_ids: list[str]) -> set[tuple[str, str]]:
         if not fact_ids:
             return set()
         rule = self.claim_visible("c")
         query = sa.text(
-            "SELECT DISTINCT c.fact_id, cf.filename FROM claims c JOIN corpus_files cf ON cf.id = c.corpus_file_id "
-            f"WHERE c.fact_id = ANY(:rs_fact_ids) AND {rule.text}"
+            f"SELECT DISTINCT c.fact_id, c.corpus_file_id FROM claims c WHERE c.fact_id = ANY(:rs_fact_ids) AND {rule.text}"
         )
         return {(row[0], row[1]) for row in conn.execute(query, {**rule.params, "rs_fact_ids": list(fact_ids)}).all()}
 

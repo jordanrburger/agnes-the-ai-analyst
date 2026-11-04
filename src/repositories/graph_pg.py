@@ -4736,7 +4736,7 @@ class GraphPgRepository:
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
-                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename
+                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename{", c.corpus_file_id" if revealed_ids else ""}
                     FROM claims c
                     JOIN corpus_files cf ON cf.id = c.corpus_file_id
                     WHERE c.fact_id = ANY(:ids) AND ({claim_revealed} OR (({claim_vis}) AND {claim_best_variant}))
@@ -4749,7 +4749,7 @@ class GraphPgRepository:
                 }
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
-                readable_names = scope.readable_document_names(conn, revealed_ids)
+                readable_files = scope.readable_evidence_files(conn, revealed_ids)
 
                 claim_count: Dict[str, int] = {}
                 # subject_id -> attr key -> value's json key -> {"value", "docs": {(name, date), ...}}
@@ -4763,7 +4763,7 @@ class GraphPgRepository:
                         value_key = json.dumps(value, sort_keys=True)
                         bucket = attr_values.setdefault(fid, {}).setdefault(key, {})
                         entry = bucket.setdefault(value_key, {"value": value, "docs": set()})
-                        named = fid not in revealed_ids or (fid, r["filename"]) in readable_names
+                        named = fid not in revealed_ids or (fid, r["corpus_file_id"]) in readable_files
                         entry["docs"].add((r["filename"] if named else "", doc_date))
 
                 for fid in page_ids:

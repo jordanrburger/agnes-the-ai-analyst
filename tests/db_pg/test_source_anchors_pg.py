@@ -697,6 +697,35 @@ def test_revealed_document_subject_withholds_unreadable_document_names_in_confli
     assert {entry["document_name"] for entry in entries} == {""}
 
 
+def test_a_private_file_does_not_borrow_the_name_of_a_readable_file_with_the_same_name(repo):
+    readable_corpus, readable_file = _document_collection()
+    private_corpus, private_file = _document_collection()
+    _grant_collection(readable_corpus, READER)
+    node = repo.create_node(type="client", natural_key="client:y", corpus_id=readable_corpus)
+    repo.add_claim(
+        fact_id=node,
+        corpus_file_id=readable_file,
+        corpus_id=readable_corpus,
+        file_sha256="doc-sha",
+        quote="q1",
+        attrs={"a": "readable"},
+    )
+    repo.add_claim(
+        fact_id=node,
+        corpus_file_id=private_file,
+        corpus_id=private_corpus,
+        file_sha256="doc-sha",
+        quote="q2",
+        attrs={"a": "private"},
+    )
+    repo.upsert_correction(
+        subject_kind="fact", subject_id=node, natural_keys=None, verdict="revealed", reason="t", decided_by=ADMIN
+    )
+    summary = repo.collection_graph_summary(read_scope_for_user(_user(READER)), readable_corpus)
+    entries = [entry for conflict in summary["facts"][0]["conflicts"] for entry in conflict["entries"]]
+    assert {entry["value"]: entry["document_name"] for entry in entries} == {"readable": "doc.md", "private": ""}
+
+
 @pytest.mark.parametrize("surface", ["stack", "unknown-value"])
 def test_narrowed_admin_credential_gets_no_all_answer_from_the_artifact_reader(repo, surface):
     from src.source_anchors import read_kind
