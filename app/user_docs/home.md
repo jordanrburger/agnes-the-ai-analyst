@@ -49,6 +49,8 @@ Without chat, the tile only opens the list. Before you pin your first number, **
 
 - **The data source didn't answer**: **Try again** runs the number once more.
 - **The query is broken** and you can edit the artifact: **Fix with {{ brand }}** puts a request to fix that query, with its error, in the box on Home; **Open artifact** takes you to it. If you can't edit the artifact, the card names its owner, who can fix it.
+- **Your account isn't connected to its data source**: **Connect your account** opens [Connections](/settings/connections), where you connect the source the number reads (or reconnect it when the connection expired).
+- **The account that fetches its data isn't connected to the source**: if you can edit the artifact, **Change its technical account** opens its Data settings; otherwise the card names its owner, who can connect that account or pick another one.
 - **The artifact used up today's refreshes**: it works again tomorrow.
 - **Show details** shows the error exactly as the data source returned it.
 
