@@ -283,8 +283,9 @@ class TestAnthropicExtractor:
         assert result == payload
         mock_client.messages.create.assert_called_once()
 
+    @pytest.mark.parametrize("timeout_s", [None, 30.0], ids=["direct", "deadline-helper-thread"])
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_overlapping_calls_keep_their_own_usage(self, mock_client_cls):
+    def test_overlapping_calls_keep_their_own_usage(self, mock_client_cls, timeout_s):
         first_sent, second_done = threading.Event(), threading.Event()
 
         def create(**kwargs):
@@ -296,12 +297,16 @@ class TestAnthropicExtractor:
             response.usage = SimpleNamespace(input_tokens=tokens, output_tokens=1)
             return response
 
-        mock_client_cls.return_value.messages.create.side_effect = create
+        client = mock_client_cls.return_value
+        client.with_options.return_value = client
+        client.messages.create.side_effect = create
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
         seen = {}
 
         def run(prompt):
-            ext.extract_json(prompt=prompt, max_tokens=64, json_schema=self.SCHEMA, schema_name="test_schema")
+            ext.extract_json(
+                prompt=prompt, max_tokens=64, json_schema=self.SCHEMA, schema_name="test_schema", timeout_s=timeout_s
+            )
             seen[prompt] = ext.last_usage["input_tokens"]
 
         first = threading.Thread(target=run, args=("first",))
