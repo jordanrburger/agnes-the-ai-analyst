@@ -89,6 +89,8 @@ function client(over: Partial<ServerConfigApi> = {}): ServerConfigApi {
     sourceConnections: vi.fn().mockResolvedValue([]),
     connectionTests: vi.fn().mockResolvedValue({ results: {} }),
     aiKeySaved: vi.fn().mockResolvedValue(false),
+    providerKey: vi.fn().mockResolvedValue({ set: false, configured: true }),
+    providerStatuses: vi.fn().mockRejectedValue(new Error('unavailable')),
     recordConnectionTest: vi.fn().mockResolvedValue(undefined),
     testKeboola: vi.fn(),
     testBigQuery: vi.fn(),
@@ -130,6 +132,37 @@ function aiSettings(over: Record<string, unknown> = {}): SettingsResponse {
     ],
   }
 }
+
+function providerSettings(routing = true): SettingsResponse {
+  const base = aiSettings()
+  const s = (key: string, value: unknown) =>
+    ({ key, value }) as unknown as SettingsResponse['settings'][number]
+  return {
+    ...base,
+    settings: [
+      ...base.settings,
+      s('features.llm_model_routing_enabled', routing),
+      s('ai.providers', {
+        'eu-gateway': {
+          provider: 'openai_compat',
+          base_url: 'https://llm.eu.example.com/v1',
+          models: ['mistral-large-2'],
+        },
+        'openai-eu': { provider: 'openai', models: ['gpt-5-mini'] },
+        'eu-vertex': {
+          provider: 'vertex',
+          vertex: { project_id: 'eu-project' },
+          models: ['claude-sonnet-5-5'],
+        },
+      }),
+    ],
+  }
+}
+
+const SAVED_PROVIDER_KEYS = ['openai-eu']
+
+const providerKeyStatus = (name: string) =>
+  Promise.resolve({ set: SAVED_PROVIDER_KEYS.includes(name), configured: true })
 
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
@@ -195,6 +228,81 @@ describe('AreaConnections', () => {
     await userEvent.click(within(box).getByRole('button', { name: /Save key/ }))
     await waitFor(() => expect(setAiKey).toHaveBeenCalledWith('sk-ant-new'))
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it("stores a named provider's key under its own name and leaves the AI key alone", async () => {
+    const setProviderKey = vi.fn().mockResolvedValue(undefined)
+    const setAiKey = vi.fn()
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({
+          providerKey: vi.fn(providerKeyStatus),
+          setProviderKey,
+          setAiKey,
+        })}
+      />,
+    )
+    await userEvent.type(await screen.findByLabelText('eu-gateway key'), 'gateway-secret')
+    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    await waitFor(() => expect(setProviderKey).toHaveBeenCalledWith('eu-gateway', 'gateway-secret'))
+    expect(setAiKey).not.toHaveBeenCalled()
+  })
+
+  it("removes only that named provider's key", async () => {
+    const removeProviderKey = vi.fn().mockResolvedValue(undefined)
+    const removeAiKey = vi.fn()
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({
+          providerKey: vi.fn(providerKeyStatus),
+          removeProviderKey,
+          removeAiKey,
+        })}
+      />,
+    )
+    await open('card-ai-provider-openai-eu')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(removeProviderKey).toHaveBeenCalledWith('openai-eu'))
+    expect(removeProviderKey).toHaveBeenCalledTimes(1)
+    expect(removeAiKey).not.toHaveBeenCalled()
+  })
+
+  it('offers no key field to a provider that signs in to Google Cloud', async () => {
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({ providerKey: vi.fn(providerKeyStatus) })}
+      />,
+    )
+    expect(await screen.findByLabelText('eu-gateway key')).toBeInTheDocument()
+    await open('card-ai-provider-eu-vertex')
+    expect(screen.queryByLabelText('eu-vertex key')).toBeNull()
+  })
+
+  it('shows no named provider, and reads none, while routing is off', async () => {
+    const providerKey = vi.fn(providerKeyStatus)
+    const providerStatuses = vi.fn().mockResolvedValue({})
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings(false)}
+        area="ai"
+        client={client({ providerKey, providerStatuses })}
+      />,
+    )
+    await open(settingAnchor('ai.api_key'))
+    expect(screen.queryByLabelText('eu-gateway key')).toBeNull()
+    expect(providerKey).not.toHaveBeenCalled()
+    expect(providerStatuses).not.toHaveBeenCalled()
   })
 
   it('says chat cannot answer when it is on without a key', async () => {

@@ -10,6 +10,7 @@ import {
   valueOf,
   type ConnectionModule,
 } from './shared'
+import { NamedProviderConnections } from './namedProviders'
 
 function AiKeyConnection({ data, client }: { data: SettingsResponse; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
@@ -86,6 +87,11 @@ export const aiModules: ConnectionModule[] = [
   {
     area: 'ai',
     replaces: [],
-    render: ({ data, client }) => <AiKeyConnection data={data} client={client} />,
+    render: ({ data, client }) => (
+      <>
+        <AiKeyConnection data={data} client={client} />
+        <NamedProviderConnections data={data} client={client} />
+      </>
+    ),
   },
 ]
