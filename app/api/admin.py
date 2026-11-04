@@ -763,6 +763,13 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             "a named provider's name starts with a lowercase letter and has at most 32 lowercase letters, "
             "digits, dashes and underscores",
         )
+    if _is_secret_key(name):
+        raise _ai_routing_refusal(
+            "ai_provider_bad_name",
+            path,
+            f"{name} reads as a secret's name (it contains one of {', '.join(_SECRET_KEY_PATTERNS)}), so the settings "
+            "page would hide the whole provider; choose another name",
+        )
     if not isinstance(block, dict):
         raise _ai_routing_refusal("ai_provider_invalid", path, f"{path} must be an object of provider settings")
     for key in sorted(str(key) for key in block):
@@ -817,6 +824,13 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
         if not isinstance(base_url, str) or not base_url.strip():
             raise _ai_routing_refusal(
                 "ai_provider_incomplete", f"{path}.base_url", "an openai_compat provider needs a base_url"
+            )
+        parsed = _urlparse(base_url.strip())
+        if parsed.username or parsed.password:
+            raise _ai_routing_refusal(
+                "ai_provider_key_in_config",
+                f"{path}.base_url",
+                "a provider's base_url cannot carry a user name or password; its key lives in the vault",
             )
         if not is_llm_base_url_host_allowed(base_url):
             raise _provider_host_refusal(f"{path}.base_url")

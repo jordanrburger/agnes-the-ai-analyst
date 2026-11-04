@@ -74,7 +74,7 @@ def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
     log_safe(user_id=admin.get("id"), action="ai.key.update", resource="ai", params={"removed": ["api_key"]})
 
 
-def _provider_name(name: str) -> str:
+def _routing_provider(name: str) -> str:
     if not routing_enabled():
         raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
     if not PROVIDER_NAME.fullmatch(name):
@@ -100,7 +100,7 @@ def _provider_configured(name: str) -> bool:
 def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> ProviderKeyStatus:
     """Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
     llm_model_routing switch is on."""
-    name = _provider_name(name)
+    name = _routing_provider(name)
     present = system_secrets_repo().has(provider_key_secret(name))
     log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai", params={"provider": name})
     return ProviderKeyStatus(set=present, configured=_provider_configured(name))
@@ -111,7 +111,7 @@ def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_s
     """Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
     llm_model_routing switch is on."""
-    name = _provider_name(name)
+    name = _routing_provider(name)
     value = body.value.strip()
     if not value:
         raise HTTPException(status_code=422, detail="no key provided")
@@ -131,7 +131,7 @@ def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_s
 def remove_provider_key(name: str, admin: dict = Depends(require_super_admin)) -> None:
     """Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
     llm_model_routing switch is on."""
-    name = _provider_name(name)
+    name = _routing_provider(name)
     system_secrets_repo().delete(provider_key_secret(name))
     log_safe(
         user_id=admin.get("id"),

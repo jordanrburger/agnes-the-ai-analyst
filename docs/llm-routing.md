@@ -790,12 +790,12 @@ error codes, whichever switch state unless the row says otherwise:
 | `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole, and, in the save that turns the switch on, for any stored cascade (field `features.llm_model_routing_enabled`; add the price in that same save) |
 | `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
 | `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
-| `ai_provider_bad_name` | an `ai.providers` name is not lowercase letters, digits, dashes and underscores starting with a letter (at most 32) |
+| `ai_provider_bad_name` | an `ai.providers` name is not lowercase letters, digits, dashes and underscores starting with a letter (at most 32), or reads as a secret's name (it contains `secret`, `token`, `password`, `passwd`, `api_key`, `private`, `credential` or `dsn`), which the settings page would mask whole |
 | `ai_provider_invalid` | a provider block is not an object, names a setting a provider does not take, or gives `base_url`, `structured_output`, `verify_ssl` or `vertex` to a kind that does not use it |
 | `ai_provider_unknown_kind` | a provider's `provider` is not `anthropic`, `vertex`, `openai_compat`, `google` or `openai` |
 | `ai_provider_runtime_off` | a `google` or `openai` provider is saved while `inprocess_llm_runtime` is off (and the same save does not turn it on) |
 | `ai_provider_incomplete` | a provider lists no models, an `openai_compat` provider has no `base_url`, or a `vertex` provider has no `project_id` or a malformed one or region |
-| `ai_provider_key_in_config` | a provider block carries `api_key` or a `${...}` reference; its key is its vault row |
+| `ai_provider_key_in_config` | a provider block carries `api_key`, a `${...}` reference, or a `base_url` with a user name or password; its key is its vault row |
 | `ai_provider_model_duplicate` | a model id is listed by two providers |
 | `ai_provider_claude_only_workload` | a route or cascade on a Claude-only workload names a model a named provider lists |
 | `llm_base_url_host_not_allowed` | an `openai_compat` provider's `base_url` host is not in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` |

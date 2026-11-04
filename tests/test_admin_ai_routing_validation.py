@@ -212,6 +212,12 @@ def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
     ("ai", "code", "field"),
     [
         ({"providers": {"gw": {**_GW, "api_key": "sk-x"}}}, "ai_provider_key_in_config", "ai.providers.gw.api_key"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://u:p@gw.example.com/v1"}}},
+            "ai_provider_key_in_config",
+            "ai.providers.gw.base_url",
+        ),
+        ({"providers": {"private-llm": _GW}}, "ai_provider_bad_name", "ai.providers.private-llm"),
         ({"providers": {"gw": _GW, "gw2": _GW}}, "ai_provider_model_duplicate", "ai.providers.gw2.models"),
         (
             {
