@@ -494,6 +494,10 @@ and the password is your Agnes personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
 
+An admin who does not own an app and is not its collaborator cannot get its push
+credential through a connector or the {{ brand }} chat engine. Use
+`agnes app git-credential <slug>` or the browser instead.
+
 ## When the host is full
 
 An administrator can enable a shared host memory reserve for data apps and chat

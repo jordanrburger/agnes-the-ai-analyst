@@ -11224,6 +11224,10 @@ def register_foundation_tools(
         password, or store it in your git credential helper. Alternatively, run
         `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
         the token into chat.
+
+        An Admin calling this on someone else's app through a connector or the Kai
+        engine gets `403 sandbox_credential_not_allowed`; the app's owner and its
+        collaborators are not affected.
         """
         async with _self_call_client() as c:
             r = await c.post(
