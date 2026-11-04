@@ -1618,6 +1618,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |
 | `corporate_memory_v2.auto_audience_hints` | — | `[org-wide]` | Only matters under `auto`; add `team` to apply team-hinted knowledge. |
+| `corporate_memory_v2.lesson_groups` | — | `[]` | Read while `memory_group_scoped_lessons` is on. A lesson from someone in exactly one listed group is scoped to it; several waits for a person; none stays `all`. |
 | `corporate_memory_v2.check_daily_budget_usd` | — | `5` | Spec row 26. |
 | `corporate_memory_v2.check_runs_per_arm` | — | `3` | Spec row 26. |
 | `corporate_memory_v2.check_margin` | — | `0.5` | Spec row 26. |

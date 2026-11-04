@@ -721,3 +721,151 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
     assert stats["held_source_gaps"] == 1
     [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
     assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"
+
+
+@pytest.fixture
+def two_groups(store, monkeypatch):
+    from app import instance_config, switches
+    from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    real_switch, real_value = switches.switch_value, instance_config.get_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name == "memory_group_scoped_lessons" or real_switch(name)
+    )
+
+    def value(*keys, **kwargs):
+        if keys == ("corporate_memory_v2", "lesson_groups"):
+            return ["Alpha", "Beta"]
+        return real_value(*keys, **kwargs)
+
+    monkeypatch.setattr(instance_config, "get_value", value)
+    ids = {}
+    for name, domain in (("Alpha", "md_alpha"), ("Beta", "md_beta")):
+        group = user_groups_repo().ensure(name)
+        ids[name] = group["id"]
+        memory_domains_repo().ensure_seed(domain_id=domain, slug=domain, name=domain)
+        resource_grants_repo().ensure_grant(group["id"], "memory_domain", domain)
+    for user, groups in {"alpha_user": ["Alpha"], "beta_user": ["Beta"], "both_user": ["Alpha", "Beta"]}.items():
+        for group in groups:
+            user_group_members_repo().add_member(user, ids[group], source="admin")
+    return ids
+
+
+class Recording(Scripted):
+    def __init__(self, *replies):
+        super().__init__(*replies)
+        self.prompts = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.prompts.append(prompt)
+        return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
+
+
+def _lessons(proposals):
+    reader = MemoryReader.organisation()
+    return {
+        row["payload"]["statement"]: row
+        for row in (proposals.get(p["id"], reader=reader) for p in proposals.list(reader=reader))
+    }
+
+
+def test_one_groups_lesson_stays_with_it_and_does_not_block_another_groups(store, two_groups):
+    signals, proposals, _ = store
+    statement = "Revenue excludes intercompany sales."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="alpha_user")])
+    _capture(signals, "c2", [_signal(0, statement=statement, user="beta_user")])
+    extractor = Recording({**_create(statement), "domain_ids": ["md_alpha", "md_beta"]},
+                          {**_create(statement), "domain_ids": ["md_beta", "md_alpha"]})
+    assert _run(extractor)["created"] == 2
+
+    reader = MemoryReader.organisation()
+    rows = [proposals.get(p["id"], reader=reader) for p in proposals.list(reader=reader)]
+    by_scope = {row["payload"]["scope"]: row for row in rows}
+    alpha, beta = by_scope[f"group:{two_groups['Alpha']}"], by_scope[f"group:{two_groups['Beta']}"]
+    assert alpha["payload"]["domain_ids"] == ["md_alpha"]
+    assert beta["payload"]["domain_ids"] == ["md_beta"]
+    assert alpha["id"] not in extractor.prompts[1]
+    assert "md_alpha" not in extractor.prompts[1]
+
+
+def test_authors_outside_exactly_one_listed_group_follow_the_rule(store, two_groups):
+    from src.corporate_memory.policy import policy_decision
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, statement="Both groups say this.", user="both_user")])
+    _capture(signals, "c2", [_signal(0, statement="Head office says this.", user="no_group_user")])
+    _run(Scripted(_create("Both groups say this."), _create("Head office says this.")))
+
+    lessons = _lessons(proposals)
+    several, none = lessons["Both groups say this."], lessons["Head office says this."]
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
+    assert several["payload"]["scope"] == none["payload"]["scope"] == "all"
+    assert several["payload"]["scope_held"] is True
+    assert "scope_held" not in none["payload"]
+    assert policy_decision({**several, "status": "verified", "support_distinct_users": 5}, config) == "review"
+    assert policy_decision({**none, "status": "verified", "support_distinct_users": 5}, config) == "auto"
+
+
+def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_groups):
+    from src.corporate_memory.candidates import candidate_item_id
+    from src.corporate_memory.check_sessions import check_audience
+    from src.corporate_memory.delivery import DeliveryAudience, admits, select_items
+    from src.corporate_memory.overlay import build_overlay
+    from src.corporate_memory.scope import MemoryReader as Reader
+
+    scope = f"group:{two_groups['Alpha']}"
+    item = {"id": "mem_a", "status": "active", "scope": scope, "domain_ids": ["md_alpha"]}
+    audience = check_audience({"scope": scope, "domain_ids": ["md_alpha"]}, domain_ids=frozenset({"md_alpha"}))
+    assert audience is not None and admits(audience, item)
+    domains = frozenset({"md_alpha"})
+    assert admits(DeliveryAudience(reader=Reader.member((two_groups["Alpha"],)), domain_ids=domains), item)
+    assert not admits(DeliveryAudience(reader=Reader.member((two_groups["Beta"],)), domain_ids=domains), item)
+
+    proposal = {
+        "id": "prop_a",
+        "action": "create",
+        "subject": "s",
+        "status": "open",
+        "support_distinct_users": 1,
+        "created_at": None,
+        "payload": {"title": "t", "statement": "Revenue excludes intercompany sales.", "scope": scope,
+                    "domain_ids": ["md_alpha"], "entities": [], "conflict_item_ids": []},
+    }
+    overlay = build_overlay([proposal], {})
+    wanted = {candidate_item_id("prop_a")}
+    assert wanted <= {row["id"] for row in select_items(audience, overlay=overlay)}
+    other = DeliveryAudience(reader=Reader.member((two_groups["Beta"],)), domain_ids=domains)
+    assert not wanted & {row["id"] for row in select_items(other, overlay=overlay)}
+
+
+def test_a_group_scoped_proposal_stays_uncheckable_while_the_switch_is_off(store):
+    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, check_audience, not_checkable_reason
+
+    payload = {"scope": "group:g1", "domain_ids": ["md_finance"]}
+    assert check_audience(payload, domain_ids=frozenset({"md_finance"})) is None
+    assert not_checkable_reason(payload) == AUDIENCE_NOT_CHECKABLE
+
+
+def test_a_group_author_cannot_automatically_change_what_everyone_receives(store, two_groups):
+    from src.corporate_memory.policy import policy_decision
+
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_shared",
+        title="definition of bench",
+        statement="Bench means the is_bench flag.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_alpha"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    statement = "Bench means the is_bench flag, except in Alpha."
+    _capture(signals, "c1", [_signal(0, statement=statement, user="alpha_user")])
+    _run(Scripted({**_create(statement), "action": "update", "target_id": "mem_shared", "domain_ids": ["md_alpha"]}))
+
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["scope"] == "all" and lesson["payload"]["scope_held"] is True
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
+    assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"

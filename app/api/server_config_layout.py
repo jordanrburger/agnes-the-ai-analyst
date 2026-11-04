@@ -3363,6 +3363,24 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_scoped_lessons": {
+        "label": "Let groups keep their own lessons",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A new lesson from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.lesson_groups": {
+        "label": "Groups that keep their own lessons",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide.",
+        "control": "chips",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",

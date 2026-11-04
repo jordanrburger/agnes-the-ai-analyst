@@ -5,6 +5,7 @@ from src.corporate_memory.scope import ALL, MemoryReader
 import logging
 import time
 from dataclasses import replace
+from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
@@ -30,9 +31,16 @@ from src.corporate_memory.improvement_decision import (
     within_ceiling,
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
+from src.corporate_memory.lesson_scope import AuthorScope, author_scope, load_lesson_groups
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, OWNER_ACTIONS, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.policy import (
+    CONFLICT_AWARE_KEY,
+    IMPROVEMENT_AGENT_ACTOR,
+    OWNER_ACTIONS,
+    SCOPE_HELD_KEY,
+    SCOPE_KEEPING_ACTIONS,
+)
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
     MAX_COMBINE_CANDIDATES,
@@ -153,11 +161,15 @@ def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
     return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
 
-def _proposed_scope(decision: Decision) -> str:
+def _target_scope(decision: Decision) -> str | None:
     if decision.action not in SCOPE_KEEPING_ACTIONS or not decision.target_id:
-        return ALL
+        return None
     target = memory_items_repo().get(decision.target_id, reader=MemoryReader.organisation())
-    return str(target["scope"]) if target else ALL
+    return str(target["scope"]) if target else None
+
+
+def _proposed_scope(decision: Decision, author: AuthorScope) -> str:
+    return _target_scope(decision) or author.scope
 
 
 def _connection_domain_ids(connection_id: str) -> list[str]:
@@ -218,6 +230,7 @@ class _Run:
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
         self.semantic_coverage = load_semantic_coverage()
+        self.lesson_groups = load_lesson_groups()
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -276,14 +289,44 @@ class _Run:
         self._after_write(proposal_id)
         return True
 
+    def _author_scope(self, signal: dict) -> AuthorScope:
+        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+            return AuthorScope()
+        return author_scope(self._groups_of(signal.get("user_id")), self.lesson_groups)
+
+    def _receivable(self, signal: dict) -> Callable[[Candidate], bool] | None:
+        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+            return None
+        author = self._author_scope(signal)
+        return lambda candidate: author.receives(candidate.scope)
+
+    def _outside_author_scope(self, proposal_id: str, signal: dict) -> bool:
+        if self.lesson_groups is None or _target_kind(signal) != TARGET_KIND_MEMORY:
+            return False
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        return not self._author_scope(signal).receives(str((proposal.get("payload") or {}).get("scope") or ALL))
+
+    def _offered_to(self, author: AuthorScope) -> list[dict[str, Any]]:
+        if author.group is None:
+            return self.domains
+        return [d for d in self.domains if author.group in d["readers"] or EVERYONE in d["readers"]]
+
+    def _scope_held_reason(self, decision: Decision, author: AuthorScope) -> str:
+        if author.held_reason:
+            return author.held_reason
+        if author.group and _target_scope(decision) == ALL:
+            return f"An author in {author.group} would change knowledge everyone receives, so a person decides."
+        return ""
+
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         decision = _report_fallback(decision, signal, self.index)
+        author = self._author_scope(signal)
         domain_ids = _domain_ids(decision, signal)
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "scope": _proposed_scope(decision),
+            "scope": _proposed_scope(decision, author),
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
@@ -293,14 +336,18 @@ class _Run:
         }
         if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
             payload.update(_gap_route(decision, payload["entities"]))
+        held_reason = self._scope_held_reason(decision, author)
+        if held_reason:
+            payload[SCOPE_HELD_KEY] = True
+            payload["reason"] = f"{decision.reason} {held_reason}".strip()
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
-        author = authored_by(signal, decision.statement)
-        if author is not None and (decision.action in OWNER_ACTIONS or decision.conflict_item_ids):
-            payload[STATEMENT_AUTHOR_KEY] = author
+        statement_author = authored_by(signal, decision.statement)
+        if statement_author is not None and (decision.action in OWNER_ACTIONS or decision.conflict_item_ids):
+            payload[STATEMENT_AUTHOR_KEY] = statement_author
         if reopen is not None:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
-            payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
+            payload["reason"] = f"{reopen['reason']} {payload['reason']}".strip()
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
         target_kind = _target_kind(signal)
         proposal = self.proposals.create(
@@ -322,7 +369,9 @@ class _Run:
         if target_kind == TARGET_KIND_SOURCE_GAP:
             self.stats["source_gaps"] += 1
             return
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
+        self.index.add(
+            Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids), payload["scope"])
+        )
         self.stats["created"] += 1
         self._after_write(proposal["id"])
 
@@ -359,7 +408,7 @@ class _Run:
             "payload": {
                 "domain_ids": _domain_ids(decision, signal),
                 "audience_hint": signal.get("audience_hint"),
-                "scope": _proposed_scope(decision),
+                "scope": _proposed_scope(decision, self._author_scope(signal)),
                 "conflict_item_ids": list(decision.conflict_item_ids),
             },
         }
@@ -388,9 +437,14 @@ class _Run:
         )
 
     def _rejected_match(
-        self, kind: str, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
+        self,
+        kind: str,
+        query: str,
+        ranked: list[tuple[Candidate, float]],
+        ranked_embedded: bool,
+        admits: Callable[[Candidate], bool] | None = None,
     ) -> tuple[Candidate, float] | None:
-        match = self.rejected[kind].same_lesson(query)
+        match = self.rejected[kind].same_lesson(query, admits=admits)
         if match is None or match[0].id in self.reopened:
             return None
         candidate, score, embedded = match
@@ -433,14 +487,17 @@ class _Run:
             existing = None
         if existing is not None and self._withholds_owner_path(existing, signal):
             existing = None
+        if existing is not None and self._outside_author_scope(existing, signal):
+            existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)
             return self._last_touched
         query = f"{signal.get('subject')}. {signal.get('statement')}"
-        ranked, ranked_embedded = self.index.rank_scored(query)
+        admits = self._receivable(signal)
+        ranked, ranked_embedded = self.index.rank_scored(query, admits=admits)
         reopen = None
         rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
-        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded)
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded, admits)
         if rejected is not None:
             candidate, score = rejected
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
@@ -489,7 +546,7 @@ class _Run:
         ):
             return False
         domain_ids = set(_domain_ids(decision, signal))
-        scope = _proposed_scope(decision)
+        scope = _proposed_scope(decision, self._author_scope(signal))
         organisation = MemoryReader.organisation()
         for proposal_id in self.proposals.open_conflicts_on(
             decision.target_id, normalise(decision.statement), reader=organisation
@@ -533,11 +590,12 @@ class _Run:
             or decision.statement_kind != STATEMENT_RULE
             or _target_kind(signal) != TARGET_KIND_MEMORY
             or signal.get("approved_upstream")
+            or self._author_scope(signal).held_reason
             or not merge_enabled()
         ):
             return False
         domain_ids = _domain_ids(decision, signal)
-        scope = _proposed_scope(decision)
+        scope = _proposed_scope(decision, self._author_scope(signal))
         candidates = self._combine_candidates(ranked, domain_ids, scope) if domain_ids else []
         remaining = self.deadline - time.monotonic()
         if not candidates or remaining < MIN_CALL_SECONDS:
@@ -573,7 +631,9 @@ class _Run:
         self.stats["combined"] += 1
         self._touch(combination.proposal_id)
         self.index.replace(
-            Candidate("proposal", combination.proposal_id, combination.title, combination.statement, tuple(domain_ids))
+            Candidate(
+                "proposal", combination.proposal_id, combination.title, combination.statement, tuple(domain_ids), scope
+            )
         )
         self._after_write(combination.proposal_id)
         return True
@@ -586,7 +646,7 @@ class _Run:
             decision = decide_signal(
                 {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
                 ranked,
-                self.domains,
+                self._offered_to(self._author_scope(signal)),
                 self.extractor,
                 policy=self.policy,
                 timeout_s=remaining,

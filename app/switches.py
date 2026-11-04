@@ -1432,6 +1432,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_group_scoped_lessons",
+        purpose="rollout",
+        issue=6527,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_group_scoped_lessons"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Groups listed in `corporate_memory_v2.lesson_groups` keep their own lessons: a new lesson from someone "
+            "in exactly one of them is scoped to that group and matched only against what that group can receive, "
+            "and memory checks can run for it. An author in several listed groups waits for a person. An author in "
+            "none stays organization-wide. Off, or with no groups listed: lessons reach everyone their domains "
+            "allow, as before. Needs `corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
         name="memory_check_early_stop",
         purpose="rollout",
         issue=5924,
