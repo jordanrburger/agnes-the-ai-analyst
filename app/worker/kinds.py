@@ -1462,18 +1462,20 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
             )
             return
 
-    engagement = payload.get("engagement")
-    if engagement:
-        from src.artifacts.engagement import delivery_cancelled
+    engagement_body = None
+    visit_id = payload.get("engagement_visit_id")
+    if visit_id:
+        from src.artifacts.engagement import delivery_body
 
-        if delivery_cancelled(str(engagement.get("artifact_id"))):
+        engagement_body = delivery_body(str(visit_id), str(payload.get("artifact_id")))
+        if engagement_body is None:
             logger.info("artifact-webhook-deliver %s: engagement delivery cancelled", webhook_id)
             return
 
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
     from src.artifacts import auth_header
 
-    body = payload.get("body") or {}
+    body = engagement_body or payload.get("body") or {}
     ok = False
     try:
         headers = auth_header.headers_for_send(auth_header.PURPOSE_WEBHOOK, webhook)

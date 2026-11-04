@@ -686,6 +686,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long each database read of a telemetry export may take before it "
         "fails with a timeout. 0 removes the limit.",
     },
+    "retention.artifact_visits_days": {
+        "label": "Keep artifact visits for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep time and scroll per public-link load before the daily "
+        "cleanup deletes them. 0 keeps them forever.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -782,6 +791,45 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact follows",
         "tier": "advanced",
         "help": "Upper bound on candidate events one feed request looks at before it returns.",
+    },
+    "artifacts.engagement.idle_seconds": {
+        "label": "Stop counting active time after",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds without input after which a visit's active time stops counting.",
+    },
+    "artifacts.engagement.report_seconds": {
+        "label": "Report a visit every",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often the reader's browser reports time and scroll.",
+    },
+    "artifacts.engagement.close_minutes": {
+        "label": "End a visit after",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes without a report after which a visit ends and its webhook goes out.",
+    },
+    "artifacts.engagement.min_active_seconds": {
+        "label": "Active time needed for the engagement webhook",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A visit also needs real input to send the webhook.",
+    },
+    "artifacts.engagement.max_new_visits_per_hour": {
+        "label": "New visits per artifact per hour",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Above this many, measuring is skipped and the document still opens.",
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",

@@ -25,7 +25,7 @@ _COLUMNS = """
     v.started_at, v.last_report_at, v.closed_at
 """
 
-MIN_REPORT_GAP_SECONDS = 2
+ACTIVE_SLACK_SECONDS = 2
 
 
 class ArtifactVisitsPgRepository:
@@ -44,20 +44,23 @@ class ArtifactVisitsPgRepository:
         page_id: str | None,
         version_number: int | None,
         utm: dict[str, str],
+        started_epoch: int,
         seq: int,
         active_seconds: int,
         scroll_pct: int | None,
         scroll_mode: str,
         interacted: bool,
-        slack_seconds: int,
         max_new_per_hour: int,
     ) -> bool:
         """Apply one report; ``True`` when it changed the row.
 
-        A stale, duplicate, too-early or after-close report changes nothing,
+        A stale, duplicate or after-close report changes nothing,
         ``last_report_at`` included, so it cannot hold a visit open. The first
         report inserts, unless the artifact is over its hourly admission cap;
         ``ON CONFLICT DO NOTHING`` keeps a closed visit from being recreated.
+        ``started_epoch`` is the load, from the token's mint time, so active
+        time is bounded from the load on every write. The insert branch holds
+        a per-artifact advisory lock, which makes the cap exact.
         """
         values = {
             "id": visit_id,
@@ -67,8 +70,7 @@ class ArtifactVisitsPgRepository:
             "scroll": scroll_pct,
             "mode": scroll_mode,
             "interacted": interacted,
-            "slack": slack_seconds,
-            "gap": MIN_REPORT_GAP_SECONDS,
+            "slack": ACTIVE_SLACK_SECONDS,
         }
         with self._engine.begin() as conn:
             updated = conn.execute(
@@ -96,26 +98,40 @@ class ArtifactVisitsPgRepository:
                       AND artifact_id = CAST(:pid AS TEXT)
                       AND closed_at IS NULL
                       AND seq < CAST(:seq AS INTEGER)
-                      AND last_report_at <= now() - make_interval(secs => CAST(:gap AS DOUBLE PRECISION))
                     """
                 ),
                 values,
             ).rowcount
             if updated:
                 return True
+            exists = conn.execute(
+                sa.text("SELECT 1 FROM artifact_visits WHERE id = CAST(:id AS UUID)"), {"id": visit_id}
+            ).first()
+            if exists:
+                return False
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-visits:' || CAST(:pid AS TEXT)))"),
+                {"pid": artifact_id},
+            )
             inserted = conn.execute(
                 sa.text(
                     """
                     INSERT INTO artifact_visits
                       (id, artifact_id, page_id, version_number,
                        utm_source, utm_medium, utm_campaign, utm_term, utm_content,
-                       seq, interacted, active_seconds, scroll_max_pct, scroll_mode)
+                       seq, interacted, active_seconds, scroll_max_pct, scroll_mode, started_at)
                     SELECT CAST(:id AS UUID), CAST(:pid AS TEXT), CAST(:page AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:utm_source AS TEXT), CAST(:utm_medium AS TEXT), CAST(:utm_campaign AS TEXT),
                            CAST(:utm_term AS TEXT), CAST(:utm_content AS TEXT),
                            CAST(:seq AS INTEGER), CAST(:interacted AS BOOLEAN),
-                           LEAST(CAST(:active AS INTEGER), CAST(:slack AS INTEGER)),
-                           CAST(:scroll AS SMALLINT), CAST(:mode AS TEXT)
+                           LEAST(
+                             CAST(:active AS INTEGER),
+                             GREATEST(
+                               CAST(extract(epoch FROM now()) AS BIGINT) - CAST(:started AS BIGINT), 0
+                             ) + CAST(:slack AS INTEGER)
+                           ),
+                           CAST(:scroll AS SMALLINT), CAST(:mode AS TEXT),
+                           to_timestamp(CAST(:started AS BIGINT))
                      WHERE (
                         SELECT count(*) FROM artifact_visits
                          WHERE artifact_id = CAST(:pid AS TEXT)
@@ -129,6 +145,7 @@ class ArtifactVisitsPgRepository:
                     "page": page_id,
                     "ver": version_number,
                     "cap": max_new_per_hour,
+                    "started": started_epoch,
                     "utm_source": utm.get("utm_source"),
                     "utm_medium": utm.get("utm_medium"),
                     "utm_campaign": utm.get("utm_campaign"),
@@ -166,6 +183,18 @@ class ArtifactVisitsPgRepository:
                 ),
                 {"minutes": close_minutes, "batch": batch, "min_active": min_active_seconds},
             ).rowcount
+
+    def get(self, visit_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM artifact_visits v WHERE v.id = CAST(:id AS UUID)"),
+                    {"id": visit_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def pending_webhooks(self, *, limit: int = 200) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -231,7 +260,8 @@ class ArtifactVisitsPgRepository:
         return {"total": int(total), "rows": [dict(r) for r in rows]}
 
     def prune_older_than(self, days: int, *, batch: int = 5000) -> int:
-        """Delete closed visits older than ``days``, one batch per transaction."""
+        """Delete visits, closed or stranded open, older than ``days``, one
+        batch per transaction."""
         removed = 0
         while True:
             with self._engine.begin() as conn:
@@ -241,7 +271,8 @@ class ArtifactVisitsPgRepository:
                         DELETE FROM artifact_visits
                          WHERE id IN (
                            SELECT id FROM artifact_visits
-                            WHERE closed_at < now() - make_interval(days => CAST(:days AS INTEGER))
+                            WHERE COALESCE(closed_at, last_report_at)
+                                  < now() - make_interval(days => CAST(:days AS INTEGER))
                             LIMIT :batch
                          )
                         """

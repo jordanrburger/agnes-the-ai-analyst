@@ -5818,7 +5818,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 365,
             "hint": (
-                "How many days to keep closed artifact visits (time and scroll per public-link "
+                "How many days to keep artifact visits (time and scroll per public-link "
                 "load) before the daily retention-prune sweep deletes them. 0 = keep forever. "
                 "Open records are not affected. Read fresh by the sweep, so a save applies at "
                 "the next run without a restart."

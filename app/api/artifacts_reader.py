@@ -2391,7 +2391,11 @@ def _engagement_tail(
     if ctx.actor is not None or ctx.read_only:
         return b""
     try:
-        if not engagement.link_open(ctx.artifact):
+        from app.auth.rate_limit import _client_ip_key
+
+        if not engagement.link_open(ctx.artifact) or not _under_limit(
+            engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
+        ):
             return b""
         utm = parse_utm(request.query_params)
         token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
@@ -4729,20 +4733,26 @@ async def _report_body(request: Request) -> bytes | None:
         return None
     body = bytearray()
     async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > engagement.REPORT_MAX_BYTES:
+        if len(body) + len(chunk) > engagement.REPORT_MAX_BYTES:
             return None
+        body.extend(chunk)
     return bytes(body)
 
 
-def _report_allowed(request: Request) -> bool:
-    from app.auth.rate_limit import _client_ip_key, limiter
+def _under_limit(limit: str, scope: str, *identifiers: str) -> bool:
+    from app.auth.rate_limit import limiter
 
     if not limiter.enabled:
         return True
     from limits import parse
 
-    return bool(limiter.limiter.hit(parse(engagement.IP_RATE_LIMIT), "artifact-engagement", _client_ip_key(request)))
+    return bool(limiter.limiter.hit(parse(limit), scope, *identifiers))
+
+
+def _report_allowed(request: Request) -> bool:
+    from app.auth.rate_limit import _client_ip_key
+
+    return _under_limit(engagement.IP_RATE_LIMIT, "artifact-engagement", _client_ip_key(request))
 
 
 @router.post("/p/{share_id}/engagement", dependencies=[Depends(_require_host_scope)])

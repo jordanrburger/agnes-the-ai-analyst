@@ -67,6 +67,12 @@
     return found;
   }
 
+  function overflowHidden() {
+    return [document.documentElement, document.body].some(function (el) {
+      return el && window.getComputedStyle(el).overflowY === "hidden";
+    });
+  }
+
   function pickRoot() {
     var page = document.scrollingElement || document.documentElement;
     if (scrollable(page)) {
@@ -78,7 +84,7 @@
     if (roots.length === 1) {
       scrollMode = "element";
       scrollEl = roots[0];
-    } else if (roots.length > 1) {
+    } else if (roots.length > 1 || overflowHidden()) {
       scrollMode = "none";
     } else {
       scrollMode = "document";
@@ -143,10 +149,7 @@
   }
 
   function onScroll(event) {
-    if (!event.isTrusted) { return; }
-    integrate();
-    lastInput = performance.now();
-    if (scrollMode !== null) { measureScroll(); }
+    if (event.isTrusted && scrollMode !== null) { measureScroll(); }
   }
 
   function carryLabels(event) {

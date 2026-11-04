@@ -572,7 +572,7 @@ auth:
 #                                      # state, not a trail).
 #   llm_usage_days: 0                 # llm_usage rows (per-call token ledger), by created_at.
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
-#   artifact_visits_days: 365         # Closed artifact_visits rows, by closed_at. The one trail here
+#   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
 #                                      # with a non-zero default; 0 keeps them forever.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.

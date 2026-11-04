@@ -3140,7 +3140,7 @@ def get_llm_calls_retention_days() -> int:
 
 
 def get_artifact_visits_retention_days() -> int:
-    """How many days to keep closed ``artifact_visits`` rows before the daily
+    """How many days to keep ``artifact_visits`` rows before the daily
     ``retention-prune`` scheduler job deletes them.
 
     Reads ``retention.artifact_visits_days``. Default **365**, the same as

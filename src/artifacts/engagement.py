@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from src.artifacts.secrets import mint_engagement_token, read_engagement_token
@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 REPORT_MAX_BYTES = 4096
 SCROLL_MODES = ("document", "element", "none")
 IP_RATE_LIMIT = "600/minute"
+TOKEN_RATE_LIMIT = "60/hour"
 MAX_SEQ = 2**31 - 1
 MAX_ACTIVE_SECONDS = 7 * 24 * 3600
 CLOSE_BATCHES_PER_RUN = 20
@@ -58,9 +59,11 @@ def link_open(artifact: dict) -> bool:
     """Whether this artifact's public link is measured right now."""
     from app.artifacts.access import artifacts_enabled
     from app.instance_config import artifacts_config
+    from src.repositories import use_pg
 
     return (
-        artifacts_enabled()
+        use_pg()
+        and artifacts_enabled()
         and artifact.get("status") != "trashed"
         and artifact.get("visibility") == "public"
         and artifacts_config().get("external_access") != "deny"
@@ -140,6 +143,9 @@ def accept_report(share_id: str, raw: bytes) -> bool:
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or not _token_binds(claims, artifact, share_id) or not link_open(artifact):
         return False
+    started = claims.get("iat")
+    if not isinstance(started, int):
+        return False
     config = settings()
     utm = claims.get("utm") if isinstance(claims.get("utm"), dict) else {}
     return artifact_visits_repo().report(
@@ -148,12 +154,12 @@ def accept_report(share_id: str, raw: bytes) -> bool:
         page_id=claims.get("pag"),
         version_number=claims.get("ver"),
         utm=utm,
+        started_epoch=started,
         seq=report["seq"],
         active_seconds=report["active_seconds"],
         scroll_pct=report["scroll_pct"],
         scroll_mode=report["scroll_mode"],
         interacted=report["interacted"],
-        slack_seconds=config["report_seconds"],
         max_new_per_hour=config["max_new_visits_per_hour"],
     )
 
@@ -185,12 +191,15 @@ def _iso(value: Any) -> str | None:
 
 
 def webhook_body(visit: dict, *, artifact_id: str, url: str | None) -> dict[str, Any]:
+    """Built from the frozen row at send time; ``ts`` is ``closed_at`` so every
+    retry of a delivery is byte-identical."""
+    closed_at = _iso(visit.get("closed_at"))
     return {
         "event": "artifact.changed",
         "artifact_id": artifact_id,
         "url": url,
         "kinds": ["engagement"],
-        "ts": datetime.now(UTC).isoformat(),
+        "ts": closed_at,
         "event_id": f"evt_{visit['id']}",
         "engagement": {
             "visit_id": visit["id"],
@@ -198,7 +207,7 @@ def webhook_body(visit: dict, *, artifact_id: str, url: str | None) -> dict[str,
             "page_id": visit.get("page_id"),
             "version_number": visit.get("version_number"),
             "started_at": _iso(visit.get("started_at")),
-            "closed_at": _iso(visit.get("closed_at")),
+            "closed_at": closed_at,
             "active_seconds": visit["active_seconds"],
             "scroll_max_pct": visit.get("scroll_max_pct"),
             "scroll_mode": visit["scroll_mode"],
@@ -210,33 +219,36 @@ def _deliverable(artifact: dict | None) -> bool:
     return artifact is not None and artifact.get("status") != "trashed" and bool(artifact.get("readership_enabled"))
 
 
-def delivery_cancelled(artifact_id: str) -> bool:
-    """Whether a queued delivery lost its reason to be sent."""
-    from src.repositories import artifacts_repo
+def delivery_body(visit_id: str, artifact_id: str) -> dict[str, Any] | None:
+    """The body of a queued delivery, or ``None`` when it should be dropped:
+    the visit is gone or not closed, or the artifact no longer sends."""
+    from app.instance_config import artifacts_config
+    from src.artifacts.service import reader_urls_for
+    from src.repositories import artifact_visits_repo, artifacts_repo
 
-    return not _deliverable(artifacts_repo().get(artifact_id))
+    visit = artifact_visits_repo().get(visit_id)
+    if visit is None or visit.get("closed_at") is None or str(visit["artifact_id"]) != artifact_id:
+        return None
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or not _deliverable(artifact):
+        return None
+    return webhook_body(visit, artifact_id=artifact_id, url=reader_urls_for(artifact, artifacts_config()).get("url"))
 
 
 def _dispatch_one(svc: Any, visit: dict) -> None:
     from src.repositories import artifact_visits_repo, jobs_repo
 
     artifact_id = str(visit["artifact_id"])
-    artifact = svc.repo.get(artifact_id)
-    if _deliverable(artifact):
-        hooks = [
-            hook
-            for hook in svc.webhooks.list(artifact_id)
-            if hook.get("active") and "engagement" in (hook.get("events") or [])
-        ]
-        if hooks:
-            body = webhook_body(visit, artifact_id=artifact_id, url=svc.reader_urls(artifact).get("url"))
-            for hook in hooks:
+    visit_id = str(visit["id"])
+    if _deliverable(svc.repo.get(artifact_id)):
+        for hook in svc.webhooks.list(artifact_id):
+            if hook.get("active") and "engagement" in (hook.get("events") or []):
                 jobs_repo().enqueue(
                     "artifact-webhook-deliver",
-                    {"webhook_id": hook["id"], "body": body, "engagement": {"artifact_id": artifact_id}},
-                    idempotency_key=f"artifact-engagement:{visit['id']}:{hook['id']}",
+                    {"webhook_id": hook["id"], "engagement_visit_id": visit_id, "artifact_id": artifact_id},
+                    idempotency_key=f"artifact-engagement:{visit_id}:{hook['id']}",
                 )
-    artifact_visits_repo().clear_webhook_pending(str(visit["id"]))
+    artifact_visits_repo().clear_webhook_pending(visit_id)
 
 
 def dispatch_pending(svc: Any) -> int:
