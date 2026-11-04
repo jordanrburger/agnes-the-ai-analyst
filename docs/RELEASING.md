@@ -320,6 +320,16 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### Ticket before PR creation
+
+Before an agent opens any PR, including a draft or a manual release-cut,
+follow [the PR ticket requirement](../CONTRIBUTING.md#pr-ticket-requirement).
+If the task does not establish its ticket, explicitly ask the user and wait
+for the answer. The PR body's `## Ticket` section contains the Linear ticket
+link or, in place of the link, `No ticket — <specific reason for the
+exception>`. Without a concrete exception, a missing ticket must be created
+before the PR is opened.
+
 ### Landing PRs through the merge queue
 
 Since 2026-09-07 `main` has a GitHub **merge queue** (ruleset *Merge queue on
