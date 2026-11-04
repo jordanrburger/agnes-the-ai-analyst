@@ -678,6 +678,37 @@ def test_revealed_never_shows_the_name_of_a_source_the_reader_cannot_open(repo):
     assert "Acquisition of Northwind" in _names(repo, read_scope_for_user(_user(READER)))
 
 
+def test_file_card_never_shows_an_anchor_key_alias(repo):
+    first = _evidence(repo, "artifact", _artifact(OWNER, title="Shared title"), name="Shared title", quote="one")
+    second_id = _artifact(OWNER, title="Shared title")
+    second = _evidence(repo, "artifact", second_id, name="Shared title", quote="two")
+    assert second["node"] != first["node"]
+    corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
+    repo.add_claim(fact_id=second["node"], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="d")
+
+    scope = read_scope_for_user(_user(READER))
+    card = repo.file_graph_summary(scope, file_id, corpus_id=corpus_id)
+    shown = {node["id"]: node["display_name"] for node in card["nodes"]}
+    assert shown == {second["node"]: second["node"]}
+    assert second_id not in str(card)
+
+    _share(second_id, READER)
+    named = repo.file_graph_summary(read_scope_for_user(_user(READER)), file_id, corpus_id=corpus_id)
+    assert {node["display_name"] for node in named["nodes"]} == {f"artifact:id:{second_id}"}
+
+
+def test_file_card_keeps_a_documents_single_alias_when_anchors_exist(repo):
+    _evidence(repo, "artifact", _artifact(OWNER))
+    corpus_id, file_id = _document_collection()
+    other_corpus, _other_file = _document_collection()
+    _grant_collection(corpus_id, READER)
+    node = repo.create_node(type="client", natural_key="client:single", corpus_id=other_corpus)
+    repo.add_claim(fact_id=node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="d")
+    card = repo.file_graph_summary(read_scope_for_user(_user(READER)), file_id, corpus_id=corpus_id)
+    assert {n["display_name"] for n in card["nodes"]} == {"client:single"}
+
+
 def test_revealed_document_subject_withholds_unreadable_document_names_in_conflicts(repo):
     corpus_id, file_id = _document_collection()
     node = repo.create_node(type="client", natural_key="client:x", corpus_id=corpus_id)

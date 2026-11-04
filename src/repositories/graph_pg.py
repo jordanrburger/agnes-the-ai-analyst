@@ -4335,12 +4335,12 @@ class GraphPgRepository:
                     budget.arm(conn)
                     for a in conn.execute(
                         sa.text(
-                            """
+                            f"""
                             SELECT fact_id, MIN(natural_key) AS natural_key
                             FROM node_aliases
                             WHERE fact_id = ANY(:ids)
                             GROUP BY fact_id
-                            HAVING COUNT(*) = 1
+                            HAVING COUNT(*) = 1{scope.single_alias_fallback_filter("node_aliases")}
                             """
                         ),
                         {"ids": unnamed},

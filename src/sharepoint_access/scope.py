@@ -562,6 +562,11 @@ class ReadScope:
             f" AND NOT EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND {not_anchor_sql('s.corpus_id')})"
         )
 
+    def single_alias_fallback_filter(self, alias: str) -> str:
+        if not self._anchor_reads.exist:
+            return ""
+        return f" AND NOT bool_or({self._alias_anchor_only(alias)})"
+
     def _alias_revealed(self, alias: str, revealed_expr: str) -> str:
         if not self._anchor_reads.exist:
             return revealed_expr
