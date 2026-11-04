@@ -93,7 +93,7 @@ export function AnalyticsSection({
     { id: 'label', header: 'UTM label', cell: (v) => visitLabel(v.utm) },
     { id: 'page', header: 'Page', cell: (v) => v.page_title ?? 'Home' },
     { id: 'active', header: 'Active time', cell: (v) => activeTimeText(v.active_seconds) },
-    { id: 'scroll', header: 'Scroll', cell: (v) => scrollText(v) },
+    { id: 'scroll', header: 'Scroll depth', cell: (v) => scrollText(v) },
   ]
   const visits = visitsQuery.data?.visits ?? []
   const visitsTotal = visitsQuery.data?.total ?? 0
