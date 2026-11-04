@@ -1286,3 +1286,36 @@ describe('block edits and Ask again on a saved request', () => {
     expect(assistMessage).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Try again after a failed answer', () => {
+  it('sends the same typed question again', async () => {
+    const editor = open()
+    const assistMessage = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    mount(editor, { assistMessage })
+    await send('What does this cost?')
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    await userEvent.click(retry)
+    await waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
+    const asked = (call: unknown[]) => JSON.stringify(call[1])
+    expect(asked(assistMessage.mock.calls[1] as unknown[])).toContain('What does this cost?')
+  })
+
+  it('never replays an earlier question when the new one fails before it is sent', async () => {
+    const editor = open()
+    let readiness = 'ready'
+    const assistMessage = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    mount(editor, { assistMessage }, { getReadiness: () => readiness })
+    await send('First question')
+    await screen.findByRole('button', { name: 'Try again' })
+    readiness = 'saving'
+    await send('Second question')
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument(),
+    )
+    expect(assistMessage).toHaveBeenCalledTimes(1)
+  })
+})

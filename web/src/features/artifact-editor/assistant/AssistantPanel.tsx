@@ -137,6 +137,82 @@ function SentComment({ comment }: { comment: { body: string; truncated: boolean 
   )
 }
 
+export function CommentFocus({
+  link,
+  id,
+  applied,
+}: {
+  link: NonNullable<EditorSlotContext['comments']>
+  id: string
+  applied: boolean
+}) {
+  const kept = useRef<{ id: string; ref: ReturnType<typeof link.get> }>({ id, ref: null })
+  const live = link.get(id)
+  if (kept.current.id !== id) kept.current = { id, ref: null }
+  if (live) kept.current.ref = live
+  const ref = live ?? kept.current.ref
+  const [resolved, setResolved] = useState<string | null>(null)
+  if (!ref) return null
+  const done = resolved === id || !ref.open
+  return (
+    <div
+      data-testid="comment-focus"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        padding: '10px 12px',
+        borderRadius: 'var(--ds-radius-md)',
+        background: 'var(--ds-surface-sunken)',
+      }}
+    >
+      <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+        {ref.author ? `Fixing ${ref.author}’s comment` : 'Fixing a comment'}
+      </span>
+      {ref.quote && (
+        <span
+          style={{
+            paddingLeft: 8,
+            borderLeft: '2px solid var(--ds-border-strong)',
+            fontSize: 13,
+            color: 'var(--ds-text-secondary)',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {ref.quote}
+        </span>
+      )}
+      <span style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{ref.body}</span>
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginLeft: -12 }}>
+        <Button type="button" variant="invisible" size="small" onClick={() => link.show(id)}>
+          Back to comment
+        </Button>
+        {applied && !done && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              setResolved(id)
+              link.resolve(id)
+            }}
+          >
+            Resolve comment
+          </Button>
+        )}
+        {applied && resolved === id && (
+          <span
+            role="status"
+            style={{ alignSelf: 'center', fontSize: 13, color: 'var(--ds-text-muted)' }}
+          >
+            Resolved
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function ProposalText({
   children,
   live,
@@ -679,6 +755,14 @@ export function AssistantPanel({
             </SectionEmpty>
           )}
 
+          {state.commentId && context.comments && state.phase !== 'idle' && (
+            <CommentFocus
+              link={context.comments}
+              id={state.commentId}
+              applied={state.phase === 'applied'}
+            />
+          )}
+
           {state.transcript.map((entry, index) => (
             <Turn
               key={entry.turnId ?? index}
@@ -699,6 +783,19 @@ export function AssistantPanel({
               }
             />
           ))}
+
+          {!pending && store.canRetry() && (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => store.askAgain(context)}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
 
           {pending && (
             <>
@@ -999,9 +1096,6 @@ export function AssistantPanel({
             !state.appliedDiagram && (
               <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 Applied. Undo brings the original text back.
-                {state.viaComment
-                  ? " Mark the comment as Addressed on the published page when you're happy."
-                  : ''}
               </span>
             )}
         </div>
@@ -1021,6 +1115,8 @@ export function AssistantPanel({
             data-testid="assistant-context"
             title={contextLine}
             style={{
+              flex: '0 1 auto',
+              minWidth: 0,
               fontSize: 12,
               lineHeight: '16px',
               minHeight: 16,

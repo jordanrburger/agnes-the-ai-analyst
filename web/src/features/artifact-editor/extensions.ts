@@ -7,7 +7,7 @@ import { Markdown } from '@tiptap/markdown'
 import { StarterKit } from '@tiptap/starter-kit'
 import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
-import { QuoteHighlight } from './highlight'
+import { CommentMarks, QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { OpaqueBlock } from './opaqueBlock'
 import { pageExtensions } from './pageSlot'
@@ -51,6 +51,7 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     ResizableImage.configure({ allowBase64: true, inline: true }),
     OpaqueBlock,
     QuoteHighlight,
+    CommentMarks,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
     ...assistantExtensions(),
     ...pageExtensions(),

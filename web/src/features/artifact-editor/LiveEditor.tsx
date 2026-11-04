@@ -13,8 +13,14 @@ import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } fro
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
-import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
+import {
+  AssistantBubbleAction,
+  AssistantBubbleRow,
+  refreshAssistantChat,
+  useAssistantTab,
+} from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
+import { commentMarksKey, locateQuote } from './highlight'
 import { EditorComments, useEditorComments } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
@@ -38,7 +44,7 @@ import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
 import { captureSnapshot } from './snapshot'
-import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
+import type { EditorCommentLink, EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { ModeSwitch, TopBar } from './TopBar'
 import {
@@ -647,6 +653,7 @@ export function LiveEditor({
   })
   live.current = { readiness, revision: () => saverRef.current?.revision ?? revision }
 
+  const commentLinkRef = useRef<EditorCommentLink | null>(null)
   const slotContext = useMemo<EditorSlotContext | null>(() => {
     if (!editor) return null
     return {
@@ -691,6 +698,13 @@ export function LiveEditor({
       applyEdit: (operations: EditOperation[], expected: PmNode) =>
         applyEdit(editor, operations, expected, () => editorExtensions()),
       editHolds: (candidate: PmNode) => candidateHolds(candidate, () => editorExtensions()),
+      comments: artifactId
+        ? {
+            get: (id: string) => commentLinkRef.current?.get(id) ?? null,
+            show: (id: string) => commentLinkRef.current?.show(id),
+            resolve: (id: string) => commentLinkRef.current?.resolve(id),
+          }
+        : undefined,
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
@@ -702,6 +716,34 @@ export function LiveEditor({
     context: slotContext,
     onShown: closeOnNarrow,
   })
+  const threadsShown = comments.state.query.data?.data ?? []
+  commentLinkRef.current = {
+    get: (id) => {
+      const thread = threadsShown.find((t) => t.id === id)
+      if (!thread) return null
+      const exact = (thread.selector as { exact?: unknown } | null | undefined)?.exact
+      return {
+        author: thread.author_name ?? null,
+        quote: typeof exact === 'string' && exact.trim() ? exact : null,
+        body: thread.body ?? '',
+        open: thread.status === 'open',
+      }
+    },
+    show: (id) => {
+      comments.state.setActive(id)
+      setActiveTab('comments')
+      setPanelOpen(true)
+    },
+    resolve: (id) => {
+      const thread = threadsShown.find((t) => t.id === id)
+      if (!thread || baseVersion === null) return
+      comments.state.status.mutate({
+        thread,
+        body: { status: 'addressed', addressed_in_version: baseVersion },
+        done: 'Comment resolved',
+      })
+    },
+  }
   const commentsTab: PanelTab | null =
     artifactId && editor
       ? {
@@ -713,6 +755,38 @@ export function LiveEditor({
       : null
   const assistantTab = useAssistantTab(slotContext)
   const tabs = [commentsTab, assistantTab].filter((tab): tab is PanelTab => tab !== null)
+  const threadData = comments.state.query.data
+  const commentsShown =
+    panelOpen && (tabs.find((tab) => tab.value === activeTab) ?? tabs[0])?.value === 'comments'
+  const activeThread = comments.state.active
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    const storage = editor.storage as unknown as {
+      commentMarks?: { onOpen: ((id: string) => void) | null }
+    }
+    if (storage.commentMarks) storage.commentMarks.onOpen = (id) => commentLinkRef.current?.show(id)
+    const marks = commentsShown
+      ? (threadData?.data ?? []).flatMap((thread) => {
+          if (thread.status !== 'open') return []
+          const raw = thread.selector as
+            | { exact?: unknown; prefix?: unknown; suffix?: unknown }
+            | null
+            | undefined
+          if (!raw || typeof raw.exact !== 'string' || !raw.exact.trim()) return []
+          const found = locateQuote(editor.state.doc, {
+            exact: raw.exact,
+            prefix: typeof raw.prefix === 'string' ? raw.prefix : undefined,
+            suffix: typeof raw.suffix === 'string' ? raw.suffix : undefined,
+          })
+          return found ? [{ id: thread.id, ...found }] : []
+        })
+      : []
+    editor.view.dispatch(
+      editor.state.tr
+        .setMeta(commentMarksKey, { marks, active: commentsShown ? activeThread : null })
+        .setMeta('addToHistory', false),
+    )
+  }, [editor, commentsShown, threadData, activeThread, generation, revision])
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -869,7 +943,12 @@ export function LiveEditor({
         <BubbleToolbar
           editor={editor}
           onLink={() => setDialog('link')}
-          extra={slotContext ? <AssistantBubbleAction context={slotContext} /> : null}
+          extra={slotContext ? (open) => <AssistantBubbleAction onOpen={open} /> : undefined}
+          agnesRow={
+            slotContext
+              ? (back) => <AssistantBubbleRow context={slotContext} onBack={back} />
+              : undefined
+          }
         />
       )}
 

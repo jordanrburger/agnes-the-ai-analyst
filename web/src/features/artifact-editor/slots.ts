@@ -42,4 +42,18 @@ export interface EditorSlotContext {
   insertMarkdown: (position: number, markdown: string) => ApplyResult
   applyEdit: (operations: EditOperation[], expected: PmNode) => ApplyResult
   editHolds: (candidate: PmNode) => boolean
+  comments?: EditorCommentLink
+}
+
+export interface EditorCommentRef {
+  author: string | null
+  quote: string | null
+  body: string
+  open: boolean
+}
+
+export interface EditorCommentLink {
+  get: (id: string) => EditorCommentRef | null
+  show: (id: string) => void
+  resolve: (id: string) => void
 }

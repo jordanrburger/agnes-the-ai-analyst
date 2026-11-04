@@ -113,3 +113,8 @@
   on grey groups are plain checkboxes and radios instead of bordered cards, empty states inside panels are
   a quiet line, the version picker comes before Draft in the bar, and the editor's toolbar, Page settings and
   Agnes panel line up. Nothing works differently.
+  In the web editor, "Ask Agnes to fix this" keeps the comment pinned at the top of Agnes's conversation,
+  with Back to comment and, once the change is applied, Resolve comment. While Comments is open, commented
+  passages are marked in the text; clicking a mark opens its comment. Selecting text and clicking the
+  sparkle turns the formatting bar into Rewrite, Shorten, Make formal and Ask Agnes. A typed question or
+  a diagram that fails offers Try again.
