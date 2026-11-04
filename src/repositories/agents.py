@@ -331,10 +331,10 @@ class AgentsRepository:
                 "UPDATE personal_access_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL",
                 [now, agent_id],
             )
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return True
 
     def soft_delete(self, agent_id: str) -> None:
