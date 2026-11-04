@@ -1,7 +1,14 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexBody, KpiTiles, Note, Timestamp, type Column } from '../../patterns'
+import {
+  IndexBody,
+  KpiTiles,
+  Note,
+  Timestamp,
+  useSectionSubheadingTag,
+  type Column,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, VISITS_PAGE, type ArtifactDetailApi, type ReadsResponse, type Visit } from './api'
@@ -35,6 +42,7 @@ export function AnalyticsSection({
   publicUrl,
 }: AnalyticsSectionProps) {
   const queryClient = useQueryClient()
+  const VisitsHeading = useSectionSubheadingTag()
   const [utmOpen, setUtmOpen] = useState(false)
   const canCreateLink = visibility === 'public' && Boolean(publicUrl)
   const visitsQuery = useQuery({
@@ -82,7 +90,7 @@ export function AnalyticsSection({
   ]
   const visitColumns: Column<Visit>[] = [
     { id: 'when', header: 'When', cell: (v) => <Timestamp value={v.started_at} /> },
-    { id: 'label', header: 'Label', cell: (v) => visitLabel(v.utm) },
+    { id: 'label', header: 'UTM label', cell: (v) => visitLabel(v.utm) },
     { id: 'page', header: 'Page', cell: (v) => v.page_title ?? 'Home' },
     { id: 'active', header: 'Active time', cell: (v) => activeTimeText(v.active_seconds) },
     { id: 'scroll', header: 'Scroll', cell: (v) => scrollText(v) },
@@ -138,16 +146,16 @@ export function AnalyticsSection({
           )}
           {showVisits && (
             <div className="tw:flex tw:flex-col tw:gap-2">
-              <p className="tw:m-0 tw:font-semibold">Visits</p>
+              <VisitsHeading className="tw:text-sm section-subheading">Visits</VisitsHeading>
               {visitsQuery.isError ? (
                 <Note tone="danger">Could not load visits</Note>
               ) : !visitsQuery.data ? (
                 <StateView state="loading" message="Loading visits" />
               ) : visits.length === 0 ? (
-                <p className="tw:m-0 tw:text-muted-foreground">
-                  No visits measured yet. A visit appears here after someone opens the public link
-                  and interacts with the page.
-                </p>
+                <StateView
+                  state="empty"
+                  message="No visits measured yet. A visit appears here after someone opens the public link and interacts with the page."
+                />
               ) : (
                 <>
                   <IndexBody<Visit>

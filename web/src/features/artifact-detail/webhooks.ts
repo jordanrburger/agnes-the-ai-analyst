@@ -19,6 +19,12 @@ export const WEBHOOK_EVENTS = [
     title: 'Marked as final',
     description: 'The current published version was marked as final. Later edits remain possible.',
   },
+  {
+    value: 'engagement',
+    title: 'Visit ended',
+    description:
+      'A measured visit to the public link ended, with its UTM label, active time and scroll depth.',
+  },
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]['value']
@@ -29,6 +35,7 @@ export const DEFAULT_WEBHOOK_EVENTS: Record<WebhookEvent, boolean> = {
   read: false,
   expiry: false,
   final: false,
+  engagement: false,
 }
 
 export interface WebhookForm {
