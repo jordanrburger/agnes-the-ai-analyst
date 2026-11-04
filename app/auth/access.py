@@ -697,6 +697,13 @@ def require_admin(
     return user
 
 
+def require_admin_not_agent_token(request: Request, user=Depends(require_admin)):
+    from app.auth.dependencies import refuse_agent_surface_credential
+
+    refuse_agent_surface_credential(request)
+    return user
+
+
 def require_admin_all_surface(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

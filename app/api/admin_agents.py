@@ -33,10 +33,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import refuse_agent_surface_credential
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
-from app.auth.super_admin import guard_protected_account, require_super_admin
+from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
 from app.resource_types import ResourceType
 from app.services.agent_share_preview import SharePreview, build_share_preview
 from app.services.admin_agents_inventory import (
@@ -323,13 +322,9 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
         logger.warning("admin agents: new-owner notice failed for %s", agent.get("id"), exc_info=True)
 
 
-@router.post(
-    "/{agent_id}/transfer-ownership",
-    response_model=AdminAgentTransferred,
-    dependencies=[Depends(refuse_agent_surface_credential)],
-)
+@router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
 def admin_transfer_agent(
-    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin)
+    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin_not_agent_token)
 ) -> dict[str, Any]:
     """Hand an agent to another active person.
 

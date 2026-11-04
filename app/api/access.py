@@ -25,8 +25,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
-from app.auth.access import is_user_admin, require_admin
-from app.auth.dependencies import _get_db, get_current_user, refuse_agent_surface_credential
+from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
+from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -52,6 +52,7 @@ from app.auth.super_admin import (
     protected_group_ids,
     remove_super_admin_member,
     require_super_admin,
+    require_super_admin_not_agent_token,
     super_admin_count,
     super_admin_status,
     with_listed_super_admin_membership,
@@ -1229,10 +1230,10 @@ async def update_group(
     return _single_group_response(repo.get(group_id), user)
 
 
-@router.delete("/groups/{group_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
+@router.delete("/groups/{group_id}", status_code=204)
 async def delete_group(
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     repo = user_groups_repo()
@@ -1391,16 +1392,11 @@ async def list_members(
     return members
 
 
-@router.post(
-    "/groups/{group_id}/members",
-    response_model=MemberResponse,
-    status_code=201,
-    dependencies=[Depends(refuse_agent_surface_credential)],
-)
+@router.post("/groups/{group_id}/members", response_model=MemberResponse, status_code=201)
 async def add_member(
     group_id: str,
     payload: AddMemberRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     g = user_groups_repo().get(group_id)
@@ -1432,13 +1428,11 @@ async def add_member(
     )
 
 
-@router.delete(
-    "/groups/{group_id}/members/{user_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)]
-)
+@router.delete("/groups/{group_id}/members/{user_id}", status_code=204)
 async def remove_member(
     group_id: str,
     user_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     # Last-admin guard: refuse to remove anyone from the seeded Admin group
@@ -1581,10 +1575,10 @@ async def list_grants(
     return [_grant_to_response(r) for r in rows]
 
 
-@router.post("/grants/reconcile-everyone-scope", dependencies=[Depends(refuse_agent_surface_credential)])
+@router.post("/grants/reconcile-everyone-scope")
 async def reconcile_everyone_scope(
     dry_run: bool = False,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
 ):
     """Finish the ``scope='everyone'`` conversion migration 0098 declined.
 
@@ -1899,13 +1893,11 @@ def _tell_new_curators(domain_id: str, group_id: str) -> bool:
     return bool(DomainSharing.load().describe("all", [domain_id]).unshared_domains)
 
 
-@router.post(
-    "/grants", response_model=GrantResponse, status_code=201, dependencies=[Depends(refuse_agent_surface_credential)]
-)
+@router.post("/grants", response_model=GrantResponse, status_code=201)
 def create_grant(
     payload: CreateGrantRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt, scope = _check_create_grant(payload, user)
@@ -1989,11 +1981,11 @@ class UpdateGrantRequirementRequest(BaseModel):
     )
 
 
-@router.put("/grants/{grant_id}", response_model=GrantResponse, dependencies=[Depends(refuse_agent_surface_credential)])
+@router.put("/grants/{grant_id}", response_model=GrantResponse)
 async def update_grant_requirement(
     grant_id: str,
     payload: UpdateGrantRequirementRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Update the ``requirement`` enum on an existing grant.
@@ -2212,10 +2204,10 @@ def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb
         )
 
 
-@router.delete("/grants/{grant_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
+@router.delete("/grants/{grant_id}", status_code=204)
 def delete_grant(
     grant_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     existing = _check_delete_grant(grant_id, user)
@@ -2454,13 +2446,11 @@ def _write_batch_compensating(
     return created_ids
 
 
-@router.post(
-    "/grants:batch", response_model=GrantBatchResponse, dependencies=[Depends(refuse_agent_surface_credential)]
-)
+@router.post("/grants:batch", response_model=GrantBatchResponse)
 def batch_grants(
     payload: GrantBatchRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Create and revoke several grants in one all-or-nothing request.
@@ -2648,12 +2638,11 @@ async def list_user_memberships(
     "/users/{user_id}/memberships",
     response_model=UserMembershipResponse,
     status_code=201,
-    dependencies=[Depends(refuse_agent_surface_credential)],
 )
 async def add_user_to_group(
     user_id: str,
     payload: AddUserToGroupRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Add a user to a group from the user-centric page.
@@ -2699,12 +2688,11 @@ async def add_user_to_group(
 @router.delete(
     "/users/{user_id}/memberships/{group_id}",
     status_code=204,
-    dependencies=[Depends(refuse_agent_surface_credential)],
 )
 async def remove_user_from_group(
     user_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Remove a user from a group from the user-centric page.
@@ -2785,15 +2773,10 @@ def list_super_admins(user: dict = Depends(require_super_admin)):
     return SuperAdminsResponse(mode=super_admin_status(), super_admins=[rows[key] for key in sorted(rows)])
 
 
-@router.post(
-    "/super-admins",
-    response_model=SuperAdminResponse,
-    status_code=201,
-    dependencies=[Depends(refuse_agent_surface_credential)],
-)
+@router.post("/super-admins", response_model=SuperAdminResponse, status_code=201)
 def add_super_admin(
     payload: AddSuperAdminRequest,
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_super_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Make an existing account a super admin. Only a super admin, and only while super admin mode is on."""
@@ -2817,10 +2800,10 @@ def add_super_admin(
     )
 
 
-@router.delete("/super-admins/{user_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
+@router.delete("/super-admins/{user_id}", status_code=204)
 def remove_super_admin(
     user_id: str,
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_super_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Take the role away from a super admin added here. A listed address can only be removed in instance.yaml."""
