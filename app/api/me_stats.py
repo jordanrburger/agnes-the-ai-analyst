@@ -447,7 +447,7 @@ def get_activity_summary(
     the switch-gated community leaderboard (``null`` when the switch is off),
     the time of the caller's last ``agnes push`` session upload, and
     ``upload_only``: true when the caller holds no telemetry token and none
-    of their sessions received telemetry in the last 30 days, so only
+    of their sessions received telemetry in the period, so only
     sessions uploaded from their Agnes workspace are counted (``null`` while
     the telemetry off notice switch is off). A leaderboard that names other
     people is audited as ``usage.leaderboard_view``."""
@@ -457,6 +457,7 @@ def get_activity_summary(
         build_activity_skills,
         build_activity_strip,
         last_session_upload_at,
+        period_start,
         record_leaderboard_view,
         resolve_period_days,
     )
@@ -474,7 +475,7 @@ def get_activity_summary(
         "period_days_choices": list(PERIOD_DAYS_CHOICES),
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
-        "upload_only": (upload_only([user_id]) or {}).get(user_id),
+        "upload_only": (upload_only([user_id], period_start(period_days)) or {}).get(user_id),
         "leaderboard": leaderboard,
         "skills": skills,
     }

@@ -486,7 +486,7 @@ def adoption_top_users(
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
     as zero. ``upload_only`` is true for a person who holds no telemetry token
-    and none of whose sessions received telemetry in the last 30 days,
+    and none of whose sessions received telemetry in the window,
     whose numbers count only sessions uploaded from their Agnes workspace
     (``null`` while the telemetry off notice switch is off, and for a row with
     no account)."""
@@ -523,7 +523,7 @@ def adoption_top_users(
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
     usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
-    marks = upload_only(r["resolved_user_id"] for r in rows if r.get("resolved_user_id"))
+    marks = upload_only((r["resolved_user_id"] for r in rows if r.get("resolved_user_id")), cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         r["upload_only"] = None if marks is None else marks.get(r.get("resolved_user_id") or "")
@@ -583,7 +583,7 @@ def adoption_user_kpis(
     everyone whose sessions all carry an id. A non-zero value means
     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
     when the person holds no telemetry token and none of their sessions
-    received telemetry in the last 30 days (``null`` while the telemetry off
+    received telemetry in the window (``null`` while the telemetry off
     notice switch is off).
     """
     window = _norm_window(window)
@@ -621,7 +621,7 @@ def adoption_user_kpis(
         "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
         "prompts": k["prompts"] if usage is None else usage[user_id]["prompts"] + unattributed_prompts,
         "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
-        "upload_only": (upload_only([user_id]) or {}).get(user_id),
+        "upload_only": (upload_only([user_id], cutoff) or {}).get(user_id),
     }
 
 

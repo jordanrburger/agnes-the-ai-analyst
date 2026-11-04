@@ -247,12 +247,16 @@ def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeyp
     from app import switches
     from src.session_telemetry.upload_only import upload_only
 
+    from datetime import UTC, datetime, timedelta
+
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
-    assert upload_only(["analyst1"]) == {"analyst1": True}
+    week = datetime.now(UTC) - timedelta(days=7)
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
     with client_sessions_repo().engine.begin() as conn:
         conn.execute(sa.text("update client_sessions set owner_user_id = 'analyst1', owner_source = 'management'"))
-    assert upload_only(["analyst1"]) == {"analyst1": False}
+    assert upload_only(["analyst1"], week) == {"analyst1": False}
     with client_sessions_repo().engine.begin() as conn:
-        conn.execute(sa.text("update client_sessions set last_telemetry_at = now() - interval '31 days'"))
-    assert upload_only(["analyst1"]) == {"analyst1": True}
+        conn.execute(sa.text("update client_sessions set last_telemetry_at = now() - interval '10 days'"))
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
+    assert upload_only(["analyst1"], datetime.now(UTC) - timedelta(days=30)) == {"analyst1": False}

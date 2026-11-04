@@ -794,7 +794,7 @@ export interface paths {
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
          *     as zero. ``upload_only`` is true for a person who holds no telemetry token
-         *     and none of whose sessions received telemetry in the last 30 days,
+         *     and none of whose sessions received telemetry in the window,
          *     whose numbers count only sessions uploaded from their Agnes workspace
          *     (``null`` while the telemetry off notice switch is off, and for a row with
          *     no account).
@@ -835,7 +835,7 @@ export interface paths {
          *     everyone whose sessions all carry an id. A non-zero value means
          *     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
          *     when the person holds no telemetry token and none of their sessions
-         *     received telemetry in the last 30 days (``null`` while the telemetry off
+         *     received telemetry in the window (``null`` while the telemetry off
          *     notice switch is off).
          */
         get: operations["adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get"];
@@ -24368,7 +24368,7 @@ export interface paths {
          *     the switch-gated community leaderboard (``null`` when the switch is off),
          *     the time of the caller's last ``agnes push`` session upload, and
          *     ``upload_only``: true when the caller holds no telemetry token and none
-         *     of their sessions received telemetry in the last 30 days, so only
+         *     of their sessions received telemetry in the period, so only
          *     sessions uploaded from their Agnes workspace are counted (``null`` while
          *     the telemetry off notice switch is off). A leaderboard that names other
          *     people is audited as ``usage.leaderboard_view``.
