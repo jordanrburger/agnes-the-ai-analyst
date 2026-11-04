@@ -317,6 +317,7 @@ class SectionReplaced(BaseModel):
     canonical_id: str
     kind: Literal["home", "page"]
     revision: int
+    published_version: int
     title: str
     head_version: int | None = None
     head_pinned: bool

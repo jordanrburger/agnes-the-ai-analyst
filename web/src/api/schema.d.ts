@@ -68048,6 +68048,8 @@ export interface components {
             kind: "home" | "page";
             /** Page Id */
             page_id: string;
+            /** Published Version */
+            published_version: number;
             /** Replayed */
             replayed: boolean;
             /** Revision */

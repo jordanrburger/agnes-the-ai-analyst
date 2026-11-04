@@ -131,6 +131,47 @@ def test_a_same_parent_reorder_keeps_both_ids_and_ids_are_unique_in_a_revision()
     assert len({row["id"] for row in reordered}) == len(reordered)
 
 
+def test_identical_children_under_moved_parents_are_matched_by_their_parent_not_by_text():
+    original = _ids("# A\n## X\nsame\n# B\n## X\nsame\n")[2]
+    moved = _ids("# B\n## X\nsame\n# A\n## X\nsame\n", original, revision=2)[2]
+    old_x = [row for row in original if row["heading"] == "X"]
+    new_x = [row for row in moved if row["heading"] == "X"]
+    parent_of = {row["id"]: row["parent_id"] for row in moved}
+    assert parent_of[new_x[0]["id"]] == _by_heading(moved, "B")[0]["id"]
+    assert new_x[0]["id"] == old_x[1]["id"] and new_x[1]["id"] == old_x[0]["id"]
+
+
+def test_look_alike_successors_get_no_guessed_identity():
+    original = _ids("# Alpha\n## Notes\nx\n# Beta\n## Notes\nx\n")[2]
+    after = _ids("# Beta\n## Notes\nx\n## Notes\nx\n", original, revision=2)[2]
+    old_ids = {row["id"] for row in original if row["heading"] == "Notes"}
+    assert not old_ids & {row["id"] for row in after if row["heading"] == "Notes"}
+    assert len({row["id"] for row in after}) == len(after)
+
+
+def test_a_page_over_the_cap_is_refused_before_any_section_record_is_built(monkeypatch):
+    monkeypatch.setattr(S, "max_sections", lambda: 10)
+
+    def never(*args, **kwargs):
+        raise AssertionError("sections were built for a page over the cap")
+
+    monkeypatch.setattr(S, "build", never)
+    over = S.outline_of(("# A\n" * 5000).encode(), "markdown")
+    assert (over.status, over.section_count) == (S.TOO_MANY, 5000)
+
+
+def test_nested_headings_get_their_boundaries_and_parents_in_one_pass():
+    text = "# a\n## b\n### c\n## d\n# e\n"
+    found = S.parse(text)
+    assert [(s.heading, s.parent, s.end) for s in found] == [
+        ("a", None, text.index("# e")),
+        ("b", 0, text.index("## d")),
+        ("c", 1, text.index("## d")),
+        ("d", 0, text.index("# e")),
+        ("e", None, len(text)),
+    ]
+
+
 def test_a_changed_intro_keeps_the_child_ids_and_a_changed_child_changes_the_parent_hash():
     original = _ids("# P\nintro\n## C\nkid\n")[2]
     edited_intro = _ids("# P\nintro changed\n## C\nkid\n", original, revision=2)[2]

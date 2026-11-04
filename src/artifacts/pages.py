@@ -517,7 +517,15 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         revision_links = prepare(source_bytes)
-        revision_outline = prepare_outline(source_bytes, document.source_type, section_hint)
+        revision_outline = prepare_outline(
+            source_bytes,
+            document.source_type,
+            section_hint,
+            base_version=base_version,
+            page_id=page_id,
+            version_row=lambda number: self.repo.version(page_id, number),
+            store=self.artifacts.store,
+        )
         with self.repo.engine.begin() as conn:
             used = self.artifacts.repo.bump_counter(
                 conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()

@@ -88,13 +88,3 @@ class ArtifactRevisionOutlinesPgRepository:
                 },
             ).rowcount
         )
-
-    def delete_home(self, conn: Connection, artifact_id: str, revision: int) -> None:
-        conn.execute(
-            sa.text(
-                "DELETE FROM artifact_revision_outlines "
-                "WHERE artifact_id = :artifact AND page_id = 'ap_' || md5('home:' || :artifact) "
-                "AND revision = :revision"
-            ),
-            {"artifact": artifact_id, "revision": revision},
-        )

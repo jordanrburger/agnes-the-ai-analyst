@@ -951,7 +951,15 @@ class ArtifactsService:
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
         revision_links = prepare_links(source_bytes)
-        revision_outline = prepare_outline(source_bytes, document.source_type, section_hint)
+        revision_outline = prepare_outline(
+            source_bytes,
+            document.source_type,
+            section_hint,
+            base_version=base_version,
+            page_id=home_page_id(artifact_id),
+            version_row=lambda number: self.repo.get_version(artifact_id, number),
+            store=self.store,
+        )
         self._check_retention(artifact_id, state)
 
         actor_key = self._actor_key(actor)

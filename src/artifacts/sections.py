@@ -87,30 +87,34 @@ def _headings(text: str) -> list[tuple[int, str, int, int]]:
     return found
 
 
-def parse(text: str) -> list[Section]:
+def scan(text: str) -> list[tuple[int, str, int, int]]:
     headings = _headings(text)
-    spans: list[tuple[int, str, int, int, int]] = []
     first = headings[0][2] if headings else len(text)
+    spans: list[tuple[int, str, int, int]] = []
     if text[:first].strip():
-        spans.append((0, "", 0, first, 0))
-    for level, heading, start, heading_end in headings:
-        spans.append((level, heading, start, heading_end, 0))
-    sections: list[Section] = []
-    stack: list[int] = []
-    for ordinal, (level, heading, start, heading_end, _) in enumerate(spans):
-        end = len(text)
+        spans.append((0, "", 0, 0))
+    spans.extend(headings)
+    return spans
+
+
+def build(text: str, spans: list[tuple[int, str, int, int]]) -> list[Section]:
+    count = len(spans)
+    ends = [len(text)] * count
+    parents: list[int | None] = [None] * count
+    open_headings: list[int] = []
+    for ordinal, (level, _, start, _) in enumerate(spans):
         if level == 0:
-            end = spans[ordinal + 1][2] if ordinal + 1 < len(spans) else len(text)
-        else:
-            for later in spans[ordinal + 1 :]:
-                if 0 < later[0] <= level:
-                    end = later[2]
-                    break
-        while stack and sections[stack[-1]].level >= level:
-            stack.pop()
-        parent = stack[-1] if stack and level > 0 else None
-        if level > 0:
-            stack.append(ordinal)
+            if ordinal + 1 < count:
+                ends[ordinal] = spans[ordinal + 1][2]
+            continue
+        while open_headings and spans[open_headings[-1]][0] >= level:
+            ends[open_headings.pop()] = start
+        parents[ordinal] = open_headings[-1] if open_headings else None
+        open_headings.append(ordinal)
+    sections: list[Section] = []
+    for ordinal, (level, heading, start, heading_end) in enumerate(spans):
+        end = ends[ordinal]
+        body_start = heading_end if level > 0 else start
         body = text[start:end]
         sections.append(
             Section(
@@ -119,14 +123,18 @@ def parse(text: str) -> list[Section]:
                 heading=heading,
                 start=start,
                 end=end,
-                heading_end=heading_end if level > 0 else start,
-                parent=parent,
+                heading_end=body_start,
+                parent=parents[ordinal],
                 sha256=_digest(body),
-                content_sha256=_digest(text[(heading_end if level > 0 else start) : end]),
+                content_sha256=_digest(text[body_start:end]),
                 size=len(body.encode("utf-8")),
             )
         )
     return sections
+
+
+def parse(text: str) -> list[Section]:
+    return build(text, scan(text))
 
 
 def outline_of(source: bytes | None, source_type: str = "markdown") -> Outline:
@@ -137,9 +145,10 @@ def outline_of(source: bytes | None, source_type: str = "markdown") -> Outline:
         text = source.decode("utf-8")
     except UnicodeDecodeError:
         return Outline(NO_SOURCE, digest, 0, ())
-    sections = parse(text)
-    if len(sections) > max_sections():
-        return Outline(TOO_MANY, digest, len(sections), ())
+    spans = scan(text)
+    if len(spans) > max_sections():
+        return Outline(TOO_MANY, digest, len(spans), ())
+    sections = build(text, spans)
     return Outline(OK, digest, len(sections), tuple(sections))
 
 
@@ -162,10 +171,9 @@ def reconcile(
             wanted[section.sha256].append(index)
     for digest, indexes in wanted.items():
         rows = by_hash.get(digest, [])
-        if rows and len(rows) == len(indexes):
-            for index, row in zip(indexes, rows, strict=True):
-                ids[index] = row["id"]
-                used.add(row["id"])
+        if len(rows) == 1 and len(indexes) == 1:
+            ids[indexes[0]] = rows[0]["id"]
+            used.add(rows[0]["id"])
 
     free = [row for row in base if row["id"] not in used]
     base_keys: Counter = Counter((row["parent_id"], row["heading"], row["level"]) for row in free)
@@ -262,9 +270,10 @@ def splice(text: str, rows: list[dict], index: int, markdown: str) -> tuple[str,
     if end < len(text) and not inserted.endswith(("\n", "\r")):
         inserted += line_ending_at(text, start, end)
     spliced = text[:start] + inserted + text[end:]
-    check = parse(spliced)
-    if len(check) > max_sections():
+    spans = scan(spliced)
+    if len(spans) > max_sections():
         raise ArtifactError("section_limit", 409, "The page would exceed the section limit")
+    check = build(spliced, spans)
     subtree_end = index + 1
     while subtree_end < len(rows) and rows[subtree_end]["start"] < end:
         subtree_end += 1

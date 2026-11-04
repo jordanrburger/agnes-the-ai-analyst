@@ -92957,6 +92957,10 @@
             "title": "Page Id",
             "type": "string"
           },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
           "replayed": {
             "title": "Replayed",
             "type": "boolean"
@@ -92997,6 +93001,7 @@
           "canonical_id",
           "kind",
           "revision",
+          "published_version",
           "title",
           "head_pinned",
           "replayed"

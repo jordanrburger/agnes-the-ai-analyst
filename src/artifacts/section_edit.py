@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -25,20 +26,57 @@ OMITTED: Any = object()
 SECTION_ID = re.compile(r"sec_[0-9a-f]{16}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 ATTEMPTS = 3
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class OutlineWrite:
     outline: Outline
     hint: SectionHint | None
+    base_rows: tuple[dict, ...] = ()
 
 
-def prepare_outline(source: bytes | None, source_type: str, hint: SectionHint | None = None) -> OutlineWrite | None:
+def _lazy_base_rows(page_id: str, base_version: int, version_row: Any, store: Any) -> tuple[dict, ...]:
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        stored = _repo().get(page_id, base_version)
+        if stored is not None and stored["status"] == OK and stored["parser_version"] == PARSER_VERSION:
+            return ()
+        row = version_row(base_version)
+        if row is None or row.get("state") != "live" or not row.get("source_key"):
+            return ()
+        if row.get("source_type", "markdown") != "markdown":
+            return ()
+        raw = store.get_bytes(row["source_key"])
+        outline = outline_of(raw, "markdown")
+        return tuple(build_rows(outline, [], None, page_id, base_version))
+    except RequiresPostgresBackend:
+        return ()
+    except Exception:
+        log.exception("artifacts: could not outline base revision %s of %s", base_version, page_id)
+        return ()
+
+
+def prepare_outline(
+    source: bytes | None,
+    source_type: str,
+    hint: SectionHint | None = None,
+    *,
+    base_version: int | None = None,
+    page_id: str | None = None,
+    version_row: Any = None,
+    store: Any = None,
+) -> OutlineWrite | None:
     from app.artifacts.knowledge import enabled
 
     if not enabled():
         return None
-    return OutlineWrite(outline_of(source, source_type), hint)
+    outline = outline_of(source, source_type)
+    base: tuple[dict, ...] = ()
+    if outline.status == OK and base_version and page_id and version_row is not None and store is not None:
+        base = _lazy_base_rows(page_id, int(base_version), version_row, store)
+    return OutlineWrite(outline, hint, base)
 
 
 def _repo() -> Any:
@@ -58,7 +96,7 @@ def record_outline(
         repo = _repo()
     except RequiresPostgresBackend:
         return
-    base: list[dict] = []
+    base: list[dict] = list(write.base_rows)
     if base_revision:
         row = repo.get(page_id, int(base_revision), conn=conn)
         if row is not None and row["status"] == OK and row["parser_version"] == PARSER_VERSION:
@@ -159,6 +197,8 @@ class SectionEditor:
             or (stored["status"] == TOO_MANY and stored["section_count"] <= max_sections())
         )
         if stored is not None and not stale:
+            if stored["status"] == OK and stored["section_count"] > max_sections():
+                return {**stored, "status": TOO_MANY, "sections": []}
             return stored
         raw = None
         if row.get("source_key") and row.get("source_type", "markdown") == "markdown":
@@ -289,6 +329,7 @@ class SectionEditor:
             "canonical_id": ref.canonical_id,
             "kind": "home" if ref.is_home else "page",
             "revision": number,
+            "published_version": number,
             "title": row["title"],
             "head_version": head,
             "head_pinned": bool(ref.is_home and parent.get("head_mode") == "pinned"),
@@ -336,7 +377,12 @@ class SectionEditor:
         except UnicodeEncodeError as exc:
             raise InvalidContent("The replacement is not valid UTF-8 text") from exc
         token = self._token(
-            self.artifacts._actor_key(actor), ref.canonical_id, section_id, idempotency_key, markdown, expected_sha256
+            f"{self.artifacts._actor_key(actor)}\0{self.artifacts._agent_id(actor) or ''}",
+            ref.canonical_id,
+            section_id,
+            idempotency_key,
+            markdown,
+            expected_sha256,
         )
         replayed = self._replay(artifact_id, ref, token, section_id)
         if replayed is not None:
@@ -482,7 +528,7 @@ class SectionEditor:
             note=note,
             publish_token=token,
             summary=kept,
-            keywords=None if keywords is OMITTED else keywords,
+            keywords=list(row.get("keywords") or []) if keywords is OMITTED else keywords,
             summary_source=(row.get("summary_source") if carried else "author"),
             section_hint=hint,
         )
@@ -528,7 +574,7 @@ class SectionEditor:
             title=title,
             design_system_ref=None,
             summary=kept,
-            keywords=None if keywords is OMITTED else keywords,
+            keywords=list(row.get("keywords") or []) if keywords is OMITTED else keywords,
             publish_token=token,
             in_version_txn=guard,
             section_hint=hint,

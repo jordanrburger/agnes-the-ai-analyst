@@ -561,3 +561,83 @@ def test_title_keywords_and_the_summary_provenance_are_carried_to_the_new_revisi
     third = _sql(f"SELECT summary, summary_source FROM {table} WHERE {where} AND number = 3", k=key)[0]
     expected = (None, None) if kind == "home" else ("Author words", "llm")
     assert (third["summary"], third["summary_source"]) == expected
+
+
+def test_a_pinned_home_carries_the_keywords_of_the_revision_it_edits(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, "home")
+    _publish_whole(c, tok, aid, page, DOC + "more\n", 1)
+    _sql("UPDATE artifact_versions SET keywords = '[\"old\"]'::jsonb WHERE artifact_id = :a AND number = 1", a=aid)
+    _sql("UPDATE artifact_versions SET keywords = '[\"current\"]'::jsonb WHERE artifact_id = :a AND number = 2", a=aid)
+    assert c.put(f"/api/artifacts/{aid}/head", json={"mode": "pinned", "number": 1}, headers=tok).status_code == 200
+    beta = _section(_outline(c, tok, aid, page, version=2), "Beta")
+
+    assert _put(c, tok, aid, page, beta, _body(beta, "# Beta\nchanged\nmore\n", base=2)).status_code == 200
+
+    keywords = "SELECT keywords FROM artifact_versions WHERE artifact_id = :a AND number = 3"
+    assert _one(keywords, a=aid) == ["current"]
+
+
+def test_two_agents_of_one_owner_never_share_a_receipt(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.repositories import agents_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, "home")
+    beta = _section(_outline(c, tok, aid, page), "Beta")
+    actors = []
+    for name in ("agent-a", "agent-b"):
+        agents_repo().create(id=name, owner_user_id="analyst1", name=name, slug=name)
+        ArtifactContentAccess(_service()).grant(actor=OWNER, artifact_id=aid, agent_id=name)
+        principal = AgentPrincipal(
+            session_id="test",
+            agent_id=name,
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={"artifact": frozenset({aid})},
+        )
+        actors.append({"id": "analyst1", "agent_id": name, "principal": principal})
+
+    first = _call(aid, page, beta, "# Beta\nby a\n", actor=actors[0])
+    assert first["replayed"] is False
+    with pytest.raises(ArtifactError) as raised:
+        _call(aid, page, beta, "# Beta\nby a\n", actor=actors[1])
+    assert raised.value.code == "section_conflict"
+    assert _call(aid, page, beta, "# Beta\nby a\n", actor=actors[0])["replayed"] is True
+
+
+def test_lowering_the_limit_turns_a_stored_outline_into_a_refusal(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, "home")
+    beta = _section(_outline(c, tok, aid, page), "Beta")
+    monkeypatch.setattr("src.artifacts.sections.max_sections", lambda: 2)
+    monkeypatch.setattr("src.artifacts.section_edit.max_sections", lambda: 2)
+
+    assert _outline(c, tok, aid, page)["status"] == "too_many"
+    refused = _put(c, tok, aid, page, beta, _body(beta, "# Beta\nx\n"))
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "section_limit"
+
+
+@KINDS
+def test_the_first_whole_page_publish_after_an_upgrade_keeps_the_ids_of_unchanged_sections(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, kind)
+    _sql("DELETE FROM artifact_revision_outlines WHERE artifact_id = :a", a=aid)
+
+    _publish_whole(c, tok, aid, page, DOC.replace("two", "three"), 1)
+
+    first = _outline(c, tok, aid, page, version=1)
+    second = _outline(c, tok, aid, page, version=2)
+    for heading in ("Alpha", "Child", "Beta"):
+        assert _section(second, heading)["id"] == _section(first, heading)["id"]

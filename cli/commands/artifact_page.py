@@ -296,9 +296,13 @@ def section_update(
     key = idempotency_key or uuid.uuid4().hex
     if idempotency_key is None:
         typer.echo(f"idempotency key: {key}", err=True)
+    try:
+        text = markdown.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter("The section file is not valid UTF-8") from exc
     body = {
         "expected_sha256": expected_sha256,
-        "markdown": read_user_text(markdown),
+        "markdown": text,
         "base_version": base_version,
         "idempotency_key": key,
         **({"note": note} if note is not None else {}),
@@ -313,6 +317,7 @@ def section_update(
         return
     typer.echo(f"Published revision {result['revision']}{' (replayed)' if result['replayed'] else ''}.")
     typer.echo("source: server")
+    pinned_head_notice(result, artifact_id, result.get("published_version"))
 
 
 @page_app.command("trash")
