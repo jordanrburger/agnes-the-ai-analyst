@@ -8,7 +8,7 @@ requires: issue_reports
 ---
 
 {{ brand }} runs issue reporting one of two ways: your own people answer every
-report and nothing leaves the instance, or reports can also reach your
+report and none goes to a support team, or reports can also reach your
 operator's support team. With the support team, the recommended setup is
 triage and the decisions below on. Your operator does most of the setup; you
 agree with them what it should be.
@@ -20,7 +20,7 @@ How people file and follow a report is in
 
 | | Your own support only | With the support team (recommended) |
 | --- | --- | --- |
-| Where reports go | Nothing leaves the instance. | Problems with {{ brand }} itself go to the support team; the rest stays with your people. |
+| Where reports go | No report goes to a support team. | Problems with {{ brand }} itself go to the support team; the rest stays with your people. |
 | Who answers | Your admins, or with triage your teams and coordinators. | The support team for {{ brand }} itself; your teams and coordinators for your data, definitions, pipelines and access. |
 | Triage | Optional: sends reports to the right one of your own teams. | Strongly recommended. Without it every report goes to the support team, including the ones it cannot answer: who may see which data, what a number means, your own pipelines. |
 | Setup | Your admins, or your operator. | Your operator, from what you agree with them. |
@@ -43,7 +43,7 @@ when one of your people reassigned it there, that person's name, when they
 did, and when the report was filed. It never carries the reason or an email
 address.
 
-Without a support team, nothing leaves the instance: reports go to your
+Without a support team, no report is sent to one: reports go to your
 admins, or through triage to your teams and coordinators.
 
 ## Where you and your teams work
