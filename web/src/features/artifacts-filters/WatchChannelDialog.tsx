@@ -14,6 +14,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
@@ -62,10 +63,12 @@ export function WatchChannelDialog({
     retry: false,
   })
 
+  const dialogFocus = useDialogOpenerFocus()
+
   return (
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
-        <Modal.Content size="medium" data-agnes-spa-portal="">
+        <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
           <Modal.Header
             description={
               <>
@@ -298,9 +301,10 @@ export interface WebhookGuideDialogProps {
 
 export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuideDialogProps) {
   const [language, setLanguage] = useState<Language>('python')
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={secret !== null} onOpenChange={onOpenChange}>
-      <Modal.Content size="medium" data-agnes-spa-portal="">
+      <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
         <Modal.Header>{title}</Modal.Header>
         <Modal.Body>
           <TooltipProvider>
