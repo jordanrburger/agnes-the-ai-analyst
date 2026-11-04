@@ -14,12 +14,26 @@ _API = "/api/admin/ai/key"
 _PROVIDER = typer.Option(
     None,
     "--provider",
-    help="A named AI provider in ai.providers; without it, the instance's own AI key",
+    help="A named provider in ai.providers; without it, the instance's own AI key",
 )
 
 
 def _url(provider: str | None) -> str:
-    return f"/api/admin/ai/providers/{quote(provider, safe='')}/key" if provider else _API
+    if provider is None:
+        return _API
+    if not provider.strip():
+        typer.echo("[err] --provider needs a named provider's name", err=True)
+        raise typer.Exit(2)
+    return f"/api/admin/ai/providers/{quote(provider.strip(), safe='')}/key"
+
+
+def _check(resp, context: str, provider: str | None, ok: int) -> None:
+    if resp.status_code == ok:
+        return
+    if provider is not None and resp.status_code == 404:
+        typer.echo(f"[err] {context}: named providers need the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
+    _fail(resp, context)
 
 
 def _fail(resp, context: str) -> None:
@@ -37,17 +51,16 @@ def _read_key() -> str:
 def ai_key_status(provider: str | None = _PROVIDER):
     """Show whether an AI key is saved in the server's vault.
 
-    Never shows the key — `GET /api/admin/ai/key`, or `GET /api/admin/ai/providers/{name}/key` with --provider.
+    Never shows the key — `GET /api/admin/ai/key`. With --provider, the key of that named provider.
 
     Server-only: the key lives in the server's secrets vault, so there is no local copy and no --scope. Output ends with `source: server`.
     """
     resp = api_get(_url(provider))
-    if resp.status_code != 200:
-        _fail(resp, "ai-key status")
+    _check(resp, "ai-key status", provider, 200)
     body = resp.json()
-    if provider:
+    if provider is not None:
         typer.echo(
-            f"AI provider {provider} key: " + ("Set" if body.get("set") else "Not set (calls routed to it fail)")
+            f"Named provider {provider} key: " + ("Set" if body.get("set") else "Not set (calls routed to it fail)")
         )
         if not body.get("configured"):
             typer.echo(f"note: ai.providers has no {provider} yet")
@@ -60,18 +73,18 @@ def ai_key_status(provider: str | None = _PROVIDER):
 def ai_key_set(provider: str | None = _PROVIDER):
     """Store or rotate the key from a hidden prompt or stdin, never an argument.
 
-    Reads one line of stdin when piped. Calls `PUT /api/admin/ai/key`, or with --provider
-    `PUT /api/admin/ai/providers/{name}/key`, the key only that provider uses.
+    Reads one line of stdin when piped. Calls `PUT /api/admin/ai/key`. With --provider, it stores the key
+    only that named provider uses.
     """
+    url = _url(provider)
     value = _read_key().strip()
     if not value:
         typer.echo("[err] no AI key provided", err=True)
         raise typer.Exit(2)
-    resp = api_put(_url(provider), json={"value": value})
-    if resp.status_code != 204:
-        _fail(resp, "ai-key set")
-    if provider:
-        typer.echo(f"Key for AI provider {provider} stored. Calls routed to it use it on their next call.")
+    resp = api_put(url, json={"value": value})
+    _check(resp, "ai-key set", provider, 204)
+    if provider is not None:
+        typer.echo(f"Key for named provider {provider} stored. Calls routed to it use it on their next call.")
     else:
         typer.echo("AI key stored. The AI features use it on their next call.")
 
@@ -80,10 +93,9 @@ def ai_key_set(provider: str | None = _PROVIDER):
 def ai_key_clear(provider: str | None = _PROVIDER):
     """Remove the saved AI key from the vault.
 
-    The ai.api_key in the configuration, if any, takes over — `DELETE /api/admin/ai/key`. With --provider,
-    `DELETE /api/admin/ai/providers/{name}/key`: calls routed to that provider fail until a key is set again.
+    The ai.api_key in the configuration, if any, takes over — `DELETE /api/admin/ai/key`. With --provider, the
+    key of that named provider: calls routed to it fail until a key is set again.
     """
     resp = api_delete(_url(provider))
-    if resp.status_code != 204:
-        _fail(resp, "ai-key clear")
-    typer.echo(f"Key for AI provider {provider} cleared" if provider else "AI key cleared")
+    _check(resp, "ai-key clear", provider, 204)
+    typer.echo(f"Key for named provider {provider} cleared" if provider is not None else "AI key cleared")

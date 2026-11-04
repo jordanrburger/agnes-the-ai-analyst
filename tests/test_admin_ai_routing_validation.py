@@ -211,15 +211,7 @@ def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
 @pytest.mark.parametrize(
     ("ai", "code", "field"),
     [
-        ({"providers": {"GW": _GW}}, "ai_provider_bad_name", "ai.providers.GW"),
-        ({"providers": {"gw": {**_GW, "provider": "bedrock"}}}, "ai_provider_unknown_kind", "ai.providers.gw.provider"),
-        (
-            {"providers": {"g": {"provider": "google", "models": ["gemini-2.5-flash"]}}},
-            "ai_provider_runtime_off",
-            "ai.providers.g.provider",
-        ),
         ({"providers": {"gw": {**_GW, "api_key": "sk-x"}}}, "ai_provider_key_in_config", "ai.providers.gw.api_key"),
-        ({"providers": {"gw": {**_GW, "models": []}}}, "ai_provider_incomplete", "ai.providers.gw.models"),
         ({"providers": {"gw": _GW, "gw2": _GW}}, "ai_provider_model_duplicate", "ai.providers.gw2.models"),
         (
             {

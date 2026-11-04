@@ -153,6 +153,8 @@ class TestAiProviderKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+            assert c.post("/api/admin/server-config", json=routing_on, headers=h).status_code == 200
             path = "/api/admin/ai/providers/gw/key"
             assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
             r = c.get(path, headers=h)

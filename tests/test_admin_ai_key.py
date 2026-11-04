@@ -65,6 +65,9 @@ def test_a_provider_key_is_its_own_vault_row(seeded_app, vault):
 
     client = seeded_app["client"]
     url = "/api/admin/ai/providers/gw/key"
+    assert client.put(url, json={"value": "sk-gw"}, headers=_auth(seeded_app)).status_code == 404
+    routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+    assert client.post("/api/admin/server-config", json=routing_on, headers=_auth(seeded_app)).status_code == 200
     analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     assert client.put(url, json={"value": "sk-gw"}, headers=analyst).status_code == 403
     assert client.put(url, json={"value": "sk-gw"}, headers=_auth(seeded_app)).status_code == 204

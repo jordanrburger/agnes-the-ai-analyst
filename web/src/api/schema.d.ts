@@ -1167,19 +1167,22 @@ export interface paths {
         };
         /**
          * Provider Key Status
-         * @description Whether a named AI provider has its own key saved, and whether `ai.providers` names it.
+         * @description Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
+         *     llm_model_routing switch is on.
          */
         get: operations["provider_key_status_api_admin_ai_providers__name__key_get"];
         /**
          * Set Provider Key
-         * @description Store a named AI provider's key in the secrets vault. Calls routed to that provider use it on their next
-         *     call; no other provider ever does, and the provider never uses the instance's own AI key.
+         * @description Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
+         *     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
+         *     llm_model_routing switch is on.
          */
         put: operations["set_provider_key_api_admin_ai_providers__name__key_put"];
         post?: never;
         /**
          * Remove Provider Key
-         * @description Remove a named AI provider's key. Calls routed to that provider fail until a key is set again.
+         * @description Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
+         *     llm_model_routing switch is on.
          */
         delete: operations["remove_provider_key_api_admin_ai_providers__name__key_delete"];
         options?: never;
@@ -64699,7 +64702,7 @@ export interface components {
         };
         /**
          * ProviderKeyStatus
-         * @description Whether a named AI provider's key is saved, and whether `ai.providers` names it. Never the key itself.
+         * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
          */
         ProviderKeyStatus: {
             /** Configured */
@@ -69139,7 +69142,7 @@ export interface components {
         ServerConfigUpdateRequest: {
             /**
              * Acknowledge Subprocessor
-             * @description Must be true to save ai.providers entries whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
              * @default false
              */
             acknowledge_subprocessor: boolean;

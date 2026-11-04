@@ -692,6 +692,12 @@ ai:
 - **What is recorded.** A call made on a named provider carries the span
   attribute `agnes.named_provider`, and its `llm_calls` row has the provider's
   name in `upstream`.
+- **With the switch off** `ai.providers` is ignored at call time, the key
+  routes answer `404 llm_model_routing_disabled` and the overview lists no
+  provider problems. A save is still checked, and still asks for the
+  acknowledgement: turning the switch on later starts routing to the stored
+  providers without another question, so the question is asked when a
+  provider is saved.
 
 ### Call sites with special rules
 

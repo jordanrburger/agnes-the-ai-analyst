@@ -7,6 +7,7 @@ from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyInvalidError, VaultKeyNotConfiguredError
 from connectors.llm.providers import PROVIDER_NAME, provider_key_secret
+from connectors.llm.routing import routing_enabled
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
 
@@ -26,7 +27,7 @@ class AiKeyStatus(BaseModel):
 
 
 class ProviderKeyStatus(BaseModel):
-    """Whether a named AI provider's key is saved, and whether `ai.providers` names it. Never the key itself."""
+    """Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself."""
 
     set: bool
     configured: bool
@@ -74,12 +75,14 @@ def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
 
 
 def _provider_name(name: str) -> str:
+    if not routing_enabled():
+        raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
     if not PROVIDER_NAME.fullmatch(name):
         raise HTTPException(
             status_code=422,
             detail={
                 "error": "bad_provider_name",
-                "message": "An AI provider name starts with a lowercase letter and has at most 32 lowercase "
+                "message": "A named provider's name starts with a lowercase letter and has at most 32 lowercase "
                 "letters, digits, dashes and underscores.",
             },
         )
@@ -95,7 +98,8 @@ def _provider_configured(name: str) -> bool:
 
 @router.get("/providers/{name}/key", response_model=ProviderKeyStatus)
 def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> ProviderKeyStatus:
-    """Whether a named AI provider has its own key saved, and whether `ai.providers` names it."""
+    """Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
+    llm_model_routing switch is on."""
     name = _provider_name(name)
     present = system_secrets_repo().has(provider_key_secret(name))
     log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai", params={"provider": name})
@@ -104,8 +108,9 @@ def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> Prov
 
 @router.put("/providers/{name}/key", status_code=204)
 def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_super_admin)) -> None:
-    """Store a named AI provider's key in the secrets vault. Calls routed to that provider use it on their next
-    call; no other provider ever does, and the provider never uses the instance's own AI key."""
+    """Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
+    call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
+    llm_model_routing switch is on."""
     name = _provider_name(name)
     value = body.value.strip()
     if not value:
@@ -124,7 +129,8 @@ def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_s
 
 @router.delete("/providers/{name}/key", status_code=204)
 def remove_provider_key(name: str, admin: dict = Depends(require_super_admin)) -> None:
-    """Remove a named AI provider's key. Calls routed to that provider fail until a key is set again."""
+    """Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
+    llm_model_routing switch is on."""
     name = _provider_name(name)
     system_secrets_repo().delete(provider_key_secret(name))
     log_safe(

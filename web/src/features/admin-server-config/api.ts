@@ -52,7 +52,7 @@ const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   },
   ai_provider_needs_acknowledgement: {
     flag: 'acknowledge_subprocessor',
-    title: 'Send customer data to a new AI provider?',
+    title: 'Send customer data to a new named provider?',
   },
 }
 

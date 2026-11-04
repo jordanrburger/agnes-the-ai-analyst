@@ -83087,7 +83087,7 @@
         "type": "object"
       },
       "ProviderKeyStatus": {
-        "description": "Whether a named AI provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
+        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
         "properties": {
           "configured": {
             "title": "Configured",
@@ -95970,7 +95970,7 @@
         "properties": {
           "acknowledge_subprocessor": {
             "default": false,
-            "description": "Must be true to save ai.providers entries whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
+            "description": "Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
             "title": "Acknowledge Subprocessor",
             "type": "boolean"
           },
@@ -127280,7 +127280,7 @@
     },
     "/api/admin/ai/providers/{name}/key": {
       "delete": {
-        "description": "Remove a named AI provider's key. Calls routed to that provider fail until a key is set again.",
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
         "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
         "parameters": [
           {
@@ -127336,7 +127336,7 @@
         ]
       },
       "get": {
-        "description": "Whether a named AI provider has its own key saved, and whether `ai.providers` names it.",
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
         "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
         "parameters": [
           {
@@ -127399,7 +127399,7 @@
         ]
       },
       "put": {
-        "description": "Store a named AI provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key.",
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
         "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
         "parameters": [
           {

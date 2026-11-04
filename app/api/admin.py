@@ -760,8 +760,8 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
         raise _ai_routing_refusal(
             "ai_provider_bad_name",
             path,
-            "an AI provider name starts with a lowercase letter and has at most 32 lowercase letters, digits, "
-            "dashes and underscores",
+            "a named provider's name starts with a lowercase letter and has at most 32 lowercase letters, "
+            "digits, dashes and underscores",
         )
     if not isinstance(block, dict):
         raise _ai_routing_refusal("ai_provider_invalid", path, f"{path} must be an object of provider settings")
@@ -844,7 +844,9 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
         region = str(vertex.get("region") or "").strip().lower() or "global"
         bad = invalid_vertex_setting(project_id, region)
         if bad:
-            raise _ai_routing_refusal("ai_provider_incomplete", f"{path}.vertex.{bad}", f"the vertex {bad} is malformed")
+            raise _ai_routing_refusal(
+                "ai_provider_incomplete", f"{path}.vertex.{bad}", f"the vertex {bad} is malformed"
+            )
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
@@ -944,7 +946,7 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
                 {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])} for entry in new
             ],
             "message": (
-                f"This save adds AI providers this instance does not use yet: {listed}. Calls routed to them "
+                f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
                 "send customer data there, so each is a new subprocessor. Confirm to save them."
             ),
         },
@@ -9771,11 +9773,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "value_kind": "object",
             "default": {},
             "hint": (
-                "More AI providers next to this one, by name: provider (anthropic, vertex, openai_compat; google "
+                "Named providers next to this one: per name, provider (anthropic, vertex, openai_compat; google "
                 "and openai with the in-process runtime), the model ids it serves (models), and base_url or vertex "
                 "as for the main provider. A route or tier that names one of those models runs on that provider. "
-                "Its key is set with agnes admin ai-key set --provider NAME. A provider the instance does not use "
-                "yet is saved only once acknowledged. Used while the llm_model_routing switch is on."
+                "Its key is set with agnes admin ai-key set --provider NAME. A named provider the instance does not "
+                "use yet is saved only once acknowledged. Used while the llm_model_routing switch is on."
             ),
         },
         "vertex": {
@@ -10601,8 +10603,8 @@ class ServerConfigUpdateRequest(BaseModel):
     acknowledge_subprocessor: bool = Field(
         default=False,
         description=(
-            "Must be true to save ai.providers entries whose company or host this instance does not use yet, "
-            "each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
+            "Must be true to save named providers (ai.providers) whose company or host this instance does not use "
+            "yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
         ),
     )
 
@@ -19494,7 +19496,9 @@ def configure_instance(
         overlay: dict = {}
         if config_path.exists():
             try:
-                overlay = runtime_config_keys.normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
+                overlay = runtime_config_keys.normalize_renamed_feature_keys(
+                    yaml.safe_load(config_path.read_text()) or {}
+                )
             except Exception as e:
                 logger.exception("configure: refusing to overwrite corrupt overlay at %s", config_path)
                 raise HTTPException(
