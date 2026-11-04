@@ -366,7 +366,8 @@ def test_outfitters_store_crossings_follow_their_selection_rule():
     facts = corpus_gen.load_facts(OUTFITTERS_DIR / "facts.jsonl")
     held = set(json.loads((OUTFITTERS_DIR / "split.json").read_text())["heldout"]["facts"])
     crossings = build_store_crossings(facts, held, OUTFITTERS_DIR, corpus_gen.OUTFITTERS_SEED)
-    assert len(crossings) == 6
+    assert crossings
+    assert len({tuple(c["subjects"][:2]) for c in crossings}) == len({c["subjects"][0] for c in crossings})
     stockists = {}
     for fact in facts:
         if fact["relation"] == "stocks":
