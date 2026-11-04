@@ -54,7 +54,7 @@ import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { addFiles as addDroppedFiles } from './addFiles'
-import { beginPending, settlePending } from './pendingUpload'
+import { beginPending, hasPending, settlePending } from './pendingUpload'
 import { mediaKind } from './assets'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
@@ -421,6 +421,14 @@ export function LiveEditor({
       if (!editor) return
       const shown = new Map<string, number>()
       const dismissers = new Map<string, () => void>()
+      const controllers = new Map<string, AbortController>()
+      const watch = () => {
+        for (const [id, controller] of controllers) {
+          if (!hasPending(editor, id)) controller.abort()
+        }
+      }
+      editor.on('update', watch)
+      try {
       await addDroppedFiles(
         files,
         {
@@ -432,7 +440,15 @@ export function LiveEditor({
             beginPending(editor, id, label)
             return id
           },
-          settle: (id, settled) => settlePending(editor, id, settled),
+          settle: (id, settled) => {
+            controllers.delete(id)
+            settlePending(editor, id, settled)
+          },
+          signal: (id) => {
+            const controller = new AbortController()
+            controllers.set(id, controller)
+            return controller.signal
+          },
           progress: (name, fraction) => {
             const percent = Math.round(fraction * 100)
             const last = shown.get(name)
@@ -454,6 +470,9 @@ export function LiveEditor({
         },
         alt,
       )
+      } finally {
+        editor.off('update', watch)
+      }
     },
     [editor, csrfToken],
   )

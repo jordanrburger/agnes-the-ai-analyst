@@ -66,6 +66,7 @@ export interface UploadInput {
   csrfToken: string
   onProgress?: (fraction: number) => void
   createRequest?: () => XMLHttpRequest
+  signal?: AbortSignal
 }
 
 export function uploadAsset({
@@ -74,8 +75,13 @@ export function uploadAsset({
   csrfToken,
   onProgress,
   createRequest = () => new XMLHttpRequest(),
+  signal,
 }: UploadInput): Promise<AssetItem> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AssetUploadError('The upload was cancelled.', 'aborted'))
+      return
+    }
     const request = createRequest()
     request.open('PUT', `/api/artifacts/${encodeURIComponent(artifactId)}/assets`)
     request.withCredentials = true
@@ -100,6 +106,7 @@ export function uploadAsset({
       }
       reject(failure(request.status, request.responseText))
     }
+    signal?.addEventListener('abort', () => request.abort(), { once: true })
     request.send(file)
   })
 }

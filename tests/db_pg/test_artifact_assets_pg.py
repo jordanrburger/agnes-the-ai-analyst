@@ -744,6 +744,27 @@ def test_preview_streams_a_ready_asset_to_an_editor_and_answers_404_to_everyone_
         assert c.get(f"/api/artifacts/{aid}/assets/{'f' * 64}/preview", headers=who).status_code == 404
 
 
+def test_preview_answers_404_to_an_editor_whose_access_was_revoked(state_backend, seeded_app_both, monkeypatch, store):
+    from app.auth.jwt import create_access_token
+    from src.repositories import artifacts_repo, users_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    data = _png(170)
+    sha = _sha(data)
+    _upload(aid, data, store)
+    users_repo().create(id="editor3", email="editor3@test.com", name="Editor")
+    editor = _auth(create_access_token("editor3", "editor3@test.com"))
+    repo = artifacts_repo()
+    url = f"/api/artifacts/{aid}/assets/{sha}/preview"
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"editor3": "manage"}, actor_id="analyst1")
+    assert c.get(url, headers=editor).status_code == 200
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {}, actor_id="analyst1")
+    assert c.get(url, headers=editor).status_code == 404
+
+
 def test_the_cli_uploads_lists_shows_and_deletes_an_asset(
     state_backend, seeded_app_both, cli_client_both, monkeypatch, store, tmp_path
 ):

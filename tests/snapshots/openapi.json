@@ -170161,15 +170161,38 @@
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The stored bytes."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range."
           },
           "401": {
             "description": "Not authenticated"
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "No such asset, or the caller may not edit the artifact."
+          },
+          "416": {
+            "description": "The range is outside the file."
           },
           "422": {
             "content": {

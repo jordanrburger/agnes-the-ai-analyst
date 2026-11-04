@@ -19,7 +19,7 @@ function deps(over: Partial<FileDeps> = {}) {
     artifactId: 'art1',
     csrfToken: 'csrf',
     assetsOff: { current: false },
-    upload: vi.fn(async () => ({ sha256: SHA }) as AssetItem),
+    upload: vi.fn(async () => ({ sha256: SHA, media_class: 'image' }) as AssetItem),
     prepare: vi.fn(async () => ({ src: 'data:image/png;base64,AAAA', alt: 'my chart 1' })),
     begin: (label) => {
       calls.begun.push(label)
@@ -53,9 +53,27 @@ describe('addFiles', () => {
   })
 
   it('adds dropped audio as a link to the marker', async () => {
-    const { value, calls } = deps()
+    const upload = vi.fn(async () => ({ sha256: SHA, media_class: 'audio' }) as AssetItem)
+    const { value, calls } = deps({ upload })
     await addFiles([mp3], value)
     expect(calls.settled).toEqual([{ link: { href: `agnes-asset:${SHA}`, text: 'talk' } }])
+  })
+
+  it('inserts a link, not an image, when the server stored the file as an opaque file', async () => {
+    const upload = vi.fn(async () => ({ sha256: SHA, media_class: 'file' }) as AssetItem)
+    const { value, calls } = deps({ upload })
+    await addFiles([png], value)
+    expect(calls.settled).toEqual([{ link: { href: `agnes-asset:${SHA}`, text: 'my chart 1' } }])
+  })
+
+  it('leaves quietly when the upload is aborted because its placeholder was deleted', async () => {
+    const upload = vi.fn(async () => {
+      throw new AssetUploadError('The upload was cancelled.', 'aborted')
+    })
+    const { value, calls } = deps({ upload })
+    await addFiles([png], value)
+    expect(calls.settled).toEqual([null])
+    expect(calls.errors).toEqual([])
   })
 
   it('keeps the data URI path for a document without an artifact', async () => {
@@ -129,6 +147,34 @@ describe('uploadAsset', () => {
     expect(request.open).toHaveBeenCalledWith('PUT', '/api/artifacts/art1/assets')
     expect(request.headers['X-CSRF-Token']).toBe('csrf')
     expect(request.headers['X-Filename']).toBe('my_chart-1.png')
+  })
+})
+
+describe('uploadAsset cancellation', () => {
+  it('aborts the request and reports a cancelled upload when its signal fires', async () => {
+    const aborted = vi.fn()
+    const request = {
+      open: vi.fn(),
+      setRequestHeader: vi.fn(),
+      upload: {},
+      onabort: null as (() => void) | null,
+      send: vi.fn(),
+      abort: () => {
+        aborted()
+        request.onabort?.()
+      },
+    }
+    const controller = new AbortController()
+    const pending = uploadAsset({
+      artifactId: 'art1',
+      file: png,
+      csrfToken: 'csrf',
+      signal: controller.signal,
+      createRequest: () => request as unknown as XMLHttpRequest,
+    })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' })
+    expect(aborted).toHaveBeenCalledTimes(1)
   })
 })
 

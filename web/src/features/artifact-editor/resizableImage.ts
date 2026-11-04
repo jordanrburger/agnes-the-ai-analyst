@@ -83,7 +83,7 @@ class ResizableImageView implements NodeView {
     if (isAssetMarker(node.attrs.src)) {
       img.addEventListener('error', () => {
         this.broken = true
-        img.style.display = 'none'
+        img.remove()
         this.handle?.remove()
         this.handle = null
         wrapper.append(inertImage(this.node, true))

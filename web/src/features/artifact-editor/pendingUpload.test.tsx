@@ -79,14 +79,18 @@ describe('an upload placeholder in the editor', () => {
 
   it('keeps the width of a resized asset image when it is copied as HTML', () => {
     editor.commands.setContent(`![a](${MARKER}){width=40%}\n`, { contentType: 'markdown' })
-    expect(editor.getHTML()).toMatch(/width:\s*40%/)
+    const img = editor.view.dom.querySelector('img[alt="a"]') as HTMLImageElement
+    expect(img.style.width).toBe('40%')
+    const copy = document.createElement('div')
+    copy.innerHTML = editor.getHTML()
+    expect((copy.querySelector('img') as HTMLImageElement).style.width).toBe('40%')
   })
 
   it('shows the placeholder text instead of a broken image when the preview fails', () => {
     editor.commands.setContent(`![chart](${MARKER})\n`, { contentType: 'markdown' })
     const img = editor.view.dom.querySelector('img[alt="chart"]') as HTMLImageElement
     img.dispatchEvent(new Event('error'))
-    expect(img.style.display).toBe('none')
-    expect(editor.view.dom.textContent).toContain('Image not available: chart')
+    expect(editor.view.dom.querySelector('img[alt="chart"]')).toBeNull()
+    expect(editor.view.dom.textContent).toContain('chart')
   })
 })

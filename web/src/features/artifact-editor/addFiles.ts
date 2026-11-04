@@ -24,10 +24,12 @@ export interface FileDeps {
     file: File
     csrfToken: string
     onProgress: (fraction: number) => void
+    signal?: AbortSignal
   }) => Promise<AssetItem>
   prepare?: (file: File) => Promise<PreparedImage>
   begin: (label: string) => string
   settle: (id: string, settled: Settled) => void
+  signal?: (id: string) => AbortSignal
   progress: (name: string, fraction: number) => () => void
   fail: (text: string) => void
 }
@@ -47,7 +49,7 @@ export async function addFiles(
   for (const { file, id } of queued) {
     let settled: Settled = null
     try {
-      settled = await place(file, deps, upload, prepare, alt)
+      settled = await place(file, deps, upload, prepare, alt, deps.signal?.(id))
     } catch (error) {
       deps.fail(error instanceof Error ? error.message : `Could not add ${file.name}.`)
     } finally {
@@ -62,6 +64,7 @@ async function place(
   upload: NonNullable<FileDeps['upload']>,
   prepare: NonNullable<FileDeps['prepare']>,
   alt?: string,
+  signal?: AbortSignal,
 ): Promise<Settled> {
   const kind = mediaKind(file.type)
   if (deps.artifactId && !deps.assetsOff.current) {
@@ -72,12 +75,16 @@ async function place(
         file,
         csrfToken: deps.csrfToken,
         onProgress: (fraction) => deps.progress(file.name, fraction),
+        signal,
       })
       const marker = assetMarker(item.sha256)
-      return kind === 'image'
+      return item.media_class === 'image'
         ? { image: { src: marker, alt: alt || altOf(file) } }
         : { link: { href: marker, text: altOf(file) || file.name } }
     } catch (error) {
+      if (error instanceof AssetUploadError && error.code === 'aborted') {
+        return null
+      }
       if (error instanceof AssetUploadError && error.code === ASSETS_OFF) {
         deps.assetsOff.current = true
       } else {

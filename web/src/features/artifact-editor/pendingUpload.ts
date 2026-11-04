@@ -52,6 +52,10 @@ function find(editor: Editor, id: string): { pos: number; node: PmNode } | null 
   return found
 }
 
+export function hasPending(editor: Editor, id: string): boolean {
+  return !editor.isDestroyed && find(editor, id) !== null
+}
+
 export function beginPending(editor: Editor, id: string, label: string): void {
   if (editor.isDestroyed) return
   editor

@@ -205,7 +205,7 @@ def show_asset(
 
 def _preview_row(svc: Any, user: Any, pub: dict, sha256: str) -> dict | None:
     try:
-        _editor(svc, user, pub)
+        _authorizer(svc, user, pub["id"])()
     except ArtifactError:
         return None
     row = _assets().get(pub["id"], sha256)
@@ -214,7 +214,19 @@ def _preview_row(svc: Any, user: Any, pub: dict, sha256: str) -> dict | None:
     return row
 
 
-@router.get("/{artifact_id}/assets/{sha256}/preview", response_model=None)
+_BINARY = {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+
+
+@router.get(
+    "/{artifact_id}/assets/{sha256}/preview",
+    response_model=None,
+    responses={
+        200: {"description": "The stored bytes.", "content": _BINARY},
+        206: {"description": "The requested byte range.", "content": _BINARY},
+        404: {"description": "No such asset, or the caller may not edit the artifact."},
+        416: {"description": "The range is outside the file."},
+    },
+)
 async def preview_asset(
     request: Request,
     sha256: str = Path(pattern=_SHA256),
