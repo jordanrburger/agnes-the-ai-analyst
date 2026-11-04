@@ -22,6 +22,16 @@ export interface CandidateFix {
 const whoFixes = (ownerName: string | null) =>
   ownerName ? `${ownerName}, its owner, can fix it.` : 'Its owner can fix it.'
 
+const whoConnects = (ownerName: string | null) =>
+  ownerName
+    ? `${ownerName}, its owner, can connect that account or pick another one.`
+    : 'Its owner can connect that account or pick another one.'
+
+const CONNECTIONS_HREF = '/settings/connections'
+
+const artifactHref = (artifactId: string, section = '') =>
+  `/artifacts/${encodeURIComponent(artifactId)}${section}`
+
 export function useCandidateFix({
   client,
   candidate,
@@ -42,17 +52,14 @@ export function useCandidateFix({
   const access = useQuery({
     queryKey: ['home-dashboard', 'artifact-access', candidate.artifact_id],
     queryFn: () => client.artifactAccess(candidate.artifact_id),
-    enabled: failure?.fix === 'fix_query',
+    enabled: failure?.fix === 'fix_query' || failure?.fix === 'data_account',
     staleTime: 5 * 60_000,
     retry: false,
   })
   if (!failure) return {}
   const technical = failure.detail
   const open = (
-    <AppLink
-      href={`/artifacts/${encodeURIComponent(candidate.artifact_id)}`}
-      className="landing-card__link"
-    >
+    <AppLink href={artifactHref(candidate.artifact_id)} className="landing-card__link">
       Open artifact
     </AppLink>
   )
@@ -68,7 +75,30 @@ export function useCandidateFix({
     }
   if (failure.fix === 'open') return { technical, action: open }
   if (failure.fix === 'none') return { technical }
+  if (failure.fix === 'connect')
+    return {
+      technical,
+      action: (
+        <AppLink href={CONNECTIONS_HREF} className="landing-card__link">
+          Connect your account
+        </AppLink>
+      ),
+    }
   if (!access.data) return { technical, action: open }
+  if (failure.fix === 'data_account')
+    return access.data.canEdit
+      ? {
+          technical,
+          action: (
+            <AppLink
+              href={artifactHref(candidate.artifact_id, '#pd-data')}
+              className="landing-card__link"
+            >
+              Change its data account
+            </AppLink>
+          ),
+        }
+      : { technical, action: open, hint: whoConnects(access.data.ownerName) }
   if (!access.data.canEdit)
     return { technical, action: open, hint: whoFixes(access.data.ownerName) }
   const prompt = fixPrompt({

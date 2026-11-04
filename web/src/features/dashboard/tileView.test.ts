@@ -217,6 +217,15 @@ describe('what a failing number offers', () => {
     expect(failureFix({ code: 'audience_exceeded', status: 409 })).toBe('open')
   })
 
+  it('sends a missing credential to whoever can connect it', () => {
+    expect(failureFix({ text: 'credential_missing', dataMode: 'viewer' })).toBe('connect')
+    expect(failureFix({ text: 'credential_expired' })).toBe('connect')
+    expect(failureFix({ text: 'credential_missing', dataMode: 'shared' })).toBe('data_account')
+    expect(humanFailure({ text: 'credential_missing', dataMode: 'shared' })).toBe(
+      'The account that fetches its data isn’t connected to the source',
+    )
+  })
+
   it('asks Agnes to fix the query by name, artifact and error', () => {
     expect(
       fixPrompt({

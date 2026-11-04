@@ -82,7 +82,10 @@ const UNAVAILABLE: Record<string, { title: string; message: string }> = {
 
 type TileQuery = UseQueryResult<TileData>
 
-function failure(error: unknown): { message: string; detail?: string } {
+function failure(
+  error: unknown,
+  dataMode?: TileCandidate['data_mode'],
+): { message: string; detail?: string } {
   const detail = error instanceof ApiError ? error.detail : undefined
   const raw =
     detail && typeof detail === 'object' && 'message' in detail
@@ -94,6 +97,7 @@ function failure(error: unknown): { message: string; detail?: string } {
       code: apiErrorCode(error),
       status: error instanceof ApiError ? error.status : undefined,
       text,
+      dataMode,
     }),
     detail: text || undefined,
   }
@@ -282,7 +286,10 @@ const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = 
   retry: false,
 })
 
-function candidateState(data: TileQuery): {
+function candidateState(
+  data: TileQuery,
+  dataMode: TileCandidate['data_mode'],
+): {
   state: MetricTileState
   broken: boolean
   settled: boolean
@@ -294,7 +301,7 @@ function candidateState(data: TileQuery): {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
     const known = blocked.title !== tileBlocked(undefined).title
-    const reason = failure(data.error)
+    const reason = failure(data.error, dataMode)
     const status = data.error instanceof ApiError ? data.error.status : undefined
     return {
       state: {
@@ -304,16 +311,19 @@ function candidateState(data: TileQuery): {
       },
       broken: !waitsForApproval(code),
       settled: true,
-      failure: { fix: failureFix({ code, status, text: reason.detail }), detail: reason.detail },
+      failure: {
+        fix: failureFix({ code, status, text: reason.detail, dataMode }),
+        detail: reason.detail,
+      },
     }
   }
-  const view = tileView(value)
+  const view = tileView(value, dataMode)
   if (view.state.kind !== 'unavailable') return { state: view.state, broken: false, settled: true }
   return {
     state: { ...view.state, title: shortTitle(view.state.title) },
     broken: true,
     settled: true,
-    failure: { fix: failureFix({ text: view.state.detail }), detail: view.state.detail },
+    failure: { fix: failureFix({ text: view.state.detail, dataMode }), detail: view.state.detail },
   }
 }
 
@@ -341,7 +351,7 @@ function CandidateCard({
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
   const value = data.data
-  const { state, broken, settled, failure: why } = candidateState(data)
+  const { state, broken, settled, failure: why } = candidateState(data, candidate.data_mode)
   const unpinnable = broken && !pressed && state.kind === 'unavailable'
   const fix = useCandidateFix({
     client,
