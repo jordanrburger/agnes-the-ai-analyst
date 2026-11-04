@@ -437,7 +437,7 @@ signature is its only admission control — so it is **off by default**.
    `instance.yaml`, or `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1`.
 
 While the flag is off every fire URL answers `404`, the same answer an unknown
-trigger gets; owners can still create and edit triggers ahead of time.
+trigger gets, and creating a trigger answers `403 inbound_triggers_disabled`.
 
 ### Creating a trigger (owner)
 

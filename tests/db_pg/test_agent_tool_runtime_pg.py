@@ -193,7 +193,7 @@ def test_an_exhausted_monthly_budget_stops_the_run_before_any_model_call(env, mo
 
     answered = _ask(env, agent)
 
-    assert answered.status_code == 502, answered.text
+    assert answered.status_code == 429, answered.text
     assert answered.json()["code"] == "budget_exhausted"
     assert requests == []
     run = _run(env, agent)
