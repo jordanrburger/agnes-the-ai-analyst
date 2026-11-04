@@ -645,7 +645,8 @@ def _batch_numeric_stats(
     for chunk in _column_chunks(numeric_cols):
         parts = []
         for col_name in chunk:
-            safe = quote_ident(col_name)
+            column = quote_ident(col_name)
+            safe = f"CASE WHEN isfinite(CAST({column} AS DOUBLE)) THEN {column} END"
             parts.extend(
                 [
                     f"MIN({safe})",
@@ -987,37 +988,36 @@ def profile_table(
 
                 # Histogram (per-column — each has different width_bucket ranges)
                 histogram: dict[str, Any] = {"bins": [], "counts": []}
-                if min_val is not None and max_val is not None and min_val != max_val:
+                if raw["min"] is not None and raw["max"] is not None and raw["min"] != raw["max"]:
                     try:
+                        low = float(raw["min"])
+                        bin_width = (float(raw["max"]) - low) / HISTOGRAM_BINS
                         bucket_rows = con.execute(
                             f"""
                             SELECT
-                                width_bucket(
-                                    CAST({safe_col} AS DOUBLE),
-                                    CAST({min_val} AS DOUBLE),
-                                    CAST({max_val} AS DOUBLE) + 0.001,
-                                    {HISTOGRAM_BINS}
-                                ) AS bucket,
+                                GREATEST(1, LEAST(
+                                    {HISTOGRAM_BINS},
+                                    CAST(FLOOR((CAST({safe_col} AS DOUBLE) - {low!r}) / {bin_width!r}) AS BIGINT) + 1
+                                )) AS bucket,
                                 COUNT(*) AS cnt
                             FROM {view_name}
-                            WHERE {safe_col} IS NOT NULL
+                            WHERE {safe_col} IS NOT NULL AND isfinite(CAST({safe_col} AS DOUBLE))
                             GROUP BY bucket
                             ORDER BY bucket
                             """
                         ).fetchall()
 
-                        bin_width = (float(max_val) - float(min_val)) / HISTOGRAM_BINS
                         bin_labels: list[str] = []
                         bin_counts: list[int] = []
                         bucket_dict = {int(r[0]): int(r[1]) for r in bucket_rows if r[0] is not None}
                         for i in range(1, HISTOGRAM_BINS + 1):
-                            lo = float(min_val) + (i - 1) * bin_width
-                            hi = float(min_val) + i * bin_width
+                            lo = low + (i - 1) * bin_width
+                            hi = low + i * bin_width
                             bin_labels.append(f"{_format_number(lo)}-{_format_number(hi)}")
                             bin_counts.append(bucket_dict.get(i, 0))
                         histogram = {"bins": bin_labels, "counts": bin_counts}
                     except Exception as exc:
-                        logger.debug("Histogram failed for column %s: %s", col_name, exc)
+                        logger.warning("Histogram failed for column %s: %s", col_name, exc)
 
                 col_profile["numeric_stats"] = {
                     "min": min_val,
