@@ -7,6 +7,7 @@ for reliable JSON extraction. Includes retry logic for transient errors.
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -283,7 +284,19 @@ class AnthropicExtractor:
 
         raise last_exception  # type: ignore[misc]
 
-    last_usage: dict[str, int] | None = None
+    @property
+    def last_usage(self) -> dict[str, int] | None:
+        return getattr(self._usage_local(), "usage", None)
+
+    @last_usage.setter
+    def last_usage(self, value: dict[str, int] | None) -> None:
+        self._usage_local().usage = value
+
+    def _usage_local(self) -> threading.local:
+        local = self.__dict__.get("_usage_by_thread")
+        if local is None:
+            local = self.__dict__.setdefault("_usage_by_thread", threading.local())
+        return local
 
     def _add_usage(self, usage: Any) -> None:
         if usage is None:

@@ -10,6 +10,8 @@ Covers:
 
 import json
 import logging
+import threading
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -280,6 +282,35 @@ class TestAnthropicExtractor:
 
         assert result == payload
         mock_client.messages.create.assert_called_once()
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_overlapping_calls_keep_their_own_usage(self, mock_client_cls):
+        first_sent, second_done = threading.Event(), threading.Event()
+
+        def create(**kwargs):
+            tokens = 10 if kwargs["messages"][0]["content"] == "first" else 30
+            if tokens == 10:
+                first_sent.set()
+                second_done.wait(5)
+            response = _anthropic_response(json.dumps({"items": []}))
+            response.usage = SimpleNamespace(input_tokens=tokens, output_tokens=1)
+            return response
+
+        mock_client_cls.return_value.messages.create.side_effect = create
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        seen = {}
+
+        def run(prompt):
+            ext.extract_json(prompt=prompt, max_tokens=64, json_schema=self.SCHEMA, schema_name="test_schema")
+            seen[prompt] = ext.last_usage["input_tokens"]
+
+        first = threading.Thread(target=run, args=("first",))
+        first.start()
+        first_sent.wait(5)
+        run("second")
+        second_done.set()
+        first.join(5)
+        assert seen == {"first": 10, "second": 30}
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_auth_error_raises_immediately(self, mock_client_cls):
