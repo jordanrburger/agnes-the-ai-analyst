@@ -50,6 +50,9 @@ each artifact publishes its entities and connections as part of publishing.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
+- **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
+  should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
+  on it (ticket 10).
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -68,6 +71,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [03 — What is in the core ontology?](issues/03-core-ontology-and-company-extension.md) — Ruled by Jordan: a small core of product objects plus organisation. Customer, vendor and partner are company relationships, not types. People and teams are named only through objects the caller can read.
 - [04 — How does adding a type avoid re-extracting everything?](issues/04-adding-a-type-without-reextraction.md) — Records, entity lists and memory are free. Today any ontology edit, even an attribute, marks every document stale, so the core ontology must stay out of the extraction fingerprint.
 - [05 — How do entities resolve across sources?](issues/05-entity-resolution-across-sources.md) — Ruled by Jordan: organisations merge automatically only through an admin-named entity list, keyed by row id. Ambiguous names stay unlinked for review, and existing duplicates use the reviewed merge in PR #6288.
+- [06 — What stays out of the shared graph?](issues/06-what-stays-out-of-the-shared-graph.md) — Ruled by Jordan: personal memory, chats and sensitive categories stay out. Table rows enter only as names and ids from an admin-named entity list on a table with no access policy.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
 - [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.

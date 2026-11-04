@@ -4,6 +4,8 @@ Type: task
 Status: open
 Blocked by: 12
 
+**Parked.** The Company brain coordinator assigns this ticket, so don't pick it up from the frontier unasked.
+
 ## Question
 
 [Ticket 12](12-time-the-read-arm-at-scale.md) measured about 100 s against a 20 s budget for `edges` on
@@ -14,6 +16,6 @@ Document-mode instances cannot get source evidence until this fits. Options to t
 read anchored and document evidence as two separate queries and merge them; or start from the type's
 edges rather than from all edge memberships.
 
-Re-time on the ticket 12 shape. Check first that the generator's anchor-only type is realistic: relationship
-types from the core ontology (ticket 03) may be anchor-only in practice, which would make this the common
-case rather than an edge case.
+Re-time on the ticket 12 shape. Check first that the generator's anchor-only type is realistic. Ticket 03's core
+relationships all come from records, so they are likely to be anchor-only unless a company's extraction also produces
+them. That would make this the common case rather than an edge case.
