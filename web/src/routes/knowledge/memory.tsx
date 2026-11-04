@@ -75,7 +75,7 @@ const panelHref = (itemId: string) => `${knowledgePath('memory')}?sel=${encodeUR
 const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<KnowledgeMemoryRow>[] => [
   {
     id: 'name',
-    header: 'Memory',
+    header: 'Learned',
     className: 'tw:w-full',
     cell: (row) => {
       const meta = metaLine(row)

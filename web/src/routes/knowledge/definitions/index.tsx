@@ -35,6 +35,7 @@ import {
   DEFINITION_ASK_PLACEHOLDER,
   DEFINITION_GROUPINGS,
   DEFINITION_ORDERINGS,
+  KIND_SINGULAR,
   definitionAskSelection,
   definitionAskVocabulary,
   definitionFacets,
@@ -103,10 +104,9 @@ function KnowledgeDefinitionsRoute() {
   const kindParam = search.kind
   const definitionsPage =
     kindParam === 'Ready answer' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
-  const kindSelection = (kind: string | undefined): FacetSelection => (kind ? { kind: [kind] } : {})
-  const [selection, setSelection] = useState<FacetSelection>(() => kindSelection(kindParam))
+  const [selection, setSelection] = useState<FacetSelection>({})
   useEffect(() => {
-    setSelection(kindSelection(kindParam))
+    setSelection({})
   }, [kindParam])
   const [grouping, setGrouping] = useState(DEFINITION_GROUPINGS[0]!.id)
   const [ordering, setOrdering] = useState(DEFINITION_ORDERINGS[0]!.id)
@@ -121,11 +121,16 @@ function KnowledgeDefinitionsRoute() {
   } = useKnowledgeDefinitions(api, bootstrap, search.sel !== undefined)
 
   const rows = useMemo(
-    () => [
-      ...defs.map((row) => fromDefinition(row, bootstrap.user.id)),
-      ...(models.data?.models ?? []).map(fromModel),
-    ],
-    [defs, models.data, bootstrap.user.id],
+    () =>
+      [
+        ...defs.map((row) => fromDefinition(row, bootstrap.user.id)),
+        ...(models.data?.models ?? []).map(fromModel),
+      ].filter((row) =>
+        kindParam
+          ? row.kindLabel === kindParam
+          : row.kindLabel !== KIND_SINGULAR.query && row.kindLabel !== KIND_SINGULAR.model,
+      ),
+    [defs, models.data, bootstrap.user.id, kindParam],
   )
 
   const report = useReportOrAsk(api)
@@ -187,7 +192,7 @@ function KnowledgeDefinitionsRoute() {
       }}
       facets={{
         label: 'Filter definitions',
-        list: definitionFacets(rows),
+        list: definitionFacets(rows).filter((f) => !kindParam || f.key !== 'kind'),
         selection,
         noun: 'definition',
         onChange: setSelection,

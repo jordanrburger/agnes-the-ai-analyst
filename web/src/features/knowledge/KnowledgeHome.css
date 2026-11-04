@@ -773,8 +773,9 @@
 }
 
 .knowledge-issue__mark[data-why='you'] {
-  background: var(--ds-accent-info-bg, var(--ds-surface-sunken));
-  color: var(--ds-accent-info-ink);
+  background: var(--ds-warn-bg);
+  color: var(--ds-warn-ink);
+  font-weight: var(--fw-700, 700);
 }
 
 .knowledge-sorting {

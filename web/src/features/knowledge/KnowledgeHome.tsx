@@ -191,16 +191,7 @@ export function KnowledgeHomeBody({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <p className="khome__tip">
-          {terms ? (
-            <>Press Enter to ask Agnes instead.</>
-          ) : (
-            <>
-              A topic is one page per business idea, like ARR: what it means, what was decided and
-              the data behind it. Search for one, or browse by subject.
-            </>
-          )}
-        </p>
+        {terms ? <p className="khome__tip">Press Enter to ask Agnes instead.</p> : null}
       </form>
 
       {terms ? (
@@ -216,13 +207,13 @@ export function KnowledgeHomeBody({
           {needsCount > 0 ? (
             <AppLink href="/knowledge/review" className="khome__needs">
               <span className="knowledge-issue__mark" data-why="you" aria-hidden="true">
-                ✓
+                !
               </span>
               <span>
                 <strong>
                   {needsCount === 1 ? '1 item needs you' : `${needsCount} items need you`}
                 </strong>
-                <span>Conflicts, decisions and questions waiting in your subjects</span>
+                <span>Conflicts, decisions and questions</span>
               </span>
               <span className="khome__go">Review</span>
             </AppLink>
@@ -231,7 +222,7 @@ export function KnowledgeHomeBody({
           <section className="khome__section" aria-labelledby="khome-start">
             <div className="khome__head">
               <h2 id="khome-start">Start here</h2>
-              <span>The topics with the most agreed knowledge</span>
+              <span>Topics, one page per business idea</span>
               <AppLink href={knowledgePath('topics')} className="khome__more">
                 All {topics.length} topics
               </AppLink>
@@ -301,7 +292,6 @@ function Health({ topics, pending }: { topics: readonly Topic[]; pending: boolea
     <section className="khome__section" aria-labelledby="khome-health">
       <div className="khome__head">
         <h2 id="khome-health">Health</h2>
-        <span>For curators</span>
       </div>
       <div className="khome__card">
         {pending ? (
@@ -454,8 +444,8 @@ function SearchResults({
       ) : null}
       <p className="knowledge-home__elsewhere">
         Also look in{' '}
-        <AppLink href={`/knowledge/all?q=${encodeURIComponent(terms)}`}>Browse everything</AppLink>,
-        or press Enter to ask Agnes.
+        <AppLink href={`/knowledge/all?q=${encodeURIComponent(terms)}`}>All knowledge</AppLink>, or
+        press Enter to ask Agnes.
       </p>
     </>
   )
@@ -598,8 +588,8 @@ export function KnowledgeMapBody({
           {pending
             ? 'Gathering topics'
             : map.shown < topics.length && !prefs.shown.includes('loose')
-              ? `${map.shown} of ${topics.length} topics. ${topics.length - map.shown} that use no data are hidden; show them in Display.`
-              : `${map.shown} topics. Pick one to open it.`}
+              ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
+              : `${map.shown} topics`}
         </span>
         <DisplayMenu
           compact={narrow}

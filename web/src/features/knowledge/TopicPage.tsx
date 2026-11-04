@@ -49,7 +49,7 @@ export function useTopicPage(
 ) {
   const data = useTopics(api, bootstrap, true)
   const topic = data.topics.find((t) => t.id === id)
-  const missing = !data.pending && topic === undefined
+  const missing = !data.pending && !data.failed && topic === undefined
   const actions = useMemoryActions(api)
   return {
     query: {
@@ -95,7 +95,7 @@ export function topicHeader(
 ): DetailHeader {
   const mark = topicMark(t)
   const owners = topicOwners(t)
-  const meta = ['Topic', agreedLine(t), owners.length ? `Owner ${owners.join(', ')}` : null]
+  const meta = [agreedLine(t), owners.length ? `Owner ${owners.join(', ')}` : null]
     .filter(Boolean)
     .join(' · ')
   return {
@@ -260,10 +260,10 @@ function DisagreementCard({
       {anyAction ? (
         <p className="topic-conflict__note">
           {settled
-            ? 'You can settle this. Retiring the learned item stops agents from seeing it.'
+            ? 'Retire the learned item and agents stop using it.'
             : conflictReview
-              ? `You can settle this. Agnes proposes keeping “${proposal!.title}”; you can edit it before saving, or reject it.`
-              : 'You can settle this. Keeping one retires the other, so agents stop using it.'}
+              ? `Agnes proposes keeping “${proposal!.title}”.`
+              : 'Keep one and the other is retired.'}
         </p>
       ) : null}
     </div>
@@ -295,7 +295,7 @@ function Row({
   )
 }
 
-const SOURCE_NOTE = 'Source of the answer above'
+const SOURCE_NOTE = 'Used by agents'
 
 const markOf = (
   m: { tone: Parameters<typeof StatusMark>[0]['tone']; label: string } | null | undefined,
@@ -472,7 +472,7 @@ export function topicSections(
         </p>
         <p className="topic-uses__bind">
           {use.agreed
-            ? 'Binding: agents follow this over anything they learned or read in documents, and cite it in their answers.'
+            ? 'Binding. Agents follow this over what they learned, and cite it.'
             : 'Agents use this for now and say it is not agreed yet.'}
         </p>
       </div>
@@ -547,12 +547,7 @@ export function topicSections(
       body: (
         <ul className="topic-rows">
           {packages.map((p) => (
-            <Row
-              key={p.slug}
-              href={p.href}
-              title={p.name}
-              detail="Data package that uses this definition"
-            />
+            <Row key={p.slug} href={p.href} title={p.name} detail="Data package" />
           ))}
         </ul>
       ),

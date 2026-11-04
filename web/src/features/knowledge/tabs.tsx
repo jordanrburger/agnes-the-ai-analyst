@@ -37,53 +37,25 @@ export type KnowledgePage =
   | 'documents'
 
 const PAGE_HEADERS: Record<KnowledgePage, { title: string; subtitle: string }> = {
-  all: {
-    title: 'Browse everything',
-    subtitle:
-      'Every definition, decision and learned item in one list. Filter by kind, subject or status.',
-  },
-  topics: {
-    title: 'Topics',
-    subtitle: 'One page per business idea: what it means, what was decided and the data behind it.',
-  },
-  definitions: {
-    title: 'Definitions',
-    subtitle: 'Metrics and glossary terms: what each number and word means.',
-  },
+  all: { title: 'All knowledge', subtitle: 'Every definition, decision and learned item.' },
+  topics: { title: 'Topics', subtitle: 'One page per business idea.' },
+  definitions: { title: 'Definitions', subtitle: 'What each metric and term means.' },
   answers: {
     title: 'Ready answers',
-    subtitle:
-      'Checked questions with a certified query, so agents answer them the same way every time.',
+    subtitle: 'Checked questions agents answer the same way every time.',
   },
-  models: {
-    title: 'Semantic models',
-    subtitle:
-      'How tables turn into metrics: the entities, dimensions and metrics each model defines.',
-  },
-  decisions: {
-    title: 'Decisions',
-    subtitle: 'What deciders agreed. Agents follow agreed decisions over anything they learned.',
-  },
-  memory: {
-    title: 'Learned',
-    subtitle: 'What Agnes picked up from conversations, and who each item applies to.',
-  },
-  review: {
-    title: 'Needs review',
-    subtitle: 'What is waiting on you in the subjects you curate or decide for.',
-  },
-  map: {
-    title: 'Map',
-    subtitle: 'Topics and the data they use. Pick one to open it.',
-  },
-  data: { title: 'Data', subtitle: 'Tables and data packages Agnes can query.' },
+  models: { title: 'Semantic models', subtitle: 'How tables turn into metrics.' },
+  decisions: { title: 'Decisions', subtitle: 'What was agreed. Agents follow these first.' },
+  memory: { title: 'Learned', subtitle: 'What Agnes picked up from conversations.' },
+  review: { title: 'Needs review', subtitle: 'What is waiting on you.' },
+  map: { title: 'Map', subtitle: 'Topics and the data they use.' },
+  data: { title: 'Data packages', subtitle: 'Tables Agnes can query.' },
   documents: { title: 'Documents', subtitle: 'Folders and files Agnes reads.' },
 }
 
 export function knowledgeHeader(page: KnowledgePage) {
   return {
     ...PAGE_HEADERS[page],
-    back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
     help: <KnowledgeHelp />,
   }
 }

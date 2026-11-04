@@ -136,15 +136,16 @@ describe('Knowledge', () => {
       'href',
       '/knowledge/definitions?kind=Model',
     )
-    expect(within(nav).getByRole('link', { name: 'Data' })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: 'Data packages' })).toHaveAttribute(
       'href',
       '/library?view=data',
     )
   })
 
-  it('lists semantic models as their own group', async () => {
-    mount('/knowledge/definitions')
+  it('lists semantic models on their own page, not among definitions', async () => {
+    mount('/knowledge/definitions?kind=Model')
     expect(await screen.findByText('Sales reporting')).toBeInTheDocument()
+    expect(screen.queryByText('Clear all')).not.toBeInTheDocument()
     expect(screen.getAllByText('Model').length).toBeGreaterThan(0)
   })
 

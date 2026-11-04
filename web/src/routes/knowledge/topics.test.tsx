@@ -185,7 +185,7 @@ describe('Knowledge home', () => {
     mount('/knowledge')
     expect(await screen.findByRole('heading', { name: 'Knowledge' })).toBeInTheDocument()
     expect(screen.getByLabelText('Search Knowledge')).toBeInTheDocument()
-    expect(screen.getByText(/A topic is one page per business idea/)).toBeInTheDocument()
+    expect(screen.getByText(/one page per business idea/)).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Start here' })).toBeInTheDocument()
     const arr = await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
     expect(
@@ -208,12 +208,12 @@ describe('Knowledge home', () => {
     )
   })
 
-  it('searches inside topics and points to Browse everything', async () => {
+  it('searches inside topics and points to All knowledge', async () => {
     mount('/knowledge')
     await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
     await userEvent.type(screen.getByLabelText('Search Knowledge'), 'plan FX')
     expect(await screen.findByRole('heading', { name: 'Topics' })).toBeInTheDocument()
-    const browse = screen.getAllByRole('link', { name: 'Browse everything' })
+    const browse = screen.getAllByRole('link', { name: 'All knowledge' })
     expect(browse.some((a) => a.getAttribute('href') === '/knowledge/all?q=plan%20FX')).toBe(true)
   })
 
@@ -239,7 +239,7 @@ describe('Needs review', () => {
 
   it('says so when nothing needs a member', async () => {
     mount('/knowledge/review')
-    expect(await screen.findByText(/Nothing needs you/)).toBeInTheDocument()
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument()
   })
 })
 
@@ -269,7 +269,7 @@ describe('Topic page', () => {
     canRetire = true
     mount('/knowledge/topics/fiscal-year')
     expect(await screen.findByRole('button', { name: 'Retire it' })).toBeInTheDocument()
-    expect(screen.getByText(/You can settle this/)).toBeInTheDocument()
+    expect(screen.getByText(/agents stop using it/)).toBeInTheDocument()
   })
 
   it('opens an item in a side panel and keeps you on the topic', async () => {

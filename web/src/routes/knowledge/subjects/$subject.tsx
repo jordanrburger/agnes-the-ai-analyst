@@ -112,7 +112,7 @@ function SubjectRoute() {
     () => [...inSubject].sort((a, b) => b.size - a.size || a.name.localeCompare(b.name)),
     [inSubject],
   )
-  const missing = !pending && inSubject.length === 0
+  const missing = !pending && !failed && inSubject.length === 0
   return (
     <IndexPage
       header={{

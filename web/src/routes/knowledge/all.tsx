@@ -46,7 +46,7 @@ export const Route = createFileRoute('/knowledge/all')({
 interface AllRow {
   sel: string
   href?: string
-  kind: 'Definition' | 'Decision' | 'Memory' | 'Data' | 'Document'
+  kind: 'Definition' | 'Decision' | 'Learned' | 'Data' | 'Document'
   kindLabel: string
   glyph: { kind: string; tone: string }
   title: string
@@ -57,7 +57,7 @@ interface AllRow {
   needsYou: boolean
 }
 
-const KIND_ORDER = ['Definition', 'Decision', 'Memory', 'Data', 'Document'] as const
+const KIND_ORDER = ['Definition', 'Decision', 'Learned', 'Data', 'Document'] as const
 
 const DATA_SECTIONS = new Set(['data_package', 'recipe'])
 
@@ -114,8 +114,8 @@ function useRows() {
       const sel = topicItemKey.memory(m.item.id)
       out.push({
         sel,
-        kind: 'Memory',
-        kindLabel: 'Memory',
+        kind: 'Learned',
+        kindLabel: 'Learned',
         glyph: { kind: 'memory', tone: 'memory' },
         title: m.title,
         summary: m.statement,

@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Knowledge",
+    "title": "Decisions",
     "chrome": "app",
     "guard": "knowledge_decisions",
     "admin": false

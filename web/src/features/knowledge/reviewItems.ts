@@ -25,27 +25,27 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   {
     id: 'conflicts',
     label: 'Conflicts and out of date',
-    hint: 'Two meanings in use, or a learned rule a decision replaced',
+    hint: 'Two meanings in use, or a rule a decision replaced',
   },
   {
     id: 'decisions',
     label: 'Decisions waiting',
-    hint: 'Recorded in your name, waiting for you to confirm',
+    hint: 'Recorded in your name. Confirm to make them binding.',
   },
   {
     id: 'questions',
     label: 'Open questions',
-    hint: 'Asked and not answered yet, in subjects you decide for',
+    hint: 'Asked in subjects you decide for',
   },
   {
     id: 'definitions',
     label: 'Your definitions',
-    hint: 'Definitions you own that nobody has reviewed, or that went out of date',
+    hint: 'Yours, not reviewed or out of date',
   },
   {
     id: 'learned',
     label: 'Learned, waiting for approval',
-    hint: 'Things Agnes picked up that a curator has to approve',
+    hint: 'A curator has to approve these',
   },
 ]
 
@@ -85,7 +85,7 @@ export function useReviewItems() {
           key: `p:${row.id}`,
           group: 'decisions',
           title: row.title,
-          sub: `${row.domain_name ?? 'Organization-wide'} · recorded by ${row.recorded_by ?? 'someone'} in your name`,
+          sub: row.domain_name ?? 'Organization-wide',
           href: decisionPath(row.id),
           action: 'Confirm',
           mark: 'you',
@@ -107,11 +107,11 @@ export function useReviewItems() {
           key: `f:${d.key}`,
           group: 'definitions',
           title: d.name,
-          sub:
-            d.review === 'out_of_date'
-              ? 'Out of date · check it still holds'
-              : 'Not reviewed · agree it or fix it',
-          href: `/knowledge/definitions?sel=${encodeURIComponent(d.key)}`,
+          sub: d.review === 'out_of_date' ? 'Out of date' : 'Not reviewed',
+          href:
+            d.kind === 'metric'
+              ? d.href.replace('/knowledge/definitions/metric/', '/metric-catalog/')
+              : `/knowledge/definitions?sel=${encodeURIComponent(d.key)}`,
           action: 'Review',
           mark: 'you',
         })

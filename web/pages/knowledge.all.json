@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Everything",
+    "title": "All knowledge",
     "chrome": "app",
     "guard": "knowledge",
     "admin": false
