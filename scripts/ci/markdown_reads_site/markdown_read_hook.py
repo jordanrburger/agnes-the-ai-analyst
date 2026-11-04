@@ -4,12 +4,16 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import FrameType
 
 DIR_VAR = "AGNES_MARKDOWN_READS_DIR"
 ROOT_VAR = "AGNES_MARKDOWN_READS_ROOT"
 TEST_VAR = "AGNES_MARKDOWN_READS_TEST"
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR
 _LISTING_EVENTS = frozenset({"os.listdir", "os.scandir"})
+_MACHINERY_FILES = ("<frozen importlib", "<frozen zipimport")
+_MACHINERY_MODULES = ("importlib", "_frozen_importlib", "zipimport", "pkgutil", "pkg_resources", "site", "_pytest")
+_MACHINERY_FRAME_DEPTH = 3
 
 
 def _is_read(args: tuple) -> bool:
@@ -26,6 +30,18 @@ def _names_markdown(target: object) -> bool:
     if isinstance(target, bytes):
         return target.endswith(b".md")
     return isinstance(target, str) and target.endswith(".md")
+
+
+def _called_by_machinery() -> bool:
+    frame: FrameType | None = sys._getframe(1)
+    for _ in range(_MACHINERY_FRAME_DEPTH):
+        if frame is None:
+            return False
+        module = frame.f_globals.get("__name__") or ""
+        if frame.f_code.co_filename.startswith(_MACHINERY_FILES) or module.split(".")[0] in _MACHINERY_MODULES:
+            return True
+        frame = frame.f_back
+    return False
 
 
 class Recorder:
@@ -60,13 +76,10 @@ class Recorder:
     def _record_listing(self, target: object) -> None:
         if target is None:
             target = "."
-        if not isinstance(target, (str, bytes)):
+        if not isinstance(target, (str, bytes)) or _called_by_machinery():
             return
         try:
-            absolute = os.path.abspath(os.fsdecode(target))
-            if absolute in {os.path.abspath(entry or os.curdir) for entry in sys.path if isinstance(entry, str)}:
-                return
-            relative = self._relative(absolute)
+            relative = self._relative(target)
         except (OSError, ValueError, TypeError):
             return
         if relative is not None:
