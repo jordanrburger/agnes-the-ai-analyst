@@ -158,26 +158,52 @@ def rewrite_stream(chunks: Iterator[bytes], resolve: Callable[[str], str | None]
     return generate()
 
 
-_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+def _destinations(tokens: Any, pattern: re.Pattern[str]) -> set[int]:
+    found: set[int] = set()
+    for token in tokens:
+        if token.type in ("link_open", "image"):
+            value = token.attrGet("href" if token.type == "link_open" else "src")
+            match = pattern.fullmatch(str(value or ""))
+            if match:
+                found.add(int(match.group(1)))
+        if token.children:
+            found |= _destinations(token.children, pattern)
+    return found
 
 
 def rewrite_markdown(text: str, resolve: Callable[[str], str | None]) -> str:
     if PREFIX not in text:
         return text
+    import uuid
+
     from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
-    protected: set[int] = set()
-    for token in make_markdown(math=bool(switch_value("artifact_web_editor"))).parse(text):
-        if token.type in ("fence", "code_block") and token.map:
-            protected.update(range(token.map[0], token.map[1]))
-
-    def swap(match: re.Match[str]) -> str:
-        return resolve(match.group(1)) or match.group(0)
-
-    return "".join(
-        line if index in protected else MARKER_TEXT.sub(swap, line) for index, line in enumerate(_LINE.findall(text))
-    )
+    matches = list(MARKER_TEXT.finditer(text))
+    if not matches:
+        return text
+    nonce = uuid.uuid4().hex
+    while nonce in text:
+        nonce = uuid.uuid4().hex
+    marked: list[str] = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        marked.append(text[cursor : match.start()])
+        marked.append(f"{PREFIX}rw-{nonce}-{index}")
+        cursor = match.end()
+    marked.append(text[cursor:])
+    pattern = re.compile(re.escape(f"{PREFIX}rw-{nonce}-") + r"(\d+)")
+    real = _destinations(make_markdown(math=bool(switch_value("artifact_web_editor"))).parse("".join(marked)), pattern)
+    out: list[str] = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        out.append(text[cursor : match.start()])
+        url = resolve(match.group(1)) if index in real else None
+        angled = match.start() > 0 and text[match.start() - 1] == "<" and text[match.end() : match.end() + 1] == ">"
+        out.append(url if url and not angled else match.group(0))
+        cursor = match.end()
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 def markers_in(text: str) -> list[str]:

@@ -339,3 +339,34 @@ def test_a_large_asset_fits_the_default_transfer_cap_and_an_archive_over_a_lower
     assert refused.status_code == 413
     detail = refused.json()["detail"]
     assert "max_transfer_bytes" in json.dumps(detail)
+
+
+def test_a_resumed_import_takes_over_a_pending_asset_its_killed_attempt_left(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    c, owner, importer = _env(state_backend, seeded_app_both, monkeypatch)
+    source = _source(c, owner)
+    archive = _export(c, owner, source["id"])
+    new = _post(c, importer, archive).json()["artifact_id"]
+    from src.repositories import artifact_assets_repo
+
+    sha = source["shas"]["new"]
+    outcome, row = artifact_assets_repo().reserve(
+        new,
+        sha,
+        size=len(source["bytes"]["new"]),
+        media_type="image/png",
+        media_class="image",
+        filename=None,
+        actor="admin1",
+        holder=f"import:{new}",
+        max_bytes=10**9,
+        max_count=100,
+        pending_ttl_s=21600,
+        lease_ttl_s=86400,
+    )
+    assert outcome == "created" and row["state"] == "pending"
+    assert _run(new)["status"] == "complete"
+    done = artifact_assets_repo().get(new, sha)
+    assert done["state"] == "ready" and done["generation"] != row["generation"]
+    assert store.objects[done["object_key"]] == source["bytes"]["new"]

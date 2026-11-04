@@ -222,3 +222,17 @@ def test_an_absurd_or_non_ascii_range_is_ignored_not_an_error(header):
 def test_an_empty_file_is_never_a_negative_range():
     assert choose_range("bytes=0-", None, 0, A) == ("full", 0, 0)
     assert choose_range(None, None, 0, A) == ("full", 0, 0)
+
+
+def test_markdown_rewrite_changes_real_destinations_and_leaves_code_and_text_alone():
+    sha = "ab" * 32
+    text = (
+        f"![real](agnes-asset:{sha})\n\n[doc]: agnes-asset:{sha}\n\nUse `agnes-asset:{sha}` or agnes-asset:{sha} "
+        f"in text.\n\n```\n![x](agnes-asset:{sha})\n```\n"
+    )
+    out = asset_refs.rewrite_markdown(text, lambda found: f"assets/{found}.png")
+    assert out.splitlines()[0] == f"![real](assets/{sha}.png)"
+    assert f"[doc]: assets/{sha}.png" in out
+    assert f"`agnes-asset:{sha}`" in out
+    assert f"or agnes-asset:{sha} in text" in out
+    assert f"```\n![x](agnes-asset:{sha})\n```" in out

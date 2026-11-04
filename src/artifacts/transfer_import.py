@@ -935,6 +935,9 @@ class _Replay:
                 guard=self.authorize,
             )
             return
+        if existing is not None and existing["state"] == "pending":
+            self.authorize()
+            repo.abandon_pending(self.artifact_id, entry.id)
         spool = asset_service.AssetSpool(configured["max_asset_bytes"])
         try:
             self.reader.stream_asset(FileRef(path=entry.path, sha256=entry.id, size=entry.size), spool)
