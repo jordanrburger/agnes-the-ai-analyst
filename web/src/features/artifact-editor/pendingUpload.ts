@@ -53,19 +53,21 @@ function find(editor: Editor, id: string): { pos: number; node: PmNode } | null 
 
 export function beginPending(editor: Editor, id: string, label: string): void {
   if (editor.isDestroyed) return
-  editor.chain().focus().insertContent({ type: PENDING_NODE, attrs: { id, label } }).run()
+  editor
+    .chain()
+    .setMeta('addToHistory', false)
+    .insertContentAt(editor.state.selection.to, { type: PENDING_NODE, attrs: { id, label } })
+    .run()
 }
 
 export function settlePending(editor: Editor, id: string, settled: Settled): void {
   if (editor.isDestroyed) return
   const at = find(editor, id)
   if (!at) return
-  const range = { from: at.pos, to: at.pos + at.node.nodeSize }
-  if (settled === null) {
-    const tr = editor.state.tr.delete(range.from, range.to).setMeta('addToHistory', false)
-    editor.view.dispatch(tr)
-    return
-  }
+  editor.view.dispatch(
+    editor.state.tr.delete(at.pos, at.pos + at.node.nodeSize).setMeta('addToHistory', false),
+  )
+  if (settled === null) return
   const content =
     'image' in settled
       ? { type: 'image', attrs: settled.image }
@@ -74,5 +76,5 @@ export function settlePending(editor: Editor, id: string, settled: Settled): voi
           text: settled.link.text,
           marks: [{ type: 'link', attrs: { href: settled.link.href } }],
         }
-  editor.chain().insertContentAt(range, content).run()
+  editor.chain().insertContentAt(at.pos, content).run()
 }

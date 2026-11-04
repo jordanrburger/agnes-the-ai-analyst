@@ -33,11 +33,29 @@ describe('an upload placeholder in the editor', () => {
     expect(serializeBody(editor)).toContain(`![shot](${MARKER})`)
   })
 
-  it('inserts nothing when the person undid the paste before the upload finished', () => {
+  it('inserts nothing when the person deleted the placeholder before the upload finished', () => {
     beginPending(editor, 'u1', 'shot.png')
-    editor.commands.undo()
+    editor.commands.setContent('Hello\n', { contentType: 'markdown' })
     settlePending(editor, 'u1', { image: { src: MARKER, alt: 'shot' } })
     expect(serializeBody(editor)).not.toContain('agnes-asset')
+  })
+
+  it('keeps the text that was selected and adds nothing to it when the upload fails', () => {
+    editor.commands.selectAll()
+    beginPending(editor, 'u1', 'shot.png')
+    settlePending(editor, 'u1', null)
+    expect(serializeBody(editor)).toContain('Hello')
+  })
+
+  it('leaves no placeholder behind when the finished insert is undone and redone', () => {
+    beginPending(editor, 'u1', 'shot.png')
+    settlePending(editor, 'u1', { image: { src: MARKER, alt: 'shot' } })
+    editor.commands.undo()
+    expect(JSON.stringify(editor.getJSON())).not.toContain('assetPending')
+    expect(serializeBody(editor)).not.toContain('agnes-asset')
+    editor.commands.redo()
+    expect(JSON.stringify(editor.getJSON())).not.toContain('assetPending')
+    expect(serializeBody(editor)).toContain(MARKER)
   })
 
   it('is removed without a trace when the upload fails', () => {
