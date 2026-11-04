@@ -32,7 +32,20 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets"})
+ASSET_ROOT = "assets"
+ASSET_EXTENSIONS = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "audio/mpeg": "mp3",
+    "audio/ogg": "ogg",
+}
+DEFAULT_MAX_ASSET_BYTES = 209715200
+_ASSET_PATH = re.compile(r"assets/([0-9a-f]{64})\.[a-z0-9]{1,5}")
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 MAX_ENTRIES = 100_000
@@ -285,9 +298,13 @@ class RelatedLink(_Model):
     kind: Literal["related", "space_member_of", "space_member"] = "related"
 
 
+def asset_path(sha256: str, media_type: str) -> str:
+    return f"{ASSET_ROOT}/{sha256}.{ASSET_EXTENSIONS.get(media_type, 'bin')}"
+
+
 class AssetEntry(_Model):
     id: Sha256
-    media_type: str
+    media_type: str = Field(max_length=100)
     size: int = Field(ge=0)
     path: str
     referenced_by: list[RevisionTarget] = Field(default_factory=list)
@@ -360,6 +377,8 @@ class Manifest(_Model):
             ):
                 if ref is not None:
                     yield role, ref
+        for asset in self.assets:
+            yield "asset", FileRef(path=asset.path, sha256=asset.id, size=asset.size)
         for projection in self.projections:
             yield "projection", projection
 
@@ -399,6 +418,7 @@ class TransferLimits:
     max_file_bytes: int
     max_manifest_bytes: int = MAX_MANIFEST_BYTES
     max_entries: int = MAX_ENTRIES
+    max_asset_bytes: int = DEFAULT_MAX_ASSET_BYTES
 
     @classmethod
     def from_config(cls) -> TransferLimits:
@@ -409,6 +429,7 @@ class TransferLimits:
             max_transfer_bytes=int(limits["max_transfer_bytes"]),
             max_file_bytes=int(limits["max_html_bytes"]),
             max_manifest_bytes=int(limits["max_transfer_manifest_bytes"]),
+            max_asset_bytes=int(limits["max_asset_bytes"]),
         )
 
 
@@ -483,6 +504,10 @@ class ArchiveWriter:
     @property
     def max_file_bytes(self) -> int:
         return self._max_file_bytes
+
+    @property
+    def max_bytes(self) -> int:
+        return self._max_bytes
 
     def add_bytes(self, path: str, data: bytes, *, compress: bool = True, file_cap: int | None = None) -> FileRef:
         return self.add_stream(path, (data,), compress=compress, file_cap=file_cap)
@@ -916,10 +941,15 @@ def check_consistency(manifest: Manifest) -> None:
     home = pages.get(HOME_PAGE_ID)
     if home is None or home.trashed:
         raise _inconsistent("the archive has no live home page")
-    if manifest.assets:
-        raise ArchiveInvalid(
-            "this server cannot read archives that carry assets", reason="unsupported_capability", member="assets"
-        )
+    _unique("asset id", [a.id for a in manifest.assets])
+    if manifest.assets and "assets" not in manifest.required_capabilities:
+        raise _inconsistent("the archive carries assets but does not declare the assets capability")
+    for asset in manifest.assets:
+        found = _ASSET_PATH.fullmatch(asset.path)
+        if found is None or found.group(1) != asset.id:
+            raise ArchiveInvalid(
+                f"{asset.path} is not the canonical path of asset {asset.id[:12]}", reason="bad_path", member=asset.path
+            )
     _canonical_cover(manifest.artifact.cover, ".agnes/")
     numbers: dict[str, set[int]] = {page_id: set() for page_id in pages}
     for revision in manifest.revisions:
@@ -1067,7 +1097,7 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
                 fh,
                 by_name[file_path],
                 size,
-                file_cap=limits.max_file_bytes,
+                file_cap=limits.max_asset_bytes if role == "asset" else limits.max_file_bytes,
                 budget=budget,
                 text=role in _TEXT_ROLES,
                 keep=False,

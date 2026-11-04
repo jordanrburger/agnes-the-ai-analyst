@@ -2354,7 +2354,11 @@ def export_cmd(
         try:
             manifest = transfer.validate_archive(
                 partial,
-                transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT),
+                transfer.TransferLimits(
+                    max_transfer_bytes=_EXPORT_READ_LIMIT,
+                    max_file_bytes=_EXPORT_READ_LIMIT,
+                    max_asset_bytes=_EXPORT_READ_LIMIT,
+                ),
             )
         except transfer.ArchiveInvalid as exc:
             typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)

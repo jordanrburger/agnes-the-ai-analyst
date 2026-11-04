@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import fcntl
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import tempfile
+import threading
 import time
 import unicodedata
 import uuid
@@ -56,6 +58,7 @@ MAX_TEXT = 300
 BUSY_RETRY_SECONDS = 60
 RENEW_EVERY = 8
 RENEW_BYTES = 32 << 20
+HEARTBEAT_S = 60
 SCAN_CEILING = 20000
 ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
@@ -354,6 +357,34 @@ def _unsupported_content(manifest: Manifest) -> list[str]:
     return items
 
 
+def _check_assets(manifest: Manifest) -> None:
+    if not manifest.assets:
+        return
+    from src.artifacts import assets as asset_service
+
+    configured = asset_service.limits()
+    for asset in manifest.assets:
+        if asset.size == 0:
+            raise ArchiveInvalid(f"asset {asset.id[:12]} is empty", reason="unstorable", member=asset.path)
+    if len(manifest.assets) > configured["max_assets_per_artifact"]:
+        raise ArtifactError(
+            "asset_count_exceeded",
+            413,
+            f"the archive holds {len(manifest.assets)} uploaded files; one artifact keeps at most "
+            f"{configured['max_assets_per_artifact']}",
+            hint="raise artifacts.limits.max_assets_per_artifact in /admin/server-config",
+        )
+    total = sum(asset.size for asset in manifest.assets)
+    if total > configured["max_asset_bytes_per_artifact"]:
+        raise ArtifactError(
+            "asset_quota_exceeded",
+            413,
+            f"the archive's uploaded files are {total} bytes; one artifact keeps at most "
+            f"{configured['max_asset_bytes_per_artifact']}",
+            hint="raise artifacts.limits.max_asset_bytes_per_artifact in /admin/server-config",
+        )
+
+
 def validate_importable(svc: Any, manifest: Manifest) -> None:
     from src.artifacts.service import ArtifactsService as Svc
 
@@ -435,6 +466,7 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
     unsupported = _unsupported_content(manifest)
     if unsupported:
         raise UnsupportedContent(unsupported)
+    _check_assets(manifest)
     for comment in manifest.comments:
         where = f"comments[{comment.id}]"
         _guard(
@@ -714,6 +746,16 @@ class ArchiveReader:
             )
         return data or b""
 
+    def stream_asset(self, ref: FileRef, spool: Any) -> None:
+        info = self._names[unicodedata.normalize("NFC", ref.path)]
+        for chunk in transfer._entry_chunks(self._handle, info, self.size):
+            spool.write(chunk)
+        spool.close()
+        if spool.size != ref.size or spool.sha256 != ref.sha256:
+            raise ArchiveInvalid(
+                f"{ref.path} no longer matches its checksum", reason="checksum_mismatch", member=ref.path
+            )
+
     def close(self) -> None:
         self._zip.close()
         self._handle.close()
@@ -818,6 +860,7 @@ class _Replay:
 
     def run(self) -> None:
         self.reset_unfinished()
+        self.assets()
         self.set_phase("versions")
         self.versions()
         self.set_phase("pages")
@@ -829,6 +872,88 @@ class _Replay:
         self.comments()
         self.set_phase("decisions")
         self.decisions()
+
+    @contextlib.contextmanager
+    def heartbeat(self) -> Iterator[None]:
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(HEARTBEAT_S):
+                try:
+                    self.renew()
+                except (ArtifactError, sa.exc.SQLAlchemyError):
+                    return
+
+        worker = threading.Thread(target=beat, daemon=True)
+        worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.join(timeout=5)
+
+    def authorize(self, conn: Any = None) -> None:
+        if conn is not None:
+            self.ctx.fence(conn)
+            return
+        with self.repo.engine.begin() as own:
+            self.ctx.fence(own)
+
+    def assets(self) -> None:
+        entries = sorted(self.manifest.assets, key=lambda a: a.id)
+        if not entries:
+            return
+        from src.artifacts import asset_refs
+
+        repo = asset_refs.assets_repo()
+        if repo is None:
+            raise ArtifactError("asset_unavailable", 409, "uploaded files cannot be stored on this backend")
+        self.set_phase("assets")
+        for entry in entries:
+            self.import_asset(repo, entry)
+
+    def import_asset(self, repo: Any, entry: transfer.AssetEntry) -> None:
+        from src.artifacts import assets as asset_service
+
+        holder = f"import:{self.artifact_id}"
+        configured = asset_service.limits()
+        existing = repo.get(self.artifact_id, entry.id)
+        if existing is not None and existing["state"] == "ready":
+            repo.reserve(
+                self.artifact_id,
+                entry.id,
+                size=int(existing["size"]),
+                media_type=existing["media_type"],
+                media_class=existing["media_class"],
+                filename=existing.get("filename"),
+                actor=self.ctx.owner_user_id,
+                holder=holder,
+                max_bytes=configured["max_asset_bytes_per_artifact"],
+                max_count=configured["max_assets_per_artifact"],
+                pending_ttl_s=asset_service.PENDING_TTL_S,
+                lease_ttl_s=asset_service.LEASE_TTL_S,
+                guard=self.authorize,
+            )
+            return
+        if existing is not None and existing["state"] == "pending":
+            repo.abandon_pending(self.artifact_id, entry.id, int(existing["generation"]), self.authorize)
+        spool = asset_service.AssetSpool(configured["max_asset_bytes"])
+        try:
+            self.reader.stream_asset(FileRef(path=entry.path, sha256=entry.id, size=entry.size), spool)
+            with self.heartbeat():
+                asset_service.upload(
+                    artifact_id=self.artifact_id,
+                    actor_id=self.ctx.owner_user_id,
+                    spool=spool,
+                    filename=None,
+                    authorize=self.authorize,
+                    store=self.svc.store,
+                    assets=repo,
+                    holder=holder,
+                )
+        finally:
+            spool.discard()
+        self.renew()
 
     def resolve_systems(self, version: transfer.RevisionEntry) -> dict[str, Any]:
         from src.artifacts.service import RefChange

@@ -6639,8 +6639,18 @@ binary archive.
   `/\:*?"<>|` and control or format characters replaced or removed, no leading
   dot or trailing dot or space, at most 120 bytes, device names such as `CON`
   prefixed, unique case-insensitively with a numeric suffix, and `Home` and
-  `README` reserved for the generated files. `assets/` is reserved and empty
-  (inline `data:` images stay valid). `.agnes/manifest.json` is the machine part
+  `README` reserved for the generated files. `assets/<sha256>.<ext>` holds
+  every uploaded asset the selected revisions use (`history` scope: all
+  retained revisions; `current`: only the displayed ones), stored without
+  compression and written from the object store while the export holds a
+  one-hour asset lease taken right after the database snapshot (a row that is
+  no longer ready fails the export as `409 export_incomplete`). The manifest's
+  `assets[]` lists id, server-sniffed media type, size, canonical path and
+  `referenced_by` (informational); a non-empty list adds the required
+  capability `assets`; schema stays 3. Reading files rewrite `agnes-asset:`
+  markers to relative `assets/...` paths when `link_rewrite` is `projections`
+  (not inside fenced code); the canonical revision files keep the markers.
+  Inline `data:` images stay valid. `.agnes/manifest.json` is the machine part
   (strict pydantic models, unknown keys refused) and
   `.agnes/history/<page-id>/v<NNNNNN>/index.html|source.md|queries.json|cover.<ext>`
   holds every exported revision, where `<page-id>` is `home` for the main
@@ -6774,7 +6784,11 @@ binary archive.
   duplicate or case- or normalization-colliding names, undeclared or missing
   files in `.agnes/` or `assets/`, files not at their canonical path, bad
   checksums of the history, and invalid UTF-8 in the HTML, source and queries
-  files by role. Every file outside `.agnes/` and `assets/` must be listed in
+  files by role. Every asset must be declared in `assets[]` at
+  `assets/<its sha256>.<ext>` with a matching size and sha256 (capped by
+  `max_asset_bytes`, not `max_html_bytes`); an `assets/` member the manifest
+  does not declare is refused, and `assets[]` without the `assets` capability
+  is inconsistent. Every file outside `.agnes/` and `assets/` must be listed in
   `projections[]` with a matching sha256: a changed, missing or added reading
   file is refused as `422 edited_projection` listing the paths (the import
   restores from the history, so an edit would be lost; re-export or remove the
@@ -6811,6 +6825,15 @@ in the `artifacts-import` background job; `GET /api/artifacts/imports/{id}`
 returns `{import_state, phase, progress, error, report}` for the person who started it
 only.
 
+- **Assets.** Before any revision is written the importer streams each `assets/`
+  member through a spool file into the object store (never into memory), decides
+  the media type again from the bytes, and enters it through the same reservation
+  as an upload (count and size quotas, a lease named `import:<artifact id>`, idempotent
+  when a retried run finds it ready). `referenced_by` is ignored: references are
+  rebuilt by publishing the imported revisions, which record the markers their
+  content uses. An archive over the asset quotas is refused at accept time as
+  `413 asset_count_exceeded` or `asset_quota_exceeded`; a failed run is purged with
+  the rest of the import. The run lease is renewed while an asset is stored.
 - **Replayed from the history.** The importer reads only `.agnes/` (the reading
   files are checked for edits, then ignored): `home` revisions become the main
   versions and `ap_...` pages become Pages. Content this version cannot hold yet

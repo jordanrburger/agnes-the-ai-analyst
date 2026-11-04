@@ -1141,6 +1141,7 @@ class ArtifactsService:
         if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
             raise ImportMismatch(f"v{imported.original_number} no longer matches the checksum in the archive")
         revision_links = prepare_links(source_bytes)
+        revision_assets = asset_refs.prepare(artifact_id, document.html)
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
@@ -1221,6 +1222,7 @@ class ArtifactsService:
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
                 record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
+                asset_refs.record(conn, artifact_id, home_page_id(artifact_id), number, revision_assets)
                 if queries is not None:
                     self.repo.set_version_queries(
                         conn,
