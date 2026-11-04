@@ -26,18 +26,25 @@ const STATUSES = [
   },
 ] as const
 
-export function KnowledgeHelp() {
+export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <IconButton
-        label="How Knowledge works"
-        variant="invisible"
-        size="small"
-        onClick={() => setOpen(true)}
-      >
-        <InfoIcon aria-hidden size={16} />
-      </IconButton>
+      {labelled ? (
+        <Button type="button" variant="invisible" size="small" onClick={() => setOpen(true)}>
+          <InfoIcon aria-hidden size={16} />
+          How Knowledge works
+        </Button>
+      ) : (
+        <IconButton
+          label="How Knowledge works"
+          variant="invisible"
+          size="small"
+          onClick={() => setOpen(true)}
+        >
+          <InfoIcon aria-hidden size={16} />
+        </IconButton>
+      )}
       <DialogShell
         open={open}
         title="How Knowledge works"
@@ -63,8 +70,8 @@ export function KnowledgeHelp() {
           ))}
         </ul>
         <p>
-          A number on a tab counts what’s waiting on you. Your own work, like confirming or
-          deciding, is in <AppLink href="/inbox">Inbox</AppLink>.
+          Anything waiting on you, like confirming a decision or settling a conflict, is listed at
+          the top of Knowledge and in <AppLink href="/inbox">Inbox</AppLink>.
         </p>
       </DialogShell>
     </>

@@ -47,7 +47,12 @@ export interface DisplayField {
 export interface DisplayMenuProps {
   layout?: DisplayLayoutChoice
   ordering?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
-  grouping?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
+  grouping?: {
+    items: readonly DisplayChoice[]
+    value: string
+    onChange: (next: string) => void
+    label?: string
+  }
   fields?: {
     label: string
     items: readonly DisplayField[]
@@ -169,7 +174,7 @@ function DisplayMenuBody({
             </Row>
           )}
           {grouping && (
-            <Row id="display-grouping" label="Grouping">
+            <Row id="display-grouping" label={grouping.label ?? 'Grouping'}>
               <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-grouping"

@@ -25,6 +25,7 @@ interface TopicsSearch {
   q?: string
   status?: string
   flag?: string
+  area?: string
 }
 
 const str = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
@@ -34,7 +35,13 @@ export const Route = createFileRoute('/knowledge/topics/')({
     const q = str(raw.q)
     const status = str(raw.status)
     const flag = str(raw.flag)
-    return { ...(q ? { q } : {}), ...(status ? { status } : {}), ...(flag ? { flag } : {}) }
+    const area = str(raw.area)
+    return {
+      ...(q ? { q } : {}),
+      ...(status ? { status } : {}),
+      ...(flag ? { flag } : {}),
+      ...(area ? { area } : {}),
+    }
   },
   component: TopicsRoute,
 })
@@ -92,6 +99,7 @@ function TopicsRoute() {
   const [selection, setSelection] = useState<FacetSelection>(() => ({
     ...(search.status ? { status: [search.status] } : {}),
     ...(search.flag ? { flag: [search.flag] } : {}),
+    ...(search.area ? { area: [search.area] } : {}),
   }))
   const navigate = Route.useNavigate()
   const views = useKnowledgeViews('topics')
