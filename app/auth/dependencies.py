@@ -708,11 +708,6 @@ def is_chat_session_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
 
 
-def is_agent_carried_credential(request: Request) -> bool:
-    _token, payload = _request_credential(request)
-    return is_chat_session_credential(request) or payload.get("scope") == "mcp-oauth"
-
-
 def is_mcp_connector_credential(request: Request) -> bool:
     _token, payload = _request_credential(request)
     return bool(

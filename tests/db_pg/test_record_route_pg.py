@@ -237,6 +237,41 @@ def test_an_artifacts_real_query_manifest_names_its_tables_and_metrics(repo, mon
     assert service().head_dependencies({"id": "a"})["tables"] == ["orders"]
 
 
+def test_type_only_search_gives_the_same_answer_through_either_evidence_test(repo, monkeypatch):
+    from src.sharepoint_access.scope import AnyEvidenceSql, ReadScope, Sql
+
+    _route_on()
+    readable = _artifact(title="Readable one")
+    hidden = _artifact(title="Hidden one")
+    _table("orders")
+    _share(readable, READER)
+    _grant_table("orders", READER)
+    _force_queries(monkeypatch, {hidden: {"tables": ["orders"]}})
+    _sweep()
+
+    def listed() -> dict[str, list[str]]:
+        scope = read_scope_for_user(_user(READER))
+        return {t: sorted(s["id"] for s in repo.search(scope, type=t)["subjects"]) for t in ("artifact", "table")}
+
+    with_join = listed()
+    assert _node("artifact", readable) in with_join["artifact"]
+    assert _node("artifact", hidden) not in with_join["artifact"]
+    assert with_join["table"] == [_node("table", "orders")]
+
+    def correlated(_self, vis_ec):
+        return AnyEvidenceSql(
+            test="EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)"
+            f" OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})"
+        )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ReadScope, "any_evidence_sql", correlated)
+        assert listed() == with_join
+
+    _write_config(False, extra="  record_route: true\n")
+    assert read_scope_for_user(_user(READER)).any_evidence_sql(Sql("TRUE", {})).cte == ""
+
+
 def test_a_metric_is_read_only_with_every_table_it_names(repo):
     from src.source_anchors import read_kind
 

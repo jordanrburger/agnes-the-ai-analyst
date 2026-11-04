@@ -7872,7 +7872,7 @@ returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "
 is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
 `stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
 `{"kind": "table"|"metric"|"artifact", "allow_large_delete": false}`; `allow_large_delete`
-needs `kind`. `403 agent_credential_refused` for a chat or MCP connector token, `409
+needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
 graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
 

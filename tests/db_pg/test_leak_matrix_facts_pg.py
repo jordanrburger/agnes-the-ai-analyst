@@ -511,7 +511,7 @@ def test_the_reconcile_route_refuses_a_token_an_agent_carries(anchored_matrix, s
         headers=_bearer(token),
     )
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "agent_credential_refused"
+    assert r.json()["detail"]["code"] == "sandbox_credential_not_allowed"
     assert _subject_of("table:id:refused_table") is None
 
 

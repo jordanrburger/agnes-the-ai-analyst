@@ -2283,6 +2283,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
+        any_evidence = scope.any_evidence_sql(vis_ec)
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2409,16 +2410,15 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                 )
             ),
-            visible AS (
+            {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
-                FROM candidates cand
+                FROM candidates cand{any_evidence.join}
                 WHERE {revealed_visible}
                    OR (
                         NOT {str(all_evidence).upper()}
                         AND (
-                            EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)
-                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})
+                            {any_evidence.test}
                         )
                    )
                    OR (

@@ -89,6 +89,13 @@ def _and(*clauses: str) -> str:
     return " AND ".join(kept)
 
 
+@dataclass(frozen=True)
+class AnyEvidenceSql:
+    test: str
+    cte: str = ""
+    join: str = ""
+
+
 @dataclass(frozen=True, eq=False)
 class ReadScope:
     principal: Any
@@ -607,6 +614,20 @@ class ReadScope:
             " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
             f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
             {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
+        )
+
+    def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
+        reads = self._anchor_reads
+        if not reads.exist or reads.disabled or self.all_evidence:
+            return AnyEvidenceSql(
+                test="EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)\n"
+                f"                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})"
+            )
+        return AnyEvidenceSql(
+            cte=f"any_evidence AS (SELECT subject_id FROM counted_claims UNION "
+            f"SELECT ec.subject_id FROM endpoint_claims ec WHERE {vis_ec}),\n            ",
+            join=" LEFT JOIN any_evidence ae ON ae.subject_id = cand.subject_id",
+            test="ae.subject_id IS NOT NULL",
         )
 
     def source_record_urls(self, conn: Any, rows: Iterable[Any]) -> dict[str, str]:

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.auth.access import require_admin
-from app.auth.dependencies import is_agent_carried_credential
+from app.auth.dependencies import is_agent_surface_credential, refuse_agent_surface_credential
 from src.audit_helpers import identity_for_audit, log_safe
 from src.db_pg import get_engine
 from src.record_route import RECORD_KINDS, RecordReconcileBusy, RecordRouteOff, run_reconcile
@@ -172,15 +172,9 @@ def graph_records_reconcile(
     payload = body or RecordReconcileRequest()
     user_id, _email = identity_for_audit(user)
     audit = {"kind": payload.kind, "allow_large_delete": payload.allow_large_delete}
-    if is_agent_carried_credential(request):
+    if is_agent_surface_credential(request):
         log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.agent_credential")
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "agent_credential_refused",
-                "hint": "Run this from an admin's own CLI or browser session, not from a chat or an MCP connector.",
-            },
-        )
+    refuse_agent_surface_credential(request)
     source_anchors_repo()
     kinds = (payload.kind,) if payload.kind else RECORD_KINDS
     try:
