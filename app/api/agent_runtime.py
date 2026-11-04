@@ -142,6 +142,7 @@ from src.agent_runs import (
     failure_attention_reason,
     needs_attention,
     public_end_detail,
+    public_review,
     run_report,
     summarize_answer,
     unattended_denial_outcome,
@@ -1636,6 +1637,7 @@ def _serialize_run(
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "review": _shown_review(row),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
@@ -1660,7 +1662,15 @@ _WITHHELD_RUN_FIELDS = (
     "end_reason",
     "compactions",
     "end_detail",
+    "review",
 )
+
+
+def _shown_review(row: dict[str, Any]) -> dict[str, Any] | None:
+    from connectors.llm.routing import routing_enabled
+
+    review = public_review(row)
+    return review if review is not None and routing_enabled() else None
 
 
 def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
@@ -1786,6 +1796,22 @@ class AgentRunEndDetailOut(BaseModel):
     sandbox_restarts: int | None = None
 
 
+class AgentRunReviewOut(BaseModel):
+    """The run review of the run's answer (`agents.run_review`), shown while the
+    `llm_model_routing` switch is on. Never the reviewer's reasons."""
+
+    status: Literal["reviewed", "failed", "skipped"] = Field(
+        description="`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed."
+    )
+    verdicts: list[Literal["approve", "revise"]] = Field(
+        description="Each review's verdict in order: the first on the proposed answer, a second on the revised one."
+    )
+    revised: bool = Field(description="The delivered answer is the revision the first review asked for.")
+    reviewer: str | None = Field(default=None, description="The model that reviewed the answer.")
+    cost_usd: float = Field(description="What the reviewer's calls cost; part of the run's `cost_usd`.")
+    duration_ms: int
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1818,6 +1844,7 @@ class AgentRunOut(BaseModel):
     end_reason: EndReasonName | None = None
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    review: AgentRunReviewOut | None = None
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False

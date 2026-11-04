@@ -7,6 +7,7 @@ import {
   dateTime,
   FacetChips,
   FacetFilter,
+  FactList,
   Note,
   relativeAgo,
   RowActions,
@@ -27,6 +28,7 @@ import { agentDisplayName, answerHref, type AgentIndexRow } from './model'
 import { Transcript } from './Transcript'
 import { elapsed } from './when'
 import { formatUsd } from '../../patterns/numberFormat'
+import { reviewFacts, reviewNote } from './review'
 
 export const runLabel = (status: string, reportKind?: ReportKind | null) =>
   runStatus(status, reportKind).label
@@ -65,7 +67,8 @@ export function runRow(
     id: r.id,
     tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind).tone,
     title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind)),
-    context: source,
+    context:
+      [source, r.review ? reviewNote(r.review) : null].filter(Boolean).join(' · ') || undefined,
     detail: r.content_withheld
       ? 'Details are private to whoever ran it'
       : isFailed(r.status)
@@ -221,6 +224,7 @@ export function RunDrawer({
           ? (run.fix?.href ?? chat)
           : null
     const took = duration(run.duration_ms)
+    const reviewTook = run.review ? duration(run.review.duration_ms) : null
     const total = view.total && view.total >= siblings.length ? view.total : undefined
     const statusLine = [
       labelOf(run),
@@ -378,6 +382,13 @@ export function RunDrawer({
       >
         <div className="run-drawer" ref={onDialogHost}>
           {outcome}
+          {run.review ? (
+            <FactList
+              layout="columns"
+              label="Review of its answer"
+              facts={reviewFacts(run.review, reviewTook)}
+            />
+          ) : null}
           <h3 className="run-drawer__heading">Conversation</h3>
           {run.content_withheld ? (
             <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>

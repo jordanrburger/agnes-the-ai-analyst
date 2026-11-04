@@ -10627,6 +10627,16 @@ def register_foundation_tools(
         this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
+        A run whose answer went through the agent's run review carries
+        ``review``: ``status`` (``reviewed``, or ``failed``/``skipped`` when the
+        answer was delivered unreviewed), ``verdicts`` (``approve``/``revise``,
+        the first on the proposed answer, a second on the revision),
+        ``revised`` (the delivered answer is the revision the review asked
+        for), the ``reviewer`` model and its ``cost_usd`` (part of the run's
+        cost). It is null for a run that was not reviewed, for a run that
+        failed or was cancelled, for a run whose content is withheld, and
+        while model routing is off.
+
         Args:
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
@@ -10669,7 +10679,9 @@ def register_foundation_tools(
         context compactions it went through (null only for runs recorded
         before this was tracked); ``end_detail`` holds the engine's closed-vocabulary
         facts behind both (stop reason, turn count, pending background
-        tasks), never message text.
+        tasks), never message text. ``review`` is the run review of its
+        answer, as on ``agent_runs``: verdicts, whether it was revised, the
+        reviewer model and its cost, never the reviewer's reasons.
 
         The run's ``session_id`` (set once the run reached a session, including
         a scheduled or trigger-fired run) lists and fetches the files it wrote
