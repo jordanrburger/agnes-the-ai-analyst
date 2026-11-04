@@ -519,13 +519,14 @@ def test_a_full_inbox_reads_the_pending_total_once_per_interval_and_again_after_
     assert len(reads) == 2
 
 
-def test_a_process_without_a_recent_total_refuses_while_another_thread_reads(monkeypatch, otlp_client):
+def test_a_request_waits_for_a_read_in_progress_and_gives_up_as_busy(monkeypatch, otlp_client):
     from src.session_telemetry import inbox
 
     monkeypatch.setattr(inbox, "_pending", 0)
     monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
-    with inbox._pending_read:
-        assert inbox.inbox_is_full(1) is True
+    monkeypatch.setattr(inbox, "_PENDING_READ_TIMEOUT_MS", 10)
+    with inbox._pending_read, pytest.raises(TimeoutError):
+        inbox.inbox_is_full(1)
     assert inbox.inbox_is_full(1) is False
 
 
