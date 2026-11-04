@@ -78,7 +78,7 @@ def _spool(data: bytes) -> asset_service.AssetSpool:
     return spool
 
 
-def _upload(aid: str, data: bytes, store, *, authorize=lambda: None, now=None):
+def _upload(aid: str, data: bytes, store, *, authorize=lambda *_: None, now=None):
     spool = _spool(data)
     try:
         return asset_service.upload(
@@ -605,7 +605,7 @@ def test_the_switch_going_off_between_the_body_and_the_reservation_reserves_noth
     try:
         with pytest.raises(ArtifactError) as refused:
             asset_service.upload(
-                artifact_id=aid, actor_id="analyst1", spool=spool, filename=None, authorize=lambda: None, store=store
+                artifact_id=aid, actor_id="analyst1", spool=spool, filename=None, authorize=lambda *_: None, store=store
             )
     finally:
         spool.discard()
@@ -825,7 +825,7 @@ def test_an_editor_revoked_while_waiting_for_the_artifact_lock_cannot_mutate(
     )
     assert outcome == "created"
 
-    def refuse() -> None:
+    def refuse(*_) -> None:
         raise ArtifactError("insufficient_level", 403, "revoked")
 
     with pytest.raises(ArtifactError):
