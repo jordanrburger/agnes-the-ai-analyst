@@ -710,10 +710,29 @@ def test_final_cli_green_records_the_last_green_and_no_verdict_names_the_stage(t
     assert (
         (out / "summary.md")
         .read_text(encoding="utf-8")
-        .startswith(f"## Release regression {CANDIDATE.tag}: no verdict (S1)")
+        .startswith(f"## Release regression {CANDIDATE.tag}: the tests did not run, no verdict (S1)")
     )
     assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=NO_VERDICT", "telemetry_status=error"]
     assert not (out / "last-green.json").exists()
+
+
+def test_final_a_candidate_not_ready_names_only_s0_and_says_the_tests_did_not_run(tmp_path, monkeypatch):
+    root = tmp_path / "stages"
+    detail = "the check that the candidate carries the release regression (failure)"
+    _write(root / "s0" / "readiness.json", {"ok": False, "detail": detail})
+    code, out, _ = _run_verdict(root, tmp_path / "o", monkeypatch)
+    assert code == 0
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["verdict"] == "NO_VERDICT"
+    assert result["unfinished"] == [f"S0: not ready: {detail}"]
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert summary.startswith(f"## Release regression {CANDIDATE.tag}: the tests did not run, no verdict (S0)")
+    assert "Tests: not run on the candidate." in summary
+    assert "Regression (RED)" not in summary
+    payload = json.loads((out / "slack.json").read_text(encoding="utf-8"))
+    assert payload["text"].endswith("the tests did not run, no verdict (S0)")
+    blob = json.dumps(payload)
+    assert "RED" not in blob and "Regression" not in blob and "S1:" not in blob and "S3:" not in blob
 
 
 def test_final_without_the_upgrade_check_a_missing_s2_record_is_not_unfinished(tmp_path):
