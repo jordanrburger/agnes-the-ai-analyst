@@ -56,9 +56,9 @@ each artifact publishes its entities and connections as part of publishing.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
-- **Tickets 14 and 15 wait on evidence.** Ticket 14 is the exact-answers tool, and it isn't sized until the Knowledge
-  Graph Coordinator's measure reports. Ticket 15 is attributes on relationships and number types, and it waits on ticket
-  14's results.
+- **Tickets 14, 15 and 16 wait on evidence.** Ticket 16 is the Knowledge Graph Coordinator's measure, so the frontier
+  query lists it, but nobody else should pick it up. Ticket 14 is the exact-answers tool, blocked by 16 and not sized
+  until 16 reports. Ticket 15 is attributes on relationships and number types, blocked by 14.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).

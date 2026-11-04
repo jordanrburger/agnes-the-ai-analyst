@@ -2,10 +2,11 @@
 
 Type: task
 Status: open
-Blocked by: the Knowledge Graph Coordinator's measure (see Results)
+Blocked by: 16
 
-**Don't size or start this yet.** The Knowledge Graph Coordinator owns the question and the measure. This map owns the
-tool build. The ticket's size depends on the measure's results.
+**Don't size or start this yet.** The Knowledge Graph Coordinator owns the question and the measure
+([ticket 16](16-exact-answers-measure.md)). This map owns the tool build. The ticket's size depends on the measure's
+results.
 
 ## Question
 
@@ -71,12 +72,6 @@ include a real non-admin (a paused admin doesn't count, as in ticket 10):
   Postgres pool. A new tool that scans at this scale carries the same risk. The build has to say how many can run at once
   and what protects the pool.
 - If reads on document-mode instances need ticket 13's fix first, this ticket says so once the measure reports.
-
-## Results
-
-Waiting on the Knowledge Graph Coordinator: about 15 real questions with known answers, on a synthetic graph at scale, with
-no LLM spend. Per-question verdicts and timings go here, in the form ticket 07 uses. The questions are written generically.
-Customer names and their own questions stay in that coordinator's state folder.
 
 ## Not in this ticket
 

@@ -31,8 +31,13 @@ It also touches ticket 03 (the core ontology) and ticket 04 (how a new attribute
 already extracted won't gain relationship attributes without a new pass, and ticket 08 makes any such pass an admin's
 choice with the cost shown.
 
-## How to decide
+## Recommendation for Jordan (not a decision)
 
-Wait for ticket 14's results. If the questions that fail do so only because the tool is missing, this can stay small or be
-closed. If they fail because the numbers were never extracted, or were extracted as text, this ticket decides how they get
-in.
+This is provisional until the measure in ticket 16 reports:
+
+1. **If the questions fail only because the tool is missing,** close this ticket and change nothing in the ontology.
+2. **If they fail because the numbers were never extracted, or were extracted as text,** declare types and relationship
+   attributes only for what those questions need. Add them after ticket 04's fix, and fill them through an admin-approved
+   run with the cost shown (ticket 08).
+3. **If an instance is already due a paid re-extraction before then,** that run is the one case worth deciding early,
+   because adding these later probably means a second paid pass. Decide it as a go or no-go on that run, with its cost.
