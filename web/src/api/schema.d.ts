@@ -9812,7 +9812,10 @@ export interface paths {
          *     cleanly — never a job that fails later in a worker — with ``409
          *     facts_extraction_disabled`` when either of the stage's two switches
          *     (``extraction.facts.enabled``, ``graph.enabled``) is off; see
-         *     :func:`_facts_extraction_readiness`.
+         *     :func:`_facts_extraction_readiness`. ``doc_ids`` runs with
+         *     ``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the
+         *     daily spend cap stops extraction. ``reread`` needs a matching
+         *     ``confirm_documents``; see :class:`FactsExtractionRunOptions`.
          *
          *     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
          *     #67) idempotency key (:func:`_facts_extraction_idempotency_key`),
@@ -26399,8 +26402,8 @@ export interface paths {
          *     Stateless like ``entity_builder`` — a model has no row until *Save*
          *     (``POST /api/semantic-models/apply``), so the draft travels in the
          *     request and nothing here reads or writes ``semantic_models``. Open to
-         *     anyone signed in: an admin's eventual Save publishes, anyone else's
-         *     queues for review, but drafting is not itself gated on that.
+         *     an admin, and to anyone else signed in only while the Studio is on
+         *     (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
          */
         post: operations["semantic_model_builder_turn_api_semantic_models_builder_turn_post"];
         delete?: never;
@@ -36496,6 +36499,13 @@ export interface components {
             audiences: components["schemas"]["AccessOverviewAudience"][];
             /** Families */
             families: components["schemas"]["AccessOverviewFamily"][];
+            /**
+             * Grant Names
+             * @default {}
+             */
+            grant_names: {
+                [key: string]: string;
+            };
             /** Grants */
             grants: components["schemas"]["AccessOverviewGrant"][];
             /** Groups */
@@ -37542,6 +37552,8 @@ export interface components {
             kind: string;
             /** Last Deploy At */
             last_deploy_at?: string | null;
+            /** Last Opened At */
+            last_opened_at?: string | null;
             /** Last Request At */
             last_request_at?: string | null;
             /** Name */
@@ -37759,6 +37771,8 @@ export interface components {
         AdminUsageResponse: {
             /** Apps */
             apps: components["schemas"]["AdminAppRow"][];
+            /** Days */
+            days?: number | null;
             /** Total */
             total: number;
         };
@@ -38527,6 +38541,35 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
+        };
+        /** AgentResponseFailureDetail */
+        AgentResponseFailureDetail: {
+            /** Cap */
+            cap?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Sessions */
+            sessions?: string[] | null;
+        };
+        /** AgentResponseFailureOut */
+        AgentResponseFailureOut: {
+            /** Code */
+            code?: string | null;
+            detail?: components["schemas"]["AgentResponseFailureDetail"] | null;
+            /** Message */
+            message?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** AgentResponseRequest */
         AgentResponseRequest: {
@@ -40420,6 +40463,19 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /** ArtifactErrorConnection */
+        ArtifactErrorConnection: {
+            /**
+             * Key
+             * @description The source connection to connect, as Settings → Connections names it.
+             */
+            key: string;
+            /**
+             * Label
+             * @description The connection's display name.
+             */
+            label: string;
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -41383,6 +41439,8 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
+            /** @description Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;
             /** Name */
@@ -52100,10 +52158,21 @@ export interface components {
          */
         FactsExtractionRunOptions: {
             /**
+             * Confirm Documents
+             * @description The document count from the 409 answer to a reread request, sent back to start it. The run reads at most this many documents, in place of extraction.facts.max_documents_per_pass; the daily spend cap still applies.
+             */
+            confirm_documents?: number | null;
+            /**
              * Doc Ids
-             * @description Narrow the pass to these documents only (corpus_file_sources.source_doc_id) — the 'test one document against a prompt change' path, never persisted beyond this one run.
+             * @description Narrow the pass to these documents only (corpus_file_sources.source_doc_id) — the 'test one document against a prompt change' path, never persisted beyond this one run. Runs with extraction.facts.enabled off and never turns on crawl chaining; a document outside this connection's collections or scope is not read.
              */
             doc_ids?: string[] | null;
+            /**
+             * Reread
+             * @description Read again every document extracted under an older model, prompt or ontology, plus any not read yet. Needs extraction.facts.enabled on. Sent without confirm_documents, or with a count that no longer matches, it starts nothing and answers 409 facts_reread_confirmation_required with the count and estimated cost.
+             * @default false
+             */
+            reread: boolean;
             /**
              * Timeout S
              * @description Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's docstring for why this is never the crawl's extraction.timeout_s.
@@ -54484,6 +54553,11 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
+            /**
+             * Credential Connection Link
+             * @default false
+             */
+            credential_connection_link: boolean;
         };
         /** HomePin */
         HomePin: {
@@ -62073,6 +62147,10 @@ export interface components {
             };
             /** Report */
             report: string;
+            /** Reread Notice */
+            reread_notice?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * OpenInFullChatResponse
@@ -69813,7 +69891,7 @@ export interface components {
             remove_group_ids?: string[] | null;
             /**
              * Users
-             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
@@ -71976,6 +72054,10 @@ export interface components {
         };
         /** StatusResponse */
         StatusResponse: {
+            /** Reread Notice */
+            reread_notice?: {
+                [key: string]: unknown;
+            } | null;
             /** Status */
             status: string;
         };
@@ -82472,7 +82554,9 @@ export interface operations {
     };
     admin_data_apps_usage_api_admin_data_apps_usage_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -143087,6 +143171,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
+            };
+            /** @description The turn failed with nothing answered, such as an engine error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
                 };
             };
         };

@@ -667,6 +667,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_credential_connection_link",
+        purpose="rollout",
+        introduced="2026-11-04",
+        issue=5313,
+        config_keys=("features", "home_credential_connection_link"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a number someone reads with their own account fails because that account is not "
+            "connected to the data source, or its connection expired, Home's Connect your account "
+            "opens that one connection, and the artifact's data read (API, CLI and MCP) names it. "
+            "A pinned number that fails this way, or whose technical account is not connected, "
+            "offers the fix instead of Retry. Off: Connect your account opens the whole Connections "
+            "list, the data read does not name the connection and a pinned number offers Retry."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",
@@ -2272,6 +2293,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_spend_cap",
+        purpose="rollout",
+        introduced="2026-11-04",
+        issue=6500,
+        config_keys=("extraction", "facts", "spend_cap_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A daily spend cap on fact extraction, across every SharePoint connection, set in "
+            "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
+            "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
+            "next day or until an admin raises the number. On with no number set caps nothing, and "
+            "status says so."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),
@@ -2295,7 +2336,8 @@ SWITCHES: tuple[Switch, ...] = (
             "the fact-graph surface off the pass is skipped rather than writing claims no "
             "endpoint would serve. Spreadsheets and CSVs are never sent (deterministic "
             "converters own structured data), and a re-run re-extracts only documents whose "
-            "content, model, or prompt actually changed."
+            "content changed. A model or prompt change reaches existing documents only through "
+            "a re-read an admin starts."
         ),
     ),
     Switch(
@@ -3475,6 +3517,26 @@ SWITCHES: tuple[Switch, ...] = (
             "without an account, tokens the server refuses). The receiver counts every answer whatever this "
             "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
             "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="app_opens_telemetry",
+        purpose="rollout",
+        issue=5940,
+        introduced="2026-11-02",
+        config_keys=("features", "app_opens_telemetry"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An Apps page in the Activity center (`/admin/app-usage`) lists opens, different people and last "
+            "opened per app for the window chosen at the top of the page. The optional `days` of `GET "
+            "/api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool "
+            "`admin_data_apps_usage` limit the same counts to a period only while this switch is on. "
+            "Counts exist only for apps counted by `open_counts`. Off: the page and its menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. Read on every request."
         ),
     ),
     Switch(

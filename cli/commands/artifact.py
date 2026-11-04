@@ -1464,6 +1464,9 @@ def query(
     error = body.get("error")
     if error:
         typer.echo(f"Error: {error}", err=True)
+    connection = body.get("error_connection")
+    if connection:
+        typer.echo(f"Connect {connection['label']}: agnes sources connect {connection['key']}", err=True)
     columns = body.get("columns") or []
     rows = body.get("rows") or []
     if columns:

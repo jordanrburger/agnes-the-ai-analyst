@@ -25,6 +25,9 @@ export interface SpStatus {
   } | null
   facts_jobs: { status?: string }[]
   facts_pending_documents: number | null
+  facts_older_version_documents: number | null
+  facts_stop: { reason?: string; limit?: number | null; documents_left?: number } | null
+  facts_spend_cap: { status?: string; message?: string } | null
   facts_pass_running: boolean
   facts_passes_running: number | null
   facts_passes_total: number | null
@@ -62,6 +65,9 @@ export function spStatusFrom(raw: unknown): SpStatus {
     facts_job: obj(r.facts_job),
     facts_jobs: Array.isArray(r.facts_jobs) ? (r.facts_jobs as { status?: string }[]) : [],
     facts_pending_documents: num(r.facts_pending_documents),
+    facts_older_version_documents: num(r.facts_older_version_documents),
+    facts_stop: obj(r.facts_stop),
+    facts_spend_cap: obj(r.facts_spend_cap),
     facts_pass_running: r.facts_pass_running === true,
     facts_passes_running: num(r.facts_passes_running),
     facts_passes_total: num(r.facts_passes_total),
@@ -111,6 +117,8 @@ const FACTS_UNREADY: Record<string, string> = {
   'extraction.facts.enabled':
     'Node extraction is off — turn on extraction.facts.enabled in /admin/server-config (the cost switch: this pass spends model tokens per document).',
   'graph.enabled': 'The fact graph is off — turn on graph.enabled in /admin/server-config first.',
+  'extraction.facts.daily_spend_cap_usd':
+    'Claim extraction is stopped by the daily spend cap until 00:00 UTC. To go on today, raise it in /admin/server-config.',
 }
 
 export function factsUnreadyText(switchKey: string | null | undefined): string {
@@ -410,8 +418,10 @@ export function factsEta(seconds: number | null): string | null {
   return hours > 0 ? `~${hours}h ${minutes}m` : `~${minutes}m`
 }
 
-export function factsLines(status: SpStatus): { text: string; warn: boolean }[] {
-  const lines: { text: string; warn: boolean }[] = []
+export function factsLines(
+  status: SpStatus,
+): { text: string; warn: boolean; settings?: boolean }[] {
+  const lines: { text: string; warn: boolean; settings?: boolean }[] = []
   const job = status.facts_job
   if (job) {
     const running = job.status === 'running'
@@ -419,6 +429,11 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
       text: `Claim extraction pass ${running ? 'running' : 'queued'} · job ${job.id ?? job.job_id ?? ''}`,
       warn: false,
     })
+  }
+  const spend = status.facts_spend_cap
+  if (spend?.message && spend.status !== 'off') {
+    const warn = spend.status !== 'under_cap'
+    lines.push({ text: spend.message, warn, settings: warn })
   }
   const limit = status.provider_limit
   if (limit) {
@@ -429,7 +444,14 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
     return lines
   }
   const n = status.facts_pending_documents
-  if (n !== null && n > 0) {
+  if (status.facts_stop && n !== null && n > 0) {
+    const perPass = status.facts_stop.limit
+    lines.push({
+      text: `${formatNumber(n)} ${pluralWord(n, 'document')} left, limit reached${perPass ? ` (${formatNumber(perPass)} per pass)` : ''}. The next pass picks up from here. To read more at once, raise the limit or set it to 0.`,
+      warn: true,
+      settings: true,
+    })
+  } else if (n !== null && n > 0) {
     const parts: string[] = []
     if (status.facts_passes_total !== null && status.facts_passes_total > 1)
       parts.push(`${status.facts_passes_running ?? 0}/${status.facts_passes_total} passes running`)

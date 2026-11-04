@@ -368,3 +368,5 @@ def apply_config(
         typer.echo(f"Danger-zone field(s) touched: {', '.join(touched_danger_fields)}")
     if body.get("restart_required"):
         typer.echo("Restart required for at least one section to take effect.")
+    for warning in body.get("warnings") or []:
+        typer.echo(str(warning))

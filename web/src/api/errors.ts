@@ -67,3 +67,9 @@ export async function unwrap<T>(
   }
   return data as T
 }
+
+export function irreversible<T>(
+  p: Promise<{ data?: T; error?: unknown; response: Response }>,
+): Promise<T> {
+  return unwrap(p)
+}

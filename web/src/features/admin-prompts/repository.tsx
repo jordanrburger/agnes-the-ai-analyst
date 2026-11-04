@@ -280,6 +280,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                   {
                     label: a.git_path ? 'Change file' : 'Bind',
                     disabled: !configured || busy,
+                    disabledReason: configured ? undefined : 'Link a template repository first.',
                     onClick: () => openBind(a),
                   },
                   ...(a.git_path

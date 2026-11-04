@@ -38,7 +38,7 @@ import {
 } from './api'
 import { UsageCard } from './UsageCard'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
-import { useCandidateFix, type CandidateFailure } from './candidateFix'
+import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { askInChat } from './HomeAsk'
 import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
@@ -82,7 +82,10 @@ const UNAVAILABLE: Record<string, { title: string; message: string }> = {
 
 type TileQuery = UseQueryResult<TileData>
 
-function failure(error: unknown): { message: string; detail?: string } {
+function failure(
+  error: unknown,
+  dataMode?: TileCandidate['data_mode'],
+): { message: string; detail?: string } {
   const detail = error instanceof ApiError ? error.detail : undefined
   const raw =
     detail && typeof detail === 'object' && 'message' in detail
@@ -94,6 +97,7 @@ function failure(error: unknown): { message: string; detail?: string } {
       code: apiErrorCode(error),
       status: error instanceof ApiError ? error.status : undefined,
       text,
+      dataMode,
     }),
     detail: text || undefined,
   }
@@ -134,21 +138,52 @@ const UNPINNABLE_TITLE = 'Can’t pin this number yet'
 const shortTitle = (title: string) =>
   title === tileBlocked(undefined).title ? FAILED_TITLE : title
 
+const dataModeOf = (value: TileData): TileCandidate['data_mode'] | undefined =>
+  value.mode === 'shared' || value.mode === 'viewer' ? value.mode : undefined
+
+function valueFailure(
+  value: TileData,
+  detail: string | undefined,
+  dataMode: TileCandidate['data_mode'] | undefined,
+): CandidateFailure {
+  return {
+    fix: failureFix({ text: detail, dataMode }),
+    detail,
+    connection: value.error_connection?.key,
+  }
+}
+
 function PinnedTile({
+  client,
   pin,
   data,
   isAdmin,
+  brand,
   onRemove,
 }: {
+  client: Client
   pin: HomePin
   data: TileQuery
   isAdmin: boolean
+  brand: string
   onRemove: (pin: HomePin) => void
 }) {
   const label = tileLabel(pin.query_name, pin.query_description)
   const href =
     pin.kind === 'usage' ? undefined : `/artifacts/${encodeURIComponent(pin.artifact_id)}`
   const retry = () => void data.refetch()
+  const linked = client.features.credential_connection_link === true
+  const broken = linked && pin.kind === 'artifact' && data.data?.error ? data.data : undefined
+  const fix = useCandidateFix({
+    client,
+    candidate: pin,
+    failure: broken
+      ? credentialFailure(valueFailure(broken, broken.error ?? undefined, dataModeOf(broken)))
+      : undefined,
+    brand,
+    retrying: data.isFetching,
+    onRetry: retry,
+  })
   const remove = () => onRemove(pin)
   if (!pin.available) {
     const why = unavailableOf(pin)
@@ -211,7 +246,7 @@ function PinnedTile({
       />
     )
   }
-  const view = tileView(value)
+  const view = tileView(value, linked ? dataModeOf(value) : undefined)
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
@@ -223,7 +258,7 @@ function PinnedTile({
         state={{
           ...view.state,
           title: shortTitle(view.state.title),
-          action: <RetryButton onRetry={retry} />,
+          ...(fix.action ? fix : { action: <RetryButton onRetry={retry} /> }),
         }}
       />
     )
@@ -282,7 +317,10 @@ const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = 
   retry: false,
 })
 
-function candidateState(data: TileQuery): {
+function candidateState(
+  data: TileQuery,
+  dataMode: TileCandidate['data_mode'],
+): {
   state: MetricTileState
   broken: boolean
   settled: boolean
@@ -294,7 +332,7 @@ function candidateState(data: TileQuery): {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
     const known = blocked.title !== tileBlocked(undefined).title
-    const reason = failure(data.error)
+    const reason = failure(data.error, dataMode)
     const status = data.error instanceof ApiError ? data.error.status : undefined
     return {
       state: {
@@ -304,16 +342,19 @@ function candidateState(data: TileQuery): {
       },
       broken: !waitsForApproval(code),
       settled: true,
-      failure: { fix: failureFix({ code, status, text: reason.detail }), detail: reason.detail },
+      failure: {
+        fix: failureFix({ code, status, text: reason.detail, dataMode }),
+        detail: reason.detail,
+      },
     }
   }
-  const view = tileView(value)
+  const view = tileView(value, dataMode)
   if (view.state.kind !== 'unavailable') return { state: view.state, broken: false, settled: true }
   return {
     state: { ...view.state, title: shortTitle(view.state.title) },
     broken: true,
     settled: true,
-    failure: { fix: failureFix({ text: view.state.detail }), detail: view.state.detail },
+    failure: valueFailure(value, view.state.detail, dataMode),
   }
 }
 
@@ -341,7 +382,7 @@ function CandidateCard({
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
   const value = data.data
-  const { state, broken, settled, failure: why } = candidateState(data)
+  const { state, broken, settled, failure: why } = candidateState(data, candidate.data_mode)
   const unpinnable = broken && !pressed && state.kind === 'unavailable'
   const fix = useCandidateFix({
     client,
@@ -812,7 +853,7 @@ export function Tiles({
     .slice(0, STARTERS_CHECKED)
     .filter((c, i) => {
       if (!readsSnapshotOnly(c)) return true
-      const check = candidateState(starterChecks[i]!)
+      const check = candidateState(starterChecks[i]!, c.data_mode)
       return check.settled && !check.broken
     })
     .slice(0, ROW)
@@ -901,7 +942,16 @@ export function Tiles({
       {
         key: pin.id,
         label: tileLabel(pin.query_name, pin.query_description),
-        node: <PinnedTile pin={pin} data={tiles[index]!} isAdmin={isAdmin} onRemove={remove} />,
+        node: (
+          <PinnedTile
+            client={client}
+            pin={pin}
+            data={tiles[index]!}
+            isAdmin={isAdmin}
+            brand={brand}
+            onRemove={remove}
+          />
+        ),
       },
     ]
   })

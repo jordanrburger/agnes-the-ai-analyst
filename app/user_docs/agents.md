@@ -1005,8 +1005,16 @@ and downloads a small one itself. For a larger file it hands you a link: open
 it in your browser within the validity period, or ask Claude for a fresh one.
 Whoever holds a link can open that file until it expires, so do not paste it
 where others should not read it. A link stops working when the person who made
-it is deactivated or loses access to chat, and a link made with a personal
-access token stops working once that token is revoked or expires. The list in `agent_ask`'s result
+it is deactivated, loses access to chat, or has their sessions ended: when they
+choose **Sign out**, change or reset their password, or an admin revokes their
+sessions (`POST /api/admin/users/{user_id}/revoke-sessions`). Ending sessions
+ends links only on an instance that keeps its application state in Postgres.
+A link made with a personal access token also stops working once that token is
+revoked or expires, and a link made through a
+[connector](/documentation/connect-your-tools) that signed in with OAuth (for
+example Claude Desktop or Claude.ai) once that connector revokes its token. A
+Cowork setup bundle signs in with a personal access token, so its links follow
+the personal access token rule. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
 

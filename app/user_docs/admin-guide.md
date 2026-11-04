@@ -441,7 +441,12 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. A row's menu has
+its owner switched on usage tracking) and whose data it reads. When **Show app
+usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
+different people and last opened for every app, for the window you pick at the top
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -567,6 +572,13 @@ Mode, a new app or bot token reconnects within seconds and removing either
 turns Socket Mode off; the signing secret only verifies requests Slack sends
 to the HTTP endpoints. How often the server rechecks the saved tokens is
 `chat.slack_recheck_seconds` (default 15 seconds).
+
+If Slack has not yet confirmed the bot's identity, channel mentions ask the
+sender to resend in a few seconds instead of starting a chat. The server
+retries the identity lookup automatically; no restart is needed. Replacing
+the bot token also pauses mentions until Slack confirms the replacement
+bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
@@ -1030,39 +1042,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-- [Issue reports](/admin/issues): problems people reported. If you turn on
-  **failure_issues** under session analysis in
-  [Instance settings](/admin/server-config), {{ brand }} also files a report
-  when the same tool keeps failing, or the assistant keeps being unable to do
-  something in the same Conversation Topic, across several people's
-  conversations. Such a report is from
-  `system:session-analysis`, links each conversation on
-  [Session analysis](/admin/session-analysis), and gets a comment when more
-  conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too. If you turn on **issue_triage**
-  in [Instance settings](/admin/server-config), you can decide which
-  reports reach that support team: `agnes admin issue rubric set` saves a
-  rubric of responders (one of your groups, or the support team) and the
-  coordinators group that takes every report nobody else does. While the
-  rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. Agnes reads each new report
-  against the responders' descriptions with your instance's AI key, and a
-  report it is unsure of, or cannot read, goes to the coordinators. The
-  model and how sure it must be are **issue_triage** settings in Instance
-  settings. Reports filed before you switched the
-  rubric on are sent as before. A report sent to the support team also
-  tells them which responder triage picked and, when one of your people
-  reassigned it there, that person's name, when they did, and when the
-  report was filed; never a reason or an email address.
-  **Issue triage** in the Issue reports menu
-  shows how many open reports each team has and how long the oldest has
-  waited, the reports still waiting for triage, and how often triage was
-  unsure or failed over the last 7 days (also `agnes admin issue
-  triage-health`). Below that, **Responder history** shows, for a period you
-  pick, how many reports each team and the support team received, passed on,
-  declined or had withdrawn, and resolved, and every move with who made it
-  and when; search the moves by report title or `#number`, and filter them by
-  team or by kind of move (also `agnes admin issue triage-history`).
+- [Issue reports](/admin/issues): problems people reported, their
+  conversation, status and who holds each one. How reports reach your teams
+  or a support team, which settings to turn on and what to agree with your
+  operator are in
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

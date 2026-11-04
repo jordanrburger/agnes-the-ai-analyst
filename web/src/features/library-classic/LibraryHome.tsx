@@ -711,7 +711,11 @@ export function LibraryHome({
                           {usedBy(entry)}
                         </span>
                         {isAdded(entry) ? (
-                          <Button variant="invisible" block disabled>
+                          <Button
+                            variant="invisible"
+                            block
+                            disabledReason="Already in your library."
+                          >
                             <CheckIcon aria-hidden size={16} />
                             Added
                           </Button>
