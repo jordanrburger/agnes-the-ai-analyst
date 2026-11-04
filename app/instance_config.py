@@ -3139,6 +3139,22 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
+def get_artifact_visits_retention_days() -> int:
+    """How many days to keep closed ``artifact_visits`` rows before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.artifact_visits_days``. Default **365**, the same as
+    ``audit.retention_days``: a visit carries a label that may point at one
+    person, so it does not stay forever by default. ``0`` keeps rows forever.
+    Postgres-only table.
+    """
+    val = get_value("retention", "artifact_visits_days", default=365)
+    try:
+        return max(int(val), 0)
+    except (TypeError, ValueError):
+        return 365
+
+
 def get_web_journey_retention_days() -> int:
     """How many days to keep ``web_journey_samples`` rows (client-measured
     web-chat journey timings, #2951 phase 1) before the daily

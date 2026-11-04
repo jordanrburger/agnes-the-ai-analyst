@@ -56,6 +56,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.routing import APIRoute
+from starlette.datastructures import QueryParams
 
 from app.artifacts import pages
 from app.artifacts.access import artifacts_enabled
@@ -108,7 +109,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts import covers, engagement, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -122,6 +123,7 @@ from src.artifacts.secrets import (
     verify_secret,
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
+from src.artifacts.utm import parse_utm, utm_query
 from src.audit_helpers import WindowedAuditGate, log_safe
 from src.product_events import emit as product_events
 
@@ -155,6 +157,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "space-map.js": ("artifacts/space-map.js", "application/javascript; charset=utf-8"),
     "space-reader.js": ("artifacts/space-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
+    "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
@@ -574,17 +577,15 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         apply_chrome_headers(response)
         return response
     token = mint_csrf(request)
-    next_path = ""
-    if space_reader_enabled():
-        path = request.scope.get("agnes_artifacts_original_path", request.url.path)
-        candidate = (
-            getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
-            if path.endswith("/unlock")
-            else path
-        )
-        if candidate == path and request.url.query:
-            candidate += "?" + request.url.query
-        next_path = safe_return_path(candidate, challenge.share_id) or ""
+    path = request.scope.get("agnes_artifacts_original_path", request.url.path)
+    candidate = (
+        getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
+        if path.endswith("/unlock")
+        else path
+    )
+    if candidate == path and request.url.query:
+        candidate += "?" + request.url.query
+    next_path = _unlock_return_path(candidate, challenge.share_id) or ""
     response = HTMLResponse(
         pages.unlock_page(
             challenge.share_id,
@@ -601,6 +602,19 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
     response.headers["content-security-policy"] = GATE_CSP
     _allow_own_form_origin(response)
     return response
+
+
+def _unlock_return_path(candidate: str | None, share_id: str) -> str | None:
+    """Where unlocking returns: the whole path under the Space reader, or the
+    same path keeping only its UTM labels, re-encoded so that a label with a
+    character the strict return rule refuses still survives the unlock."""
+    if space_reader_enabled():
+        whole = safe_return_path(candidate, share_id)
+        if whole:
+            return whole
+    path, _, query = (candidate or "").partition("?")
+    labels = utm_query(parse_utm(QueryParams(query)))
+    return safe_return_path(f"{path}?{labels}", share_id) if labels else None
 
 
 def _allow_own_form_origin(response: Response) -> None:
@@ -2365,6 +2379,35 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     return b"".join(parts) if parts else None
 
 
+def _engagement_tail(
+    ctx: ReaderContext, request: Request, version_number: int | None, *, page_id: str | None = None
+) -> bytes:
+    """The engagement tag, for a measured load only.
+
+    Called by name from each measured route (head, version, Page) and never
+    from a shared tail, so no other route can start measuring by accident.
+    Fails open to no tag: a document is never withheld over a measurement.
+    """
+    if ctx.actor is not None or ctx.read_only:
+        return b""
+    try:
+        if not engagement.link_open(ctx.artifact):
+            return b""
+        utm = parse_utm(request.query_params)
+        token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
+        tag = pages.engagement_script_tag(
+            ctx.share_id,
+            token=token,
+            report_seconds=config["report_seconds"],
+            idle_seconds=config["idle_seconds"],
+            utm=utm,
+        )
+    except Exception:
+        log.warning("engagement tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
+        return b""
+    return ("\n" + tag).encode("utf-8")
+
+
 def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = None, version: int | None = None) -> bytes:
     from app.artifacts.space_map_reader import script
 
@@ -2420,7 +2463,8 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     return _document_response(
         stream,
         request=request,
-        tail=_tail(ctx, request, pub["head_version"], head=True),
+        tail=(_tail(ctx, request, pub["head_version"], head=True) or b"")
+        + _engagement_tail(ctx, request, pub["head_version"]),
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
     )
 
@@ -2550,7 +2594,11 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     if number is not None:
         path += f"/v/{number}"
     path += suffix
-    response = RedirectResponse(_context_path(path, resolve_space_context(request, ctx)), status_code=302)
+    target = _context_path(path, resolve_space_context(request, ctx))
+    labels = utm_query(parse_utm(request.query_params))
+    if labels:
+        target += ("&" if "?" in target else "?") + labels
+    response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     return response
 
@@ -2643,6 +2691,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         + (menu or b"")
         + (_present_tail(ctx, head=False) or b"")
         + _map_tail(ctx, request, page_id=page_id, version=number)
+        + _engagement_tail(ctx, request, int(row["number"]), page_id=ref.canonical_id)
     )
     return _document_response(stream, request=request, tail=tail, head=snippet)
 
@@ -2940,7 +2989,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     return _document_response(
         _delivered(_linked(stream, ctx.artifact, _version_source(ctx, number)), ctx, number),
         request=request,
-        tail=_tail(ctx, request, number),
+        tail=(_tail(ctx, request, number) or b"") + _engagement_tail(ctx, request, number),
         head=_ai_snippet(ctx, number),
     )
 
@@ -4631,9 +4680,7 @@ def unlock(
 
     charge_password_attempt(request, str(artifact["id"]))
 
-    destination = (
-        safe_return_path(next_form or next_path, share_id) if space_reader_enabled() else None
-    ) or f"/p/{share_id}"
+    destination = _unlock_return_path(next_form or next_path, share_id) or f"/p/{share_id}"
     request.state.artifact_unlock_next = destination
 
     if not password_active(artifact):
@@ -4672,6 +4719,50 @@ def unlock(
         resource=f"artifact:{share_id}",
         params={"surface": "reader_host"},
     )
+    return response
+
+
+async def _report_body(request: Request) -> bytes | None:
+    """The report body, or ``None`` past the cap; never buffers more than it."""
+    declared = request.headers.get("content-length") or ""
+    if declared.isdigit() and int(declared) > engagement.REPORT_MAX_BYTES:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > engagement.REPORT_MAX_BYTES:
+            return None
+    return bytes(body)
+
+
+def _report_allowed(request: Request) -> bool:
+    from app.auth.rate_limit import _client_ip_key, limiter
+
+    if not limiter.enabled:
+        return True
+    from limits import parse
+
+    return bool(limiter.limiter.hit(parse(engagement.IP_RATE_LIMIT), "artifact-engagement", _client_ip_key(request)))
+
+
+@router.post("/p/{share_id}/engagement", dependencies=[Depends(_require_host_scope)])
+async def engagement_report(request: Request, share_id: str) -> Response:
+    """One reader-script report (ART-5's narrow exception).
+
+    Authority is the purpose-only token in the body and nothing else: no
+    cookie is read, ``Origin: null`` is expected, and ``origin_allowed`` is
+    not consulted. Always ``204`` with no body, so a rejected write tells
+    author code nothing.
+    """
+    try:
+        if await asyncio.to_thread(_report_allowed, request):
+            body = await _report_body(request)
+            if body is not None:
+                await asyncio.to_thread(engagement.accept_report, share_id, body)
+    except Exception:
+        log.debug("engagement report dropped for share=%s", share_id, exc_info=True)
+    response = Response(status_code=204)
+    apply_chrome_headers(response)
     return response
 
 

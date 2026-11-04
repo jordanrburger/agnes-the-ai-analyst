@@ -1080,6 +1080,7 @@ _WEBHOOK_EVENTS = {
     "version": "a new version is published",
     "comment": "a comment is added or changed",
     "expiry": "its expiry reminder is due",
+    "engagement": "a measured visit ends",
 }
 #: What a webhook sends when the call names no events (the tool's default).
 _WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]

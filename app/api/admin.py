@@ -1688,6 +1688,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "limits",
         "reports",
         "follows",
+        "engagement",
     }
 )
 
@@ -1699,6 +1700,14 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
     "backfill_days": (1, 3650),
     "events_retention_days": (1, 3650),
     "feed_scan_limit": (1, 100000),
+}
+
+_ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
+    "idle_seconds": (5, 3600),
+    "report_seconds": (5, 300),
+    "close_minutes": (1, 1440),
+    "min_active_seconds": (1, 3600),
+    "max_new_visits_per_hour": (1, 1000000),
 }
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
@@ -1733,7 +1742,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
-                "artifacts.external_access, artifacts.reports.* "
+                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1961,6 +1970,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "engagement" in patch:
+        _validate_artifacts_engagement(patch["engagement"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -2011,6 +2022,25 @@ def _validate_artifacts_follows(follows: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.follows.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_engagement(engagement: Any) -> None:
+    if not isinstance(engagement, dict):
+        raise HTTPException(status_code=422, detail="artifacts.engagement must be an object")
+    for key, value in engagement.items():
+        if key not in _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.engagement.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.engagement.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -3737,6 +3767,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "backfill_days"),
         ("follows", "events_retention_days"),
         ("follows", "feed_scan_limit"),
+        ("engagement", "idle_seconds"),
+        ("engagement", "report_seconds"),
+        ("engagement", "close_minutes"),
+        ("engagement", "min_active_seconds"),
+        ("engagement", "max_new_visits_per_hour"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -5779,6 +5814,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "retention": {
+        "artifact_visits_days": {
+            "kind": "int",
+            "default": 365,
+            "hint": (
+                "How many days to keep closed artifact visits (time and scroll per public-link "
+                "load) before the daily retention-prune sweep deletes them. 0 = keep forever. "
+                "Open records are not affected. Read fresh by the sweep, so a save applies at "
+                "the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -6072,6 +6117,40 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 1000,
                     "hint": "Most events one feed read scans before it returns. Read per call.",
+                },
+            },
+        },
+        "engagement": {
+            "kind": "object",
+            "hint": (
+                "Time and scroll measuring on public links of artifacts with Access analytics on. "
+                "Read per call, so a save applies to the next document load and report."
+            ),
+            "fields": {
+                "idle_seconds": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": "Seconds without input after which active time stops counting.",
+                },
+                "report_seconds": {
+                    "kind": "int",
+                    "default": 15,
+                    "hint": "Seconds between the reader script's reports.",
+                },
+                "close_minutes": {
+                    "kind": "int",
+                    "default": 15,
+                    "hint": "Minutes without an accepted report after which a visit closes.",
+                },
+                "min_active_seconds": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Active seconds a visit needs, with a trusted input, to send the engagement webhook.",
+                },
+                "max_new_visits_per_hour": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": "New visits accepted per artifact per hour; above it measuring is skipped.",
                 },
             },
         },
@@ -21504,7 +21583,7 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, ``session_transcripts`` (the transcript files of
+    ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -21535,6 +21614,7 @@ async def run_retention_prune(
 
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_artifact_visits_retention_days,
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
@@ -21551,6 +21631,7 @@ async def run_retention_prune(
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
+        "artifact_visits": get_artifact_visits_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,

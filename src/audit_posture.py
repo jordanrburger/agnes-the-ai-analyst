@@ -1318,6 +1318,7 @@ POSTURE: dict[str, str] = {
     # own mint is not audited either); it changes no state, and the reads
     # it enables are audited as `artifact.read` on the data routes.
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
+    "POST /_pub/p/{share_id}/engagement": "exempt:noise",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).
@@ -2687,6 +2688,7 @@ READ_POSTURE: dict[str, str] = {
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
+    "GET /api/artifacts/{artifact_id}/visits": "artifact.visits.read",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
@@ -3089,6 +3091,7 @@ JOB_POSTURE: dict[str, str] = {
     "knowledge-repository-index": "job.run",
     "knowledge-repository-capture": "job.run",
     "artifact-event-sequence": "job.run",
+    "artifact-visits-close": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",
     "personal-agent-provision": "job.run",
@@ -3607,6 +3610,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_code_review": "artifact.read",
     "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
+    "artifact_visits": "artifact.visits.read",
+    "artifact_utm_link": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",

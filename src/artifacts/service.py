@@ -167,7 +167,7 @@ READ_WINDOW_SECONDS = 900
 #: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
 #: ["expiry.expiring"|"expiry.expired"]``; it never goes through
 #: :meth:`ArtifactsService.notify_changed`.
-WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final")
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement")
 
 #: What a webhook created without an explicit ``events`` list subscribes to:
 #: The CLI (``agnes artifact webhook add``) and the MCP tool
@@ -3687,6 +3687,27 @@ class ArtifactsService:
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }
 
+    def list_visits(
+        self, artifact_id: str, *, include_uninteracted: bool = False, limit: int = 50, offset: int = 0
+    ) -> dict:
+        """One page of measured visits for the manage-only Access analytics panel."""
+        from src.artifacts.engagement import public_visit
+        from src.repositories import artifact_visits_repo
+
+        self._require(artifact_id)
+        cap = int(self.limits.get("max_reads_listed", 200) or 200)
+        limit = max(1, min(limit, cap))
+        offset = max(0, offset)
+        page = artifact_visits_repo().list(
+            artifact_id, include_uninteracted=include_uninteracted, limit=limit, offset=offset
+        )
+        return {
+            "visits": [public_visit(row) for row in page["rows"]],
+            "total": page["total"],
+            "limit": limit,
+            "offset": offset,
+        }
+
     def _named_readers(self, artifact_id: str, rows: list[dict]) -> list[dict]:
         """Put a person on each reader row: a user's name and email, or
         "Anonymous" for a public-link visitor. A
@@ -3725,7 +3746,7 @@ class ArtifactsService:
     ) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
         never again. ``events`` omitted (``None``) subscribes to
-        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, which is opt-in.
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry`` or ``engagement``, which are opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -3931,7 +3952,7 @@ class ArtifactsService:
         # ``expiry`` is sent by the reminder job alone
         # (``app.worker.kinds_artifact_expiry``) with its own body, and never
         # reaches watchers.
-        if kind not in WEBHOOK_EVENTS or kind == "expiry":
+        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement"):
             return
         if kind == "final":
             from app.switches import switch_value

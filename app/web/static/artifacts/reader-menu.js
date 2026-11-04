@@ -512,7 +512,7 @@ html.agnes-presenting .pubspace-return { display: none; }
   }
 
   if (readershipOn) {
-    statusLine("Reads are recorded");
+    statusLine("Reads, time and scroll depth are recorded");
   }
 
   /* Never a name or email -- the document around this tag is the author's,

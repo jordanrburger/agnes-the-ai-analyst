@@ -61,6 +61,7 @@ EXCLUDED: tuple[str, ...] = (
     "password",
     "webhooks",
     "reads",
+    "visits",
     "follows",
     "watches",
     "events",

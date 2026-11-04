@@ -41,6 +41,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Sequence,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -48,6 +49,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
@@ -575,6 +577,46 @@ class ArtifactMetricUsage(Base):
     approval_id: Mapped[str] = mapped_column(String, nullable=False)
 
     __table_args__ = (Index("ix_artifact_metric_usage_metric_id", "metric_id"),)
+
+
+class ArtifactVisit(Base):
+    """One measured document load on a public link.
+
+    Written by ``ArtifactVisitsPgRepository`` from the reader script's
+    reports; the row carries no reader identity. See ``docs/artifacts.md`` ->
+    *Access analytics*.
+    """
+
+    __tablename__ = "artifact_visits"
+
+    id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(Text, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    page_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    utm_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    utm_medium: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    utm_campaign: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    utm_term: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    utm_content: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    interacted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    active_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    scroll_max_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    scroll_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'none'"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    last_report_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    webhook_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+    __table_args__ = (
+        CheckConstraint("scroll_mode IN ('document', 'element', 'none')", name="ck_artifact_visits_scroll_mode"),
+        CheckConstraint("scroll_max_pct BETWEEN 0 AND 100", name="ck_artifact_visits_scroll_pct"),
+        Index("ix_artifact_visits_closing", "closed_at", "last_report_at"),
+        Index("ix_artifact_visits_artifact", "artifact_id", "started_at"),
+        Index("ix_artifact_visits_webhook_pending", "closed_at", postgresql_where=text("webhook_pending")),
+    )
 
 
 class ArtifactRead(Base):

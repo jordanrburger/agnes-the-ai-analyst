@@ -572,6 +572,8 @@ auth:
 #                                      # state, not a trail).
 #   llm_usage_days: 0                 # llm_usage rows (per-call token ledger), by created_at.
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
+#   artifact_visits_days: 365         # Closed artifact_visits rows, by closed_at. The one trail here
+#                                      # with a non-zero default; 0 keeps them forever.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   session_transcripts_days: 0       # Transcript files in the session store
@@ -2563,6 +2565,13 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   engagement:                       # time and scroll on public links of artifacts with Access
+#                                     # analytics on; editable in /admin/server-config, read per call
+#     idle_seconds: 60                # no input for this long stops active time
+#     report_seconds: 15              # time between the reader script's reports
+#     close_minutes: 15               # silence that closes a visit
+#     min_active_seconds: 10          # active time needed to send the webhook
+#     max_new_visits_per_hour: 500    # per artifact; above it measuring is skipped
 #   chat:
 #     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
 #     # reader opens from the reader menu (docs/artifacts.md → "Companion

@@ -1462,6 +1462,14 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
             )
             return
 
+    engagement = payload.get("engagement")
+    if engagement:
+        from src.artifacts.engagement import delivery_cancelled
+
+        if delivery_cancelled(str(engagement.get("artifact_id"))):
+            logger.info("artifact-webhook-deliver %s: engagement delivery cancelled", webhook_id)
+            return
+
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
     from src.artifacts import auth_header
 
@@ -1649,6 +1657,18 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     from src.artifacts.follows import run_maintenance_job
 
     return run_maintenance_job(payload)
+
+
+def _run_artifact_visits_close(payload: dict) -> dict:
+    """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
+    from app.artifacts.access import artifacts_enabled
+
+    if not artifacts_enabled():
+        return {"closed": 0, "dispatched": 0}
+    from src.artifacts.engagement import run_close_tick
+    from src.artifacts.service import service
+
+    return run_close_tick(service())
 
 
 def _run_artifact_event_sequence(payload: dict) -> dict:
@@ -3079,6 +3099,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-follow-maintenance",
             handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-visits-close",
+            handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

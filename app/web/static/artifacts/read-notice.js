@@ -50,8 +50,8 @@
   note.type = "button";
   note.className = "pubnotice";
   note.setAttribute("data-agnes-chrome", "");
-  note.textContent = "Reads are recorded";
-  note.title = "Opening this document is recorded for its owner. Click to hide this notice.";
+  note.textContent = "Reads, time and scroll depth are recorded";
+  note.title = "Opening this document, time spent and scroll depth are recorded for its owner. Click to hide this notice.";
   note.addEventListener("click", function () { note.hidden = true; });
 
   function mount() { (document.body || document.documentElement).appendChild(note); }

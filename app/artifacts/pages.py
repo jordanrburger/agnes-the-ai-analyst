@@ -1294,6 +1294,27 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
+def engagement_script_tag(
+    share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
+) -> str:
+    """The engagement tag, appended like the menu above.
+
+    The UTM labels are reader input, so they ride as JSON in an escaped
+    ``data-*`` attribute; ``engagement.js`` reads them back with ``JSON.parse``
+    and only ever puts them into a URL through ``URLSearchParams``.
+    """
+    labels = json.dumps(utm, ensure_ascii=True, separators=(",", ":"))
+    return (
+        '<script src="/_static/engagement.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
+        f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
+        f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,
