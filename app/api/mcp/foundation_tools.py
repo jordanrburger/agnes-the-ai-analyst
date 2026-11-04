@@ -1395,6 +1395,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_read",
     "artifact_query",
     "artifact_reads",
+    "artifact_visits",
+    "artifact_utm_link",
     "artifact_links",
     "artifact_knowledge",
     "artifact_space_curation",
@@ -13670,6 +13672,83 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Get Artifact Visits")
+    async def artifact_visits(
+        artifact_id: str, include_uninteracted: bool = False, limit: int = 50, offset: int = 0
+    ) -> dict:
+        """Read an artifact's measured public-link visits — owner or manager only.
+
+        One row per document load with its UTM label, Page, active time and
+        furthest scroll position. These numbers are untrusted telemetry from
+        the reader's browser: a signal, not proof.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            include_uninteracted: Also return visits with no trusted input,
+                such as a link scanner. Off by default.
+            limit: Page size, at most 200.
+            offset: Rows to skip.
+
+        Returns ``{"visits": [{"id", "page_id", "page_title", "version_number",
+        "utm", "active_seconds", "scroll_max_pct", "scroll_mode", "interacted",
+        "started_at", "last_report_at", "closed_at"}, ...], "total", "limit",
+        "offset"}``. Mirrors ``GET /api/artifacts/{id}/visits`` and
+        ``agnes artifact visits``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/visits",
+                params={"include_uninteracted": include_uninteracted, "limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Build Artifact UTM Link")
+    async def artifact_utm_link(
+        artifact_id: str,
+        source: str | None = None,
+        medium: str | None = None,
+        campaign: str | None = None,
+        term: str | None = None,
+        content: str | None = None,
+    ) -> dict:
+        """Build a labelled public link to an artifact. Stores nothing.
+
+        A UTM label names a channel, not a person: anyone can edit it and a
+        forwarded link carries the same label. Do not put an email in it.
+        The artifact must have a public link; visits are measured only with
+        Access analytics on.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            source, medium, campaign, term, content: The UTM values, each at
+                most 100 characters. Give at least one.
+
+        Returns ``{"artifact_id", "url"}``. Mirrors ``agnes artifact utm-link``.
+        """
+        from src.artifacts.utm import build_utm_link
+
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+        artifact = r.json()
+        if artifact.get("visibility") != "public" or not artifact.get("url"):
+            raise ValueError("this artifact has no public link; set its visibility to public first")
+        labels = {
+            "utm_source": source,
+            "utm_medium": medium,
+            "utm_campaign": campaign,
+            "utm_term": term,
+            "utm_content": content,
+        }
+        return {"artifact_id": artifact_id, "url": build_utm_link(artifact["url"], labels)}
+
     @tool(read_only=True, title="Get Artifact Links")
     async def artifact_links(artifact_id: str) -> dict:
         """List what an artifact is connected to: related artifacts, those it references and those that reference it.
@@ -14374,7 +14453,7 @@ def register_foundation_tools(
     async def artifact_webhook_add(
         artifact_id: str,
         url: str,
-        events: list[Literal["read", "version", "comment", "expiry", "final"]] | None = None,
+        events: list[Literal["read", "version", "comment", "expiry", "final", "engagement"]] | None = None,
         header_name: str | None = None,
         header_value: str | None = None,
     ) -> dict:
@@ -14395,6 +14474,8 @@ def register_foundation_tools(
                              (opt-in, when focused artifact settings are enabled)
                              notifies a Draft-to-Final creation-phase completion
                              and identifies the current published version.
+                             ``engagement`` (opt-in) sends a measured visit's
+                             numbers when it closes.
             header_name, header_value: One request header (``Authorization`` or
                              ``X-<Name>``) the receiver needs, added to every
                              delivery and test send alongside the signature.

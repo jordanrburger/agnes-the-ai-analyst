@@ -512,6 +512,32 @@ class ArtifactReadsResponse(_Out):
     readers: list[ArtifactReader]
 
 
+class ArtifactVisit(_Out):
+    """One measured document load on a public link. ``utm`` holds the short
+    names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
+    the link carried; ``scroll_mode`` ``none`` means scroll was not measurable."""
+
+    id: str
+    page_id: str | None = None
+    page_title: str | None = None
+    version_number: int | None = None
+    utm: dict[str, str]
+    active_seconds: int
+    scroll_max_pct: int | None = None
+    scroll_mode: Literal["document", "element", "none"]
+    interacted: bool
+    started_at: Stamp
+    last_report_at: Stamp
+    closed_at: Stamp | None = None
+
+
+class ArtifactVisitsResponse(_Out):
+    visits: list[ArtifactVisit]
+    total: int
+    limit: int
+    offset: int
+
+
 class ArtifactWebhook(_Out):
     """A webhook row without its signing key; ``secret`` only on create."""
 
