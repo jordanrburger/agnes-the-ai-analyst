@@ -157,6 +157,24 @@ export const RingsInPanel: Story = {
 
 export const Loading: Story = { args: { loading: true } }
 
+export const Failed: Story = {
+  args: {
+    nodes: [],
+    links: [],
+    groups: [],
+    failed: 'The map could not be loaded. Reload the page to try again.',
+  },
+}
+
+export const Blocked: Story = {
+  args: {
+    nodes: [],
+    links: [],
+    groups: [],
+    blocked: "The map isn't available in this mode. Leave it to see yours.",
+  },
+}
+
 export const Collapsed: Story = { args: { collapsed: true, onCollapsedChange: () => undefined } }
 
 function ExplorerDemo(props: KnowledgeMapProps) {

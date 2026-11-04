@@ -693,7 +693,7 @@ export function useLibraryPage({
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
-        failed={knowledge.overview.isError}
+        error={knowledge.overview.error}
         onDive={explore}
         view={mapView}
         onViewChange={chooseMapView}
