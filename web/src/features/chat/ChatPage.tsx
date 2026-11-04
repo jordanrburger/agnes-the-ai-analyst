@@ -1,7 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { ChatDock, chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
-import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -932,6 +931,10 @@ export const ChatPage = ({
 
   const menu: OverflowMenuItem[] = chatId
     ? [
+        {
+          label: 'Copy transcript',
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
+        },
         ...(isTopic && !topicClosed
           ? [
               { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
@@ -978,10 +981,10 @@ export const ChatPage = ({
                   }
                 : { label: 'Agent settings', href: '/me/personal-agent' },
             ]
-          : panelAgent && !panelInParent
-            ? [{ label: 'Agent panel', onSelect: () => sidePane.open('agent') }]
-            : []),
-        ...(panelInParent ? parentPanel.menu : []),
+          : []),
+        ...(panelInParent
+          ? parentPanel.menu.map((item, i) => (i === 0 ? { ...item, separator: true } : item))
+          : []),
       ]
     : panelInParent
       ? parentPanel.menu
@@ -1148,16 +1151,6 @@ export const ChatPage = ({
                           }}
                         />
                       )}
-                      {panelAgent && (
-                        <AgentPanelButton
-                          open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
-                          onClick={
-                            panelInParent
-                              ? parentPanel.toggle
-                              : () => sidePane.set('agent', !sidePane.isOpen('agent'))
-                          }
-                        />
-                      )}
                       {chatId && (
                         <>
                           {lookNext ? (
@@ -1186,20 +1179,21 @@ export const ChatPage = ({
                               onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                             />
                           )}
-                          <Button
-                            variant="invisible"
-                            size="small"
-                            aria-label="Copy transcript"
-                            onClick={() =>
-                              void copyTranscript(client, chatId, title, agent.label, newestFirst)
-                            }
-                          >
-                            <Copy aria-hidden />
-                            <span className="chat-thread-header__label">Copy transcript</span>
-                          </Button>
                         </>
                       )}
                     </>
+                  ) : undefined
+                }
+                panelToggle={
+                  panelAgent ? (
+                    <AgentPanelButton
+                      open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
+                      onClick={
+                        panelInParent
+                          ? parentPanel.toggle
+                          : () => sidePane.set('agent', !sidePane.isOpen('agent'))
+                      }
+                    />
                   ) : undefined
                 }
               />

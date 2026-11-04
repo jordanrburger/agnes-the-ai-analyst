@@ -13,6 +13,9 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 ### Added
 
 ### Changed
+- **Tidier chat header.** The agent panel toggle now sits last on the right, Copy transcript
+  moved into the ⋯ menu (above a divider that separates conversation actions from agent
+  actions), and the ⋯ button is quiet like the icons next to it.
 
 ### Fixed
 
