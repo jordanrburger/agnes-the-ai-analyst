@@ -194,6 +194,7 @@ export function SpaceSection({
                 ? 'Already in this space.'
                 : null
           }
+          held={(item) => members.data?.data.some((member) => member.id === item.id) === true}
           footer={
             <Note tone="neutral">
               Search all artifacts you can access. Adding a document does not change who can read
