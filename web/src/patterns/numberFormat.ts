@@ -32,13 +32,23 @@ export function formatPercent(ratio: number, options: NumberOptions = {}): strin
   return format({ style: 'percent', ...digitsOf({ digits: 0, ...options }) }).format(ratio)
 }
 
-export function formatUsd(amount: number, digits = 2): string {
+export function formatMoney(
+  amount: number,
+  currency: string,
+  options: { digits?: number; minDigits?: number; compact?: boolean } = {},
+): string {
+  const digits = options.digits ?? 2
   return format({
     style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: Math.min(2, digits),
+    currency: currency.toUpperCase(),
+    minimumFractionDigits: Math.min(options.minDigits ?? 2, digits),
     maximumFractionDigits: digits,
+    ...(options.compact ? { notation: 'compact' } : {}),
   }).format(amount)
+}
+
+export function formatUsd(amount: number, digits = 2): string {
+  return formatMoney(amount, 'USD', { digits })
 }
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']

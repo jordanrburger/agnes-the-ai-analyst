@@ -233,10 +233,5 @@
       "reason": "A custom date range filter for the report; a filter is not a draft."
     }
   },
-  "numbers": {
-    "features/dashboard/tileView.ts": {
-      "kind": "debt",
-      "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
-    }
-  }
+  "numbers": {}
 }
