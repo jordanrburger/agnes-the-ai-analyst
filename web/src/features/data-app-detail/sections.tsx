@@ -43,6 +43,7 @@ import {
 } from '../../patterns'
 import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
@@ -58,6 +59,7 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
@@ -764,6 +766,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           save.mutate()
         }}
       >
+        <LeaveGuard dirty={name.trim() !== '' || value !== ''} />
         <div className="tw:flex tw:min-w-48 tw:flex-1 tw:flex-col tw:gap-1">
           <Label htmlFor="dda-env-name">Name</Label>
           <TextInput id="dda-env-name" value={name} onValueChange={setName} placeholder="API_KEY" />
@@ -1001,6 +1004,7 @@ export function FilesSection({
             if (picked && path) upload.mutate({ path, file: picked })
           }}
         >
+          <LeaveGuard dirty={picked !== null} />
           <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
             <Label htmlFor="dda-file-picker">Upload a file</Label>
             <FileUpload
@@ -1237,6 +1241,15 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  if (app.my_labels != null) {
+    sections.push({
+      id: 'labels',
+      title: 'My labels',
+      meta: pluralize(app.my_labels.length, 'label'),
+      collapsible: 'open',
+      body: <LabelsSection api={ctx.api} app={app} />,
+    })
+  }
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',

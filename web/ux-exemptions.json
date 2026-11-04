@@ -168,14 +168,6 @@
     }
   },
   "unsaved-changes": {
-    "features/agents-list/AgentsWelcome.tsx": {
-      "kind": "debt",
-      "reason": "The Describe a job brief is a multi-line draft; a guard must let the submit hand-off to the builder through."
-    },
-    "features/artifacts-filters/Views.tsx": {
-      "kind": "debt",
-      "reason": "The saved-view name and description form in the toolbar closes on Escape without asking."
-    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -192,21 +184,9 @@
       "kind": "not-a-draft",
       "reason": "One email field that adds a collaborator; nothing to lose but the address."
     },
-    "features/data-app-detail/sections.tsx": {
-      "kind": "debt",
-      "reason": "The variable or secret form and the file upload form on the data app page have no leave guard."
-    },
     "features/documentation/SearchForm.tsx": {
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
-    },
-    "features/first-time-setup/FirstTimeSetupWizard.tsx": {
-      "kind": "debt",
-      "reason": "The first-time setup wizard steps keep typed values without a leave guard."
-    },
-    "features/issues/IssueDetailSheet.tsx": {
-      "kind": "hosted",
-      "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
     },
     "features/library-collection/FilesBody.tsx": {
       "kind": "not-a-draft",
@@ -215,14 +195,6 @@
     "features/login/LogoutPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Log out button posting to the server; nothing is typed."
-    },
-    "features/mcp-sources/ConnectSteps.tsx": {
-      "kind": "hosted",
-      "reason": "Both forms render inside the SidePanel of features/mcp-sources/CatalogPanel.tsx."
-    },
-    "features/notifications/panels/MentionPanel.tsx": {
-      "kind": "debt",
-      "reason": "The reply box in the Inbox pane keeps its draft only in component state, with no leave guard."
     },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
@@ -237,6 +209,288 @@
     "features/dashboard/tileView.ts": {
       "kind": "debt",
       "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
+    }
+  },
+  "mutation-feedback": {
+    "features/admin-apps/CleanupDialog.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-apps/TransferDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-tables/PolicyPreview.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentDetail.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentLookDialog.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/CodeReviewPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/DecisionsSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/SpaceCuration.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/WebhooksSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/LiveEditor.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/PublishDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/RebaseDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/WorkingCopiesSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewArtifactDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewSpaceDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/ChatPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/NotifyOfferCard.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/NewTopicForm.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useReadMarker.ts": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useThreadActions.ts": {
+      "kind": "debt",
+      "count": 4,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/dashboard/Tiles.tsx": {
+      "kind": "debt",
+      "count": 7,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/data-apps-index/NewAppDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/phone.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/DeclinesPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/SharingDecisionPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/report-action/ReportActionPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/ConfirmAccessAction.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/RevokeAccess.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/merchant.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/person.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/mandates/MandatesPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/merchants/MerchantsPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/notices/NoticeWorkflow.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/overview/AttentionQueue.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/purchase-detail/PurchaseContainment.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/NotificationSettings.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/ReconciliationSettings.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/shell/WalletHeaderActions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/DefinitionTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/EventWebhookSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/RunsTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/WebhookTriggerSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/chat.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users_.$user_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/f/$file_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/mcp-connect.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/me/personal-agent.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/settings/memory.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
     }
   },
   "exceptions-carry-marks": {

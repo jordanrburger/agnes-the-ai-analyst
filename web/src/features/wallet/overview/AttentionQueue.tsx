@@ -294,6 +294,7 @@ function useNoticeActions(overview: WalletOverview, canChat: boolean) {
     ])
   const acknowledge = useMutation({
     mutationFn: (notice: NoticeItem) => client.acknowledge(notice.notice_id),
+    meta: { success: { inPlace: true } },
     onMutate: () => setError(null),
     onSettled: refresh,
     onError: (e: Error) => setError(e.message),

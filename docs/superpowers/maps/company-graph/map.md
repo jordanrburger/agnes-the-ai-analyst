@@ -16,13 +16,14 @@ each artifact publishes its entities and connections as part of publishing.
   collections are visible. `claims.corpus_file_id` is required and the only
   built-in producer, `connectors/sharepoint/facts_extraction.py`, is keyed to a
   SharePoint connection. That instance has none.
-- **Reaching a customer depends on Test B, which has not run.** Test B asks whether
-  the graph earns its place at all. Jordan ruled on 4 Nov that the internal instance
-  does not wait for it, and that no customer gets the record route until it reports
-  (ticket 10). Tickets 01, 02, 04, 05, 09, 11, 12 and 13 are about how to build this
-  safely and hold whatever Test B says. Tickets 03, 07, 08 and 10 commit real scope,
-  and they are the ones to revisit if Test B comes back negative. Ticket 07 ran a free check on the internal instance that did not
-  wait for it.
+- **Reaching a customer depends on the ticket 07 rerun, not on Test B.** Test B asked
+  whether the graph earns its place at all. It reported "can't tell": without the
+  graph, the agent passed 47 of 47 target questions on the benchmark corpus, so the
+  test can't measure lift. Jordan dropped it as a condition on 4 Nov (ticket 10). No
+  measurement yet shows that a graph makes agents better, so the ticket 07 rerun on
+  the internal instance is the first evidence. Tickets 01, 02, 04, 05, 09, 11, 12 and
+  13 are about how to build this safely. Tickets 03, 07, 08 and 10 commit real scope,
+  and they are the ones to revisit if that rerun fails.
 - **Starting view.** Three routes in, cheapest first: read off records (no LLM);
   declared at publish (no extra LLM call); extraction (only for prose nobody
   authored for the graph). Two ontology layers: a generic core the product ships
@@ -75,7 +76,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
 - [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.
-- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Test B must report before any customer gets the record route, along with the ticket 07 rerun and a source-parity check as a real non-admin.
+- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Before any customer gets the record route, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 
