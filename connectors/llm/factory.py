@@ -437,7 +437,7 @@ def create_routed_extractor(
 ) -> StructuredExtractor:
     from .cascade import CascadeExtractor
     from .providers import serving_provider
-    from .routing import LabelledExtractor, resolve_route, routing_enabled, uses_named_providers
+    from .routing import LabelledExtractor, resolve_route, route_key, routing_enabled, uses_named_providers
 
     ai = _load_ai_config_or_none() if isinstance(ai_config, _Unset) else ai_config
     enabled = routing_enabled()
@@ -464,7 +464,17 @@ def create_routed_extractor(
 
     extractor = build(None if decision.source == "default" else decision.model)
     if decision.cascade_model:
-        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+        try:
+            secondary = build(decision.cascade_model)
+        except ValueError:
+            logger.warning(
+                "the cascade model %s of %s cannot be built, so its calls run without the cascade",
+                decision.cascade_model,
+                route_key(workload, purpose),
+                exc_info=True,
+            )
+        else:
+            extractor = CascadeExtractor(extractor, secondary)
     return LabelledExtractor(extractor, decision, workload, purpose)
 
 

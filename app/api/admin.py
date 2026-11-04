@@ -825,7 +825,13 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_incomplete", f"{path}.base_url", "an openai_compat provider needs a base_url"
             )
-        parsed = _urlparse(base_url.strip())
+        try:
+            parsed = _urlparse(base_url.strip())
+            _ = parsed.port
+        except ValueError:
+            raise _ai_routing_refusal(
+                "ai_provider_invalid", f"{path}.base_url", "base_url is not a valid URL"
+            ) from None
         if parsed.username or parsed.password:
             raise _ai_routing_refusal(
                 "ai_provider_key_in_config",
@@ -929,6 +935,30 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                 field,
                 f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
                 f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
+            )
+
+    released: dict[str, list[str]] = {}
+    for provider in named_providers(before_ai).values():
+        for model in provider.models:
+            if model not in owners:
+                released.setdefault(model, []).append(provider.name)
+    for kind in ("routes", "cascades"):
+        mapping = after_ai.get(kind) if released else None
+        if not isinstance(mapping, dict):
+            continue
+        for key, value in sorted(mapping.items(), key=lambda item: str(item[0])):
+            workload = str(key).split("/")[0].strip()
+            if workload in CLAUDE_ONLY_WORKLOADS or not (isinstance(value, str) and value.strip()):
+                continue
+            model = resolve_target(value, tier_config)
+            if model not in released:
+                continue
+            name = min(released[model])
+            raise _ai_routing_refusal(
+                "ai_provider_model_still_routed",
+                f"ai.providers.{name}" if current.get(name) is None else f"ai.providers.{name}.models",
+                f"ai.{kind}.{key} still sends calls to {model}, which only ai.providers.{name} served; without it "
+                "they would go to the instance's own AI provider. Change or remove that route in the same save",
             )
 
 

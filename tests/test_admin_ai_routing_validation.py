@@ -218,6 +218,11 @@ def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
             "ai.providers.gw.base_url",
         ),
         ({"providers": {"private-llm": _GW}}, "ai_provider_bad_name", "ai.providers.private-llm"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://[gateway"}}},
+            "ai_provider_invalid",
+            "ai.providers.gw.base_url",
+        ),
         ({"providers": {"gw": _GW, "gw2": _GW}}, "ai_provider_model_duplicate", "ai.providers.gw2.models"),
         (
             {
@@ -237,3 +242,15 @@ def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
 def test_an_invalid_provider_is_refused(seeded_app, monkeypatch, ai, code, field):
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
     _refused(seeded_app, ai, code, field)
+
+
+def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    saved = _save_flags(
+        seeded_app,
+        {"providers": {"gw": _GW}, "routes": {"knowledge": "mistral-large-2"}},
+        acknowledge_subprocessor=True,
+    )
+    assert saved.status_code == 200, saved.text
+    _refused(seeded_app, {"providers": {"gw": None}}, "ai_provider_model_still_routed", "ai.providers.gw")
+    assert _save_flags(seeded_app, {"providers": {"gw": None}, "routes": {"knowledge": None}}).status_code == 200

@@ -284,3 +284,18 @@ def test_a_model_listed_twice_fails_instead_of_picking_a_provider(monkeypatch):
         assert resolve_route("knowledge", ai_config=twice, enabled=True).provider is None
         with pytest.raises(ValueError, match="gw, gw2"):
             create_routed_extractor("knowledge", ai_config=twice)
+
+
+def test_a_cascade_whose_provider_cannot_be_built_leaves_the_route_answering(monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    ai = {**_GW_AI, "routes": {"knowledge": "claude-haiku-5-5"}, "cascades": {"knowledge": "mistral-large-2"}}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.runtime_enabled", return_value=False),
+        patch("connectors.llm.factory.page_ai_key", return_value="sk-ant-instance-0000"),
+        patch("connectors.llm.factory.provider_key", return_value=""),
+    ):
+        routed = create_routed_extractor("knowledge", ai_config=ai)
+    assert routed.decision.cascade_provider == "gw"
+    assert not isinstance(routed._inner, CascadeExtractor)
+    assert routed._inner._model == "claude-haiku-5-5"

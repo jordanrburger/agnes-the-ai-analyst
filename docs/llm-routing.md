@@ -653,7 +653,11 @@ ai:
   when a named provider lists the same model, so adding a provider changes no
   call until a route or tier points at one of its models. A model id is listed
   by one provider at most; a hand-edited overlay that lists one twice makes
-  its calls fail rather than pick one.
+  its calls fail rather than pick one. A cascade model whose named provider
+  cannot be built (no key, a host outside the allowlist, a kind that needs the
+  runtime) is left out with one warning in the log, so the route's own model
+  still answers and only the rerun is missing; the routes view names the
+  cascade provider's problem.
 - **Kinds.** `anthropic`, `vertex` and `openai_compat` always; `google` and
   `openai` only while `inprocess_llm_runtime` is on. `openai_compat` takes
   `base_url` (required), `structured_output` and `verify_ssl`; `vertex` takes
@@ -798,6 +802,7 @@ error codes, whichever switch state unless the row says otherwise:
 | `ai_provider_key_in_config` | a provider block carries `api_key`, a `${...}` reference, or a `base_url` with a user name or password; its key is its vault row |
 | `ai_provider_model_duplicate` | a model id is listed by two providers |
 | `ai_provider_claude_only_workload` | a route or cascade on a Claude-only workload names a model a named provider lists |
+| `ai_provider_model_still_routed` | the save removes a provider, or a model from its `models`, while a route or cascade (a tier counts by its model) still names that model; its calls would otherwise move to the `ai:` provider. Change or remove the route in the same save |
 | `llm_base_url_host_not_allowed` | an `openai_compat` provider's `base_url` host is not in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` |
 
 A provider change is checked against the configuration the save writes, and
