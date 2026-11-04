@@ -370,6 +370,10 @@ _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
 
+**Asset**:
+An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
+_Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
+
 **Page (Artifact kind)**:
 An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
 _Avoid_: Document, doc (an uploaded file in the Library), report (as the name of the kind)

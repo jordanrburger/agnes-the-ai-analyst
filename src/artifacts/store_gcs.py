@@ -26,6 +26,10 @@ def _is_not_found(exc: Exception) -> bool:
     return getattr(exc, "code", None) == 404
 
 
+def _is_unsatisfiable_range(exc: Exception) -> bool:
+    return getattr(exc, "code", None) == 416
+
+
 class GcsObjectStore:
     can_presign = False
 
@@ -131,6 +135,36 @@ class GcsObjectStore:
         if blob is None:
             raise KeyError(key)
         yield from self._reader_chunks(blob, key, chunk_size)
+
+    def iter_range(
+        self, key: str, start: int, end_inclusive: int, chunk_size: int = _READ_CHUNK_BYTES
+    ) -> Iterator[bytes]:
+        if start < 0 or end_inclusive < start:
+            raise ValueError("invalid byte range")
+        blob = self._get_blob(key)
+        if blob is None:
+            raise KeyError(key)
+        remaining = end_inclusive - start + 1
+        offset = start
+        try:
+            while remaining > 0:
+                size = min(chunk_size, remaining)
+                chunk = bytes(
+                    blob.download_as_bytes(start=offset, end=offset + size - 1, **self._call_kwargs())
+                )
+                if not chunk:
+                    return
+                offset += len(chunk)
+                remaining -= len(chunk)
+                yield chunk
+        except KeyError:
+            raise
+        except Exception as exc:
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            if _is_unsatisfiable_range(exc):
+                return
+            raise
 
     def delete_object(self, key: str) -> None:
         try:

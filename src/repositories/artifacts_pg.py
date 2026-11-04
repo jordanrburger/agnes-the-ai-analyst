@@ -58,7 +58,8 @@ _REFERENCED_KEYS_SQL = (
     "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
     "UNION SELECT html_key AS k FROM artifact_page_versions "
     "UNION SELECT source_key AS k FROM artifact_page_versions "
-    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
+    "UNION SELECT object_key AS k FROM artifact_data_snapshots "
+    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready')"
 )
 
 _IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
@@ -1945,6 +1946,11 @@ class ArtifactsPgRepository:
             ).scalars()
             if k
         ]
+        keys += list(
+            conn.execute(
+                sa.text("SELECT object_key FROM artifact_assets WHERE artifact_id = :id"), {"id": artifact_id}
+            ).scalars()
+        )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
         return keys
 
@@ -2621,6 +2627,13 @@ class ArtifactsPgRepository:
     def hidden_import_artifact_ids(self) -> set[str]:
         with self._engine.connect() as conn:
             return set(conn.execute(sa.text("SELECT id FROM artifacts WHERE import_state IS NOT NULL")).scalars().all())
+
+    def ready_asset_keys(self) -> set[str]:
+        with self._engine.connect() as conn:
+            return {
+                str(k)
+                for k in conn.execute(sa.text("SELECT object_key FROM artifact_assets WHERE state = 'ready'")).scalars()
+            }
 
     def all_referenced_keys(self) -> set[str]:
         """Every object key a live row still points at — the reconcile pass's

@@ -294,6 +294,7 @@ __all__ = [
     "artifacts_repo",
     "artifact_pages_repo",
     "artifact_revision_links_repo",
+    "artifact_assets_repo",
     "artifact_revision_outlines_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
@@ -1173,6 +1174,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_revision_links": {
         PG: ("src.repositories.artifact_revision_links_pg", "ArtifactRevisionLinksPgRepository")
     },
+    "artifact_assets": {PG: ("src.repositories.artifact_assets_pg", "ArtifactAssetsPgRepository")},
     "artifact_revision_outlines": {
         PG: ("src.repositories.artifact_revision_outlines_pg", "ArtifactRevisionOutlinesPgRepository")
     },
@@ -2669,6 +2671,10 @@ def artifact_pages_repo() -> Any:
 
 def artifact_revision_links_repo() -> Any:
     return _build("artifact_revision_links")
+
+
+def artifact_assets_repo() -> Any:
+    return _build("artifact_assets")
 
 
 def artifact_revision_outlines_repo() -> Any:

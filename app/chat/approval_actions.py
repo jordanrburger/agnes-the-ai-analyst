@@ -1542,6 +1542,15 @@ def _page_restore(ctx: _Ctx) -> None:
     ctx.note("The page returns with its existing identity and version history.")
 
 
+def _asset_delete(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("delete an unused asset")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Asset", _str(ctx.get("sha256")))
+    ctx.note("An asset no page uses is deleted after the grace period; one a page uses is refused.")
+
+
 def _space_set(ctx: _Ctx) -> None:
     _resolve(ctx)
     enabled = ctx.get("enabled")
@@ -1632,6 +1641,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_asset_delete": ("Delete an unused asset", _asset_delete),
     "artifact_space_curate": ("Curate a Space", _space_curate),
     "artifact_space_set": ("Change Space status", _space_set),
     "artifact_space_member_add": ("Add or reposition a Space member", _space_member_add),
