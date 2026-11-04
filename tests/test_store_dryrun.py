@@ -206,6 +206,48 @@ class TestDryRunClean:
         assert _row_counts() == before
 
 
+def _make_plugin_zip(name: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(".claude-plugin/plugin.json", json.dumps({"name": name, "description": _OK_DESC}))
+    return buf.getvalue()
+
+
+class TestDryRunPluginNameLength:
+    def test_overlong_served_name_refused_like_publish(self, web_client):
+        _, cookies = _create_user(web_client, "erin@x.com")
+        before = _row_counts()
+
+        r = web_client.post(
+            "/api/store/entities/dryrun",
+            files={"file": ("p.zip", _make_plugin_zip("a" * 60), "application/zip")},
+            data={"type": "plugin", "description": _OK_DESC},
+            cookies=cookies,
+        )
+
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["code"] == "plugin_name_too_long"
+        assert _row_counts() == before
+
+
+@pytest.mark.parametrize(
+    ("owner_username", "rename_hint"),
+    [("alice", True), ("a" * 59, True), ("a" * 60, False)],
+)
+def test_stored_plugin_over_limit_hints_rename_only_when_a_name_can_fit(owner_username, rename_hint):
+    from fastapi import HTTPException
+
+    from app.api.store import _require_stored_plugin_name_fits
+
+    entity = {"type": "plugin", "synthetic_name": "x" * 65, "owner_username": owner_username}
+
+    with pytest.raises(HTTPException) as exc:
+        _require_stored_plugin_name_fits(entity)
+
+    assert exc.value.detail["code"] == "plugin_name_too_long"
+    assert ("Rename this plugin first." in exc.value.detail["message"]) is rename_hint
+
+
 class TestDryRunBanned:
     def test_banned_content_blocks_no_rows(self, web_client):
         _, cookies = _create_user(web_client, "dave@x.com")

@@ -175,13 +175,11 @@ def _plugin_name_length_message(username: str) -> str:
 def _require_stored_plugin_name_fits(entity: dict) -> None:
     if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
         return
-    raise HTTPException(
-        status_code=400,
-        detail={
-            "code": "plugin_name_too_long",
-            "message": _plugin_name_length_message(entity["owner_username"]) + " Rename this plugin first.",
-        },
-    )
+    owner_username = entity["owner_username"]
+    message = _plugin_name_length_message(owner_username)
+    if len(suffixed_name("", owner_username)) < 64:
+        message += " Rename this plugin first."
+    raise HTTPException(status_code=400, detail={"code": "plugin_name_too_long", "message": message})
 
 
 def _owner_name_conflict(existing: dict) -> HTTPException:
@@ -2719,6 +2717,16 @@ async def dryrun_entity(
 
         meta = _validate_and_extract_metadata(type, scratch)
         meta_name = meta.get("name") or ""
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type, meta_name, username) if username else None
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
 
         # Bake into a throwaway tree so the checks see the same canonical
         # layout the real create path would persist. final_name == the
