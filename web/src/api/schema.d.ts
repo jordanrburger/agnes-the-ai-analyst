@@ -63592,6 +63592,12 @@ export interface components {
         };
         /** PipelineOut */
         PipelineOut: {
+            /**
+             * Authors Outside Listed Groups
+             * @description Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.
+             * @default 0
+             */
+            authors_outside_listed_groups: number;
             captures: components["schemas"]["CaptureHealthOut"];
             /**
              * Check Budget Resets At

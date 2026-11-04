@@ -7115,6 +7115,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the proposal's scope. Read on every call."
             ),
         },
+        "knowledge_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
+                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
+                "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,
@@ -8706,6 +8717,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "memory_group_scoped_knowledge": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
+            "hint": (
+                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
+                "reaches only that group. OFF by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {

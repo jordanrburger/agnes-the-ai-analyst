@@ -16,6 +16,8 @@ CONFLICT_AWARE_KEY = "conflict_aware"
 ALREADY_KNOWN_ACTIONS = frozenset({"create"})
 ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
+SCOPE_HELD_KEY = "scope_held"
+OUTSIDE_LISTED_GROUPS_KEY = "outside_listed_groups"
 
 
 def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -99,6 +101,8 @@ def policy_decision(
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
         return "review"
+    if payload.get(SCOPE_HELD_KEY):
+        return "review"
     if _legacy_agent_update(proposal, payload):
         return "review"
     if widened_scope(proposal, target_scope) is not None:
@@ -143,7 +147,7 @@ def already_known(proposal: dict[str, Any], config: dict[str, Any] | None, evalu
     payload = proposal.get("payload") or {}
     if proposal.get("action") not in ALREADY_KNOWN_ACTIONS or proposal.get("status") != "unverified":
         return False
-    if payload.get("admin_only") is True or _contradicts(proposal, payload):
+    if payload.get("admin_only") is True or _contradicts(proposal, payload) or payload.get(SCOPE_HELD_KEY):
         return False
     if not evaluation or (evaluation.get("status"), evaluation.get("reason")) != ("unverified", "no_lift"):
         return False
