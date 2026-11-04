@@ -119,19 +119,16 @@ class ArtifactAssetsPgRepository:
             if existing is not None:
                 if existing["state"] == "ready":
                     self._lease(conn, artifact_id, sha256, holder, now + timedelta(seconds=lease_ttl_s))
-                    refreshed = (
+                    if existing["unused_since"] is not None:
                         conn.execute(
                             sa.text(
-                                f"UPDATE artifact_assets a SET unused_since = CASE WHEN {_HAS_REFS} THEN NULL "
-                                "ELSE :now END WHERE a.artifact_id = :a AND a.sha256 = :s RETURNING "
-                                + ", ".join(f"a.{c.strip()}" for c in COLUMNS.split(","))
+                                "UPDATE artifact_assets SET unused_since = :now "
+                                "WHERE artifact_id = :artifact AND sha256 = :sha"
                             ),
-                            {"a": artifact_id, "s": sha256, "now": now},
+                            {"now": now, "artifact": artifact_id, "sha": sha256},
                         )
-                        .mappings()
-                        .one()
-                    )
-                    return "ready", dict(refreshed)
+                        existing = {**existing, "unused_since": now}
+                    return "ready", existing
                 if existing["state"] == "deleting":
                     return "deleting", existing
                 expires = existing["upload_expires_at"]

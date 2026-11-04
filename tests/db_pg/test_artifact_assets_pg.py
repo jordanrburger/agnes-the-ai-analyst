@@ -189,10 +189,11 @@ def test_html_named_png_and_svg_are_stored_as_opaque_files(state_backend, seeded
         assert response.json()["media_class"] == "file"
 
 
-def test_oversized_body_stops_at_the_cap_leaves_nothing_behind(state_backend, seeded_app_both, monkeypatch, store):
+def test_oversized_body_stops_at_the_cap_leaves_nothing_behind(state_backend, seeded_app_both, monkeypatch, store, tmp_path):
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _artifact(c, tok)
     _limits(monkeypatch, max_asset_bytes=1000)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     before = _temp_files()
 
     declared = _put(c, tok, aid, _png(2, 2000))
@@ -848,7 +849,7 @@ def test_a_late_write_that_lost_its_row_is_swept_once_old_enough_and_nothing_els
     wrong_generation = f"artifacts/{aid}/assets/{live['sha256']}/{int(live['generation']) + 1000}"
     for key in (old_orphan, young_orphan, unknown_age, wrong_generation):
         store.objects[key] = b"late write"
-    long_ago = now - timedelta(hours=3)
+    long_ago = now - timedelta(hours=13)
     store.modified[old_orphan] = long_ago
     store.modified[wrong_generation] = long_ago
     store.modified[live["object_key"]] = long_ago
@@ -909,7 +910,7 @@ def test_the_orphan_sweep_reaches_keys_far_past_the_first_batch(state_backend, s
         store.modified[key] = now - timedelta(minutes=1)
     last = f"artifacts/{aid}/assets/{'f' * 64}/1"
     store.objects[last] = b"x"
-    store.modified[last] = now - timedelta(hours=5)
+    store.modified[last] = now - timedelta(hours=13)
 
     result = gc_assets(assets=_repo(), store=store, grace_days=7, now=now, limit=5)
 
@@ -971,3 +972,19 @@ def test_the_guard_of_a_non_owner_editor_and_a_content_grant_agent_opens_no_seco
 
     assert reserve_with(editor, 210) == 1
     assert reserve_with(agent, 211) == 1
+
+
+def test_uploading_an_unused_asset_again_restarts_its_grace_period(state_backend, seeded_app_both, monkeypatch, store):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    data = _png(91)
+    sha = _sha(data)
+    _upload(aid, data, store)
+    _sql(
+        "UPDATE artifact_assets SET unused_since = :old WHERE artifact_id = :a",
+        a=aid,
+        old=datetime.now(UTC) - timedelta(days=6),
+    )
+    _upload(aid, data, store)
+    now = datetime.now(UTC) + timedelta(days=2)
+    assert _repo().candidates(now - timedelta(days=7), now, 10) == []
