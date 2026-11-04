@@ -970,6 +970,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  With the telemetry off notice switch on, a person who holds no telemetry
+  token is marked **Uploads only** in Users by activity and on their own
+  Adoption page: their numbers count only sessions uploaded from their
+  {{ brand }} workspace, not Codex or other folders (see
+  [Session telemetry](/documentation/session-telemetry)).
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the

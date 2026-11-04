@@ -793,7 +793,11 @@ export interface paths {
          *     cards use, rather than a second pricing
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
-         *     as zero.
+         *     as zero. ``upload_only`` is true for a person who holds no telemetry token
+         *     and none of whose sessions received telemetry in the window,
+         *     whose numbers count only sessions uploaded from their Agnes workspace
+         *     (``null`` while the telemetry off notice switch is off, and for a row with
+         *     no account).
          */
         get: operations["adoption_top_users_api_admin_adoption_top_users_get"];
         put?: never;
@@ -829,7 +833,10 @@ export interface paths {
          *     difference, measured with the SAME query and predicate (a second call with
          *     an unmatchable username isolates the id-only population), and is ``0`` for
          *     everyone whose sessions all carry an id. A non-zero value means
-         *     ``cost_usd`` understates the tokens next to it.
+         *     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+         *     when the person holds no telemetry token and none of their sessions
+         *     received telemetry in the window (``null`` while the telemetry off
+         *     notice switch is off).
          */
         get: operations["adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get"];
         put?: never;
@@ -24359,9 +24366,12 @@ export interface paths {
          * @description The Activity center's header for the caller: the "Your activity" strip
          *     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
          *     the switch-gated community leaderboard (``null`` when the switch is off),
-         *     and the time of the caller's last ``agnes push`` session upload. A
-         *     leaderboard that names other people is audited as
-         *     ``usage.leaderboard_view``.
+         *     the time of the caller's last ``agnes push`` session upload, and
+         *     ``upload_only``: true when the caller holds no telemetry token and none
+         *     of their sessions received telemetry in the period, so only
+         *     sessions uploaded from their Agnes workspace are counted (``null`` while
+         *     the telemetry off notice switch is off). A leaderboard that names other
+         *     people is audited as ``usage.leaderboard_view``.
          */
         get: operations["get_activity_summary_api_me_stats_summary_get"];
         put?: never;
@@ -37137,6 +37147,8 @@ export interface components {
             period_days_choices: number[];
             skills?: components["schemas"]["ActivitySkills"] | null;
             strip: components["schemas"]["ActivityStrip"];
+            /** Upload Only */
+            upload_only?: boolean | null;
         };
         /** ActivitySyncResponse */
         ActivitySyncResponse: {
@@ -37892,6 +37904,8 @@ export interface components {
             sessions: number;
             /** Tokens */
             tokens: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string | null;
             /** Username */
@@ -37964,6 +37978,8 @@ export interface components {
             tool_calls: number;
             /** Tool Errors */
             tool_errors: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string;
             /** Username */

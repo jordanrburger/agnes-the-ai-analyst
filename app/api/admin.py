@@ -7704,6 +7704,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "telemetry_off_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_off_notice", False),
+            "hint": (
+                "Telemetry off notice: a person with no telemetry token sees on My activity that only sessions "
+                "uploaded from their Agnes workspace count, Adoption marks them Uploads only, and Claude Code shows "
+                "a one-line notice at session start where telemetry is off and the server does not require it. "
+                "OFF shows none of it."
+            ),
+        },
         "telemetry_health": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_health", False),

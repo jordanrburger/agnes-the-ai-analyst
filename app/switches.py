@@ -3456,6 +3456,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_off_notice",
+        purpose="rollout",
+        issue=6512,
+        introduced="2026-11-04",
+        config_keys=("features", "telemetry_off_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Telemetry off notice: a person who holds no telemetry token and none of whose sessions received "
+            "telemetry in the period shown sees on My activity that only sessions "
+            "uploaded from their Agnes workspace are counted, with `agnes telemetry enable`; Adoption marks "
+            "such people in its top users table and on their page; and `agnes update` records it so the "
+            "session-start hook tells the person once per session when telemetry is off on the machine and "
+            "the server does not require it. Off: the API fields are null, nothing is shown on the web, and "
+            "the session notice stops after the next `agnes update`. Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_source_instructions",
         purpose="rollout",
         issue=5623,
