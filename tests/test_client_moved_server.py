@@ -59,13 +59,13 @@ class TestMovedServerHook:
     )
     def test_access_gateway_login_redirect_is_not_reported_as_a_move(self, location):
         from cli.client import _check_moved_server
-        from cli.server_moved import classify_redirect
+        from cli.server_moved import classify_redirect, edge_auth_message
 
         resp = _redirect_response(302, location, "https://agnes.old.example/api/v1/agents")
         with patch("cli.client.get_server_url", return_value="https://agnes.old.example"):
             with pytest.raises(RedirectHardStop) as exc:
                 _check_moved_server(resp)
-        assert "AGNES_SERVER=" not in exc.value.user_message
+        assert exc.value.user_message == edge_auth_message(302, "https://agnes.old.example")
         assert classify_redirect(location, "https://agnes.old.example")[0] == "edge_auth_required"
 
     def test_success_response_is_untouched(self):

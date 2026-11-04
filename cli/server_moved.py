@@ -31,9 +31,6 @@ import httpx
 #: same thing here: the request never reached a handler.
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
-EDGE_LOGIN_PATH = "/cdn-cgi/access/"
-EDGE_LOGIN_HOST_SUFFIX = ".cloudflareaccess.com"
-
 
 def is_redirect(status_code: int) -> bool:
     return status_code in REDIRECT_STATUSES
@@ -44,7 +41,7 @@ def is_edge_login(location: str) -> bool:
         target = httpx.URL(location or "")
     except httpx.InvalidURL:
         return False
-    return EDGE_LOGIN_PATH in target.path or (target.host or "").lower().endswith(EDGE_LOGIN_HOST_SUFFIX)
+    return "/cdn-cgi/access/" in target.path or target.host.endswith(".cloudflareaccess.com")
 
 
 def edge_auth_message(status_code: int, configured: str) -> str:
@@ -253,8 +250,6 @@ def redirect_body(response: "httpx.Response", configured: str) -> dict:
             "work. Use the one-off command above, or set the config line in "
             f"{config_file_path()}."
         )
-    elif code == "edge_auth_required":
-        detail["hint"] = edge_auth_message(response.status_code, configured)
     elif code == "insecure_redirect":
         # The address goes in its OWN key: `cli.error_render` wraps `hint` at
         # 80 columns, and an address split across two lines cannot be copied —
