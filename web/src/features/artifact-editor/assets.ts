@@ -49,7 +49,9 @@ function failure(status: number, text: string): AssetUploadError {
   let body: { error?: unknown; message?: unknown } = {}
   try {
     const parsed = JSON.parse(text) as { detail?: unknown }
-    body = (parsed.detail && typeof parsed.detail === 'object' ? parsed.detail : parsed) as typeof body
+    body = (
+      parsed.detail && typeof parsed.detail === 'object' ? parsed.detail : parsed
+    ) as typeof body
   } catch {
     body = {}
   }

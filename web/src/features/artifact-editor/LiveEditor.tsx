@@ -240,8 +240,8 @@ export function LiveEditor({
           style: 'outline:none;min-height:50vh;color:var(--ds-text-primary)',
         },
         handlePaste: (_view, event) => {
-          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
-            mediaKind(f.type) !== null,
+          const files = Array.from(event.clipboardData?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
           )
           if (files.length === 0) return false
           event.preventDefault()
@@ -249,8 +249,8 @@ export function LiveEditor({
           return true
         },
         handleDrop: (_view, event) => {
-          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
-            mediaKind(f.type) !== null,
+          const files = Array.from(event.dataTransfer?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
           )
           if (files.length === 0) return false
           event.preventDefault()

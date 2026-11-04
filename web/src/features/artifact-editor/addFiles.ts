@@ -57,9 +57,7 @@ export async function addFiles(files: readonly File[], deps: FileDeps): Promise<
         if (error instanceof AssetUploadError && error.code === ASSETS_OFF) {
           deps.assetsOff.current = true
         } else {
-          deps.fail(
-            error instanceof Error ? error.message : `Could not upload ${file.name}.`,
-          )
+          deps.fail(error instanceof Error ? error.message : `Could not upload ${file.name}.`)
           continue
         }
       }
