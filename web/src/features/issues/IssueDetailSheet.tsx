@@ -1,3 +1,4 @@
+import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Alert,
@@ -44,6 +45,8 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
+
+hostedIn('SidePanel')
 
 const IssueCommentEditor = lazy(() =>
   import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),

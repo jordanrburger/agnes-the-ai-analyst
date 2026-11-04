@@ -17,6 +17,7 @@ import { apiErrorCode, validationMessage } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
+  ConfirmAction,
   FacetChips,
   DisplayMenu,
   FacetFilter,
@@ -350,6 +351,8 @@ export function ArtifactsFiltersPage({
         [activeView.id]: { search: viewSearch(search), display },
       }))
   }
+  const [viewDraftDirty, setViewDraftDirty] = useState(false)
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
   const [editor, setEditor] = useState<
     { mode: 'create' } | { mode: 'edit'; view: SavedView } | null
   >(null)
@@ -1389,6 +1392,8 @@ export function ArtifactsFiltersPage({
     )
   }
 
+  const leaveDraft = (go: () => void) =>
+    editor && viewDraftDirty ? setPendingLeave(() => go) : go()
   const openView = (view: SavedView) => {
     setEditor(null)
     leaveView()
@@ -1453,12 +1458,14 @@ export function ArtifactsFiltersPage({
       views={savedViews.views}
       hrefFor={(target) => searchHref(placeSearch(target))}
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
-      onPlace={(target) => {
-        setEditor(null)
-        leaveView()
-        onSearch(placeSearch(target))
-      }}
-      onView={openView}
+      onPlace={(target) =>
+        leaveDraft(() => {
+          setEditor(null)
+          leaveView()
+          onSearch(placeSearch(target))
+        })
+      }
+      onView={(view) => leaveDraft(() => openView(view))}
       onNew={
         isLibrary || place === 'trash' || nothingAtAll
           ? undefined
@@ -2123,6 +2130,7 @@ export function ArtifactsFiltersPage({
                   </p>
                 )}
                 <ShownViewBar
+                  onDirtyChange={setViewDraftDirty}
                   editing={editor}
                   takenNames={savedViews.views.map((v) => v.name)}
                   hasChips={appliedCount(selection) > 0}
@@ -2181,6 +2189,20 @@ export function ArtifactsFiltersPage({
                         }
                       : undefined
                   }
+                />
+                <ConfirmAction
+                  open={pendingLeave !== null}
+                  title="Discard your changes to this view?"
+                  body="The name and description you typed are lost."
+                  confirmLabel="Discard"
+                  cancelLabel="Keep editing"
+                  busy={false}
+                  onCancel={() => setPendingLeave(null)}
+                  onConfirm={() => {
+                    const go = pendingLeave
+                    setPendingLeave(null)
+                    go?.()
+                  }}
                 />
               </>
             )}
