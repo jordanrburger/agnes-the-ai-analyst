@@ -84,6 +84,7 @@ def base(repo: Path) -> str:
         "docs/a/b.md",
         ".claude/skills/x/SKILL.md",
         "changelog.d/fix.md",
+        ".github/pull_request_template.md",
         "docs/product/product-pages/news/news.json",
         "docs/product/product-pages/site/build.py",
         "docs/product/product-pages/site/shots/p01-ask-agnes-1.jpg",
@@ -101,6 +102,7 @@ def test_markdown_only_paths(path: str) -> None:
         "docs/product/other.json",
         "docs/product-pages/site/build.py",
         ".claude/settings.json",
+        ".github/workflows/ci.yml",
         "connectors/jira/README.md",
         "LICENSE.txt",
         "app/main.py",
@@ -256,6 +258,12 @@ def test_root_markdown_named_by_runtime_code_runs_full_suite(repo: Path, base: s
     scope, _, reason = decide(repo, base, head)
     assert scope == FULL
     assert "cli/init.py" in reason
+
+
+def test_root_contributor_router_named_by_runtime_code_stays_docs(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/init.py": 'PROMPT = workspace / "CLAUDE.md"\n'}, "cli")
+    head = _commit(repo, {"CLAUDE.md": "# router\n"}, "router")
+    assert decide(repo, start, head)[0] == DOCS
 
 
 def test_generic_basename_in_runtime_code_does_not_escalate_tree_file(repo: Path, base: str) -> None:

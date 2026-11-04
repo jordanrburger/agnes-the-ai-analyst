@@ -36,7 +36,7 @@ SAMPLE_MIN_SHARE = 0.15
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
-_MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
+_MARKDOWN_TREES = ("docs/", ".claude/", ".github/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
 _DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
@@ -48,6 +48,7 @@ _PATH_WORD = re.compile(r"[/_.-]+")
 # one runtime file names its full path, or names both the basename and the
 # tree root (a path joined from parts, e.g. ROOT / "docs" / "README.md").
 _GENERIC_BASENAMES = frozenset({"README.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "CHANGELOG.md", "index.md"})
+_CONTRIBUTOR_ROUTER = frozenset({"CLAUDE.md", "AGENTS.md"})
 
 IMPACTABLE_ROOTS = (
     "src/",
@@ -174,7 +175,7 @@ def _runtime_matcher(path: str) -> Callable[[set[str]], bool]:
 
 
 def runtime_consumer(repo_dir: Path, changed: Iterable[str]) -> tuple[str, str] | None:
-    matchers = [(path, _runtime_matcher(path)) for path in changed]
+    matchers = [(path, _runtime_matcher(path)) for path in changed if path not in _CONTRIBUTOR_ROUTER]
     for source in tracked_runtime_files(repo_dir):
         literals = string_literals((repo_dir / source).read_text(encoding="utf-8"))
         for path, matcher in matchers:
