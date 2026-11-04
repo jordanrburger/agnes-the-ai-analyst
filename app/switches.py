@@ -1568,6 +1568,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_labels",
+        purpose="rollout",
+        issue=6053,
+        introduced="2026-10-30",
+        config_keys=("features", "data_app_labels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
+            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="unsaved_changes_guard",
         purpose="rollout",
         issue=6371,
@@ -1585,6 +1603,24 @@ SWITCHES: tuple[Switch, ...] = (
             "reloads; Cancel, Save and the other buttons in its footer close it as before. Off: "
             "dialogs and side panels close at once. Form pages and builders ask before leaving "
             "either way."
+        ),
+    ),
+    Switch(
+        name="mutation_success_toast",
+        purpose="rollout",
+        issue=6532,
+        introduced="2026-11-04",
+        config_keys=("features", "mutation_success_toast"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An action whose success the page declares (saving or removing a session annotation, "
+            "saving or deleting a saved session view, starting a cache warmup) confirms with a "
+            "short success message. Off: those actions finish without a message, as before."
         ),
     ),
     Switch(
@@ -3785,10 +3821,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5709,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "memory_curator_tools"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
