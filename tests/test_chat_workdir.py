@@ -518,6 +518,26 @@ class TestUploadsReachTheSession:
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
         assert (sdir / "uploads" / "later.png").read_bytes() == b"later"
 
+    def test_the_per_turn_sync_only_adds_and_only_in_the_chats_own_session_dir(
+        self, workdir_mgr: WorkdirManager, monkeypatch
+    ):
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        (ws / "uploads").mkdir(exist_ok=True)
+        (ws / "uploads" / "first.png").write_bytes(b"first")
+        visible: dict[str, Path] = {"first.png": ws / "uploads" / "first.png"}
+        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda user_email, chat_id: dict(visible))
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_turns")
+
+        visible.clear()
+        workdir_mgr.sync_session_uploads(sdir, "u@x", "chat_turns")
+        assert (sdir / "uploads" / "first.png").read_bytes() == b"first"
+
+        visible["first.png"] = ws / "uploads" / "first.png"
+        seat = workdir_mgr.prepare_channel_session_dir("chat_turns", "seat")
+        workdir_mgr.sync_session_uploads(seat, "u@x", "chat_turns")
+        assert not (seat / "uploads" / "first.png").exists()
+
     def test_a_leftover_whole_directory_symlink_is_removed_not_read_through(
         self, workdir_mgr: WorkdirManager, monkeypatch
     ):

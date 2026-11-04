@@ -8149,9 +8149,6 @@ class ChatManager:
     async def _sync_native_uploads(self, live: LiveSession) -> None:
         if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
             return
-        session = self._repo.get_session(live.chat_id)
-        if session is None or session.is_co_session or is_action_mode_session(session):
-            return
         try:
             await asyncio.to_thread(
                 self._workdir_mgr.sync_session_uploads, live.session_dir, live.user_email, live.chat_id
