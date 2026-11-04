@@ -19,10 +19,10 @@ What one pass does, per connection:
    facts, the same way a sentence does.
 2. Skip any document whose facts are already up to date: the per-document
    state file records the document's content hash, the model, and a
-   fingerprint of the effective system prompt (prompt + ontology). Change
-   any of the three and the document is re-extracted; change none and a
-   re-run costs nothing. This is what makes the pass idempotent and cheap
-   to re-schedule.
+   fingerprint of the effective system prompt (prompt + ontology). A changed
+   document is re-extracted. A changed model or prompt reaches new and changed
+   documents only; documents already done are read again only by a run an
+   admin starts (``reread``, or named ``doc_ids``).
 3. One model call per remaining document: the system message is the
    extraction prompt plus the instance's ontology, byte-identical across
    every document of the run and carrying a cache breakpoint; the user
@@ -131,15 +131,30 @@ import unicodedata
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from connectors.sharepoint.document_dates import document_date
 from connectors.sharepoint.document_dates import now_iso as _now_iso
+from connectors.sharepoint.facts_counts import count_pending_documents, facts_document_counts  # noqa: F401
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
 from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_pass_limits import (
+    PASS_STOP_REASONS,
+    STOP_DOCUMENT_LIMIT,
+    PassGate,
+    batch_results_in_flight,
+    documents_left,
+    facts_extraction_readiness,  # noqa: F401
+    facts_spend_cap_state,
+    record_facts_stop,
+    resolve_document_limit,
+    stop_chain_at_document_limit,
+    unpartitioned_pass_in_flight,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -746,53 +761,6 @@ def facts_surface_enabled() -> bool:
     from app.instance_config import feature_enabled_with_legacy
 
     return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
-
-
-def facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
-    """Whether a standalone facts-extraction run can be enqueued right now
-    — ``(True, None)``, or ``(False, refusal)`` where ``refusal`` names the
-    switch that is off (``switch``) next to ``error``/``message``.
-
-    The single source of truth for BOTH triggers of the
-    ``sharepoint-facts-extraction`` job: the manual one
-    (``app/api/admin_sharepoint.py::_facts_extraction_readiness``, which
-    delegates here and turns a refusal into ``409 facts_extraction_disabled``)
-    and the crawl's own streamed passes
-    (``connectors.sharepoint.crawler._enqueue_streamed_facts_pass``). Both
-    check it BEFORE enqueueing, so neither ever hands the worker a job that
-    can only fail once claimed. The source card's pipeline cell
-    (``app/web/router.py``) renders the same ``switch`` as its disabled
-    reason, so the UI and the 409 can never disagree about what an admin
-    has to flip.
-
-    Lives here, not in the API module, for the same reason as
-    :func:`facts_extraction_idempotency_key`: the crawler needs it and a
-    connector must not import an ``app.api`` module — that is an upward
-    layering dependency, and one with teeth: the API module binds
-    ``source_connections_repo`` at import time, so importing it lazily from
-    inside a crawl bound whatever factory was installed at that moment
-    for the rest of the process.
-    """
-    if not facts_extraction_enabled():
-        return False, {
-            "error": "facts_extraction_disabled",
-            "switch": "extraction.facts.enabled",
-            "message": (
-                "extraction.facts.enabled is off — turn it on in /admin/server-config "
-                "before running a facts-extraction pass (it is the cost gate: this stage "
-                "spends model tokens per document)."
-            ),
-        }
-    if not facts_surface_enabled():
-        return False, {
-            "error": "facts_extraction_disabled",
-            "switch": "graph.enabled",
-            "message": (
-                "graph.enabled is off — turn it on before running a facts-extraction pass "
-                "(writing claims into a surface nothing can read is never useful)."
-            ),
-        }
-    return True, None
 
 
 def _standalone_timeout_seconds() -> float:
@@ -1529,10 +1497,8 @@ def _facts_cache_key(*, sha256: str, model: str, fingerprint: str, suffix: str =
     """content + model + prompt/ontology fingerprint (+ an optional
     call-kind suffix) -> cache key.
 
-    The same three-way identity :func:`is_up_to_date` already uses to
-    decide whether a document needs re-extraction at all — a cache hit is
-    "the model already answered this exact question", a state-file hit is
-    "we already shipped this exact answer". ``suffix`` keeps the ONE
+    A cache hit is "the model already answered this exact question", a
+    state-file hit is "we already shipped this exact answer". ``suffix`` keeps the ONE
     corrective retry's response in its own row: it is a reply to a
     DIFFERENT prompt (the base message plus a listing of what failed), so
     conflating the two keys would serve a first-pass reply to a retry
@@ -3101,6 +3067,9 @@ class _Report:
         self.ingest_failures: List[Dict[str, Any]] = []
         self.interrupted = False
         self.interrupted_reason: Optional[str] = None
+        self.docs_submitted = 0
+        self.document_limit: Optional[int] = None
+        self.documents_left: Optional[int] = None
         #: How many documents' FINAL completion came from each transport —
         #: "final" because a batch-mode document whose corrective retry
         #: fell back to sync (``retry_transport: sync``) still counts as
@@ -3196,6 +3165,9 @@ class _Report:
             "duration_s": round(elapsed, 1),
             "interrupted": self.interrupted,
             "interrupted_reason": self.interrupted_reason,
+            "docs_submitted": self.docs_submitted,
+            "document_limit": self.document_limit,
+            "documents_left": self.documents_left,
             "model": model,
             "prompt_origin": prompt_origin,
             "provider": provider,
@@ -3762,6 +3734,7 @@ def _plan_documents(
     system_prompt_tokens: int = 0,
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
     partition: Optional[Tuple[int, int]] = None,
+    compare_version: bool = False,
 ) -> Any:
     """Yield the documents that actually need a model call — the SAME walk
     for BOTH transports (:func:`run_facts_extraction`'s sync loop and
@@ -3836,7 +3809,14 @@ def _plan_documents(
             sha256 = str(file_row.get("sha256") or "")
             dated = document_date(path, filename, mapping.get("source_modified_at"))
             entry = docs_state.get(file_id)
-            if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
+            if is_up_to_date(
+                entry,
+                sha256=sha256,
+                model=model,
+                fingerprint=fingerprint,
+                document_date=dated,
+                compare_version=compare_version,
+            ):
                 report.docs_unchanged += 1
                 continue
 
@@ -4694,12 +4674,19 @@ def run_facts_extraction(
     vertex_region: Optional[str] = None,
     max_prompt_tokens: Optional[int] = None,
     partition: Optional[Tuple[int, int]] = None,
+    reread: bool = False,
+    max_documents: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run one fact-extraction pass for a SharePoint connection.
 
     ``doc_ids`` narrows the pass to specific documents (their
     ``corpus_file_sources.source_doc_id``) — the single-document path an
     operator uses to test a prompt change without re-running a corpus.
+    Named documents and ``reread`` compare the model and prompt fingerprint
+    too; any other pass reads only new and changed documents.
+    ``max_documents`` overrides ``extraction.facts.max_documents_per_pass``
+    for this pass. Every route into extraction ends here, so the document
+    limit and the daily spend cap apply to all of them.
     ``deadline`` is the crawl's own :class:`~connectors.sharepoint.crawler.
     _Deadline` (anything with ``expired``): when it expires the pass stops
     between documents and says so in its report, rather than raising —
@@ -4885,6 +4872,8 @@ def run_facts_extraction(
             provider=effective_provider,
             provider_source=provider_source,
             max_prompt_tokens=resolved_max_prompt_tokens,
+            reread=reread,
+            max_documents=max_documents,
         )
 
     # Explicit param (the test seam, same precedence as `concurrency` below)
@@ -4923,6 +4912,9 @@ def run_facts_extraction(
 
     report = _Report(ontology_models)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
+    gate = PassGate(resolve_document_limit(max_documents))
+    report.document_limit = gate.document_limit
+    state.pop("facts_last_stop", None)
     anonymize_marked = anonymize_marked_collection_ids(connection)
     shipper = _BatchShipper(
         report=report, anonymize_marked=anonymize_marked, user=_ingest_identity(), docs_state=docs_state
@@ -5095,6 +5087,7 @@ def run_facts_extraction(
             system_prompt_tokens=system_prompt_tokens,
             max_prompt_tokens=resolved_max_prompt_tokens,
             partition=partition,
+            compare_version=bool(reread or wanted_doc_ids),
         ):
             # Checked between SUBMISSIONS: everything already in flight is
             # drained below rather than abandoned, because those calls are
@@ -5105,7 +5098,14 @@ def run_facts_extraction(
                 break
             if hard_stop is not None:
                 break
+            stop = gate.stop_reason(docs_planned)
+            if stop:
+                report.interrupted = True
+                report.interrupted_reason = stop
+                record_facts_stop(state, stop, gate.document_limit)
+                break
             docs_planned += 1
+            report.docs_submitted = docs_planned
             inflight.append(
                 (
                     executor.submit(
@@ -5168,6 +5168,9 @@ def run_facts_extraction(
         # this provider still has active.
         clear_provider_limit_conditions(resolved_provider_for_report)
 
+    if report.interrupted_reason in PASS_STOP_REASONS:
+        report.documents_left = documents_left(connection_id, report, reread=reread, doc_ids=doc_ids)
+
     usage = _usage()
     usage["documents"] = report.docs_extracted
     usage["concurrency"] = workers
@@ -5223,6 +5226,8 @@ def _run_batch_pass(
     provider: str = "anthropic",
     provider_source: str = "instance",
     max_prompt_tokens: Optional[int] = None,
+    reread: bool = False,
+    max_documents: Optional[int] = None,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5252,6 +5257,9 @@ def _run_batch_pass(
 
     report = _Report(ontology_models)
     state = load_state(connection_id)
+    gate = PassGate(resolve_document_limit(max_documents))
+    report.document_limit = gate.document_limit
+    state.pop("facts_last_stop", None)
     docs_state: Dict[str, Any] = state["docs"]
     batch_attempts: Dict[str, int] = state.setdefault("batch_attempts", {})
     anonymize_marked = anonymize_marked_collection_ids(connection)
@@ -5656,33 +5664,47 @@ def _run_batch_pass(
         documented resumability, unchanged.
         """
         nonlocal docs_planned
-        pending_works = list(
-            _plan_documents(
-                connection=connection,
-                docs_state=docs_state,
-                report=report,
-                files_repo=files_repo,
-                sources_repo=sources_repo,
-                wanted_doc_ids=wanted_doc_ids,
-                model=model,
-                fingerprint=fingerprint,
-                max_doc_chars=max_doc_chars,
-                system_prompt_tokens=system_prompt_tokens,
-                max_prompt_tokens=resolved_max_prompt_tokens,
-            )
+        plan = _plan_documents(
+            connection=connection,
+            docs_state=docs_state,
+            report=report,
+            files_repo=files_repo,
+            sources_repo=sources_repo,
+            wanted_doc_ids=wanted_doc_ids,
+            model=model,
+            fingerprint=fingerprint,
+            max_doc_chars=max_doc_chars,
+            system_prompt_tokens=system_prompt_tokens,
+            max_prompt_tokens=resolved_max_prompt_tokens,
+            compare_version=bool(reread or wanted_doc_ids),
         )
+        limit = gate.document_limit
+        pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
+        over_limit = limit is not None and len(pending_works) > limit
+        if over_limit:
+            del pending_works[limit:]
         docs_planned += len(pending_works)
         _report_progress()
         groups = _group_pending_into_batches(
             pending_works, system_prompt=system_prompt, batch_size=batch_size, max_output_tokens=max_output_tokens
         )
+        stop = None
         for group in groups:
             if _deadline_expired(deadline):
                 report.interrupted = True
                 report.interrupted_reason = "timeout"
                 break
+            stop = gate.stop_reason(report.docs_submitted)
+            if stop:
+                break
             batch_id = _submit_and_track(group, {w.file_id: w.user_message for w in group}, phase="initial")
+            report.docs_submitted += len(group)
             queue.append(batch_id)
+        stop = stop or (STOP_DOCUMENT_LIMIT if over_limit else None)
+        if stop and not report.interrupted:
+            report.interrupted = True
+            report.interrupted_reason = stop
+            record_facts_stop(state, stop, gate.document_limit)
 
         while queue:
             batch_id = queue.popleft()
@@ -5801,6 +5823,8 @@ def _run_batch_pass(
     # own `run_facts_extraction`, now that every batch this pass shipped
     # flushed with `run_orphan_sweep=False`.
     _run_end_of_pass_orphan_sweep(report)
+    if report.interrupted_reason in PASS_STOP_REASONS:
+        report.documents_left = documents_left(connection_id, report, reread=reread, doc_ids=doc_ids)
 
     usage["documents"] = report.docs_extracted
     # Concurrency governs request FAN-OUT, which the batch transport has no
@@ -5887,6 +5911,8 @@ def run_standalone_facts_extraction(
     doc_ids: Optional[Sequence[str]] = None,
     timeout_s: Optional[float] = None,
     partition: Optional[Tuple[int, int]] = None,
+    reread: bool = False,
+    max_documents: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run one fact-extraction pass OUTSIDE a crawl, over whatever this
     connection's collections already hold — the operator's OWN trigger
@@ -5914,8 +5940,9 @@ def run_standalone_facts_extraction(
        of its own.
 
     Same two gates as :func:`maybe_run_after_crawl` (``facts_extraction_
-    enabled()``, :func:`facts_surface_enabled`) — both must be on — but LOUD
-    (raises :class:`FactsExtractionDisabled`) rather than returning ``None``:
+    enabled()``, :func:`facts_surface_enabled`) — both must be on, except that
+    a run over named ``doc_ids`` runs with ``facts_extraction_enabled()`` off —
+    but LOUD (raises :class:`FactsExtractionDisabled`) rather than returning ``None``:
     this only ever runs because something explicitly asked for it, so a
     silent no-op would look like a hang, not a refusal. A THIRD gate is the
     same posture: ``connectors.sharepoint.state_store.facts_pass_lock``
@@ -5936,7 +5963,7 @@ def run_standalone_facts_extraction(
     default for a job payload with no ``partition`` key) is byte-identical
     to today's single whole-connection lock and pass.
     """
-    if not facts_extraction_enabled():
+    if not doc_ids and not facts_extraction_enabled():
         raise FactsExtractionDisabled(
             "extraction.facts.enabled is off — turn it on before running a standalone facts-extraction pass "
             "(it is the cost gate: this stage spends model tokens per document)"
@@ -5948,12 +5975,21 @@ def run_standalone_facts_extraction(
         )
 
     from connectors.sharepoint.crawler import _Deadline
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import FactsPassLocked, any_facts_pass_running, facts_pass_lock
 
+    if (partition is None or partition[1] <= 1) and any_facts_pass_running(connection_id):
+        raise FactsPassLocked(f"a facts-extraction pass is already running for connection {connection_id!r}")
     resolved_timeout = _standalone_timeout_seconds() if timeout_s is None else timeout_s
     deadline = _Deadline(resolved_timeout)
     with facts_pass_lock(connection_id, partition=partition):
-        return run_facts_extraction(connection_id, doc_ids=doc_ids, deadline=deadline, partition=partition)
+        return run_facts_extraction(
+            connection_id,
+            doc_ids=doc_ids,
+            deadline=deadline,
+            partition=partition,
+            reread=reread,
+            max_documents=max_documents,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -6111,8 +6147,17 @@ def enqueue_facts_extraction_passes(
     """
     from src.repositories import jobs_repo
 
-    resolved_pending = count_pending_documents(connection_id) if pending is None else pending
-    count = plan_facts_partition_count(resolved_pending)
+    extras = extra_payload or {}
+    named = extras.get("doc_ids") or None
+    resolved_pending = (
+        count_pending_documents(connection_id, reread=bool(extras.get("reread")), doc_ids=named)
+        if pending is None
+        else pending
+    )
+    limit = resolve_document_limit(extras.get("max_documents"))
+    count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
+    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+        count = 1
 
     from app.worker.registry import job_max_attempts
 
@@ -6125,6 +6170,8 @@ def enqueue_facts_extraction_passes(
             payload.update(extra_payload)
         if count > 1:
             payload["partition"] = {"index": index, "count": count}
+            if limit:
+                payload["max_documents"] = limit // count + (1 if index < limit % count else 0)
         job = repo.enqueue(
             "sharepoint-facts-extraction",
             payload,
@@ -6134,84 +6181,6 @@ def enqueue_facts_extraction_passes(
         )
         jobs.append(job)
     return jobs
-
-
-def count_pending_documents(connection_id: str) -> int:
-    """How many of ``connection_id``'s indexed, source-anchored documents
-    still need a facts-extraction attempt — cheap enough for a status page
-    to call on every poll: unlike :func:`run_facts_extraction` /
-    :func:`_plan_documents`, this never reads a document's BODY text (no
-    garbled/tabular classification, no truncation), only ``corpus_files``'
-    own columns and the facts state, so it is safe to call for a
-    connection with tens of thousands of documents without materializing
-    any of their content.
-
-    A document counts as pending when it is indexed, source-anchored, and
-    its ``docs_state`` entry is EITHER missing, ``"batch-submitted"`` (a
-    prior batch pass never finished collecting it), OR ``"done"`` under a
-    stale ``sha256``/model/prompt fingerprint (needs re-extraction). A
-    document already ``"done"`` at its CURRENT content/model/prompt, or
-    permanently skipped/failed (:data:`_TERMINAL_SKIP_STATUSES`), does not
-    count — :func:`_plan_documents` would only re-derive the identical
-    verdict on the next pass.
-
-    Known gap: a skip/failure recorded before the file's content last
-    changed is UNDER-counted here — that state keeps no ``sha256`` at
-    skip time to detect the drift. This is not a new gap: a future pass's
-    OWN planner has no cheaper way to close it either — it always
-    re-reads the text and re-derives the verdict, correcting the state
-    once it does; this function just never pays that read to find out.
-
-    Returns 0 for an unknown/non-sharepoint connection or an instance
-    with no ontology — the same "nothing to extract" verdict
-    :func:`run_facts_extraction` would reach, without raising: this is a
-    read-only status helper, never a trigger path.
-
-    Bounded cost (TCRD-296 gap #72): the candidate set (indexed,
-    source-anchored files across this connection's collections) is fetched
-    in ONE query (:meth:`~src.repositories.corpus_file_sources_pg
-    .CorpusFileSourcesPgRepository.pending_extraction_candidates`) — this
-    used to be a ``list_for_corpus`` call per collection plus a per-file
-    ``get()`` lookup, O(N) round trips against a connection's whole corpus
-    (282k on the connection that surfaced the regression). Only the final
-    ``docs_state``-vs-candidate decision (no joinable table backs the
-    ledger, which is a JSON blob) still runs in Python, over that single
-    already-narrow result set.
-    """
-    from src.repositories import corpus_file_sources_repo, source_connections_repo
-
-    connection = source_connections_repo().get(connection_id)
-    if connection is None or connection.get("source_type") != "sharepoint":
-        return 0
-
-    ontology_models = _ontology_models()
-    if not ontology_models:
-        return 0
-
-    from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
-
-    prompt_text, _prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, render_ontology(ontology_models))
-    fingerprint = prompt_fingerprint(system_prompt)
-    model = _model()
-
-    state = load_state(connection_id)
-    docs_state: Dict[str, Any] = state["docs"]
-    sources_repo = corpus_file_sources_repo()
-
-    pending = 0
-    corpus_ids = collection_ids_for(connection)
-    for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
-        file_id = str(row["file_id"])
-        entry = docs_state.get(file_id)
-        if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:
-            continue
-        sha256 = str(row.get("sha256") or "")
-        dated = document_date(row.get("path"), row.get("filename"), row.get("source_modified_at"))
-        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
-            continue
-        pending += 1
-    return pending
 
 
 def _reset_facts_continuation_chain(connection_id: str) -> None:
@@ -6262,6 +6231,10 @@ def maybe_continue_pass(
     the CURRENT job unchanged instead of creating a genuinely new one. By
     the time this runs, ``complete()`` has already flipped the row to
     ``'done'``, so the key is free again.
+
+    Never continues while the daily spend cap stops extraction, past a
+    pass's document limit, or for a fan-out while a limit is set: the last
+    partition cannot see what its siblings used.
 
     Continues when ALL of:
 
@@ -6323,6 +6296,9 @@ def maybe_continue_pass(
         partition_field = payload.get("partition") or {}
         count = max(1, int(partition_field.get("count") or 1))
         index = int(partition_field.get("index") or 0)
+        reread = bool(payload.get("reread"))
+        named = payload.get("doc_ids") or None
+        budget = resolve_document_limit(payload.get("max_documents"))
 
         if count > 1:
             if not _is_last_facts_partition(connection_id, (index, count)):
@@ -6330,13 +6306,25 @@ def maybe_continue_pass(
             if streamed_pass_suppressed_by_provider_limit() is not None:
                 _reset_facts_continuation_chain(connection_id)
                 return None
+            if budget is not None:
+                stop_chain_at_document_limit(connection_id, budget, reread=reread)
+                return None
         elif not report.get("interrupted") or report.get("interrupted_reason") != "timeout":
             _reset_facts_continuation_chain(connection_id)
             return None
 
-        pending = count_pending_documents(connection_id)
+        if facts_spend_cap_state()["blocks_extraction"]:
+            _reset_facts_continuation_chain(connection_id)
+            return None
+
+        pending = count_pending_documents(connection_id, reread=reread, doc_ids=named)
         if pending <= 0:
             _reset_facts_continuation_chain(connection_id)
+            return None
+
+        remaining = None if budget is None else max(0, budget - int(report.get("docs_submitted") or 0))
+        if remaining == 0 and not batch_results_in_flight(connection_id):
+            stop_chain_at_document_limit(connection_id, budget, reread=reread)
             return None
 
         chain = _bump_facts_continuation_chain(connection_id)
@@ -6355,6 +6343,10 @@ def maybe_continue_pass(
             next_payload["doc_ids"] = payload["doc_ids"]
         if payload.get("timeout_s") is not None:
             next_payload["timeout_s"] = payload["timeout_s"]
+        if reread:
+            next_payload["reread"] = True
+        if remaining is not None:
+            next_payload["max_documents"] = remaining
         if original_job_id:
             next_payload["continued_from"] = original_job_id
 

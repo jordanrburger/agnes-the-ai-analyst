@@ -55,6 +55,10 @@ _Avoid_: Anchor, source document, record (unqualified)
 The verbatim text of a Document that a Claim cites as its support.
 _Avoid_: Passage, snippet, excerpt
 
+**Re-read**:
+A run an admin starts that sends Documents already through Claim Extraction back to the model because they were read under an older model, prompt or Ontology. Shows the document count and estimated cost first; an edit never starts one.
+_Avoid_: Re-extraction, backfill
+
 **Fact**:
 Something the Knowledge Graph asserts to a given caller because at least one Claim they may read supports it; many Claims can support one Fact. Never stored on its own, so two callers can see different Facts.
 _Avoid_: Using "fact" for a Node, a table, or the extraction stage

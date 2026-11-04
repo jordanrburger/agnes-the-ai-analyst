@@ -441,7 +441,12 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. A row's menu has
+its owner switched on usage tracking) and whose data it reads. When **Show app
+usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
+different people and last opened for every app, for the window you pick at the top
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -567,6 +572,13 @@ Mode, a new app or bot token reconnects within seconds and removing either
 turns Socket Mode off; the signing secret only verifies requests Slack sends
 to the HTTP endpoints. How often the server rechecks the saved tokens is
 `chat.slack_recheck_seconds` (default 15 seconds).
+
+If Slack has not yet confirmed the bot's identity, channel mentions ask the
+sender to resend in a few seconds instead of starting a chat. The server
+retries the identity lookup automatically; no restart is needed. Replacing
+the bot token also pauses mentions until Slack confirms the replacement
+bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key

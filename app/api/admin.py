@@ -3404,6 +3404,7 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             # .enqueue_facts_extraction_passes) ever enqueues at once; same
             # clamp as `concurrency` above.
             ("concurrency_passes", 1, _FACTS_CONCURRENCY_MAX),
+            ("max_documents_per_pass", 0, 10_000_000),
         ):
             value = facts.get(key)
             if value is None:
@@ -3414,6 +3415,14 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 raise HTTPException(
                     status_code=422, detail=f"extraction.facts.{key} must be between {lo} and {hi} (got {value})"
                 )
+        spend_cap = facts.get("daily_spend_cap_usd")
+        if spend_cap is not None and (
+            isinstance(spend_cap, bool)
+            or not isinstance(spend_cap, (int, float))
+            or not math.isfinite(spend_cap)
+            or spend_cap < 0
+        ):
+            raise HTTPException(status_code=422, detail="extraction.facts.daily_spend_cap_usd must be 0 or more")
         for key, allowed in (
             ("transport", ("sync", "batch")),
             ("retry_mode", ("off", "on_gate_fail", "always")),
@@ -7467,7 +7476,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
-                        "documents whose content, model, or effective prompt changed."
+                        "documents whose content changed. A model or prompt change reaches "
+                        "existing documents only through a re-read an admin starts."
+                    ),
+                },
+                "max_documents_per_pass": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": (
+                        "Most documents one facts pass reads, on every route into extraction. Past "
+                        "it the pass stops and reports what is left, and the next pass picks up "
+                        "from there. 0 = no limit. Read on every pass."
+                    ),
+                },
+                "spend_cap_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), False),
+                    "hint": (
+                        "Turns on the daily spend cap on fact extraction (the extraction_facts_spend_cap "
+                        "switch). On with no amount in daily_spend_cap_usd caps nothing."
+                    ),
+                },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": 0,
+                    "hint": (
+                        "Most fact extraction may spend in one UTC day, in US dollars, across every "
+                        "connection. Only used while extraction_facts_spend_cap is on; 0 caps "
+                        "nothing. Read on every check."
                     ),
                 },
                 "concurrency": {
@@ -7685,6 +7721,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the OTLP receiver refused requests, how close its slots are to the limit, how far the reports are "
                 "behind and who is covered. The receiver counts either way. OFF closes the route and hides the "
                 "page, command and tool. Needs a Postgres-backed instance."
+            ),
+        },
+        "app_opens_telemetry": {
+            "kind": "bool",
+            "default": _flag_default("features", "app_opens_telemetry", False),
+            "hint": (
+                "An Apps page in the Activity center: opens, different people and last opened per app for the "
+                "chosen window. OFF hides the page and its menu entry and ignores the period of the usage API, CLI and MCP "
+                "tool. Counts exist only for apps counted by "
+                "the open_counts switch."
             ),
         },
         "activity_skills": {
@@ -11031,6 +11077,25 @@ _MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _facts_model_or_none() -> str | None:
+    try:
+        from connectors.sharepoint.facts_model import model
+
+        return model()
+    except Exception:
+        logger.debug("server config: could not resolve the facts model", exc_info=True)
+        return None
+
+
+def _facts_model_change_warnings(before: str | None) -> list[str]:
+    if before is None or before == _facts_model_or_none():
+        return []
+    from connectors.sharepoint.facts_counts import reread_notice
+
+    notice = reread_notice()
+    return [notice["message"]] if notice else []
+
+
 def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     from src.llm_pricing import unknown_claude_model_warning
 
@@ -11156,6 +11221,7 @@ def update_server_config(
     _validate_bounded_numbers_in_patch(request.sections)
     _validate_agent_review_section(request.sections)
     _validate_personal_agent_section(request.sections)
+    facts_model_before = _facts_model_or_none()
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
@@ -11367,7 +11433,11 @@ def update_server_config(
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
         # stored value is not one, which a client's own diff cannot tell.
         "danger_fields": danger_fields,
-        "warnings": [*_model_id_warnings(request.sections), *_source_anchor_warnings(request.sections)],
+        "warnings": [
+            *_model_id_warnings(request.sections),
+            *_facts_model_change_warnings(facts_model_before),
+            *_source_anchor_warnings(request.sections),
+        ],
     }
 
 

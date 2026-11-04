@@ -297,7 +297,7 @@ def access_view_target(request: Request, _user: dict | None = None) -> str | Non
         return target
     if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
         user_id = params.get("user")
-        return f"/admin/users/{quote(user_id, safe='')}" if user_id else "/admin/users"
+        return f"/admin/access/people?person={quote(user_id, safe='')}" if user_id else "/admin/access/people"
     if params.get("group") and not params.get("open"):
         carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
         return f"/admin/access?{urlencode(carried)}"

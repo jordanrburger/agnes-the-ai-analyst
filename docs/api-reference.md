@@ -2888,24 +2888,48 @@ this always triggers a real sweep rather than a same-day no-op.
 connection's collections ALREADY hold, without running a crawl first (the
 only way this pass ran before this route existed was chained onto a crawl's
 tail, `maybe_run_after_crawl`, sharing that crawl's own budget). Optional
-JSON body `{doc_ids?, timeout_s?}`: `doc_ids` narrows the pass to specific
-documents (`corpus_file_sources.source_doc_id`), `timeout_s` overrides this
+JSON body `{doc_ids?, timeout_s?, reread?, confirm_documents?}`: `doc_ids` narrows
+the pass to specific documents (`corpus_file_sources.source_doc_id`) and runs with
+`extraction.facts.enabled` off, `timeout_s` overrides this
 run's OWN wall-clock budget (`extraction.facts.run_timeout_s`, default 3600s,
-0 = unbounded — never the crawl's `extraction.timeout_s`). Enqueues
-`{"connection_id": connection_id, ["doc_ids"], ["timeout_s"]}` and returns
+0 = unbounded — never the crawl's `extraction.timeout_s`). `reread: true` reads
+again every document extracted under an older model, prompt or ontology: without a matching
+`confirm_documents` it starts nothing and answers `409
+facts_reread_confirmation_required` with `{documents, estimated_cost_usd,
+cost_basis, message}` (`estimated_cost_usd` is `null` with `cost_basis:
+no_history`); sending both `doc_ids` and `reread` is `422
+facts_reread_with_doc_ids`. Enqueues
+`{"connection_id": connection_id, ["doc_ids"], ["timeout_s"], ["reread"], ["max_documents"]}` and returns
 `202 {"job_id", "status"}`; `409 feature_disabled` when the `sharepoint`
 switch is off (router-level gate); `409 facts_extraction_disabled` when
 either of the stage's own two switches (`extraction.facts.enabled`,
 `graph.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
 never gets a job that fails 30+ minutes later in a worker; `409
+facts_spend_cap_reached` while the daily spend cap stops extraction; `409
 facts_extraction_already_running` when one is already queued/running for
 this connection (its own idempotency key, distinct from every other kind's
 — a facts-extraction trigger never dedups against a crawl, an ACL sync or a
 subtree sweep). The `facts_extraction_disabled` body also names the config
 key that is off in `switch` (`extraction.facts.enabled` or `graph.enabled`).
-CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
+CLI: `agnes admin sharepoint facts-extract <connection_id>` (`--doc-id`,
+`--reread`, `--yes`); UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
-renders disabled with that same reason while either switch is off.
+renders disabled with that same reason while either switch is off, and
+**Re-read documents**. No MCP tool starts extraction.
+
+`GET …/extraction/status` adds `facts_older_version_documents`, `facts_stop`
+(`{reason, limit, at, documents_left}` while a pass stopped at its document limit
+with documents left, else `null`) and `facts_spend_cap` (`{status, cap_usd,
+spent_usd, resets_at, blocks_extraction, message}`, `status` one of `off`,
+`no_cap_set`, `under_cap`, `reached`, `unreadable`). The fleet route adds the first
+two per connection and `facts_spend_cap` at the top level. A pass report adds
+`docs_submitted`, `document_limit` and `documents_left`, and `interrupted_reason`
+can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
+(`{documents, new_types, estimated_cost_usd, cost_basis, message}`, or absent or
+`null` when no document is on an older version) comes back from `POST
+/api/admin/semantic-models` for an ontology document, `POST
+/api/admin/ontology/drafts/{draft_id}/save` and `PUT
+/api/admin/prompts/facts-extraction`.
 
 **Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
 …/extraction/facts-config` accepts `exclude_paths`: a list of globs matched
@@ -7058,7 +7082,7 @@ field ever being non-empty.
   timestamp that another transcript could be cut at. (`after_id`, the
   route's own parameter, is likewise resolved only within this conversation
   in both repository backends.)
-  Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` calls read — content reads only; a metadata read (`artifact_get`, `artifact_data`) is not a source; the document claim (`query: null`, with the version read) only when the document text was read, a query-only turn carrying query claims alone — resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation" (in the new look, the Artifacts section of its "Artifacts and files" popover). The live `assistant_message` frame carries the same two fields.
+  Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` calls read — content reads only; a metadata read (`artifact_get`, `artifact_data`) is not a source; the document claim (`query: null`, with the version read) only when the document text was read, a query-only turn carrying query claims alone — resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation" (in the new look, the Artifacts section of its Files side panel). The live `assistant_message` frame carries the same two fields.
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409
@@ -8042,7 +8066,7 @@ Linked rows come from two places, and which one a row came from is the
    admin `description` override is the one field it will not clobber.
 
 - /api/data-apps
-- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
+- /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
 - /api/data-apps/compact-tables
@@ -11530,7 +11554,7 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channel-threads/{thread_id}/state` — `{source, last_seq, read_seq, thread_closed, turn}`: the content-free state of a thread for a client that polls, with `turn` the running turn's `{id, kind, status, actor_user_id}` or `null`. It checks the switch, the person credential and the caller's live membership on every call (`404 thread_not_found` for anyone who is not a member), and answers whether the caller may read the channel's data right now from a per-person cache of at most one minute (`409 channel_scope_not_shared`, `409 channel_sealed`), so a client reads `messages` only when `last_seq`, `turn` or `thread_closed` moved; `messages` always checks live.
 
-`POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. `@<handle>` of another current member, being the local part of their email or the full email when two members share it, is a person mention: it is stored on the message and notifies that member once in their inbox with a link to the thread, never starts a turn, and an @ naming a non-member or the poster stays plain text. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
+`POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. Blank text, including only byte-order marks (U+FEFF) and whitespace, returns `422 message_empty` before storage or turn admission, with or without `mention_agent`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. `@<handle>` of another current member, being the local part of their email or the full email when two members share it, is a person mention: it is stored on the message and notifies that member once in their inbox with a link to the thread, never starts a turn, and an @ naming a non-member or the poster stays plain text. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
 
 `POST /api/v1/chat-channel-threads/{thread_id}/read` — `{seq}` → `{thread_id, read_seq, last_seq, unread}`. Records that the caller read the thread up to message `seq`; only a member who can read the thread may, the mark never moves backwards (an older `seq` leaves it where it is) and a `seq` beyond the thread's last message is `422 read_beyond_thread`. Posting a message moves the author's mark to it.
 
@@ -11676,6 +11700,8 @@ CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `pas
 ### `POST /api/v1/agents/{slug}/delegate` — @delegation between shared agents (Track C7 MVP)
 
 Server-side handoff: a live, user-driven agent turn (agent A) hands ONE sub-request off to another agent the CALLER may run (agent B, named by `{slug}`), mid-turn, and gets B's answer back into A's turn. `{input: message: str (required)}` → `200 {status: "ok"|"denied"|"degraded", reason: str | null, agent_slug, answer: str | null, message: str | null}` — a denial or degrade is a normal `200` body, never an HTTP error: the caller (agent A's own in-process delegation tool) is expected to read `status`/`reason` and continue the turn on its own judgment.
+
+An empty or whitespace-only `message`, including byte-order marks (U+FEFF), returns HTTP `422` with `message must be non-empty`, before creating a child session. For an otherwise eligible live session, direct manager calls with blank text return `status: "denied"`, `reason: "message_empty"` without consuming the turn's delegation slot or creating a child.
 
 Same auth binding as `/api/v1/sessions/{id}/memories` above: reached exclusively through the secret broker under A's OWN session-scoped ticket (never a client-supplied session id) — `require_delegating_session` resolves the caller's identity from whatever the broker's JWT minting produced (an `AgentPrincipal` for a restricted/shared agent, or a plain user dict with a stashed `chat_session_id` claim for the "passthrough" optimization on an unrestricted agent run by its own owner), never from a client-shaped field.
 
@@ -12114,7 +12140,7 @@ ID --to USER`.
 
 ### Chat message length (SR-M21)
 
-`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart; invalid saves return `422`. Over-limit WebSocket messages are refused before persistence with an `error` frame whose `kind` is `message_too_long`; the connection stays open. Slack chat ingress uses the same live limit. Telegram notification commands are outside the chat-message limit. Agent jobs rejected after a live-limit change expose `message_too_long`; waiting durable response calls return `422`.
+`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart; invalid saves return `422`. Over-limit WebSocket messages are refused before persistence; the connection stays open. An empty or whitespace-only WebSocket message is refused with `kind` `message_empty` instead of `message_too_long`; a missing, `null` or non-string `text` counts as empty. For either refusal, the local-manager gate emits an `error` frame and the WebSocket handler sends a `user_message_nack` with `reason: sender_limit` when the frame carries a `client_msg_id`. A forwarding producer raises the same refusal without a local error callback; the WebSocket handler still sends the nack. No refused message is stored or sent to the chat provider. Slack chat ingress uses the same live limit. Telegram notification commands are outside the chat-message limit. Agent jobs rejected after a live-limit change expose `message_too_long`; waiting durable response calls return `422`. An agent job whose prompt renders blank (a webhook trigger template over a payload without the referenced fields) fails with `message_empty`.
 
 `POST /api/v1/sessions/{session_id}/messages` and `POST /api/v1/agents/{slug}/responses` reject over-limit `input` with HTTP 422 and a validation error of type `message_too_long`. Structured-output instructions count toward the delivered message's limit; if expansion or a concurrent settings change exceeds it at dispatch, the response is HTTP 422 with `detail.code: message_too_long`. Other recognized session sender-limit refusals return HTTP 429 with their reason in `detail.code`. No refused message is persisted. Use file uploads for long documents.
 

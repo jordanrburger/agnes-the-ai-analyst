@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, field_serializer
 
 from app.auth.access import is_user_admin, require_admin
@@ -945,6 +946,8 @@ async def create_semantic_model(
         _raise_source_owned(existing)
 
     content_hash = hashlib.sha256(body.document.encode()).hexdigest()
+    is_ontology = "ontology_node_type:" in body.document
+    types_before = await run_in_threadpool(_ontology_types_or_none) if is_ontology else None
     if existing is not None and existing.get("sync_mode") == "detached":
         row = semantic_model_repo().update_document(
             existing["id"],
@@ -959,7 +962,7 @@ async def create_semantic_model(
             validated_at=datetime.now(UTC),
         )
         _project(result.parsed, source=existing["source"], source_ref=existing.get("source_ref"))
-        return row
+        return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
 
     row = semantic_model_repo().upsert(
         id=f"manual/_/{slug}",
@@ -977,7 +980,26 @@ async def create_semantic_model(
         validated_at=datetime.now(UTC),
     )
     _project(result.parsed, source="manual", source_ref=None)
-    return row
+    return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
+
+
+def _ontology_types_or_none() -> set | None:
+    from connectors.sharepoint.facts_counts import ontology_type_names
+
+    try:
+        return ontology_type_names()
+    except Exception:
+        logger.warning("semantic models: could not read the ontology before saving", exc_info=True)
+        return None
+
+
+async def _with_reread_notice(row: dict, *, is_ontology: bool, types_before: set | None) -> dict:
+    if not is_ontology:
+        return row
+    from connectors.sharepoint.facts_counts import reread_notice
+
+    notice = await run_in_threadpool(reread_notice, types_before=types_before)
+    return {**row, "reread_notice": notice} if notice else row
 
 
 @router.get("/api/admin/semantic-models/{model_id:path}")

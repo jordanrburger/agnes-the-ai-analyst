@@ -402,3 +402,17 @@ joins:
     link: subject
     question: Who owns our supplier contract with the supplier based in {first_object}?
     state: The supplier based in {first_object} is {link}, whose contract is owned by {answer}.
+
+store_crossings:
+  - id: stocked-product-store-ops-lead
+    second: ops_lead
+    question: Who is the operations lead for the store that stocks the {product}?
+    state: The {store} stocks the {product}, and {answer} is its operations lead.
+  - id: stocked-product-store-rating
+    second: review_rating
+    question: What rating did the store that stocks the {product} get in its latest review?
+    state: The {store} stocks the {product}, and it was rated {answer} in its latest review.
+  - id: stocked-product-store-region
+    second: region
+    question: Which region is the store that stocks the {product} in?
+    state: The {store} stocks the {product}, and it is in the {answer}.

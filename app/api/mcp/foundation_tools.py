@@ -6089,7 +6089,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def query(sql: str, limit: int = 1000, dry_run: bool = False) -> dict:
-        """Execute a SQL query against Agnes data. Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
+        """Execute a SQL query against Agnes data. Statements run on DuckDB, so write DuckDB SQL (``CASE WHEN``, not ``IIF``); a statement that reads only remote BigQuery or Databricks tables uses that engine's dialect instead (``sql_flavor`` in the catalog). Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
 
         For local and materialized tables the query runs against the server-side
         DuckDB view.  For remote (BigQuery) tables it passes through to BigQuery.
@@ -15091,19 +15091,25 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Every App With Usage")
-    async def admin_data_apps_usage() -> dict:
+    async def admin_data_apps_usage(days: int | None = None) -> dict:
         """List every data app on the instance with owner, state and idle time (admin only).
 
-        Returns ``{"apps": [...], "total": N}``; each app carries ``slug``,
+        ``days`` (1-365) limits the opens to the last N days; leave it out for all time.
+        Returns ``{"apps": [...], "total": N, "days": N | null}``; each app carries ``slug``,
         ``name``, ``kind``, ``state``, ``owner_email``, ``data_identity``,
         ``last_request_at``, ``idle_days`` and, for apps whose opens are
         counted (every hosted app while the ``open_counts`` switch is on,
-        otherwise apps with usage tracking on), ``opens_total`` and
-        ``opens_unique``. Oldest-idle first. Mirrors
+        otherwise apps with usage tracking on), ``opens_total``,
+        ``opens_unique`` and ``last_opened_at``. Oldest-idle first. Mirrors
         ``GET /api/admin/data-apps/usage`` and ``agnes admin apps usage``.
         """
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/admin/data-apps/usage", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/admin/data-apps/usage",
+                params={"days": days} if days else None,
+                headers=headers_fn(),
+                timeout=30,
+            )
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             _raise_for_status_with_detail(r)

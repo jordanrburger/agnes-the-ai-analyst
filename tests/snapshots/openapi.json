@@ -955,6 +955,14 @@
             "title": "Families",
             "type": "array"
           },
+          "grant_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Grant Names",
+            "type": "object"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/AccessOverviewGrant"
@@ -3879,6 +3887,18 @@
             ],
             "title": "Last Deploy At"
           },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
           "last_request_at": {
             "anyOf": [
               {
@@ -4470,6 +4490,17 @@
             },
             "title": "Apps",
             "type": "array"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
           },
           "total": {
             "title": "Total",
@@ -48529,6 +48560,19 @@
       "FactsExtractionRunOptions": {
         "description": "Optional per-run overrides for one manual facts-extraction trigger.\nThe body itself is optional \u2014 a bare ``POST`` runs over the whole\ncorpus with the configured budget, mirroring :class:`ExtractionRunOptions`'s\n\"absent means configured\" contract for the crawl trigger.",
         "properties": {
+          "confirm_documents": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document count from the 409 answer to a reread request, sent back to start it. The run reads at most this many documents, in place of extraction.facts.max_documents_per_pass; the daily spend cap still applies.",
+            "title": "Confirm Documents"
+          },
           "doc_ids": {
             "anyOf": [
               {
@@ -48541,8 +48585,14 @@
                 "type": "null"
               }
             ],
-            "description": "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) \u2014 the 'test one document against a prompt change' path, never persisted beyond this one run.",
+            "description": "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) \u2014 the 'test one document against a prompt change' path, never persisted beyond this one run. Runs with extraction.facts.enabled off and never turns on crawl chaining; a document outside this connection's collections or scope is not read.",
             "title": "Doc Ids"
+          },
+          "reread": {
+            "default": false,
+            "description": "Read again every document extracted under an older model, prompt or ontology, plus any not read yet. Needs extraction.facts.enabled on. Sent without confirm_documents, or with a count that no longer matches, it starts nothing and answers 409 facts_reread_confirmation_required with the count and estimated cost.",
+            "title": "Reread",
+            "type": "boolean"
           },
           "timeout_s": {
             "anyOf": [
@@ -75745,6 +75795,18 @@
           "report": {
             "title": "Report",
             "type": "string"
+          },
+          "reread_notice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reread Notice"
           }
         },
         "required": [
@@ -104510,6 +104572,18 @@
       },
       "StatusResponse": {
         "properties": {
+          "reread_notice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reread Notice"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -130097,6 +130171,24 @@
         "operationId": "admin_data_apps_usage_api_admin_data_apps_usage_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -154441,7 +154533,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-extract": {
       "post": {
-        "description": "Admin/ops-triggered one-off run of the ``sharepoint-facts-extraction``\njob for this connection \u2014 build the fact graph over whatever this\nconnection's collections ALREADY hold, without running a crawl first\n(the operator question \"how do we get the fact graph populated with\nwhat we already have?\", which previously had no answer but \"re-run the\nwhole crawl\"). Enqueues via\n``connectors.sharepoint.facts_extraction.enqueue_facts_extraction_passes``\n(which delegates to ``run_standalone_facts_extraction`` \u2014 via\n``app/worker/kinds.py::_run_sharepoint_facts_extraction`` \u2014 one job per\npartition) with ``{\"connection_id\": connection_id}`` plus, only when\nset, ``doc_ids`` and ``timeout_s`` from an optional\n:class:`FactsExtractionRunOptions` body \u2014 the SAME \"absent means\nconfigured\" mechanics as :func:`trigger_extraction`'s\n``ExtractionRunOptions`` above.\n\n404 on an unknown/non-sharepoint connection BEFORE the facts readiness\ngate below (same ordering as :func:`trigger_extraction`). Then refuses\ncleanly \u2014 never a job that fails later in a worker \u2014 with ``409\nfacts_extraction_disabled`` when either of the stage's two switches\n(``extraction.facts.enabled``, ``graph.enabled``) is off; see\n:func:`_facts_extraction_readiness`.\n\nDeduped on the STABLE per-connection (or per-partition, TCRD-296 gap\n#67) idempotency key (:func:`_facts_extraction_idempotency_key`),\ndistinct from every other job kind's own key for the same connection \u2014\na facts-extraction trigger and a crawl trigger (or an ACL sync, or a\nsubtree sweep) can always run side by side. A backlog small enough to\nneed only ONE partition (the common case) enqueues exactly one job and\nresponds with today's shape (``job_id``, ``status``) unchanged; a\nlarger backlog fans out into several, additively reported as\n``jobs``/``partitions_total`` alongside the SAME ``job_id``/``status``\nkeys (the FIRST partition's), so an existing caller reading only those\ntwo keys keeps working. ``409 facts_extraction_already_running`` fires\nonly when EVERY partition this call would have enqueued already exists\n(queued/running) under its own key \u2014 an identical second trigger is a\npure no-op, never a partial 202.",
+        "description": "Admin/ops-triggered one-off run of the ``sharepoint-facts-extraction``\njob for this connection \u2014 build the fact graph over whatever this\nconnection's collections ALREADY hold, without running a crawl first\n(the operator question \"how do we get the fact graph populated with\nwhat we already have?\", which previously had no answer but \"re-run the\nwhole crawl\"). Enqueues via\n``connectors.sharepoint.facts_extraction.enqueue_facts_extraction_passes``\n(which delegates to ``run_standalone_facts_extraction`` \u2014 via\n``app/worker/kinds.py::_run_sharepoint_facts_extraction`` \u2014 one job per\npartition) with ``{\"connection_id\": connection_id}`` plus, only when\nset, ``doc_ids`` and ``timeout_s`` from an optional\n:class:`FactsExtractionRunOptions` body \u2014 the SAME \"absent means\nconfigured\" mechanics as :func:`trigger_extraction`'s\n``ExtractionRunOptions`` above.\n\n404 on an unknown/non-sharepoint connection BEFORE the facts readiness\ngate below (same ordering as :func:`trigger_extraction`). Then refuses\ncleanly \u2014 never a job that fails later in a worker \u2014 with ``409\nfacts_extraction_disabled`` when either of the stage's two switches\n(``extraction.facts.enabled``, ``graph.enabled``) is off; see\n:func:`_facts_extraction_readiness`. ``doc_ids`` runs with\n``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the\ndaily spend cap stops extraction. ``reread`` needs a matching\n``confirm_documents``; see :class:`FactsExtractionRunOptions`.\n\nDeduped on the STABLE per-connection (or per-partition, TCRD-296 gap\n#67) idempotency key (:func:`_facts_extraction_idempotency_key`),\ndistinct from every other job kind's own key for the same connection \u2014\na facts-extraction trigger and a crawl trigger (or an ACL sync, or a\nsubtree sweep) can always run side by side. A backlog small enough to\nneed only ONE partition (the common case) enqueues exactly one job and\nresponds with today's shape (``job_id``, ``status``) unchanged; a\nlarger backlog fans out into several, additively reported as\n``jobs``/``partitions_total`` alongside the SAME ``job_id``/``status``\nkeys (the FIRST partition's), so an existing caller reading only those\ntwo keys keeps working. ``409 facts_extraction_already_running`` fires\nonly when EVERY partition this call would have enqueued already exists\n(queued/running) under its own key \u2014 an identical second trigger is a\npure no-op, never a partial 202.",
         "operationId": "trigger_facts_extraction_api_admin_sharepoint_connections__connection_id__facts_extract_post",
         "parameters": [
           {

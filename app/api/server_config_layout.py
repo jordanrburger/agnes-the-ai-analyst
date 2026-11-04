@@ -2108,6 +2108,32 @@ FIELDS: dict[str, _Field] = {
         "many files are ingested. 0 means only run after the crawl "
         "finishes.",
     },
+    "extraction.facts.max_documents_per_pass": {
+        "label": "Documents per fact pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "documents",
+        "help": "Most documents one fact pass reads, whatever started it. Past this it "
+        "stops and reports how many are left. 0 means no limit.",
+    },
+    "extraction.facts.spend_cap_enabled": {
+        "label": "Daily spend cap",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "help": "Turns on the daily spend cap below. On with no amount set caps nothing.",
+        "control": "toggle",
+    },
+    "extraction.facts.daily_spend_cap_usd": {
+        "label": "Daily spend cap amount",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
+        "until the next day or until you raise it.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -2897,6 +2923,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.app_opens_telemetry": {
+        "label": "Show app usage in the Activity center",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds an Apps page to the Activity center: opens, different people and last opened per app "
+        "for the chosen window. Counts exist only for apps counted by the open counts switch.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
