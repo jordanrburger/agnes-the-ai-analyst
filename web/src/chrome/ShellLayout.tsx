@@ -37,7 +37,7 @@ export function ShellLayout({
       link.href = href
       document.head.appendChild(link)
     }
-  }, [entry, admin, bootstrap.instance.name])
+  }, [entry, admin, bootstrap.instance.name, bootstrap.switches?.knowledge])
   if (!admin) return children
   const nav = bootstrap.nav
   if (nav?.style === 'topbar' && nav.admin)

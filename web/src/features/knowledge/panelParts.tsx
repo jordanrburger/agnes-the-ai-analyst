@@ -8,8 +8,8 @@ import {
   type StatusTone,
 } from '../../patterns'
 import { KnowledgeStatus } from './KnowledgeStatus'
-import { toast } from '../../patterns/toast'
 import type { ReportTarget } from './report'
+import { copyText } from '../../patterns/useCopy'
 
 export const ASK_LABEL = 'Ask Agnes about it'
 export const REPORT_LABEL = 'Report or ask'
@@ -116,15 +116,7 @@ export function AskButton({ onAsk }: { onAsk: () => void }) {
 }
 
 function copyLink(href: string) {
-  const clipboard = navigator.clipboard
-  if (!clipboard) {
-    toast.error('Copying isn’t available in this browser.')
-    return
-  }
-  clipboard
-    .writeText(new URL(href, window.location.origin).href)
-    .then(() => toast.success('Link copied'))
-    .catch(() => toast.error('The link could not be copied.'))
+  void copyText(new URL(href, window.location.origin).href, { copied: 'Link copied' })
 }
 
 interface BarInput {

@@ -1,5 +1,6 @@
 import './patterns.css'
 import './agents.css'
+import './knowledge.css'
 
 export const ARCHETYPES = [
   'IndexPage',

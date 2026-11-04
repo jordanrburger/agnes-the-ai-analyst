@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { Badge, ButtonInline, Skeleton } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -12,7 +12,6 @@ import { useReviewItems } from './reviewItems'
 import { decisionsAvailable } from './tabs'
 import { topicHref, type TopicShape } from './topics'
 import { TOPICS_KEY } from './useTopics'
-import './KnowledgeNav.css'
 
 export const subjectSlug = (name: string) =>
   foldText(name)
@@ -223,8 +222,9 @@ export function KnowledgeNav({
 
   return (
     <nav className="knav" aria-label="Knowledge" ref={navRef}>
-      <button
-        type="button"
+      <ButtonInline
+        variant="custom"
+        color="custom"
         className="knav-toggle"
         aria-expanded={narrowOpen}
         onClick={() => setNarrowOpen((v) => !v)}
@@ -240,7 +240,7 @@ export function KnowledgeNav({
         >
           ›
         </span>
-      </button>
+      </ButtonInline>
       <div className="knav-body" data-open={narrowOpen ? '' : undefined}>
         <div className="knav-group">{places.map(item)}</div>
         <p className="sidenav__title">Browse</p>
@@ -248,7 +248,11 @@ export function KnowledgeNav({
         <p className="sidenav__title">Subjects</p>
         <div className="knav-group">
           {shapes.isPending ? (
-            <p className="knav-calm">Loading subjects</p>
+            [0, 1, 2].map((n) => (
+              <div className="sidenav__item" key={n} aria-hidden="true">
+                <Skeleton height="xxs" />
+              </div>
+            ))
           ) : subjects.length === 0 ? (
             <p className="knav-calm">No subjects yet.</p>
           ) : (

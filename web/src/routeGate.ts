@@ -6,6 +6,7 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
 export type Gate =
@@ -31,7 +32,25 @@ interface EntityCheck {
 
 const path = <T extends Params>(values: T) => ({ params: { path: values } })
 
+type TopicList = { topics?: { id: string; area: string | null }[] } | undefined
+
+const slugOf = (name: string) =>
+  foldText(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+
 export const ENTITY_CHECKS: Record<string, EntityCheck> = {
+  topic: {
+    get: (api) => api.GET('/api/knowledge/topics'),
+    exists: (data, p) => ((data as TopicList)?.topics ?? []).some((t) => t.id === p.topic),
+  },
+  subject: {
+    get: (api) => api.GET('/api/knowledge/topics'),
+    exists: (data, p) =>
+      ((data as TopicList)?.topics ?? []).some(
+        (t) => t.area !== null && slugOf(t.area) === p.subject,
+      ),
+  },
   server_config_area: {
     get: (api) => api.GET('/api/admin/server-config/settings'),
     exists: (data, p) =>

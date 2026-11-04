@@ -30,7 +30,6 @@ import { NO_OWNER_FLAG, familyLine, topicFlags, topicHref, type Topic } from './
 import { topicItemKey } from './TopicItemPanel'
 import { topicMark } from './topicParts'
 import { useTopics } from './useTopics'
-import './KnowledgeHome.css'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const START_HERE = 6

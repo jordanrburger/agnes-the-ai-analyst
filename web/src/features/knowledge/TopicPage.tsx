@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -38,7 +38,6 @@ import {
 import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
 import { subjectHref } from './KnowledgeNav'
-import './KnowledgeHome.css'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralWord } from '../../patterns/pluralize'
 
@@ -381,14 +380,18 @@ function memoryRows(
         <ul className="topic-rows">{plain.map((r) => memoryRow(base, r, r.statement))}</ul>
       ) : null}
       {dups.length > 0 ? (
-        <details className="topic-fold">
-          <summary>
-            {`${formatNumber(dups.length)} ${pluralWord(dups.length, 'says', 'say')} the same as an agreed decision`}
-          </summary>
-          <ul className="topic-rows">
-            {dups.map((r) => memoryRow(base, r, 'Says the same as the agreed decision.'))}
-          </ul>
-        </details>
+        <Collapsible className="topic-fold">
+          <Collapsible.Trigger asChild>
+            <ButtonInline>
+              {`${formatNumber(dups.length)} ${pluralWord(dups.length, 'says', 'say')} the same as an agreed decision`}
+            </ButtonInline>
+          </Collapsible.Trigger>
+          <Collapsible.Content>
+            <ul className="topic-rows">
+              {dups.map((r) => memoryRow(base, r, 'Says the same as the agreed decision.'))}
+            </ul>
+          </Collapsible.Content>
+        </Collapsible>
       ) : null}
     </>
   )

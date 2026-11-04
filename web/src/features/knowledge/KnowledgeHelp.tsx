@@ -3,7 +3,6 @@ import { Info as InfoIcon } from '@keboola/design/icons'
 import { useState } from 'react'
 import { AppLink, DialogShell, IconButton, StatusMark } from '../../patterns'
 import { knowledgeStatus } from './KnowledgeStatus'
-import './KnowledgeHome.css'
 
 const STATUSES = [
   { tone: 'ready', label: 'Agreed', text: 'A decider or owner agreed it. Agents follow it.' },

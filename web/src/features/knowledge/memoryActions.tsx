@@ -10,6 +10,7 @@ import { IMPROVEMENT_PATH } from '../improvement/paths'
 import { receivedMemoryApi } from '../received-memory/api'
 import { MEMORY_QUERY_KEY } from './memory'
 import type { KnowledgeMemoryRow } from './memoryGroups'
+import { humanError } from '../../api/errorMessages'
 
 export const DISMISS_FOR_ME = 'Dismiss for me'
 export const RESTORE = 'Restore'
@@ -48,7 +49,7 @@ export function useMemoryActions(api: ApiClient): MemoryActions {
       toast.success(
         row.item.dismissed ? 'Restored. Agnes uses it for you again.' : 'Dismissed for you.',
       ),
-    onError: (error: Error) => toast.error(`That did not work: ${error.message}`),
+    onError: (error: Error) => toast.error(humanError(error)),
     onSettled: refresh,
   })
 
@@ -60,7 +61,7 @@ export function useMemoryActions(api: ApiClient): MemoryActions {
       setRetiring(null)
       setNote('')
     },
-    onError: (error: Error) => toast.error(`That did not work: ${error.message}`),
+    onError: (error: Error) => toast.error(humanError(error)),
     onSettled: refresh,
   })
 

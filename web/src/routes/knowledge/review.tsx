@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { IndexPage, ListRow, StateView } from '../../patterns'
+import { FacetToggle, IndexPage, ListRow, StateView } from '../../patterns'
 import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import {
   REVIEW_GROUPS,
@@ -9,7 +9,6 @@ import {
   type ReviewItem,
 } from '../../features/knowledge/reviewItems'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
-import '../../features/knowledge/KnowledgeHome.css'
 
 export const Route = createFileRoute('/knowledge/review')({
   component: ReviewRoute,
@@ -47,15 +46,13 @@ function ReviewRoute() {
                 ...REVIEW_GROUPS.map((g) => ({ id: g.id, label: g.label, n: count(g.id) })),
               ].map((c) =>
                 c.n === 0 && c.id !== 'all' ? null : (
-                  <button
+                  <FacetToggle
                     key={c.id}
-                    type="button"
-                    className="kreview__chip"
-                    aria-pressed={group === c.id}
-                    onClick={() => setGroup(c.id)}
-                  >
-                    {c.label} <span className="knowledge-coverage__n">{c.n}</span>
-                  </button>
+                    label={c.label}
+                    count={c.n}
+                    pressed={group === c.id}
+                    onChange={(on) => setGroup(on ? c.id : 'all')}
+                  />
                 ),
               )}
             </div>

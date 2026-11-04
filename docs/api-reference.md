@@ -8751,6 +8751,7 @@ metered server-side.
 - /api/knowledge/reports/{report_id}/resolution — `POST` (same gates): marks the report resolved for every recipient. Only someone it was sent to, or an admin, can (`404 report_not_found` otherwise or once resolved). The reporter gets a `knowledge_report_resolved` notice and an issue report stored for it is closed.
 - /api/knowledge/reports/route — `GET ?target_type=&target_id=&intent=&area_id=` (same gates): `{recipients: [{user_id, name, role}], no_owner, needs_area, intents}`, who a report would reach before it is sent. Names only; admins see emails as elsewhere.
 - /api/knowledge/definition-usage — behind the `knowledge` switch (404 while off): which data packages the caller can read use each definition, as `{usage: {"def:<kind>:<id>": [{slug, name}]}}`, computed in one pass over the caller's readable packages, with glossary terms filtered to the semantic models the caller can read. Records no package views.
+- /api/knowledge/topics — behind the `knowledge` switch (404 while off; people only): topics built once from every definition, decision and memory item, so everyone gets the same topic ids, names and subjects. Each topic lists only the items the caller may see (`definitions`, `answers`, `decisions`, `memory` keys, plus `related` topic ids, `area` and `family`); topics with nothing visible are left out.
 - /api/knowledge/search — one query fanned out across document Collections
   (hybrid lexical+vector), corporate memory items (lexical),
   table catalog cards, business metrics and the glossary; typed results

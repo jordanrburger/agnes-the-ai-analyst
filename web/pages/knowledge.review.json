@@ -8,6 +8,9 @@
     "title": "Needs review",
     "chrome": "app",
     "full_width": true,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ],
     "guard": "knowledge",
     "admin": false
   },
