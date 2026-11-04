@@ -17,7 +17,6 @@ import {
   type SampleEntry,
   type TypeDefs,
 } from './api'
-import { formatNumber } from '../../patterns/numberFormat'
 
 export type PendingState = 'imported' | 'edited' | null
 
@@ -39,8 +38,6 @@ export interface SectionRows {
   relationships: TypeRow[]
   sample: SampleRow[]
 }
-
-const COST_PER_DOCUMENT = 0.05
 
 export const YAML_FILE_ACCEPT = {
   'application/yaml': ['.yaml', '.yml'],
@@ -521,7 +518,6 @@ function freezeSection(deps: SectionDeps): FormPageSection {
     (sum, id) => sum + (deps.files.get(id)?.total ?? 0),
     0,
   )
-  const cost = formatNumber(scoped * COST_PER_DOCUMENT, { digits: 2, fixed: true })
   return {
     id: 'freeze-summary',
     title: 'Freeze summary',
@@ -539,10 +535,10 @@ function freezeSection(deps: SectionDeps): FormPageSection {
           ]}
         />
         <Note tone="neutral">
-          Attribute = free — picked up on the next document processed, nothing is re-read. New type
-          = re-extraction over {scoped} document(s) in the sample's collections ≈ ${cost}{' '}
-          (placeholder estimate — ${formatNumber(COST_PER_DOCUMENT, { digits: 2, fixed: true })}
-          /document, not tied to actual LLM pricing).
+          Saving never re-reads anything by itself. New and changed documents use this ontology, so
+          an attribute or a new type reaches them on the next pass. Existing documents change only
+          when an admin starts a re-read on the source, which shows the document count and estimated
+          cost first.
         </Note>
       </>
     ),

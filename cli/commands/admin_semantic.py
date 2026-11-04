@@ -255,6 +255,9 @@ def import_model(
         _fail(resp)
     body = resp.json()
     typer.echo(f"Imported semantic model id={body.get('id')} slug={body.get('slug')}")
+    notice = body.get("reread_notice") or {}
+    if notice.get("message"):
+        typer.echo(notice["message"])
 
 
 @admin_semantic_app.command("delete", rich_help_panel=_SECTION_MODELS)
