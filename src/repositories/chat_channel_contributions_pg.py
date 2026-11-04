@@ -631,6 +631,7 @@ class ChatChannelContributionsPgRepository:
         channel_id: str,
         *,
         lender_user_id: str | None = None,
+        involving_user_id: str | None = None,
         statuses: Iterable[str] | None = None,
         limit: int = 100,
         include_decided: bool = False,
@@ -647,6 +648,9 @@ class ChatChannelContributionsPgRepository:
         if lender_user_id:
             sql += " AND lender_user_id = :l"
             params["l"] = lender_user_id
+        if involving_user_id:
+            sql += " AND (lender_user_id = :u OR asker_user_id = :u)"
+            params["u"] = involving_user_id
         wanted = sorted(set(statuses or []))
         if wanted:
             sql += " AND status = ANY(:statuses)"

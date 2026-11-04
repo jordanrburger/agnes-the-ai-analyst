@@ -1030,9 +1030,12 @@ def list_questions(channel: dict, user: dict, *, status: str | None, mine_only: 
 
     statuses = (status,) if status else None
     rows = chat_channel_contributions_repo().list_questions(
-        channel["id"], lender_user_id=user["id"] if mine_only else None, statuses=statuses, include_decided=True
+        channel["id"],
+        lender_user_id=user["id"] if mine_only else None,
+        involving_user_id=None if mine_only else user["id"],
+        statuses=statuses,
+        include_decided=True,
     )
-    rows = [r for r in rows if user["id"] in (r["lender_user_id"], r.get("asker_user_id"))]
     ids = {r["lender_user_id"] for r in rows} | {r["asker_user_id"] for r in rows if r.get("asker_user_id")}
     info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
     return [question_view(r, info, viewer_id=user["id"]) for r in rows]

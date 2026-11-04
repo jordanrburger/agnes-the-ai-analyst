@@ -113,7 +113,12 @@ class UseRequest:
 
 
 def _data(text: Any, limit: int) -> str:
-    cleaned = _DATA_TAG.sub("", str(text or "")).strip()
+    cleaned = str(text or "")
+    previous = None
+    while previous != cleaned:
+        previous = cleaned
+        cleaned = _DATA_TAG.sub("", cleaned)
+    cleaned = cleaned.strip()
     return cleaned[:limit] + ("…" if len(cleaned) > limit else "")
 
 
