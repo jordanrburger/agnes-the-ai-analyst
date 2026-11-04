@@ -154,3 +154,49 @@ def test_names_and_addresses():
     assert common_name(["Travel budget per trip is 1,500 EUR"]) == "Travel budget"
     assert slug_of("Upsell & Expansion Revenue") == "upsell-and-expansion-revenue"
     assert slug_of("Discounts above 20%") == "discounts-above-20-percent"
+
+
+def test_measures_that_only_share_a_generic_word_stay_apart():
+    topics = build_topics(
+        [
+            metric("First Response Time", category="customer_success"),
+            metric("Time to Hire", category="people"),
+            metric("Time to Value", category="product"),
+            metric("Cost per Lead", category="marketing"),
+            metric("Infrastructure Cost per Account", category="finance"),
+            metric("Customer Acquisition Cost", category="marketing"),
+        ],
+        [],
+        [],
+        [Area("Customer Success", "customer-success"), Area("People", "people"), Area("Product", "product")],
+    )
+    assert not any(t.family for t in topics)
+    assert len(topics) == 6
+
+
+def test_a_family_needs_three_measures_in_one_area():
+    topics = build_topics(
+        [
+            metric("Renewal Rate", category="customer_success"),
+            metric("Renewal Forecast", category="customer_success"),
+            metric("Renewal Pipeline", category="sales"),
+        ],
+        [],
+        [],
+        [Area("Customer Success", "customer-success"), Area("Sales", "sales")],
+    )
+    assert not any(t.family for t in topics)
+
+
+def test_a_term_without_an_area_takes_the_area_of_the_topics_it_links_to():
+    topics = build_topics(
+        [
+            term("Net terms", term_id="net-terms", see_also=("dso",)),
+            term("DSO", term_id="dso"),
+            metric("Days Sales Outstanding", category="finance", synonyms=("DSO",)),
+        ],
+        [],
+        [],
+        [Area("Finance", "finance")],
+    )
+    assert by_name(topics, "Net terms").area == "Finance"

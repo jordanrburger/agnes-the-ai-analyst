@@ -19,7 +19,13 @@ MEASURE_WORDS = frozenset(
     {"monthly", "weekly", "daily", "annual", "annualized", "annualised", "quarterly", "yearly", "rate"}
     | {"ratio", "count", "number", "total", "average", "avg", "mean", "median", "percent", "share"}
 )
-GENERIC_WORDS = MEASURE_WORDS | {"revenue", "value", "customer", "account", "deal", "of", "and", "the", "&"}
+GENERIC_WORDS = MEASURE_WORDS | {"revenue", "value", "customer", "account", "deal", "of", "and", "the", "&"} | {
+    "time",
+    "cost",
+    "days",
+    "length",
+    "active",
+}
 FAMILY_MIN = 3
 ORG_WIDE = "Organization-wide"
 _ACRONYM = re.compile(r"^[A-Z0-9&]{2,5}$")
@@ -255,9 +261,19 @@ def _anchor_groups(anchors: Sequence[Definition], areas: Sequence[Area]) -> list
             holders.setdefault(w, []).append(i)
     taken: set[int] = set()
     drop: set[int] = set()
+    def home(group: _Group) -> str | None:
+        return _majority(area_for(r.category, areas) or r.category for r in group.rows)
+
     for word, at in sorted(holders.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         free = [i for i in at if i not in taken]
         if len(at) < FAMILY_MIN or len(free) < FAMILY_MIN:
+            continue
+        by_home: dict[str | None, list[int]] = {}
+        for i in free:
+            by_home.setdefault(home(groups[i]), []).append(i)
+        loose = by_home.pop(None, [])
+        free = sorted(max(by_home.values(), key=len, default=[]) + loose)
+        if len(free) < FAMILY_MIN:
             continue
         target = groups[free[0]]
         for i in free[1:]:
@@ -394,6 +410,12 @@ def build_topics(
         )
 
     _relate(topics, definitions)
+    area_of = {t.name: t.area for t in topics}
+    for topic in topics:
+        if topic.area is None:
+            topic.area = _majority(
+                a for a in (area_of.get(n) for n in topic.related) if a and a != ORG_WIDE
+            )
     seen: Counter[str] = Counter()
     for topic in topics:
         seen[topic.id] += 1
