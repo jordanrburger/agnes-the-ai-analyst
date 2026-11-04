@@ -121,7 +121,7 @@ def test_markdown_images_are_selected_but_code_links_and_shared_definitions_are_
     scan = scan_markdown(text)
 
     assert [span.position for span in scan.spans] == ["markdown/image", "markdown/image", "img/src"]
-    assert dict(scan.skipped) == {"reference_definition": 1, "code": 2}
+    assert dict(scan.skipped) == {"reference_definition": 1, "code": 2, "link_destination": 1}
     out = _converted(text, scan.spans)
     assert out.count(MARK) == 3
     assert f"![fenced]({URI}-x)" in out and f"`![span]({URI}-y)`" in out and f"[link]({URI})" in out
