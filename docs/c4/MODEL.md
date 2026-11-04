@@ -2056,7 +2056,7 @@ Behind the channel_shared_context switch, Postgres only: members bring their own
 
 - Uses:
   - → `gwChatChannels` Chat Channels — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
-  - → `appState` App state — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [Postgres]
+  - → `appState` App state — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - → `gwGuardRailGate` Guard-rail decision function — Every use of a lent harness and every gated data read [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Grants and removes members' editor access to the session artifact [in-process]
 
@@ -3274,7 +3274,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
-  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [Postgres]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
