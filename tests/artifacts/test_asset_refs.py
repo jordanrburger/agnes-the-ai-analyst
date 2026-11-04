@@ -227,7 +227,7 @@ def test_an_empty_file_is_never_a_negative_range():
 def test_markdown_rewrite_changes_real_destinations_and_leaves_code_and_text_alone():
     sha = "ab" * 32
     text = (
-        f"![real](agnes-asset:{sha})\n\n[doc]: agnes-asset:{sha}\n\nUse `agnes-asset:{sha}` or agnes-asset:{sha} "
+        f"![real](agnes-asset:{sha})\n\n[see][doc]\n\n[doc]: agnes-asset:{sha}\n\nUse `agnes-asset:{sha}` or agnes-asset:{sha} "
         f"in text.\n\n```\n![x](agnes-asset:{sha})\n```\n"
     )
     out = asset_refs.rewrite_markdown(text, lambda found: f"assets/{found}.png")
