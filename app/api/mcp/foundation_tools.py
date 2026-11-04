@@ -13561,7 +13561,9 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
         "columns", "rows", "row_count", "truncated", "refreshed_at",
-        "description", "error", "stale_seconds"?, "verification", "untrusted", "notice"}`` —
+        "description", "error", "error_connection"?, "stale_seconds"?, "verification", "untrusted",
+        "notice"}`` — ``error_connection`` (``{"key", "label"}``) names the caller's own source
+        connection to connect when ``error`` is ``credential_missing``/``credential_expired``;
         cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
         any number you quote from ``rows``. ``verification.status`` says whether
         the numbers come from an approved metric (``verified``), from SQL or

@@ -405,4 +405,16 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
+    from src.artifacts.live_data import exposed_connection
+
+    refused = {"error": result["error"], "error_connection": snapshot.get("error_connection")}
+    connection = exposed_connection(refused) if mode == "viewer" else None
+    if connection:
+        result["error_connection"] = error_connection(connection)
     return result
+
+
+def error_connection(connection: str) -> dict:
+    from app.api.source_credentials import CONNECTION_LABELS
+
+    return {"key": connection, "label": CONNECTION_LABELS.get(connection, connection)}

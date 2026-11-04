@@ -353,7 +353,9 @@ class LiveDataService:
                 manifest.get(name), mode="viewer", row=served, has_object=True, now=now
             )
             withheld = verified_metrics.withholds_rows(verification)
+            connection = exposed_connection(result)
             return {
+                **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
                 "rows": [] if withheld else result.get("rows") or [],
                 "row_count": None if withheld else result.get("row_count") or 0,
@@ -909,10 +911,14 @@ class LiveDataService:
                 **dependencies,
             )
         except Exception as exc:
+            from src.source_access.refusals import refused_connection
+
             message = self._error_text(exc)
             log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
             carried = None if _is_authorization_failure(exc) else previous.get(query.name)
-            return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            entry = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            connection = refused_connection(exc)
+            return {**entry, "error_connection": connection} if connection else entry
         return entry
 
     @staticmethod
@@ -2187,6 +2193,14 @@ def _json_cell(value: Any) -> Any:
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     return str(value)
+
+
+def exposed_connection(result: dict) -> str | None:
+    from app.switches import switch_value
+
+    if not result.get("error") or not switch_value("home_credential_connection_link"):
+        return None
+    return result.get("error_connection")
 
 
 def _viewer_carry_forward(
