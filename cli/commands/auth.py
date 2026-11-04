@@ -57,14 +57,14 @@ def _warn_verify_unavailable(server_url: str, reason: str) -> None:
     )
 
 
-def _manual_token_hint() -> None:
+def _manual_token_hint(server_url: str) -> None:
     """Print the fallback path when the browser flow can't be used."""
-    server = get_server_url().rstrip("/")
+    server = server_url.rstrip("/")
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
         f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token  (paste the token when asked)",
+        f"  3. agnes auth import-token --server {server}  (paste the token when asked)",
         err=True,
     )
 
@@ -253,11 +253,11 @@ def browser_login(
         captured = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
-        _manual_token_hint()
+        _manual_token_hint(server_url)
         raise typer.Exit(1)
     except Exception as e:
         typer.echo(f"Browser login failed: {e}", err=True)
-        _manual_token_hint()
+        _manual_token_hint(server_url)
         raise typer.Exit(1)
 
     try:
@@ -273,7 +273,7 @@ def browser_login(
                 "This server doesn't support browser login yet (needs a newer Agnes server).",
                 err=True,
             )
-            _manual_token_hint()
+            _manual_token_hint(server_url)
         elif e.status_code is None:
             typer.echo(f"Connection error: {e}", err=True)
         else:

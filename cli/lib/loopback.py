@@ -55,8 +55,9 @@ def code_challenge_for(verifier: str) -> str:
 def issuer_mismatch_message(expected: str, got: str | None) -> str:
     if not got:
         return (
-            f"the server did not identify itself in the sign-in callback; expected {expected}. "
-            f"Update the server or sign in with --server {expected}"
+            f"the server did not identify itself in the sign-in callback, so the sign-in was refused; "
+            f"expected {expected}. The server is older than this CLI or is not an Agnes server: "
+            "ask its administrator to update it, or use the manual token fallback"
         )
     return (
         f"the sign-in callback named a server other than {expected}, so the sign-in was refused. "
