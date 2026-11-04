@@ -2423,6 +2423,10 @@ class ArtifactsPgRepository:
 
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
+        from src.artifacts.pages import home_page_id
+        from src.repositories import artifact_assets_repo
+
+        artifact_assets_repo().release_holder(conn, artifact_id, "revision", home_page_id(artifact_id), number)
         conn.execute(
             sa.text(
                 "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "

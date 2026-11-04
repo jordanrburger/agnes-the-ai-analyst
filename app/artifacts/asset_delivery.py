@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import Response, StreamingResponse
+
+from app.artifacts import reader_auth
+from app.artifacts.headers import apply_asset_headers
+from app.artifacts.reader_auth import ReaderChallenge, ReaderContext
+from src.artifacts import asset_refs
+from src.artifacts.errors import ArtifactError
+from src.artifacts.secrets import (
+    ASSET_TOKEN_TYPE,
+    HOST_CLAIM,
+    password_active,
+    read_asset_token,
+)
+
+log = logging.getLogger(__name__)
+
+ASSET_TOKEN_TTL_SECONDS = 12 * 60 * 60
+SLOT_WAIT_SECONDS = 15.0
+INLINE_TYPES = {
+    "image": frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"}),
+    "video": frozenset({"video/mp4", "video/webm"}),
+    "audio": frozenset({"audio/mpeg", "audio/ogg"}),
+}
+_RANGE = re.compile(r"bytes=(\d*)-(\d*)", re.IGNORECASE)
+
+
+def mint(
+    artifact: dict,
+    *,
+    sha256: str,
+    page_id: str,
+    revision: int,
+    user_id: str | None,
+    binding: dict | None,
+    read_only: bool = False,
+) -> str:
+    from app.auth.jwt import create_access_token
+
+    claims: dict[str, Any] = {
+        HOST_CLAIM: reader_auth._artifacts_host(),
+        "art": str(artifact["id"]),
+        "h": sha256,
+        "pg": page_id,
+        "rev": int(revision),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+    }
+    ttl_s = ASSET_TOKEN_TTL_SECONDS
+    if binding:
+        claims["bnd"] = dict(binding)
+        ttl_s = reader_auth.data_token_ttl(binding, ttl_s)
+    if read_only:
+        claims["vas"] = True
+    return create_access_token(
+        str(user_id or ""), "", timedelta(seconds=ttl_s), typ=ASSET_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def delivery_url(share_id: str, sha256: str, token: str) -> str:
+    return f"/p/{quote(share_id, safe='')}/assets/{sha256}?t={token}"
+
+
+class _Resume:
+    def __init__(self, head: list[bytes], rest: Iterator[bytes]) -> None:
+        self._head = iter(head)
+        self._rest = rest
+
+    def __iter__(self) -> _Resume:
+        return self
+
+    def __next__(self) -> bytes:
+        chunk = next(self._head, None)
+        if chunk is not None:
+            return chunk
+        return next(self._rest)
+
+    def close(self) -> None:
+        close = getattr(self._rest, "close", None)
+        if callable(close):
+            close()
+
+
+def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revision: int | None) -> Iterator[bytes]:
+    if revision is None or not asset_refs.switch_on():
+        return stream
+    from app.instance_config import artifacts_limits
+    from src.repositories import artifact_assets_repo
+
+    known = set(artifact_assets_repo().ref_hashes(ctx.artifact_id, page_id, int(revision)))
+    if not known:
+        return stream
+    binding = ctx.binding or ctx.asset_binding
+    if ctx.actor is not None and not binding:
+        return stream
+    limit = int(artifacts_limits()["max_link_rewrite_bytes"])
+    head: list[bytes] = []
+    size = 0
+    for chunk in stream:
+        head.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            return _Resume(head, stream)
+    raw = b"".join(head)
+    close = getattr(stream, "close", None)
+    if callable(close):
+        close()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return iter([raw])
+    user_id = str(ctx.actor["id"]) if ctx.actor is not None and ctx.actor.get("id") else None
+    cache: dict[str, str] = {}
+
+    def resolve(sha256: str) -> str | None:
+        if sha256 not in known:
+            return None
+        if sha256 not in cache:
+            token = mint(
+                ctx.artifact,
+                sha256=sha256,
+                page_id=page_id,
+                revision=int(revision),
+                user_id=user_id,
+                binding=binding,
+                read_only=ctx.read_only,
+            )
+            cache[sha256] = delivery_url(ctx.share_id, sha256, token)
+        return cache[sha256]
+
+    return iter([asset_refs.rewrite(text, resolve).encode("utf-8")])
+
+
+@dataclass
+class Plan:
+    artifact: dict
+    row: dict
+
+
+def _account(subject: str) -> dict | None:
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    if user is None or not bool(user.get("active", True)) or user.get("deactivated_at"):
+        return None
+    return user
+
+
+def _by_session(request: Request, share_id: str, sha256: str) -> dict | None:
+    from app.artifacts.access import at_least
+    from src.repositories import artifact_assets_repo
+
+    ctx = reader_auth.resolve_reader_context(request, share_id, need="read")
+    editor = ctx.actor is not None and at_least(ctx.level, "manage")
+    if not editor and not artifact_assets_repo().readable(ctx.artifact_id, sha256):
+        return None
+    return ctx.artifact
+
+
+def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict | None:
+    from app.artifacts.access import at_least
+    from app.instance_config import artifacts_config
+    from src.repositories import artifact_assets_repo, artifacts_repo
+
+    claims = read_asset_token(token, reader_auth._artifacts_host())
+    if claims is None:
+        return None
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
+        return None
+    if str(claims.get("art") or "") != str(artifact["id"]) or str(claims.get("h") or "") != sha256:
+        return None
+    if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
+        return None
+    subject = str(claims.get("sub") or "")
+    level: str | None = None
+    if subject:
+        user = _account(subject)
+        if user is None:
+            return None
+        if not reader_auth._binding_holds(claims, subject):
+            return None
+        level = reader_auth.reader_level(user, artifact)
+        if not at_least(level, "read"):
+            return None
+    else:
+        if claims.get("bnd") is not None:
+            return None
+        if artifact.get("visibility") != "public" or artifacts_config().get("external_access") == "deny":
+            return None
+    if (
+        password_active(artifact)
+        and not at_least(level, "manage")
+        and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
+    ):
+        return None
+    page_id = str(claims.get("pg") or "")
+    revision = claims.get("rev")
+    if not page_id or not isinstance(revision, int):
+        return None
+    if not artifact_assets_repo().readable(str(artifact["id"]), sha256, page_id=page_id, revision=revision):
+        return None
+    return artifact
+
+
+def authorize(request: Request, share_id: str, sha256: str) -> Plan | None:
+    from src.repositories import artifact_assets_repo
+
+    if not asset_refs.HASH.fullmatch(sha256) or not asset_refs.switch_on():
+        return None
+    token = request.query_params.get("t")
+    try:
+        if token is not None:
+            artifact = _by_token(request, share_id, sha256, token)
+        else:
+            artifact = _by_session(request, share_id, sha256)
+    except (ReaderChallenge, ArtifactError):
+        return None
+    if artifact is None:
+        return None
+    row = artifact_assets_repo().get(str(artifact["id"]), sha256)
+    if row is None or row["state"] != "ready":
+        return None
+    return Plan(artifact=artifact, row=row)
+
+
+def not_found() -> Response:
+    response = Response(status_code=404)
+    apply_asset_headers(response)
+    return response
+
+
+def etag_of(sha256: str) -> str:
+    return f'"{sha256}"'
+
+
+def choose_range(header: str | None, if_range: str | None, size: int, sha256: str) -> tuple[str, int, int]:
+    full = ("full", 0, size - 1)
+    if not header:
+        return full
+    if if_range is not None and if_range.strip() != etag_of(sha256):
+        return full
+    match = _RANGE.fullmatch(header.strip())
+    if match is None:
+        return full
+    first, last = match.group(1), match.group(2)
+    if not first and not last:
+        return full
+    if not first:
+        length = int(last)
+        if length == 0:
+            return ("unsatisfiable", 0, 0)
+        return ("partial", max(0, size - length), size - 1)
+    start = int(first)
+    if last and int(last) < start:
+        return full
+    if start >= size:
+        return ("unsatisfiable", 0, 0)
+    end = min(int(last), size - 1) if last else size - 1
+    return ("partial", start, end)
+
+
+def inline_type(row: dict) -> str | None:
+    media_class = str(row.get("media_class") or "")
+    media_type = str(row.get("media_type") or "")
+    if media_type in INLINE_TYPES.get(media_class, frozenset()):
+        return media_type
+    return None
+
+
+def disposition(filename: str | None) -> str:
+    name = filename or "download"
+    fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "download"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def base_headers(row: dict, sha256: str) -> dict[str, str]:
+    served = inline_type(row)
+    headers = {
+        "content-type": served or "application/octet-stream",
+        "accept-ranges": "bytes",
+        "etag": etag_of(sha256),
+    }
+    if served is None:
+        headers["content-disposition"] = disposition(row.get("filename"))
+    return headers
+
+
+def _next_chunk(iterator: Iterator[bytes]) -> bytes | None:
+    return next(iterator, None)
+
+
+class _Slot:
+    def __init__(self, semaphore: asyncio.Semaphore) -> None:
+        self._semaphore = semaphore
+        self._lock = threading.Lock()
+        self._held = True
+
+    def release(self) -> None:
+        with self._lock:
+            if not self._held:
+                return
+            self._held = False
+        self._semaphore.release()
+
+    def __del__(self) -> None:
+        try:
+            self.release()
+        except Exception:
+            log.debug("asset stream slot release failed", exc_info=True)
+
+
+class _SlotStream:
+    def __init__(self, iterator: Iterator[bytes], first: bytes, slot: _Slot) -> None:
+        self._iterator = iterator
+        self._first: bytes | None = first
+        self._slot = slot
+
+    def __aiter__(self) -> _SlotStream:
+        return self
+
+    async def __anext__(self) -> bytes:
+        try:
+            if self._first is not None:
+                head, self._first = self._first, None
+                return head
+            chunk = await asyncio.to_thread(_next_chunk, self._iterator)
+            if chunk is None:
+                await self.aclose()
+                raise StopAsyncIteration
+            return chunk
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        close = getattr(self._iterator, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                log.debug("asset stream close failed", exc_info=True)
+        self._slot.release()
+
+    def __del__(self) -> None:
+        close = getattr(self._iterator, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                log.debug("asset stream close failed", exc_info=True)
+        self._slot.release()
+
+
+async def serve(request: Request, share_id: str, sha256: str) -> Response:
+    plan = await asyncio.to_thread(authorize, request, share_id, sha256)
+    if plan is None:
+        return not_found()
+    row = plan.row
+    size = int(row["size"])
+    headers = base_headers(row, sha256)
+    kind, start, end = choose_range(request.headers.get("range"), request.headers.get("if-range"), size, sha256)
+    if kind == "unsatisfiable":
+        response = Response(status_code=416, headers={**headers, "content-range": f"bytes */{size}"})
+        response.headers["content-length"] = "0"
+        apply_asset_headers(response)
+        return response
+    status = 206 if kind == "partial" else 200
+    length = end - start + 1
+    headers["content-length"] = str(length)
+    if kind == "partial":
+        headers["content-range"] = f"bytes {start}-{end}/{size}"
+    if request.method == "HEAD":
+        response = Response(status_code=status, headers=headers)
+        apply_asset_headers(response)
+        return response
+    from app.api.artifacts_reader import _service, _stream_semaphore
+
+    semaphore = _stream_semaphore()
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=SLOT_WAIT_SECONDS)
+    except TimeoutError:
+        busy = Response(status_code=503, headers={"retry-after": "2"})
+        apply_asset_headers(busy)
+        return busy
+    slot = _Slot(semaphore)
+    iterator = _service().store.iter_range(row["object_key"], start, end)
+    try:
+        first = await asyncio.to_thread(_next_chunk, iterator)
+    except KeyError:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            close()
+        slot.release()
+        log.warning("artifact asset object is missing: %s", row["object_key"])
+        return not_found()
+    except BaseException:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            close()
+        slot.release()
+        raise
+    if first is None:
+        slot.release()
+        return not_found()
+    response = StreamingResponse(_SlotStream(iterator, first, slot), status_code=status, headers=headers)
+    apply_asset_headers(response)
+    return response

@@ -1247,16 +1247,16 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
-  - → `objectStore` Object store — Streams head documents [S3]
+  - → `objectStore` Object store — Streams head documents and, by byte range, stored assets [S3]
   - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed and preview codes [Redis]
-  - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
+  - → `appState` App state — Artifacts, comments, shares, reader sessions and the asset references of each revision [SQL]
   - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
@@ -3210,7 +3210,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
-  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
+  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions and the asset references of each revision [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
   - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels and watches [SQL]
   - ← `apiArtifactsLiveData` Artifacts live data — artifact_data snapshot rows [SQL]

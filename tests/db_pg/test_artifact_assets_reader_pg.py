@@ -1,0 +1,668 @@
+from __future__ import annotations
+
+import re
+import threading
+import time
+import types
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from src.artifacts import assets as asset_service
+from src.artifacts.errors import UnknownAsset
+from src.artifacts.pages import home_page_id
+from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
+
+HOST = "hub.agnes.example.com"
+BASE_URL = f"https://{HOST}"
+OWNER = "assets-reader-owner"
+READER = "assets-reader-viewer"
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 2
+HTML_AS_PNG = b"<!doctype html><script>alert(document.domain)</script>"
+SVG = b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>"
+GIF_JS = b"GIF89a/*" + b"\x00" * 8 + b"*/=1;alert(document.domain);//"
+OWNER_ACTOR = {"id": OWNER, "level": "owner"}
+EDITOR_ACTOR = {"id": OWNER, "level": "manage"}
+
+
+def _png(seed: int) -> bytes:
+    return PNG + seed.to_bytes(4, "big")
+
+
+@pytest.fixture
+def config() -> dict:
+    return {
+        "enabled": True,
+        "host": HOST,
+        "external_access": "allow",
+        "default_visibility": "instance",
+        "reader_menu_default": True,
+        "upload_grace_seconds": 900,
+    }
+
+
+@pytest.fixture
+def world(pg_engine_at_head, config, monkeypatch):
+    from app import switches
+    from app.artifacts import asset_delivery, reader_auth
+    from app.instance_config import artifacts_limits
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_assets_pg import ArtifactAssetsPgRepository
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    state = {"knowledge": True, "alive": True, "levels": {OWNER: "owner", READER: "read"}}
+    real_switch = switches.switch_value
+
+    def switch(name):
+        if name == "artifact_knowledge_spaces":
+            return state["knowledge"]
+        if name == "artifact_space_reader":
+            return True
+        return real_switch(name)
+
+    monkeypatch.setattr(switches, "switch_value", switch)
+    with pg_engine_at_head.begin() as conn:
+        for uid in (OWNER, READER):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO users (id, email, name, created_at) VALUES (:id, :e, :n, now()) ON CONFLICT DO NOTHING"
+                ),
+                {"id": uid, "e": f"{uid}@example.com", "n": uid},
+            )
+    repo = ArtifactsPgRepository(pg_engine_at_head)
+    comments = ArtifactCommentsPgRepository(pg_engine_at_head)
+    store = FakeObjectStore()
+    svc = ArtifactsService(
+        repo=repo,
+        comments_repo=comments,
+        store=store,
+        limits=artifacts_limits(),
+        config=config,
+        design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
+    )
+    assets = ArtifactAssetsPgRepository(pg_engine_at_head)
+    pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    working_copies = ArtifactWorkingCopiesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
+    monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: assets)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: config)
+    session = types.SimpleNamespace(view_as=False, issued_ms=1, expires_s=0, reader_session_id="rs", origin=None)
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": request.headers["x-test-user"], "name": "Reader"}
+            if request.headers.get("x-test-user") in state["levels"]
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth, "_current_session", lambda request, host: session if request.headers.get("x-test-user") else None
+    )
+    monkeypatch.setattr(reader_auth, "_session_admin", lambda current: "")
+    monkeypatch.setattr(reader_auth, "reader_level", lambda user, pub: state["levels"].get(user["id"]))
+    monkeypatch.setattr(reader_auth, "_binding_holds", lambda claims, subject: state["alive"])
+    monkeypatch.setattr(
+        asset_delivery, "_account", lambda subject: {"id": subject} if subject in state["levels"] else None
+    )
+
+    def make(*, visibility="public") -> dict:
+        return svc.create(
+            actor={"id": OWNER},
+            title=None,
+            content={"markdown": "# Report\n\nRevenue grew.\n"},
+            visibility=visibility,
+            instance_audience="shared",
+            comments_open=False,
+            reader_menu=True,
+            password=None,
+            design_system_ref=None,
+            summary="Revenue grew.",
+        )
+
+    return {
+        "svc": svc,
+        "repo": repo,
+        "assets": assets,
+        "store": store,
+        "make": make,
+        "state": state,
+        "engine": pg_engine_at_head,
+        "pages": ArtifactPagesService(svc, pages_repo),
+        "working_copies": working_copies,
+    }
+
+
+@pytest.fixture
+def client(shared_app, world, tmp_path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    return TestClient(shared_app, base_url=BASE_URL)
+
+
+def put(world, artifact_id: str, data: bytes, name: str | None = None) -> str:
+    spool = asset_service.AssetSpool(10**9)
+    spool.write(data)
+    try:
+        row, _ = asset_service.upload(
+            artifact_id=artifact_id,
+            actor_id=OWNER,
+            spool=spool,
+            filename=name,
+            authorize=lambda *_: None,
+            store=world["store"],
+            assets=world["assets"],
+        )
+    finally:
+        spool.discard()
+    return row["sha256"]
+
+
+def publish(world, artifact_id: str, markdown: str, base: int, **extra) -> dict:
+    return world["svc"].submit_version(
+        actor=OWNER_ACTOR,
+        artifact_id=artifact_id,
+        content={"markdown": markdown},
+        note=None,
+        base_version=base,
+        title=None,
+        design_system_ref=None,
+        **extra,
+    )
+
+
+def sql(world, statement: str, **params):
+    with world["engine"].begin() as conn:
+        result = conn.execute(sa.text(statement), params)
+        return [dict(r) for r in result.mappings()] if result.returns_rows else []
+
+
+def asset_row(world, artifact_id: str, sha256: str) -> dict:
+    return world["assets"].get(artifact_id, sha256)
+
+
+def refs_of(world, artifact_id: str, sha256: str) -> list[dict]:
+    return sql(
+        world,
+        "SELECT holder_kind, holder_id, revision FROM artifact_asset_refs WHERE artifact_id = :a AND sha256 = :s",
+        a=artifact_id,
+        s=sha256,
+    )
+
+
+def urls_in(html: str) -> dict[str, str]:
+    return {
+        sha: f"/p/{share}/assets/{sha}?t={token}"
+        for share, sha, token in re.findall(r"/p/([^/\"'?]+)/assets/([0-9a-f]{64})\?t=([^\"'&<>\s]+)", html)
+    }
+
+
+def published(world, data: bytes = PNG, *, visibility="public", name: str | None = None) -> tuple[dict, str]:
+    artifact = world["make"](visibility=visibility)
+    sha = put(world, artifact["id"], data, name)
+    publish(world, artifact["id"], f"# Report\n\n![chart](agnes-asset:{sha})\n", 1)
+    return world["repo"].get(artifact["id"]), sha
+
+
+def signed(world, client, artifact: dict, sha: str, **headers) -> str:
+    response = client.get(f"/p/{artifact['share_id']}", headers=headers)
+    assert response.status_code == 200, response.text
+    found = urls_in(response.text)
+    assert sha in found, response.text
+    return found[sha]
+
+
+def test_publishing_records_refs_and_refuses_what_is_not_a_stored_ready_asset(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    version = publish(world, aid, f"# Report\n\n![chart](agnes-asset:{sha})\n", 1)
+    assert refs_of(world, aid, sha) == [
+        {"holder_kind": "revision", "holder_id": home_page_id(aid), "revision": version["number"]}
+    ]
+    assert asset_row(world, aid, sha)["unused_since"] is None
+    world["assets"].reserve(
+        aid,
+        "7" * 64,
+        size=3,
+        media_type="image/png",
+        media_class="image",
+        filename=None,
+        actor=OWNER,
+        holder="upload:x",
+        max_bytes=10**9,
+        max_count=100,
+        pending_ttl_s=1800,
+        lease_ttl_s=60,
+    )
+    for marker in ("9" * 64, "7" * 64, "XYZ", sha[:-1]):
+        with pytest.raises(UnknownAsset) as refused:
+            publish(world, aid, f"![x](agnes-asset:{marker})", version["number"])
+        assert refused.value.code == "unknown_asset" and refused.value.status == 422
+    assert len(world["repo"].list_versions(aid)) == 2
+    world["state"]["knowledge"] = False
+    off = publish(world, aid, f"![x](agnes-asset:{'9' * 64})", version["number"])
+    assert refs_of(world, aid, "9" * 64) == [] and off["state"] == "live"
+
+
+def test_every_reading_surface_gets_signed_urls_and_every_source_surface_keeps_markers(world, client):
+    artifact, sha = published(world)
+    share = artifact["share_id"]
+    for path in (f"/p/{share}", f"/p/{share}/v/2", f"/p/{share}/review/frame?v=2"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert sha in urls_in(response.text), path
+        assert "agnes-asset:" not in response.text, path
+    head = client.get(f"/p/{share}")
+    assert f"img-src data: blob: {BASE_URL}" in head.headers["content-security-policy"]
+    assert f"media-src data: blob: {BASE_URL}" in head.headers["content-security-policy"]
+    for path in (f"/p/{share}/raw", f"/p/{share}/v/2?raw=1", f"/p/{share}/source", f"/p/{share}/export/markdown"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert f"agnes-asset:{sha}" in response.text and "?t=" not in response.text, path
+    untouched = client.get(f"/p/{share}/v/1")
+    assert "/assets/" not in untouched.text
+
+
+def test_a_signed_url_serves_the_stored_bytes_with_the_pinned_headers(world, client):
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    got = client.get(url)
+    assert got.status_code == 200 and got.content == PNG
+    assert got.headers["content-type"] == "image/png"
+    assert got.headers["content-length"] == str(len(PNG))
+    assert got.headers["accept-ranges"] == "bytes"
+    assert got.headers["etag"] == f'"{sha}"'
+    assert got.headers["x-content-type-options"] == "nosniff"
+    assert got.headers["referrer-policy"] == "no-referrer"
+    assert got.headers["cache-control"] == "private, no-store"
+    assert got.headers["content-security-policy"].startswith("sandbox;")
+    assert "content-disposition" not in got.headers
+    head = client.head(url)
+    assert head.status_code == 200 and head.content == b""
+    assert head.headers["content-length"] == str(len(PNG)) and head.headers["content-type"] == "image/png"
+
+
+def test_range_requests_follow_rfc_9110(world, client):
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    total = len(PNG)
+    first = client.get(url, headers={"range": "bytes=0-0"})
+    assert first.status_code == 206 and first.content == PNG[:1]
+    assert first.headers["content-range"] == f"bytes 0-0/{total}" and first.headers["content-length"] == "1"
+    opened = client.get(url, headers={"range": "bytes=100-"})
+    assert opened.status_code == 206 and opened.content == PNG[100:]
+    assert opened.headers["content-range"] == f"bytes 100-{total - 1}/{total}"
+    suffix = client.get(url, headers={"range": "bytes=-50"})
+    assert suffix.status_code == 206 and suffix.content == PNG[-50:]
+    past = client.get(url, headers={"range": f"bytes={total}-"})
+    assert past.status_code == 416 and past.headers["content-range"] == f"bytes */{total}"
+    assert past.headers["cache-control"] == "private, no-store"
+    many = client.get(url, headers={"range": "bytes=0-1,5-9"})
+    assert many.status_code == 200 and many.content == PNG
+    stale = client.get(url, headers={"range": "bytes=0-9", "if-range": '"' + "0" * 64 + '"'})
+    assert stale.status_code == 200 and stale.content == PNG
+    fresh = client.get(url, headers={"range": "bytes=0-9", "if-range": f'"{sha}"'})
+    assert fresh.status_code == 206 and fresh.content == PNG[:10]
+    probe = client.head(url, headers={"range": "bytes=10-19"})
+    assert (
+        probe.status_code == 206 and probe.content == b"" and probe.headers["content-range"] == f"bytes 10-19/{total}"
+    )
+
+
+def test_polyglot_and_html_typed_as_files_never_render_inline(world, client):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    html_sha = put(world, aid, HTML_AS_PNG, "photo.png")
+    svg_sha = put(world, aid, SVG, 'a"b.svg')
+    gif_sha = put(world, aid, GIF_JS, "poly.gif")
+    publish(
+        world,
+        aid,
+        f"![a](agnes-asset:{html_sha})\n\n![b](agnes-asset:{svg_sha})\n\n![c](agnes-asset:{gif_sha})\n\n"
+        f"[d](agnes-asset:{html_sha})\n",
+        1,
+    )
+    found = urls_in(client.get(f"/p/{artifact['share_id']}").text)
+    for sha in (html_sha, svg_sha):
+        response = client.get(found[sha])
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/octet-stream"
+        assert response.headers["content-disposition"].startswith("attachment; filename=")
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["content-security-policy"].startswith("sandbox;")
+    assert 'filename="a_b.svg"' in client.get(found[svg_sha]).headers["content-disposition"]
+    poly = client.get(found[gif_sha])
+    assert poly.headers["content-type"] == "image/gif" and poly.headers["x-content-type-options"] == "nosniff"
+    inside = client.get(found[gif_sha], headers={"range": "bytes=8-"})
+    assert inside.status_code == 206 and inside.headers["content-type"] == "image/gif"
+    assert "content-disposition" not in inside.headers
+
+
+def test_a_token_for_another_hash_or_garbage_is_the_same_empty_404_as_an_unknown_hash(world, client):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    first, second = put(world, aid, _png(1)), put(world, aid, _png(2))
+    publish(world, aid, f"![a](agnes-asset:{first})\n\n![b](agnes-asset:{second})\n", 1)
+    share = artifact["share_id"]
+    found = urls_in(client.get(f"/p/{share}").text)
+    token = found[first].split("?t=")[1]
+    swapped = client.get(f"/p/{share}/assets/{second}?t={token}")
+    garbage = client.get(f"/p/{share}/assets/{second}?t=not-a-token")
+    unknown = client.get(f"/p/{share}/assets/{'9' * 64}?t={token}")
+    malformed = client.get(f"/p/{share}/assets/{'Z' * 64}?t={token}")
+    for refused in (swapped, garbage, unknown, malformed):
+        assert refused.status_code == 404 and refused.content == b""
+        assert dict(refused.headers) == dict(swapped.headers)
+    assert client.get(found[first]).status_code == 200
+
+
+def test_direct_open_needs_a_reference_and_only_editors_read_unreferenced_ready_assets(world, client):
+    artifact = world["make"]()
+    aid, share = artifact["id"], artifact["share_id"]
+    sha = put(world, aid, PNG)
+    path = f"/p/{share}/assets/{sha}"
+    owner, reader = {"x-test-user": OWNER}, {"x-test-user": READER}
+    assert client.get(path).status_code == 404
+    assert client.get(path, headers=reader).status_code == 404
+    editor = client.get(path, headers=owner)
+    assert editor.status_code == 200 and editor.content == PNG
+    pending = world["assets"].reserve(
+        aid,
+        "8" * 64,
+        size=3,
+        media_type="image/png",
+        media_class="image",
+        filename=None,
+        actor=OWNER,
+        holder="upload:x",
+        max_bytes=10**9,
+        max_count=100,
+        pending_ttl_s=1800,
+        lease_ttl_s=60,
+    )
+    assert pending[0] == "created"
+    assert client.get(f"/p/{share}/assets/{'8' * 64}", headers=owner).status_code == 404
+    publish(world, aid, f"![chart](agnes-asset:{sha})\n", 1)
+    assert client.get(path, headers=reader).content == PNG
+    assert client.get(path).content == PNG
+
+
+def test_head_range_and_416_answer_unknown_and_known_unreferenced_hashes_alike(world, client):
+    artifact = world["make"]()
+    aid, share = artifact["id"], artifact["share_id"]
+    known = put(world, aid, PNG)
+    reader = {"x-test-user": READER}
+    outcomes = []
+    for sha in (known, "9" * 64):
+        for method, headers in (
+            ("GET", {}),
+            ("HEAD", {}),
+            ("GET", {"range": "bytes=999999-"}),
+            ("GET", {"range": "bytes=0-0"}),
+            ("HEAD", {"range": "bytes=999999-"}),
+        ):
+            response = client.request(method, f"/p/{share}/assets/{sha}", headers={**reader, **headers})
+            outcomes.append((response.status_code, dict(response.headers), response.content))
+    assert len({repr(item) for item in outcomes}) == 1
+    assert outcomes[0][0] == 404 and outcomes[0][2] == b""
+
+
+def test_a_password_set_after_minting_ends_every_token(world, client):
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    assert client.get(url).status_code == 200
+    world["svc"].set_password(actor=OWNER_ACTOR, artifact_id=artifact["id"], password="correct horse battery")
+    refused = client.get(url)
+    assert refused.status_code == 404 and refused.content == b""
+    assert client.get(f"/p/{artifact['share_id']}/assets/{sha}").status_code == 404
+
+
+def test_revoked_access_ends_tokens_before_they_expire(world, client):
+    artifact, sha = published(world)
+    reader = {"x-test-user": READER}
+    signed_in = signed(world, client, artifact, sha, **reader)
+    anonymous = signed(world, client, artifact, sha)
+    assert client.get(signed_in).status_code == 200 and client.get(anonymous).status_code == 200
+    world["state"]["alive"] = False
+    assert client.get(signed_in).status_code == 404
+    assert client.get(anonymous).status_code == 200
+    world["state"]["alive"] = True
+    world["state"]["levels"][READER] = None
+    assert client.get(signed_in).status_code == 404
+    world["state"]["levels"][READER] = "read"
+    assert client.get(signed_in).status_code == 200
+    world["svc"].set_visibility(actor=OWNER_ACTOR, artifact_id=artifact["id"], visibility="instance")
+    assert client.get(anonymous).status_code == 404
+    assert client.get(signed_in).status_code == 404
+    world["svc"].trash(actor=OWNER_ACTOR, artifact_id=artifact["id"])
+    assert client.get(signed_in).status_code == 404
+
+
+def test_publish_and_gc_claim_serialize_on_the_artifact_row(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    sql(
+        world,
+        "UPDATE artifact_assets SET unused_since = :t WHERE artifact_id = :a AND sha256 = :s",
+        t=datetime.now(UTC) - timedelta(days=30),
+        a=aid,
+        s=sha,
+    )
+    sql(world, "DELETE FROM artifact_asset_leases WHERE artifact_id = :a", a=aid)
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=7)
+    outcome: dict = {}
+
+    def claim() -> None:
+        outcome["claim"] = world["assets"].claim_for_delete(aid, sha, cutoff, now)
+
+    thread = threading.Thread(target=claim)
+    with world["engine"].begin() as conn:
+        world["assets"].sync_holder(conn, aid, "revision", home_page_id(aid), 77, [sha], strict=True)
+        thread.start()
+        time.sleep(0.6)
+        assert thread.is_alive()
+    thread.join(15)
+    assert outcome["claim"] is None
+    row = asset_row(world, aid, sha)
+    assert row["state"] == "ready" and row["unused_since"] is None
+
+    other = put(world, aid, _png(5))
+    sql(
+        world,
+        "UPDATE artifact_assets SET unused_since = :t WHERE artifact_id = :a AND sha256 = :s",
+        t=datetime.now(UTC) - timedelta(days=30),
+        a=aid,
+        s=other,
+    )
+    sql(world, "DELETE FROM artifact_asset_leases WHERE artifact_id = :a AND sha256 = :s", a=aid, s=other)
+    assert world["assets"].claim_for_delete(aid, other, cutoff, now) is not None
+    with pytest.raises(UnknownAsset), world["engine"].begin() as conn:
+        world["assets"].sync_holder(conn, aid, "revision", home_page_id(aid), 78, [other], strict=True)
+    assert refs_of(world, aid, other) == []
+    with pytest.raises(UnknownAsset):
+        publish(world, aid, f"![x](agnes-asset:{other})", 1)
+
+
+def test_retries_and_dedupe_never_duplicate_refs_or_leave_a_reused_asset_to_be_deleted(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    page = world["pages"].create(
+        actor=OWNER_ACTOR, artifact_id=aid, title="Appendix", markdown=f"# Appendix\n\n![x](agnes-asset:{sha})\n"
+    )
+    first = world["pages"].publish(
+        actor=OWNER_ACTOR,
+        artifact_id=aid,
+        page_id=page["id"],
+        markdown=f"# Appendix\n\nsecond ![x](agnes-asset:{sha})\n",
+        base_version=1,
+        publish_token="wc:retry:1",
+    )
+    again = world["pages"].publish(
+        actor=OWNER_ACTOR,
+        artifact_id=aid,
+        page_id=page["id"],
+        markdown=f"# Appendix\n\nsecond ![x](agnes-asset:{sha})\n",
+        base_version=1,
+        publish_token="wc:retry:1",
+    )
+    assert again["number"] == first["number"]
+    rows = refs_of(world, aid, sha)
+    assert sorted((r["holder_id"], r["revision"]) for r in rows) == [(page["id"], 1), (page["id"], first["number"])]
+    with world["engine"].begin() as conn:
+        world["assets"].sync_holder(conn, aid, "revision", page["id"], first["number"], [sha], strict=True)
+    assert len(refs_of(world, aid, sha)) == 2
+
+    lone = put(world, aid, _png(9))
+    old = datetime.now(UTC) - timedelta(days=30)
+    sql(
+        world,
+        "UPDATE artifact_assets SET unused_since = :t WHERE artifact_id = :a AND sha256 = :s",
+        t=old,
+        a=aid,
+        s=lone,
+    )
+    sql(world, "DELETE FROM artifact_asset_leases WHERE artifact_id = :a AND sha256 = :s", a=aid, s=lone)
+    assert put(world, aid, _png(9)) == lone
+    now = datetime.now(UTC)
+    refreshed = asset_row(world, aid, lone)["unused_since"]
+    assert refreshed > now - timedelta(minutes=5)
+    assert world["assets"].candidates(now - timedelta(days=7), now, 50) == []
+
+
+def test_the_last_reference_going_starts_the_grace_period_and_a_new_one_stops_it(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    sql(world, "DELETE FROM artifact_asset_leases WHERE artifact_id = :a", a=aid)
+    with_marker = publish(world, aid, f"![x](agnes-asset:{sha})\n", 1)
+    publish(world, aid, "# plain\n", with_marker["number"])
+    assert asset_row(world, aid, sha)["unused_since"] is None
+    world["svc"].delete_live_version(actor=EDITOR_ACTOR, artifact_id=aid, number=with_marker["number"])
+    assert refs_of(world, aid, sha) == []
+    assert asset_row(world, aid, sha)["unused_since"] is not None
+    publish(world, aid, f"![again](agnes-asset:{sha})\n", 3)
+    assert asset_row(world, aid, sha)["unused_since"] is None
+    assert len(refs_of(world, aid, sha)) == 1
+
+
+def test_a_working_copy_holds_its_assets_until_it_is_discarded(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    copies = world["working_copies"]
+    draft = copies.create(
+        working_copy_id="wc-assets-1",
+        owner_user_id=OWNER,
+        artifact_id=aid,
+        title="Draft",
+        markdown=f"# Draft\n\n![x](agnes-asset:{sha})\n",
+        mode="document",
+        base_version=1,
+    )
+    assert draft is not None
+    assert [r["holder_kind"] for r in refs_of(world, aid, sha)] == ["working_copy"]
+    world["state"]["knowledge"] = False
+    switched = copies.update_if_revision(
+        "wc-assets-1", OWNER, expected_revision=1, title="Draft", markdown="# Draft\n", mode="document"
+    )
+    assert switched is not None and len(refs_of(world, aid, sha)) == 1
+    world["state"]["knowledge"] = True
+    cleared = copies.update_if_revision(
+        "wc-assets-1", OWNER, expected_revision=2, title="Draft", markdown="# Draft\n", mode="document"
+    )
+    assert cleared is not None and refs_of(world, aid, sha) == []
+    assert asset_row(world, aid, sha)["unused_since"] is not None
+    copies.update_if_revision(
+        "wc-assets-1",
+        OWNER,
+        expected_revision=3,
+        title="Draft",
+        markdown=f"# Draft\n\n[file](agnes-asset:{sha})\n",
+        mode="document",
+    )
+    assert len(refs_of(world, aid, sha)) == 1 and asset_row(world, aid, sha)["unused_since"] is None
+    assert copies.delete("wc-assets-1", OWNER) is True
+    assert refs_of(world, aid, sha) == [] and asset_row(world, aid, sha)["unused_since"] is not None
+
+    copies.create(
+        working_copy_id="wc-assets-2",
+        owner_user_id=OWNER,
+        artifact_id=aid,
+        title="Draft",
+        markdown=f"![x](agnes-asset:{sha})",
+        mode="document",
+        base_version=1,
+    )
+    sql(world, "DELETE FROM artifact_working_copies WHERE id = 'wc-assets-2'")
+    assert len(refs_of(world, aid, sha)) == 1
+    assert world["assets"].prune_dangling(datetime.now(UTC), 10) == 1
+    assert refs_of(world, aid, sha) == []
+
+
+def test_subpages_hold_refs_and_deliver_through_their_own_route(world, client):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    page = world["pages"].create(
+        actor=OWNER_ACTOR, artifact_id=aid, title="Appendix", markdown=f"# Appendix\n\n![x](agnes-asset:{sha})\n"
+    )
+    assert refs_of(world, aid, sha) == [{"holder_kind": "revision", "holder_id": page["id"], "revision": 1}]
+    share = artifact["share_id"]
+    response = client.get(f"/p/{share}/pages/{page['id']}")
+    assert response.status_code == 200 and sha in urls_in(response.text)
+    assert client.get(urls_in(response.text)[sha]).content == PNG
+    other = world["make"]()
+    assert client.get(f"/p/{other['share_id']}/assets/{sha}").status_code == 404
+
+
+def test_a_switch_turned_off_mid_publish_keeps_the_refs_and_darkens_the_reader(world, client):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    original = world["store"].put_bytes
+
+    def flip(key, data, md5):
+        world["state"]["knowledge"] = False
+        original(key, data, md5)
+
+    world["store"].put_bytes = flip
+    version = publish(world, aid, f"![x](agnes-asset:{sha})\n", 1)
+    world["store"].put_bytes = original
+    assert version["state"] == "live"
+    assert len(refs_of(world, aid, sha)) == 1
+    fresh = world["repo"].get(aid)
+    unrewritten = client.get(f"/p/{fresh['share_id']}")
+    assert unrewritten.status_code == 200 and f"agnes-asset:{sha}" in unrewritten.text
+    assert client.get(f"/p/{fresh['share_id']}/assets/{sha}", headers={"x-test-user": OWNER}).status_code == 404
+    world["state"]["knowledge"] = True
+    url = signed(world, client, fresh, sha)
+    assert client.get(url).status_code == 200
+    world["state"]["knowledge"] = False
+    assert client.get(url).status_code == 404
+
+
+def test_agents_reading_the_text_get_the_markers_and_how_to_look_them_up(world):
+    from src.artifacts.agent_access import read_content
+
+    artifact, sha = published(world, name="chart.png")
+    result = read_content(world["svc"], artifact, "read", version=None)
+    assert f"agnes-asset:{sha}" in result["content"]
+    assert result["assets"][0]["sha256"] == sha and result["assets"][0]["filename"] == "chart.png"
+    assert result["assets"][0]["url"].endswith(f"/assets/{sha}")
+    assert "agnes artifact asset show" in result["assets_note"]

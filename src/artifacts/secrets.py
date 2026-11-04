@@ -76,6 +76,8 @@ UNLOCK_TOKEN_TYPE = "pubunlock"
 #: viewer cookie can never be replayed as a data token and vice versa.
 DATA_TOKEN_TYPE = "artdata"
 
+ASSET_TOKEN_TYPE = "artasset"
+
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
 #: without an ``audience=``, so any token carrying ``aud`` comes back as
@@ -352,6 +354,13 @@ def read_data_token(value: str) -> dict[str, Any] | None:
     claims rather than trusting them.
     """
     return _payload(value, DATA_TOKEN_TYPE)
+
+
+def read_asset_token(value: str, host: str) -> dict[str, Any] | None:
+    payload = _payload(value, ASSET_TOKEN_TYPE)
+    if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    return payload
 
 
 # ---------------------------------------------------------------------------

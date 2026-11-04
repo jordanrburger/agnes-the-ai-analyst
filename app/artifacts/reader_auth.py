@@ -276,6 +276,7 @@ class ReaderContext:
     #: reader) — for the few decisions that need the full row, e.g. the
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
+    asset_binding: dict | None = None
 
     @property
     def share_id(self) -> str:

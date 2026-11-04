@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 
+from src.artifacts import asset_refs
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
@@ -22,7 +23,6 @@ from src.artifacts.revision_links import page_links, prepare, record
 from src.artifacts.section_edit import prepare_outline, record_outline
 from src.repositories import artifact_pages_repo
 from src.repositories.artifact_pages_pg import AliasCollision
-
 
 HOME_ALIAS = "home"
 
@@ -266,12 +266,15 @@ class ArtifactPagesService:
         if offset < 0 or not 1 <= limit <= 200000:
             raise InvalidContent("Invalid page read offset or limit")
         end = min(len(content), offset + limit)
-        from src.artifacts.agent_access import page_link_fields
+        from src.artifacts.agent_access import asset_fields, page_link_fields
 
         parent = self._parent(actor, artifact_id)
-        link_fields = page_link_fields(
-            self.artifacts, parent, content, representation, self.artifacts._level(actor, parent), self.repo
-        )
+        link_fields = {
+            **page_link_fields(
+                self.artifacts, parent, content, representation, self.artifacts._level(actor, parent), self.repo
+            ),
+            **asset_fields(parent, content),
+        }
         return {
             **link_fields,
             "artifact_id": artifact_id,
@@ -517,6 +520,7 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         revision_links = prepare(source_bytes)
+        revision_assets = asset_refs.prepare(artifact_id, document.html)
         revision_outline = prepare_outline(
             source_bytes,
             document.source_type,
@@ -632,6 +636,7 @@ class ArtifactPagesService:
                     raise StorageFailed("Page reservation expired during publication")
                 record(conn, artifact_id, page_id, number, revision_links)
                 record_outline(conn, artifact_id, page_id, number, base_version, revision_outline)
+                asset_refs.record(conn, artifact_id, page_id, number, revision_assets)
         except Exception as exc:
             with self.repo.engine.begin() as conn:
                 self.repo.abort(conn, page_id, number)

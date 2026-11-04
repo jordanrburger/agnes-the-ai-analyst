@@ -169,6 +169,11 @@ class DesignSystemUnavailable(_Coded):
     STATUS = 409
 
 
+class UnknownAsset(_Coded):
+    CODE = "unknown_asset"
+    STATUS = 422
+
+
 class ContentSystemInvalid(_Coded):
     CODE = "content_system_invalid"
     STATUS = 422

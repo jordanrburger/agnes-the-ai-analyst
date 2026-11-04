@@ -122,6 +122,12 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     base = FRAME_CSP if frame else CONTENT_CSP
     if not asset_origin:
         return base
+    from app.switches import switch_value
+
+    if switch_value("artifact_knowledge_spaces"):
+        base = base.replace("img-src data: blob:", f"img-src data: blob: {asset_origin}").replace(
+            "media-src data: blob:", f"media-src data: blob: {asset_origin}"
+        )
     return (
         base.replace("script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'")
         .replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
@@ -277,6 +283,21 @@ def apply_embed_headers(response: Response, *, csp: str, parent_origin: str) -> 
     h["x-robots-tag"] = ROBOTS
 
 
+ASSET_CSP = "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def apply_asset_headers(response: Response) -> None:
+    h = response.headers
+    h["content-security-policy"] = ASSET_CSP
+    h["x-frame-options"] = "DENY"
+    h["x-content-type-options"] = "nosniff"
+    h["referrer-policy"] = "no-referrer"
+    h["cache-control"] = "private, no-store"
+    h["cross-origin-opener-policy"] = "same-origin"
+    h["permissions-policy"] = PERMISSIONS_POLICY
+    h["x-robots-tag"] = ROBOTS
+
+
 def apply_chrome_headers(response: Response) -> None:
     """Stamp the non-content set: Agnes's own pages and JSON on the host.
 
@@ -318,6 +339,7 @@ def apply_static_headers(response: Response) -> None:
 
 
 __all__ = [
+    "ASSET_CSP",
     "CONTENT_CSP",
     "DESCRIBED_BY_LINK",
     "FRAME_ALLOWLIST_SENTINEL",
@@ -325,6 +347,7 @@ __all__ = [
     "GATE_CSP",
     "PERMISSIONS_POLICY",
     "ROBOTS",
+    "apply_asset_headers",
     "apply_chrome_headers",
     "apply_content_headers",
     "apply_embed_headers",

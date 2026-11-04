@@ -5582,8 +5582,42 @@ stale worker. A ready asset with no references and no live lease becomes eligibl
 under the same row lock a reference insert takes), queues the key on the deletion outbox and removes the row once the
 object is gone. This runs whether or not `artifact_knowledge_spaces` is on. Reconcile never deletes under
 `artifacts/*/assets/` and reports a ready asset whose object is missing as `artifact.blob_missing` (`kind: asset`).
-`ObjectStore.iter_range` reads an inclusive byte range on S3, GCS and local disk. References from published pages and
-delivery to readers are not part of this foundation.
+`ObjectStore.iter_range` reads an inclusive byte range on S3, GCS and local disk.
+
+Pages reference assets with the marker `agnes-asset:<sha256>`. One syntax contract (`src/artifacts/asset_refs.py`)
+serves extraction and rewriting: the compiled HTML is scanned with the standard HTML tokenizer and only
+`img/src`, `a/href`, `video/src`, `video/poster`, `audio/src` and `source/src` count, so a fenced example, a code span
+or a script string is text, and an entity-escaped form is read as the browser reads it. A value that begins with the
+scheme but is not 64 lowercase hexadecimal characters is refused. Publishing (home, a subpage, a section replace)
+checks every hash is `ready` before reserving the version and again in the finalizing transaction, where the refs are
+inserted under the artifact row lock then the asset row locks (the order GC claims use), so a claim cannot slip between
+check and insert; a retried publish inserts nothing twice (`ON CONFLICT DO NOTHING`). Inserting a ref clears
+`unused_since`; removing the last ref (deleting a version, discarding a working copy) sets it to now, and a dedupe
+re-upload of a ready unreferenced asset resets it too. A working copy holds durable refs, rewritten on every save and
+released only when the copy is discarded; `gc_assets` also prunes refs whose copy is gone. Import does not record refs
+yet. Stored source and stored HTML keep markers, as do `/raw`, `/source`, the Markdown exports and the API source; an
+agent read lists the markers it finds with how to look each one up (`assets` and `assets_note`).
+
+`GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
+revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
+`/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one over
+`max_link_rewrite_bytes` keeps its markers. The token (`typ=artasset`) names the artifact, hash, page, revision, share
+generation, password epoch, host and, for a signed-in reader, the credential binding of the session, PAT or embed code
+that opened the page; it lives 12 hours (shorter when the session ends sooner) and is a bearer capability: whoever holds
+the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
+re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as), the password
+epoch (editors excepted) and the reference (a live revision of a page that is not in the bin holds the hash). A direct
+open needs a reference too; an Editor also reads a `ready` asset nothing references. `pending` and `deleting` rows are
+never served. Every refusal, including the switch being off, a bad hash and a missing object, is the same empty `404`
+decided before `HEAD`, ranges or `416`. A single range (`a-b`, `a-`, `-n`) answers `206`; several ranges, an unparsable
+header or an `If-Range` that is not the strong `ETag` (`"<sha256>"`) answer the whole file; an unsatisfiable one
+answers `416 Content-Range: bytes */size`. The body streams through `ObjectStore.iter_range` under the per-process
+stream limit, which is taken before the object opens and given back when the client goes away. Headers on `200`,
+`206`, `HEAD` and `416`: the stored type for the allowlisted image, video and audio types and
+`application/octet-stream` with `Content-Disposition: attachment` (filename escaped) for every other file, `nosniff`,
+`no-referrer`, `private, no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. There is no presigned
+redirect. The access log drops the query of this route. With the switch on the document CSP names the reader origin in
+`img-src` and `media-src`. The editor preview and the ZIP export do not carry assets yet.
 
 **Page links and backlinks.** Every revision of the home page and of each Page stores
 the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw

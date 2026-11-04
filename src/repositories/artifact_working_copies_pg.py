@@ -33,6 +33,18 @@ _RESET_CHAT = """assistant_chat = CASE
                                END"""
 
 
+def _owning_artifact(conn: Connection, row: dict[str, Any]) -> str | None:
+    if row.get("artifact_id") is not None:
+        return str(row["artifact_id"])
+    parent = row.get("parent_working_copy_id")
+    if parent is None:
+        return None
+    found = conn.execute(
+        sa.text("SELECT artifact_id FROM artifact_working_copies WHERE id = :p"), {"p": parent}
+    ).scalar()
+    return None if found is None else str(found)
+
+
 class ArtifactWorkingCopiesPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -97,6 +109,9 @@ class ArtifactWorkingCopiesPgRepository:
         base_version: int | None,
         page_id: str | None = None,
     ) -> dict[str, Any] | None:
+        from src.artifacts import asset_refs
+
+        hashes = asset_refs.draft_hashes(markdown) if artifact_id is not None else None
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
@@ -123,6 +138,8 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                asset_refs.sync_draft(conn, artifact_id, working_copy_id, hashes)
         return dict(row) if row else None
 
     def create_child(
@@ -377,6 +394,9 @@ class ArtifactWorkingCopiesPgRepository:
         mode: str,
         guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
+        from src.artifacts import asset_refs
+
+        hashes = asset_refs.draft_hashes(markdown)
         with self._engine.begin() as conn:
             if guard is not None:
                 guard(conn)
@@ -403,6 +423,8 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                asset_refs.sync_draft(conn, _owning_artifact(conn, dict(row)), working_copy_id, hashes)
         return dict(row) if row else None
 
     def rebase_if_revision(
@@ -417,6 +439,9 @@ class ArtifactWorkingCopiesPgRepository:
         mode: str | None = None,
         guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
+        from src.artifacts import asset_refs
+
+        hashes = asset_refs.draft_hashes(markdown)
         with self._engine.begin() as conn:
             if guard is not None:
                 guard(conn)
@@ -448,6 +473,8 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                asset_refs.sync_draft(conn, _owning_artifact(conn, dict(row)), working_copy_id, hashes)
         return dict(row) if row else None
 
     def record_publish(
@@ -539,9 +566,20 @@ class ArtifactWorkingCopiesPgRepository:
         params: dict[str, Any] = {"id": working_copy_id, "owner": owner_user_id}
         if expected_revision is not None:
             params["rev"] = int(expected_revision)
+        from src.artifacts import asset_refs
+
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(f"DELETE FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner{guard}"),
-                params,
+            removed = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner"
+                        f"{guard} RETURNING id, artifact_id, parent_working_copy_id"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
             )
-        return bool(result.rowcount)
+            for gone in removed:
+                asset_refs.release_draft(conn, _owning_artifact(conn, dict(gone)), str(gone["id"]))
+        return bool(removed)
