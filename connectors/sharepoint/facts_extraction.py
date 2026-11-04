@@ -147,10 +147,14 @@ from connectors.sharepoint.facts_pass_limits import (
     STOP_DOCUMENT_LIMIT,
     PassGate,
     batch_results_in_flight,
+    bump_facts_continuation_chain,
+    clear_pass_skipped,
     documents_left,
     facts_extraction_readiness,  # noqa: F401
     facts_spend_cap_state,
+    note_pass_skipped,
     record_facts_stop,
+    reset_facts_continuation_chain,
     resolve_document_limit,
     stop_chain_at_document_limit,
     unpartitioned_pass_in_flight,
@@ -4797,6 +4801,8 @@ def run_facts_extraction(
             "extraction pass. Extracting against no schema produces facts nothing can read."
         )
     ontology_text = render_ontology(ontology_models)
+    if not doc_ids and not reread:
+        clear_pass_skipped(connection)
 
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
@@ -6180,27 +6186,9 @@ def enqueue_facts_extraction_passes(
             max_attempts=max_attempts,
         )
         jobs.append(job)
+    if not named and not extras.get("reread") and all(job.get("deduped") for job in jobs):
+        note_pass_skipped(connection_id)
     return jobs
-
-
-def _reset_facts_continuation_chain(connection_id: str) -> None:
-    """Zero the connection's consecutive-continuation counter — a pass
-    that finished with nothing pending, or one that never auto-continues
-    in the first place, closes out any chain in progress."""
-    state = load_state(connection_id)
-    if state.get("facts_continuation_chain"):
-        state["facts_continuation_chain"] = 0
-        save_state(connection_id, state)
-
-
-def _bump_facts_continuation_chain(connection_id: str) -> int:
-    """Increment and persist the connection's consecutive-continuation
-    counter, returning the new value."""
-    state = load_state(connection_id)
-    chain = int(state.get("facts_continuation_chain") or 0) + 1
-    state["facts_continuation_chain"] = chain
-    save_state(connection_id, state)
-    return chain
 
 
 def maybe_continue_pass(
@@ -6304,22 +6292,22 @@ def maybe_continue_pass(
             if not _is_last_facts_partition(connection_id, (index, count)):
                 return None  # a sibling of this generation is still in flight
             if streamed_pass_suppressed_by_provider_limit() is not None:
-                _reset_facts_continuation_chain(connection_id)
+                reset_facts_continuation_chain(connection_id)
                 return None
             if budget is not None:
                 stop_chain_at_document_limit(connection_id, budget, reread=reread)
                 return None
         elif not report.get("interrupted") or report.get("interrupted_reason") != "timeout":
-            _reset_facts_continuation_chain(connection_id)
+            reset_facts_continuation_chain(connection_id)
             return None
 
         if facts_spend_cap_state()["blocks_extraction"]:
-            _reset_facts_continuation_chain(connection_id)
+            reset_facts_continuation_chain(connection_id)
             return None
 
         pending = count_pending_documents(connection_id, reread=reread, doc_ids=named)
         if pending <= 0:
-            _reset_facts_continuation_chain(connection_id)
+            reset_facts_continuation_chain(connection_id)
             return None
 
         remaining = None if budget is None else max(0, budget - int(report.get("docs_submitted") or 0))
@@ -6327,7 +6315,7 @@ def maybe_continue_pass(
             stop_chain_at_document_limit(connection_id, budget, reread=reread)
             return None
 
-        chain = _bump_facts_continuation_chain(connection_id)
+        chain = bump_facts_continuation_chain(connection_id)
         if chain > MAX_CONSECUTIVE_FACTS_CONTINUATIONS:
             logger.warning(
                 "facts extraction: connection %s — %d documents still pending but the auto-continuation "

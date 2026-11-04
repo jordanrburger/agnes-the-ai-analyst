@@ -183,6 +183,10 @@ them, while the browser pages still show an admin everything.
   `facts-extract <connection-id> --reread`, shows the document count and
   estimated cost and starts only when you confirm. It needs **Extract facts
   from documents** on.
+- **A pass can be skipped during a trial or re-read.** Only one can run on a
+  connection at a time, so a corpus pass that comes up during one does not run.
+  Nothing is lost: the source says a pass was skipped and how many documents are
+  waiting. The next pass reads them, or use **Run claim extraction**.
 - **Documents per fact pass** in [Instance settings](/admin/server-config)
   limits one pass, whatever started it (1000 by default, 0 for no limit). Past
   it the pass stops and the source shows "N documents left, limit reached". The
