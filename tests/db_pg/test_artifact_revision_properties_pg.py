@@ -89,26 +89,20 @@ def test_an_omitted_map_comes_from_the_declared_base_not_from_the_pinned_head(
     assert _stored(aid, "home") == [{"language": "cs"}, {"language": "en"}, {"language": "en"}]
 
 
-@KINDS
-def test_a_retried_publish_with_the_same_token_changes_nothing(state_backend, seeded_app_both, monkeypatch, kind):
+def test_a_retried_page_publish_with_the_same_token_changes_nothing(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     from src.artifacts.pages import ArtifactPagesService
     from src.artifacts.service import service
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    aid, page = _create(c, tok, kind, properties=FIRST)
+    aid, page = _create(c, tok, "page", properties=FIRST)
     pages = ArtifactPagesService(service())
 
     def send(properties):
         return pages.publish(
-            actor=OWNER,
-            artifact_id=aid,
-            page_id=page,
-            markdown="# Two",
-            base_version=1,
-            publish_token="wc:1:2",
-            properties=properties,
+            actor=OWNER, artifact_id=aid, page_id=page, markdown="# Two", base_version=1,
+            publish_token="wc:1:2", properties=properties,
         )
 
     first = send({"kind": "kept"})
@@ -168,6 +162,8 @@ def test_a_working_copy_publish_keeps_the_map(state_backend, seeded_app_both, mo
     ).json()
     published = c.post(f"{base}/{wc['id']}/publish", json={"revision": saved["revision"]}, headers=tok)
     assert published.status_code == 200, published.text
+    again = c.post(f"{base}/{wc['id']}/publish", json={"revision": saved["revision"]}, headers=tok)
+    assert again.status_code == 200, again.text
     assert _stored(aid, "home") == [FIRST, FIRST]
 
 
