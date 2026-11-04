@@ -103,6 +103,12 @@ def _index_check_due() -> bool:
         return True
 
 
+def _retry_index_check() -> None:
+    global _next_index_check
+    with _INDEX_CHECK:
+        _next_index_check = 0.0
+
+
 def refresh_stale_index(repo: Any) -> None:
     from src.artifacts.links import enqueue_index
     from src.repositories import artifact_search_sections_repo
@@ -113,11 +119,11 @@ def refresh_stale_index(repo: Any) -> None:
             config is not None
             and artifact_search_sections_repo().stale_ids(config.fingerprint, 1, pages=_pages_enabled())
         )
-    except sa.exc.SQLAlchemyError:
+        if stale:
+            enqueue_index(strict=True)
+    except Exception:
         log.exception("artifacts: the stale index check failed")
-        return
-    if stale:
-        enqueue_index()
+        _retry_index_check()
 
 
 class _Cut(Exception):

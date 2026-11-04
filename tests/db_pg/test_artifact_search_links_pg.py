@@ -1095,6 +1095,26 @@ def test_the_stale_index_check_runs_after_the_response_and_at_most_once_a_minute
     assert checks == ["checked"] and enqueued == [None]
 
 
+def test_a_failed_stale_index_check_is_retried_by_the_next_search(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import semantic_search
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    calls: list[int] = []
+
+    def fail(self):
+        calls.append(1)
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(semantic_search, "_next_index_check", 0.0)
+    monkeypatch.setattr(ArtifactsPgRepository, "has_stale_index", fail)
+
+    assert semantic_search._index_check_due() is True
+    semantic_search.refresh_stale_index(ArtifactsPgRepository(None))
+
+    assert calls == [1] and semantic_search._index_check_due() is True
+
+
 def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
     from src.artifacts import section_vectors

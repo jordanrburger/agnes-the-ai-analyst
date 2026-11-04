@@ -1737,7 +1737,7 @@ trashed artifact, the candidate query drops trashed artifacts whatever
 Admins), and the sweep picks up a trashed artifact that still has rows. Trashing and
 restoring an artifact enqueue its index job (with `better_search` on). A search no longer
 looks for stale artifacts itself: at most once a minute per process it checks after the
-response and enqueues the sweep.
+response and enqueues the sweep, and a failed check is tried again on the next search.
 
 **Without the `vector` extension.** Migration 0470 creates the `embedding` column as
 `vector` when it can create the extension and as `real[]` otherwise. On `real[]` the
