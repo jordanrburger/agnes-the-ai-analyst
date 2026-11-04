@@ -195,9 +195,7 @@ export function PersonAccess({ user, access, overview }: PersonAccessProps) {
       <SidePanelSection
         title="What they can use"
         description={
-          access.data
-            ? pluralize(live, 'thing', 'things') + ' granted to their groups.'
-            : undefined
+          access.data ? pluralize(live, 'thing', 'things') + ' granted to their groups.' : undefined
         }
       >
         <IndexBody<EffectiveAccessItem>
@@ -224,5 +222,39 @@ export function PersonAccess({ user, access, overview }: PersonAccessProps) {
         />
       </SidePanelSection>
     </div>
+  )
+}
+
+export function ReachList({
+  access,
+  overview,
+}: {
+  access: { data?: EffectiveAccess; isPending: boolean; isError: boolean }
+  overview: AccessOverview | undefined
+}) {
+  const items = access.data?.items ?? []
+  return (
+    <IndexBody<EffectiveAccessItem>
+      columns={itemColumns}
+      rows={items}
+      rowKey={(item) => `${item.resource_type}:${item.resource_id}`}
+      groups={byType(overview, items)}
+      hideLoneHeader
+      tableExtraClassName="data-table--stack"
+      state={
+        access.isPending
+          ? 'loading'
+          : access.isError
+            ? 'failed'
+            : items.length === 0
+              ? 'empty'
+              : 'ready'
+      }
+      messages={{
+        loading: 'Loading what they can use…',
+        empty: 'None of their groups grants anything yet.',
+        failed: 'Could not load what they can use.',
+      }}
+    />
   )
 }

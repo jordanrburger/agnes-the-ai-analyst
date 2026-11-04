@@ -294,9 +294,18 @@ def _view_as_state(ctx) -> dict | None:
     csrf_token = ""
     if isinstance(request, Request):
         csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
+    target_name = ""
+    try:
+        from src.repositories import users_repo
+
+        target = users_repo().get_by_id(ticket.target_user_id) or {}
+        target_name = str(target.get("name") or "")
+    except Exception:  # noqa: BLE001 — the banner falls back to the email
+        logger.debug("view-as banner: target name unresolved", exc_info=True)
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
+        "target_name": target_name if target_name and target_name != ticket.target_email else "",
         "target_user_id": ticket.target_user_id,
         "csrf_token": csrf_token,
     }
