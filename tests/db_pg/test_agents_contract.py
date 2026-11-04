@@ -237,8 +237,10 @@ def _transfer_neighbours(repo):
 
 def _break_token_revocation(repo, broken: bool) -> None:
     if hasattr(repo, "conn"):
-        names = ("personal_access_tokens", "pat_hidden") if broken else ("pat_hidden", "personal_access_tokens")
-        repo.conn.execute(f"ALTER TABLE {names[0]} RENAME TO {names[1]}")
+        if broken:
+            repo.conn.execute("ALTER TABLE personal_access_tokens RENAME TO pat_hidden")
+        else:
+            repo.conn.execute("ALTER TABLE pat_hidden RENAME TO personal_access_tokens")
         return
     import sqlalchemy as sa
 
