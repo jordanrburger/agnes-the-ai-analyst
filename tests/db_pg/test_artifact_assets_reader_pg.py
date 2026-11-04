@@ -55,6 +55,7 @@ def world(pg_engine_at_head, config, monkeypatch):
     from src.repositories.artifact_assets_pg import ArtifactAssetsPgRepository
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+    from src.repositories.artifact_spaces_pg import ArtifactSpacesPgRepository
     from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
     from src.repositories.artifacts_pg import ArtifactsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
@@ -92,6 +93,8 @@ def world(pg_engine_at_head, config, monkeypatch):
     assets = ArtifactAssetsPgRepository(pg_engine_at_head)
     pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
     working_copies = ArtifactWorkingCopiesPgRepository(pg_engine_at_head)
+    spaces = ArtifactSpacesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
     monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: assets)
@@ -200,6 +203,11 @@ def refs_of(world, artifact_id: str, sha256: str) -> list[dict]:
         a=artifact_id,
         s=sha256,
     )
+
+
+def stable(response) -> tuple:
+    headers = {k: v for k, v in response.headers.items() if k != "x-request-id"}
+    return response.status_code, headers, response.content
 
 
 def urls_in(html: str) -> dict[str, str]:
@@ -365,7 +373,7 @@ def test_a_token_for_another_hash_or_garbage_is_the_same_empty_404_as_an_unknown
     malformed = client.get(f"/p/{share}/assets/{'Z' * 64}?t={token}")
     for refused in (swapped, garbage, unknown, malformed):
         assert refused.status_code == 404 and refused.content == b""
-        assert dict(refused.headers) == dict(swapped.headers)
+        assert stable(refused) == stable(swapped)
     assert client.get(found[first]).status_code == 200
 
 
@@ -415,7 +423,7 @@ def test_head_range_and_416_answer_unknown_and_known_unreferenced_hashes_alike(w
             ("HEAD", {"range": "bytes=999999-"}),
         ):
             response = client.request(method, f"/p/{share}/assets/{sha}", headers={**reader, **headers})
-            outcomes.append((response.status_code, dict(response.headers), response.content))
+            outcomes.append(stable(response))
     assert len({repr(item) for item in outcomes}) == 1
     assert outcomes[0][0] == 404 and outcomes[0][2] == b""
 
