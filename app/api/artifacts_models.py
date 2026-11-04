@@ -414,7 +414,14 @@ class ArtifactVersion(_Imported):
 
 
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
-    """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs."""
+    """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+
+    ``head_version`` is the version readers see now and ``head_pinned`` says
+    whether the head is pinned, in which case it is not the new version.
+    """
+
+    head_version: int | None = None
+    head_pinned: bool = False
 
 
 class ArtifactVersionsResponse(_Out):

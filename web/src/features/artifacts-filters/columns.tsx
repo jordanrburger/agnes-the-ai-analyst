@@ -64,10 +64,17 @@ export interface RowContext {
   look?: boolean
   kinds?: boolean
   unpublished?: ReadonlySet<string>
+  searchMode?: boolean
+  pageLinks?: boolean
 }
 
-export function readerUrl(row: ArtifactRowData): string | null {
-  return row.status === 'trashed' ? null : row.url || null
+const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export function readerUrl(row: ArtifactRowData, pageLinks = false): string | null {
+  if (row.status === 'trashed' || !row.url) return null
+  const pageId = pageLinks ? row.best_section?.page_id : null
+  if (pageId && PAGE_ID.test(pageId)) return `${row.url.replace(/\/+$/, '')}/pages/${pageId}`
+  return row.url
 }
 
 function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
@@ -311,7 +318,7 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const opens = readerUrl(row)
+  const opens = readerUrl(row, ctx.pageLinks)
   const link = opens
     ? {
         href: opens,
@@ -359,17 +366,45 @@ function TitleLine({
   )
 }
 
-function SummaryLine({ row }: { row: ArtifactRowData }) {
-  if (row.search_snippet)
-    return (
-      <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
-        <Snippet html={row.search_snippet} />
-      </span>
-    )
-  if (!row.head_summary) return null
-  return (
-    <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
+function withoutParent(heading: string, parent: string): string {
+  if (!parent) return heading
+  if (heading === parent) return ''
+  return heading.startsWith(`${parent} > `) ? heading.slice(parent.length + 3) : heading
+}
+
+function sectionLine(row: ArtifactRowData): string | null {
+  const section = row.best_section
+  if (!section) return null
+  const page = section.page_id ? (section.page_title?.trim() ?? '') : ''
+  const title = row.title?.trim() ?? ''
+  const heading = withoutParent(withoutParent(section.heading.trim(), title), page)
+  const line = [page, heading].filter(Boolean).join(' · ')
+  return line || null
+}
+
+function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: boolean }) {
+  const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
+  const matched = search ? sectionLine(row) : null
+  const text = row.search_snippet ? (
+    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
+      <Snippet html={row.search_snippet} />
+    </span>
+  ) : row.head_summary && !matched ? (
+    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
       {row.head_summary}
+    </span>
+  ) : null
+  if (!matched) return text
+  return (
+    <span className="tw:flex tw:min-w-0 tw:flex-col">
+      <span
+        className="tw:line-clamp-1 tw:text-xs"
+        style={{ color: T.textMuted }}
+        data-matched-section=""
+      >
+        {matched}
+      </span>
+      {text}
     </span>
   )
 }
@@ -383,10 +418,12 @@ function ChipLine({
   row,
   groups,
   summary,
+  search = false,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
+  search?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
   return (
@@ -402,7 +439,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} />
+          <SummaryLine row={row} search={search} />
         </span>
       )}
     </div>
@@ -421,11 +458,13 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
-  const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  const summary =
+    seen(ctx, 'summary') &&
+    Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      <ChipLine row={row} groups={groups} summary={summary} />
+      <ChipLine row={row} groups={groups} summary={summary} search={ctx.searchMode === true} />
     </>
   )
   if (!ctx.kinds)
@@ -711,7 +750,7 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
-  const opens = readerUrl(row)
+  const opens = readerUrl(row, ctx.pageLinks)
   if (!opens) return <>{preview}</>
   return (
     <a
@@ -955,7 +994,7 @@ function CoverCard({
             ))}
           </span>
         )}
-        {seen(ctx, 'summary') && <SummaryLine row={row} />}
+        {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             {flags}
@@ -1012,7 +1051,7 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {seen(ctx, 'summary') && <SummaryLine row={row} />}
+      {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {flags}

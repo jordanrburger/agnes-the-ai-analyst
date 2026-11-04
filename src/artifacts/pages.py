@@ -19,6 +19,7 @@ from src.artifacts.errors import (
 from src.artifacts.import_context import ImportAborted, ImportMismatch
 from src.artifacts.links import enqueue_page_index
 from src.artifacts.revision_links import page_links, prepare, record
+from src.artifacts.section_edit import prepare_outline, record_outline
 from src.repositories import artifact_pages_repo
 from src.repositories.artifact_pages_pg import AliasCollision
 
@@ -107,6 +108,7 @@ class ArtifactPagesService:
             "title": artifact["title"],
             "kind": "home",
             "head_version": artifact.get("head_version"),
+            "head_pinned": artifact.get("head_mode") == "pinned",
             "latest_version": artifact.get("head_version"),
             "position": -1,
             "trashed_at": None,
@@ -344,6 +346,7 @@ class ArtifactPagesService:
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
         summary_source: str | None = None,
+        section_hint: Any = None,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -384,6 +387,7 @@ class ArtifactPagesService:
             keywords=checked["keywords"],
             inherit_keywords=checked["keywords"] is None,
             summary_source=summary_source if checked["summary"] else None,
+            section_hint=section_hint,
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -485,6 +489,7 @@ class ArtifactPagesService:
         keywords: builtins.list[str] | None = None,
         inherit_keywords: bool = False,
         summary_source: str | None = None,
+        section_hint: Any = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -512,6 +517,15 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         revision_links = prepare(source_bytes)
+        revision_outline = prepare_outline(
+            source_bytes,
+            document.source_type,
+            section_hint,
+            base_version=base_version,
+            page_id=page_id,
+            version_row=lambda number: self.repo.version(page_id, number),
+            store=self.artifacts.store,
+        )
         with self.repo.engine.begin() as conn:
             used = self.artifacts.repo.bump_counter(
                 conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
@@ -617,6 +631,7 @@ class ArtifactPagesService:
                 ):
                     raise StorageFailed("Page reservation expired during publication")
                 record(conn, artifact_id, page_id, number, revision_links)
+                record_outline(conn, artifact_id, page_id, number, base_version, revision_outline)
         except Exception as exc:
             with self.repo.engine.begin() as conn:
                 self.repo.abort(conn, page_id, number)

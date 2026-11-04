@@ -15175,6 +15175,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page Outline */
+        get: operations["page_outline_api_artifacts__artifact_id__pages__page_id__outline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": {
         parameters: {
             query?: never;
@@ -15186,6 +15203,24 @@ export interface paths {
         put?: never;
         /** Restore Page */
         post: operations["restore_page_api_artifacts__artifact_id__pages__page_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Section */
+        get: operations["read_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__get"];
+        /** Replace Section */
+        put: operations["replace_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -42036,6 +42071,9 @@ export interface components {
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+         *
+         *     ``head_version`` is the version readers see now and ``head_pinned`` says
+         *     whether the head is pinned, in which case it is not the new version.
          */
         ArtifactVersionPublished: {
             /** Actions */
@@ -42080,6 +42118,13 @@ export interface components {
             design_system_ref?: string | null;
             /** Finalized At */
             finalized_at?: string | null;
+            /**
+             * Head Pinned
+             * @default false
+             */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
             /** Html Bytes */
             html_bytes?: number | null;
             /** Html Key */
@@ -63152,6 +63197,8 @@ export interface components {
             artifact_id: string;
             /** Canonical Id */
             canonical_id?: string | null;
+            /** Head Pinned */
+            head_pinned?: boolean | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
@@ -63167,6 +63214,8 @@ export interface components {
              * @default 0
              */
             position: number;
+            /** Published Version */
+            published_version?: number | null;
             /** Reader Url */
             reader_url?: string | null;
             /**
@@ -63216,6 +63265,39 @@ export interface components {
         PageList: {
             /** Data */
             data: components["schemas"]["PageItem"][];
+        };
+        /** PageOutline */
+        PageOutline: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id: string;
+            /** Head Pinned */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "home" | "page";
+            /** Page Id */
+            page_id: string;
+            /** Parser Version */
+            parser_version: number;
+            /** Section Count */
+            section_count: number;
+            /** Sections */
+            sections: components["schemas"]["SectionEntry"][];
+            /** Source Sha256 */
+            source_sha256?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "no_source" | "too_many";
+            /** Version */
+            version: number;
         };
         /** PagePublish */
         PagePublish: {
@@ -67987,6 +68069,117 @@ export interface components {
             secrets: {
                 [key: string]: string;
             };
+        };
+        /** SectionContent */
+        SectionContent: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id: string;
+            /** Content */
+            content: string;
+            /** Head Pinned */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "home" | "page";
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Page Id */
+            page_id: string;
+            /** Parser Version */
+            parser_version: number;
+            section: components["schemas"]["SectionEntry"];
+            /** Source Sha256 */
+            source_sha256?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "no_source" | "too_many";
+            /** Total Chars */
+            total_chars: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Version */
+            version: number;
+        };
+        /** SectionEntry */
+        SectionEntry: {
+            /** Content Sha256 */
+            content_sha256: string;
+            /** End */
+            end: number;
+            /** Heading */
+            heading: string;
+            /** Id */
+            id: string;
+            /** Level */
+            level: number;
+            /** Ordinal */
+            ordinal: number;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+            /** Start */
+            start: number;
+        };
+        /** SectionReplace */
+        SectionReplace: {
+            /** Base Version */
+            base_version: number;
+            /** Expected Sha256 */
+            expected_sha256: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Markdown */
+            markdown: string;
+            /** Note */
+            note?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** SectionReplaced */
+        SectionReplaced: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id: string;
+            /** Head Pinned */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "home" | "page";
+            /** Page Id */
+            page_id: string;
+            /** Published Version */
+            published_version: number;
+            /** Replayed */
+            replayed: boolean;
+            /** Revision */
+            revision: number;
+            section?: components["schemas"]["SectionEntry"] | null;
+            /** Source Sha256 */
+            source_sha256?: string | null;
+            /** Title */
+            title: string;
         };
         /** SelfAuditResponse */
         SelfAuditResponse: {
@@ -110528,6 +110721,56 @@ export interface operations {
             };
         };
     };
+    page_outline_api_artifacts__artifact_id__pages__page_id__outline_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageOutline"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     restore_page_api_artifacts__artifact_id__pages__page_id__restore_post: {
         parameters: {
             query?: never;
@@ -110548,6 +110791,112 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+                section_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionContent"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+                section_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SectionReplace"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionReplaced"];
+                };
             };
             /** @description Not authenticated */
             401: {

@@ -322,6 +322,10 @@ A page within an Artifact, with a stable reader link and its own version history
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
 _Avoid_: Incoming reference, referrer
 
+**Section**:
+A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read or replaced on its own, which publishes a new full revision of the Page. A Page written in HTML has no Sections.
+_Avoid_: Block, chunk, fragment
+
 **Draft Artifact**:
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 

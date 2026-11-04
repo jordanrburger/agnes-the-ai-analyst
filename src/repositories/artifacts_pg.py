@@ -35,6 +35,7 @@ from src.artifacts import ids
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 
 _PUB_COLS = (
@@ -2437,6 +2438,13 @@ class ArtifactsPgRepository:
             ),
             {"pid": artifact_id, "n": number},
         )
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_revision_outlines "
+                "WHERE artifact_id = :pid AND page_id = 'ap_' || md5('home:' || :pid) AND revision = :n"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
         row = (
             conn.execute(
                 sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),
@@ -3825,7 +3833,10 @@ class ArtifactsPgRepository:
                 ),
                 {"ids": list(artifact_ids), "q": query, "start": SNIPPET_START, "stop": SNIPPET_STOP},
             ).all()
-        return {r[0]: r[1] for r in rows}
+        if not head_join:
+            return {r[0]: r[1] for r in rows}
+        cleaned = {r[0]: plain_markdown(r[1]) for r in rows}
+        return {artifact_id: text for artifact_id, text in cleaned.items() if text}
 
     def replace_reference_links(self, source_id: str, source_version: int | None, target_ids: list[str]) -> None:
         with self._engine.begin() as conn:

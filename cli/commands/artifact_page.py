@@ -5,8 +5,8 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post
-from cli.commands.artifact_space import _ARTIFACT, _check
+from cli.client import api_delete, api_get, api_post, api_put
+from cli.commands.artifact_space import _ARTIFACT, _check, pinned_head_notice
 from cli.lib.user_input import read_user_text
 
 page_app = typer.Typer(help="Read and publish Markdown or HTML pages within an artifact.", no_args_is_help=True)
@@ -35,7 +35,7 @@ def _metadata(summary: str | None, keywords: str | None) -> dict:
     return body
 
 
-def _output(response, artifact_id: str, as_json: bool) -> None:
+def _output(response, artifact_id: str, as_json: bool, *, published: bool = False) -> None:
     _check(response, artifact_id)
     if response.status_code == 204:
         typer.echo("Done.")
@@ -47,6 +47,8 @@ def _output(response, artifact_id: str, as_json: bool) -> None:
     for row in body.get("data", [body]):
         typer.echo(f"{row.get('id', row.get('number', ''))}  {row.get('title', '')}")
     typer.echo("source: server")
+    if published:
+        pinned_head_notice(body, artifact_id, body.get("published_version"))
 
 
 @page_app.command("list")
@@ -162,6 +164,7 @@ def update(
         ),
         artifact_id,
         as_json,
+        published=True,
     )
 
 
@@ -205,6 +208,116 @@ def links(
     elif not body["complete"]:
         typer.echo("Other pages have more links than are tracked, so the backlinks may be incomplete.")
     typer.echo("source: server")
+
+
+@page_app.command("outline")
+def outline(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    version: int | None = typer.Option(None, min=1),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the sections of a Markdown page with their ids and hashes.
+
+    Server-only: stored outlines are server app-state, never pulled locally.
+    """
+    params = {"version": version} if version is not None else None
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/outline", params=params)
+    _check(response, artifact_id)
+    body = response.json()
+    body.update(source="server", untrusted=True)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"revision {body['version']}  status {body['status']}  sha256 {body['source_sha256']}")
+    for row in body["sections"]:
+        typer.echo(
+            f"{'  ' * max(row['level'] - 1, 0)}{row['id']}  h{row['level']}  {row['sha256'][:12]}  {row['heading']}"
+        )
+    typer.echo("source: server")
+
+
+@page_app.command("section")
+def section(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    section_id: str = typer.Argument(...),
+    version: int | None = typer.Option(None, min=1),
+    offset: int = typer.Option(0, min=0),
+    limit: int = typer.Option(40000, min=1, max=200000),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one section of a Markdown page, using the returned next_offset to continue.
+
+    Server-only: page content is stored on the server, never pulled locally.
+    """
+    from src.artifacts.agent_access import fence_untrusted
+
+    params: dict = {"offset": offset, "limit": limit}
+    if version is not None:
+        params["version"] = version
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}", params=params)
+    _check(response, artifact_id)
+    body = response.json()
+    body.update(source="server", untrusted=True)
+    body["content"] = fence_untrusted(body["content"])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"sha256 {body['section']['sha256']}  revision {body['version']}")
+    typer.echo(body["content"])
+    if body.get("truncated"):
+        typer.echo(f"Continue with --offset {body['next_offset']}")
+    typer.echo("source: server")
+
+
+@page_app.command("section-update")
+def section_update(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    section_id: str = typer.Argument(...),
+    markdown: Path = typer.Option(..., exists=True, dir_okay=False, help="The whole new section, heading included."),
+    expected_sha256: str = typer.Option(..., help="The sha256 of the section as you read it."),
+    base_version: int = typer.Option(..., min=1, help="The revision you read the section from."),
+    idempotency_key: str | None = typer.Option(
+        None, help="Reuse the same key to retry safely; a fresh one is generated and printed when left out."
+    ),
+    note: str | None = typer.Option(None),
+    title: str | None = typer.Option(None),
+    summary: str | None = typer.Option(None, help="Leaving it out keeps the current summary."),
+    keywords: str | None = typer.Option(
+        None, help="Comma-separated keywords; an empty value clears them, leaving it out keeps the current ones."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace one section of a Markdown page and publish a new full revision."""
+    import uuid
+
+    key = idempotency_key or uuid.uuid4().hex
+    if idempotency_key is None:
+        typer.echo(f"idempotency key: {key}", err=True)
+    try:
+        text = markdown.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter("The section file is not valid UTF-8") from exc
+    body = {
+        "expected_sha256": expected_sha256,
+        "markdown": text,
+        "base_version": base_version,
+        "idempotency_key": key,
+        **({"note": note} if note is not None else {}),
+        **({"title": title} if title is not None else {}),
+        **_metadata(summary, keywords),
+    }
+    response = api_put(f"/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}", json=body)
+    _check(response, artifact_id)
+    result = response.json()
+    if as_json:
+        typer.echo(json.dumps({**result, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"Published revision {result['revision']}{' (replayed)' if result['replayed'] else ''}.")
+    typer.echo("source: server")
+    pinned_head_notice(result, artifact_id, result.get("published_version"))
 
 
 @page_app.command("trash")

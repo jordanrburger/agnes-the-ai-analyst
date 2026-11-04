@@ -1195,6 +1195,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many days an asset that no page uses is kept before it is deleted, 1 to 365.",
     },
+    "artifacts.limits.max_sections_per_revision": {
+        "label": "Sections per page revision",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many sections (headings) one Markdown page revision is outlined with, 1 to 20,000. "
+        "A page over it cannot be edited by section.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

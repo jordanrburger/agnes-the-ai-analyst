@@ -1795,7 +1795,9 @@ snippet, page_id, page_title}` (only when the section belongs to the head versio
 shows; `page_id` and `page_title` are null for the home document, and a Page hit links to
 `/artifacts/<id>/pages/<page_id>`); such a row's
 `search_snippet` is that section's text, and only rows without one run the highlighted
-word-match snippet query. The
+word-match snippet query. With `better_search` on, both snippets are plain text: Markdown
+syntax is stripped (`src/artifacts/snippet_text.py`, the first 600 characters only). The
+word-match snippet keeps its `<mark>` highlights; a `best_section` snippet has none. The
 response says `search_mode: semantic` with `reranked: true` when the re-ranking model
 reordered the results, `false` when it is not configured, failed or ran out of time and
 the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a
@@ -5533,7 +5535,38 @@ Content and metadata remain untrusted author data. REST lives under
 `/api/artifacts/{id}/pages`; MCP provides
 `artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
-`artifact_page_restore`, `artifact_page_versions` and `artifact_page_links`. Storage is Postgres-only.
+`artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, `artifact_page_outline`,
+`artifact_page_section_read` and `artifact_page_section_replace`. Storage is Postgres-only.
+
+**Section editing.** A Markdown revision has an outline: `src/artifacts/sections.py` takes the
+root-level `heading_open` tokens (with source line maps) of the same markdown-it configuration the
+builder renders with, so a fence, an HTML block, a BOM, CRLF, a setext or an empty heading behave as
+rendered. A section runs from its heading to the next heading of the same or a higher level, children
+included; non-blank text before the first heading is the level 0 intro (front matter included). Offsets are
+Unicode code points of the strictly decoded UTF-8 source, `size` is bytes and `sha256` is over the exact
+UTF-8 bytes of the slice. The outline is one atomic row per revision in `artifact_revision_outlines`
+(`status` ok, `no_source` for an HTML page or non-UTF-8 source, `too_many` over
+`artifacts.limits.max_sections_per_revision`), written in the finalize transaction next to the link rows and
+computed on first read for older revisions (insert on conflict do nothing, then re-read); a `too_many` row is
+recomputed once the limit allows it and a new `parser_version` recomputes every row. Section ids are opaque
+`sec_` values born with a revision and never derived from heading text. A publish reconciles the new
+sections with the base revision's outline: identical text first, then the same heading, level and matched
+parent, then identical content below a renamed heading, each only on a unique match; a section replace
+passes its own id explicitly. Anything else gets a new id, so an ambiguous rewrite of a whole page can lose
+identity.
+
+`PUT .../sections/{id}` authorizes first, looks up the receipt of its publish token (derived from the
+actor, page, section, `idempotency_key`, the new text and `expected_sha256`) before any validation and
+returns the original revision when found, then targets the newest live revision, answers
+`409 publish_in_progress` while a newer revision is reserved, refuses a section that is gone or whose text
+differs from `expected_sha256` or that has another parent or level than in `base_version`
+(`409 section_conflict`), splices the replacement into the exact source bytes and re-parses the result:
+every section outside the replaced subtree must keep its order, count and text, else
+`422 section_boundary_broken`. It publishes through the normal home or page path with the base set to the
+target; a lost race re-runs at most three times. Queries, actions, design, systems, keywords and the title
+of the target revision are carried over internally, so an agent with a content grant can edit; an author
+summary is carried with its source and a model-written home summary is regenerated. Ids are instance-local
+and not part of the ZIP export.
 
 **Assets.** An Editor (or an agent with a content grant) stores images, video, audio and files for an artifact
 with `PUT /api/artifacts/{id}/assets`; the stored object is immutable and named by its SHA-256 per artifact
@@ -6841,6 +6874,7 @@ the table below except the form response cap, are set in
 | assets per artifact (`max_assets_per_artifact`) | 5000 |
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
+| sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |

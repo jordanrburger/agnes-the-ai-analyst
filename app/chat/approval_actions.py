@@ -1511,6 +1511,25 @@ def _page_publish(ctx: _Ctx) -> None:
     ctx.note("A stale base version is refused so a newer page revision is not overwritten.")
 
 
+def _section_replace(ctx: _Ctx) -> None:
+    _page_target(ctx, "replace one section of a page")
+    ctx.fact("Section", _str(ctx.get("section_id")))
+    ctx.fact("New page title", _str(ctx.get("title")))
+    read_hash = _str(ctx.get("expected_sha256"))
+    ctx.fact("Section as read", read_hash[:12] if read_hash else None)
+    ctx.get("idempotency_key")
+    markdown = ctx.get("markdown")
+    if isinstance(markdown, str) and markdown.strip():
+        ctx.body = _excerpt(markdown, "markdown", "The new section text")
+    else:
+        ctx.refuse("supply the new section text")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
+    ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
+
+
 def _page_trash(ctx: _Ctx) -> None:
     _page_target(ctx, "move a page to the trash")
     ctx.note(
@@ -1619,6 +1638,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "workflow_update": ("Save a new workflow version", _workflow_update),
     "artifact_page_create": ("Create an artifact page", _page_create),
     "artifact_page_publish": ("Publish a page version", _page_publish),
+    "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
     "artifact_asset_delete": ("Delete an unused asset", _asset_delete),

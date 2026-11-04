@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from src.artifacts.search_models import (
     start_query_embedding,
 )
 from src.artifacts.search_sections import HEADING_SEPARATOR, section_body
+from src.artifacts.snippet_text import plain_markdown
 from src.db_pg import bounded_statements, exceeded_statement_bound
 
 log = logging.getLogger(__name__)
@@ -30,7 +30,6 @@ CANDIDATES = 100
 ANN_SECTIONS = 400
 MAX_RESULTS = 200
 SNIPPET_CHARS = 240
-HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
 FALLBACK_FLOOR_MS = 500
@@ -159,7 +158,7 @@ def _best_section(candidate: dict[str, Any], row: dict[str, Any]) -> dict[str, s
     body = section_body(best["text"], best["heading"], title)
     return {
         "heading": best["heading"],
-        "snippet": " ".join(HTML_COMMENT.sub(" ", body).split())[:SNIPPET_CHARS],
+        "snippet": plain_markdown(body)[:SNIPPET_CHARS],
         "page_id": page_id,
         "page_title": page_title or None,
     }

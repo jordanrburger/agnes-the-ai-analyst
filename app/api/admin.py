@@ -1636,6 +1636,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_assets_per_artifact",
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
+        "max_sections_per_revision",
     }
 )
 
@@ -1658,6 +1659,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_assets_per_artifact": (1, 100000),
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
+    "max_sections_per_revision": (1, 20000),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3643,6 +3645,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
+        "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3717,6 +3720,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_assets_per_artifact"),
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
+        ("limits", "max_sections_per_revision"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -6224,6 +6228,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 7,
                     "hint": (
                         "Days an asset nobody uses stays before it is deleted (1 to 365). Read per call."
+                    ),
+                },
+                "max_sections_per_revision": {
+                    "kind": "int",
+                    "default": 2000,
+                    "hint": (
+                        "Most sections (headings) one Markdown page revision is outlined with (1 to 20000). A "
+                        "page over it cannot be edited by section. Read per call."
                     ),
                 },
                 "max_rows_per_query": {
