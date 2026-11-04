@@ -23,7 +23,7 @@ export const agentLinkOutcome = (
 }
 
 export interface MainConversationClient {
-  rail: () => Promise<readonly { agent_id: string; agent_slug: string }[]>
+  rail: () => Promise<readonly { session_id: string; agent_id: string; agent_slug: string }[]>
   mainConversation: (ref: string) => Promise<{ session_id: string }>
   ensureMainConversation: (ref: string) => Promise<{ session_id: string }>
 }
@@ -33,7 +33,9 @@ export const findMainConversation = async (
   ref: string,
 ): Promise<string | null> => {
   const rows = await client.rail()
-  if (!rows.some((row) => row.agent_id === ref || row.agent_slug === ref)) return null
+  const listed = rows.find((row) => row.agent_id === ref)
+  if (listed) return listed.session_id
+  if (!rows.some((row) => row.agent_slug === ref)) return null
   try {
     return (await client.mainConversation(ref)).session_id
   } catch (error) {

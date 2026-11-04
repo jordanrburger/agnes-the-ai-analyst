@@ -37,7 +37,8 @@ describe('opening the main conversation from a link', () => {
   const clientWith = (
     get: () => Promise<{ session_id: string }>,
     post: () => Promise<{ session_id: string }>,
-    rail: () => Promise<{ agent_id: string; agent_slug: string }[]> = () => Promise.resolve([]),
+    rail: () => Promise<{ session_id: string; agent_id: string; agent_slug: string }[]> = () =>
+      Promise.resolve([]),
   ) => ({ rail, mainConversation: get, ensureMainConversation: post })
 
   it('creates the conversation when there is none yet', async () => {
