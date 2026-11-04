@@ -182,35 +182,33 @@ class TestComposeDocumentEdgeCases:
         assert compose_document(model_item, model_items) is None
 
     @pytest.mark.parametrize(
-        ("wire_attributes", "expected"),
+        ("wire_attributes", "fallback", "expected"),
         [
-            ({"sql_dialect": "Snowflake"}, "SNOWFLAKE"),
-            ({"sql_dialect": "BigQuery"}, "BIGQUERY"),
-            ({}, "SNOWFLAKE"),
-            ({"sqlDialect": "BigQuery"}, "SNOWFLAKE"),
+            ({"sql_dialect": "Snowflake"}, None, "SNOWFLAKE"),
+            ({"sql_dialect": "BigQuery"}, "SNOWFLAKE", "BIGQUERY"),
+            ({}, "BIGQUERY", "BIGQUERY"),
+            ({"sqlDialect": "BigQuery"}, "SNOWFLAKE", "SNOWFLAKE"),
         ],
     )
-    def test_model_sql_dialect_tags_every_expression(self, wire_attributes, expected):
+    def test_model_sql_dialect_tags_every_expression(self, wire_attributes, fallback, expected):
         model_item = {"id": "m1", "attributes": {"name": "model", **wire_attributes}}
-        model_items = {
-            "semantic-dataset": [
-                {
-                    "attributes": {
-                        "name": "t",
-                        "tableId": "in.c-x.t",
-                        "fields": [{"name": "a", "type": "INTEGER"}],
-                    }
-                }
-            ],
-            "semantic-metric": [{"attributes": {"name": "total", "sql": 'SUM("a")'}}],
-            "semantic-constraint": [],
-            "semantic-relationship": [],
-            "semantic-glossary": [],
-        }
-        doc = yaml.safe_load(compose_document(model_item, model_items))
+        doc = yaml.safe_load(compose_document(model_item, _dialect_items('SUM("a")'), fallback))
         model = doc["semantic_model"][0]
         assert model["datasets"][0]["fields"][0]["expression"]["dialects"][0]["dialect"] == expected
         assert model["metrics"][0]["expression"]["dialects"][0]["dialect"] == expected
+
+    def test_unknown_dialect_tags_only_gate_passing_sql_as_portable(self):
+        model_item = {"id": "m1", "attributes": {"name": "model"}}
+        items = _dialect_items('SUM("a")', 'SUM(IFF("a" > 0, 1, 0))')
+        text = compose_document(model_item, items)
+        assert validate_document(text).ok
+        model = yaml.safe_load(text)["semantic_model"][0]
+        assert model["datasets"][0]["fields"][0]["expression"]["dialects"][0]["dialect"] == "ANSI_SQL"
+        assert [(m["name"], m["expression"]["dialects"][0]["dialect"]) for m in model["metrics"]] == [
+            ("total", "ANSI_SQL")
+        ]
+        unknown = _custom_extensions(model)["AGNES"]["unknown_dialect_metrics"]
+        assert [(m["name"], m["sql"]) for m in unknown] == [("positive", 'SUM(IFF("a" > 0, 1, 0))')]
 
     def test_metric_without_a_name_is_dropped_not_emitted_invalid(self):
         """Metric.required includes `name` — a metric item missing it has no
@@ -238,6 +236,19 @@ class TestComposeDocumentEdgeCases:
 # the canonical record and is kept verbatim) and it is what phase 2's PATCH
 # will key on.
 # ---------------------------------------------------------------------------
+
+
+def _dialect_items(*metric_sql):
+    names = ("total", "positive")
+    return {
+        "semantic-dataset": [
+            {"attributes": {"name": "t", "tableId": "in.c-x.t", "fields": [{"name": "a", "type": "INTEGER"}]}}
+        ],
+        "semantic-metric": [{"attributes": {"name": name, "sql": sql}} for name, sql in zip(names, metric_sql)],
+        "semantic-constraint": [],
+        "semantic-relationship": [],
+        "semantic-glossary": [],
+    }
 
 
 def _model_item(uuid="model-1", name="core"):

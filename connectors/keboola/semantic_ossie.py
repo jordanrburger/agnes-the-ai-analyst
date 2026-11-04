@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from connectors.keboola.semantic_layer import parse_on_clause
+from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY, resolve_unknown_dialect_expression
 from src.semantic.document_validation import SPEC_VERSION
 from src.sql_ident import quote_ident
 
@@ -109,19 +110,28 @@ def _identity(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _KEBOOLA_DIALECTS = {"snowflake": "SNOWFLAKE", "bigquery": "BIGQUERY"}
-_DIALECT_WHEN_UNDECLARED = "SNOWFLAKE"
+_PORTABLE_DIALECT = "ANSI_SQL"
 
 
-def _resolve_dialect(raw: Optional[str]) -> str:
+def backend_dialect(token_info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The Ossie dialect of a Keboola project's warehouse backend, from a
+    ``GET /v2/storage/tokens/verify`` payload (``owner.defaultBackend``).
+    ``None`` when the backend is missing or has no Ossie counterpart."""
+    backend = ((token_info or {}).get("owner") or {}).get("defaultBackend")
+    if not isinstance(backend, str):
+        return None
+    return _KEBOOLA_DIALECTS.get(backend.strip().casefold())
+
+
+def _resolve_dialect(raw: Optional[str], fallback: Optional[str]) -> Optional[str]:
     """Normalize a Keboola model's ``sql_dialect`` (``Snowflake`` or
     ``BigQuery`` on the wire) into the vendored Ossie ``Dialect`` value every
     expression composed for that model carries.
 
-    Missing -> ``SNOWFLAKE``, never ``ANSI_SQL``: every Keboola backend is a
-    warehouse, Snowflake is the default one, and a SNOWFLAKE tag sends the
-    expression through the translation and SQL-gate check
-    (``src/semantic/dialect.py::resolve_local_expression``) instead of
-    splicing it into DuckDB unchecked.
+    Missing -> ``fallback``, the dialect of the source project's backend
+    (:func:`backend_dialect`). ``None`` means the dialect is unknown: no
+    expression is then tagged with a warehouse dialect it may not be in
+    (see :func:`compose_document`).
 
     Any other declared value (e.g. Redshift, which has no Ossie counterpart)
     is passed through UPPERCASED rather than substituted, so the document
@@ -129,7 +139,7 @@ def _resolve_dialect(raw: Optional[str]) -> str:
     being relabeled as something it is not.
     """
     if raw is None or not str(raw).strip():
-        return _DIALECT_WHEN_UNDECLARED
+        return fallback
     value = str(raw).strip()
     return _KEBOOLA_DIALECTS.get(value.casefold(), value.upper())
 
@@ -159,7 +169,7 @@ def _compose_ai_context(ai_block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return out or None
 
 
-def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
+def _compose_field(field: Dict[str, Any], dialect: Optional[str]) -> Dict[str, Any]:
     name = field.get("name") or ""
     out: Dict[str, Any] = {
         "name": name,
@@ -167,7 +177,7 @@ def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
         # Keboola column has no expression of its own — this synthesizes a
         # trivial pass-through (the quoted column name) tagged with the
         # model's dialect so the field is representable at all.
-        "expression": {"dialects": [{"dialect": dialect, "expression": quote_ident(name)}]},
+        "expression": {"dialects": [{"dialect": dialect or _PORTABLE_DIALECT, "expression": quote_ident(name)}]},
     }
     description = field.get("description")
     if description:
@@ -180,7 +190,7 @@ def _compose_field(field: Dict[str, Any], dialect: str) -> Dict[str, Any]:
     return out
 
 
-def _compose_dataset(item: Dict[str, Any], dialect: str) -> tuple[Dict[str, Any], str]:
+def _compose_dataset(item: Dict[str, Any], dialect: Optional[str]) -> tuple[Dict[str, Any], str]:
     attrs = item.get("attributes") or {}
     table_id = attrs.get("tableId") or ""
     name = attrs.get("name") or table_id or "dataset"
@@ -273,15 +283,27 @@ def _compose_relationship(item: Dict[str, Any], dataset_name_by_table_id: Dict[s
     }
 
 
-def _compose_metric(item: Dict[str, Any], dialect: str) -> Optional[Dict[str, Any]]:
+def _metric_dialect(sql: str, dialect: Optional[str]) -> Optional[str]:
+    if dialect is not None:
+        return dialect
+    return _PORTABLE_DIALECT if resolve_unknown_dialect_expression(sql).locally_runnable else None
+
+
+def _unknown_dialect_metric(item: Dict[str, Any]) -> Dict[str, Any]:
     attrs = item.get("attributes") or {}
-    name = attrs.get("name")
-    if not name:
-        return None
-    expression = attrs.get("sql") or ""
+    entry: Dict[str, Any] = {"name": attrs.get("name"), "sql": attrs.get("sql") or "", **_identity(item)}
+    if attrs.get("description"):
+        entry["description"] = attrs["description"]
+    if attrs.get("dataset"):
+        entry["dataset"] = attrs["dataset"]
+    return entry
+
+
+def _compose_metric(item: Dict[str, Any], dialect: str) -> Dict[str, Any]:
+    attrs = item.get("attributes") or {}
     out: Dict[str, Any] = {
-        "name": name,
-        "expression": {"dialects": [{"dialect": dialect, "expression": expression}]},
+        "name": attrs.get("name"),
+        "expression": {"dialects": [{"dialect": dialect, "expression": attrs.get("sql") or ""}]},
     }
     description = attrs.get("description")
     if description:
@@ -320,7 +342,9 @@ def _compose_glossary_entry(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dict]]) -> Optional[str]:
+def compose_document(
+    model_item: Dict[str, Any], model_items: Dict[str, List[dict]], fallback_dialect: Optional[str] = None
+) -> Optional[str]:
     """Compose one model's Metastore objects into an Ossie document (YAML
     text), or ``None`` when the model has no datasets at all.
 
@@ -328,10 +352,15 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     hasn't registered a single ``semantic-dataset`` yet has nothing valid to
     compose, so it is skipped here rather than shipping a document the
     schema is guaranteed to reject.
+
+    With no declared and no backend dialect, a metric is tagged ``ANSI_SQL``
+    only when its SQL passes the local SQL gate as DuckDB as-is. Every other
+    metric is kept, verbatim, under the model's ``unknown_dialect_metrics``
+    extension, which the projection lists as not locally runnable.
     """
     attrs = model_item.get("attributes") or {}
     name = attrs.get("name") or model_item.get("id") or ""
-    dialect = _resolve_dialect(attrs.get("sql_dialect"))
+    dialect = _resolve_dialect(attrs.get("sql_dialect"), fallback_dialect)
 
     dataset_name_by_table_id: Dict[str, str] = {}
     datasets: List[Dict[str, Any]] = []
@@ -362,7 +391,17 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     if relationships:
         semantic_model["relationships"] = relationships
 
-    metrics = [m for m in (_compose_metric(item, dialect) for item in model_items.get("semantic-metric", [])) if m]
+    metrics: List[Dict[str, Any]] = []
+    unknown_dialect_metrics: List[Dict[str, Any]] = []
+    for item in model_items.get("semantic-metric", []):
+        metric_attrs = item.get("attributes") or {}
+        if not metric_attrs.get("name"):
+            continue
+        metric_dialect = _metric_dialect(metric_attrs.get("sql") or "", dialect)
+        if metric_dialect is None:
+            unknown_dialect_metrics.append(_unknown_dialect_metric(item))
+        else:
+            metrics.append(_compose_metric(item, metric_dialect))
     if metrics:
         semantic_model["metrics"] = metrics
 
@@ -378,6 +417,8 @@ def compose_document(model_item: Dict[str, Any], model_items: Dict[str, List[dic
     glossary = [g for g in (_compose_glossary_entry(item) for item in model_items.get("semantic-glossary", [])) if g]
     if glossary:
         agnes_payload["glossary"] = glossary
+    if unknown_dialect_metrics:
+        agnes_payload[UNKNOWN_DIALECT_METRICS_KEY] = unknown_dialect_metrics
     if agnes_payload:
         semantic_model["custom_extensions"] = [_custom_extension(agnes_payload)]
 
@@ -390,11 +431,12 @@ class KeboolaMetastoreAdapter:
     per ``semantic-model``.
 
     ``config`` carries either the credentials directly (``{"url", "token"}``
-    — what ``sync_semantic_layer`` passes for the Keboola-login-triggered
-    sync) or, for a registered ``semantic_sources`` row, only SCOPE:
+    plus the ``fallback_dialect`` of the project's backend — what
+    ``sync_semantic_layer`` passes for the Keboola-login-triggered sync) or, for a registered ``semantic_sources`` row, only SCOPE:
     ``{"connection_id": ...}`` or ``{"legacy_credentials": true}``, resolved
     per sync by ``connectors.keboola.semantic_layer
-    .resolve_semantic_source_credentials``. A stored source row must never
+    .resolve_semantic_source_scope``, whose preflight ``tokens/verify``
+    payload also names the backend. A stored source row must never
     become a second place a Storage token is kept, which is the same rule the
     Snowflake and Databricks adapters follow.
 
@@ -432,9 +474,12 @@ class KeboolaMetastoreAdapter:
             # Local import for the same reason as MetastoreClient above, and
             # because connectors.keboola.semantic_layer imports this module's
             # adapter in turn.
-            from connectors.keboola.semantic_layer import resolve_semantic_source_credentials
+            from connectors.keboola.semantic_layer import resolve_semantic_source_scope
 
-            url, token = resolve_semantic_source_credentials(config)
+            url, token, token_info = resolve_semantic_source_scope(config)
+            fallback_dialect = backend_dialect(token_info)
+        else:
+            fallback_dialect = config.get("fallback_dialect")
 
         metastore = MetastoreClient(url=url, token=token)
         models = metastore.list_items("semantic-model")
@@ -447,7 +492,7 @@ class KeboolaMetastoreAdapter:
         documents: List[str] = []
         for model_uuid in model_uuids:
             model_items = {t: metastore.list_items(t, model_uuid) for t in _ITEM_TYPES}
-            text = compose_document(models_by_id[model_uuid], model_items)
+            text = compose_document(models_by_id[model_uuid], model_items, fallback_dialect)
             if text is not None:
                 documents.append(text)
         return documents

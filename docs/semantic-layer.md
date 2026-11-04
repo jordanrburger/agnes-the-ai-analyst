@@ -357,12 +357,21 @@ nothing, rather than filing another project's semantic layer under this
 connection's provenance.
 
 Every expression of a model is tagged with the model's `sql_dialect`
-(`Snowflake` → `SNOWFLAKE`, `BigQuery` → `BIGQUERY`; a model without one is
-treated as `SNOWFLAKE`, the default Keboola backend). Metrics then go through
-the same DuckDB translation as `snowflake_semantic` below: a metric that
-translates, passes the SQL gate and binds to a registered table runs locally
-as DuckDB SQL, and any other metric is listed with a "not locally runnable"
-note.
+(`Snowflake` → `SNOWFLAKE`, `BigQuery` → `BIGQUERY`). A model without one
+takes the dialect of its project's backend, `owner.defaultBackend` in the
+`tokens/verify` response the sync's master-token preflight already fetches.
+Metrics then go through the same DuckDB translation as `snowflake_semantic`
+below: a metric that translates, passes the SQL gate and binds to a
+registered table runs locally as DuckDB SQL, and any other metric is listed
+with a "not locally runnable" note.
+
+When neither the model nor the backend names a Snowflake or BigQuery dialect
+(a missing backend, or Redshift, Synapse and other backends the pinned schema
+has no value for), no metric is guessed into a warehouse dialect. A metric
+whose SQL passes the SQL gate as DuckDB as-is is tagged `ANSI_SQL` and treated
+like any portable metric. Every other metric stays out of the model's
+`metrics`, is kept verbatim under the model's `unknown_dialect_metrics`
+extension, and projects into the catalog with a "not locally runnable" note.
 
 ### `snowflake_semantic`
 

@@ -958,9 +958,11 @@ def _sync_one_source(
     # connection config, get documents back" contract every semantic-source
     # adapter uses.
     try:
-        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter
+        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter, backend_dialect
 
-        ossie_documents = KeboolaMetastoreAdapter().extract({"url": url, "token": token})
+        ossie_documents = KeboolaMetastoreAdapter().extract(
+            {"url": url, "token": token, "fallback_dialect": backend_dialect(token_info)}
+        )
     except Exception as e:
         # Composition IS the write now — there is no separate flat sync to fall
         # back to — so a failure here is a hard, structured error, never
@@ -1353,7 +1355,7 @@ def _connection_master_credentials(connection_id: str) -> tuple[str, str, tuple[
     return stack_url, token, expected
 
 
-def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> None:
+def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> dict:
     """The two checks the legacy sync ran before touching a row, preserved
     verbatim in meaning: the token must be a MASTER token (the Metastore
     rejects anything else with an opaque error), and it must open the project
@@ -1367,14 +1369,14 @@ def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] 
     """
     from connectors.keboola.storage_api import KeboolaStorageClient
 
-    info = KeboolaStorageClient(url=url, token=token).verify_token()
+    info = KeboolaStorageClient(url=url, token=token).verify_token() or {}
     check_master_token(info)
     if expected_project is None:
-        return
+        return info
     expected_id, expected_name = expected_project
     actual_id = (info.get("owner") or {}).get("id")
     if expected_id is None or actual_id is None or str(actual_id) == str(expected_id):
-        return
+        return info
     actual_name = (info.get("owner") or {}).get("name") or "unnamed"
     raise RuntimeError(
         f"Master token belongs to Keboola project {actual_id} ({actual_name}), but this connection is "
@@ -1418,9 +1420,16 @@ def semantic_source_credentials(config: dict) -> tuple[str, str]:
 def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
     """``(stack_url, token)`` for a ``connection``-kind Keboola semantic
     source, preflighted (master token + project binding)."""
-    url, token, expected = _semantic_source_credentials(config)
-    _semantic_preflight(url, token, expected)
+    url, token, _token_info = resolve_semantic_source_scope(config)
     return url, token
+
+
+def resolve_semantic_source_scope(config: dict) -> tuple[str, str, dict]:
+    """:func:`resolve_semantic_source_credentials` plus the preflight's
+    ``tokens/verify`` payload, so a caller reads the project's backend
+    without a second Storage API call."""
+    url, token, expected = _semantic_source_credentials(config)
+    return url, token, _semantic_preflight(url, token, expected)
 
 
 def sweep_project_identity(config: dict) -> tuple[str, Any] | None:

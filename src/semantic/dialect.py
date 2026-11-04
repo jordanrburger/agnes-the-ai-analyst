@@ -122,6 +122,18 @@ def translate_to_duckdb(fragment: str, dialect: str | None) -> str | None:
     return translated if translated and passes_local_gate(translated) else None
 
 
+UNKNOWN_WAREHOUSE_DIALECT = "warehouse (unknown dialect)"
+UNKNOWN_DIALECT_METRICS_KEY = "unknown_dialect_metrics"
+
+
+def resolve_unknown_dialect_expression(sql: str | None) -> LocalExpression:
+    if not sql:
+        return LocalExpression(None, None, False)
+    if passes_local_gate(sql):
+        return LocalExpression(sql, "ANSI_SQL", True)
+    return LocalExpression(sql, UNKNOWN_WAREHOUSE_DIALECT, False)
+
+
 def resolve_local_expression(expression: dict) -> LocalExpression:
     sql, dialect, locally_runnable = resolve_expression_any(expression)
     if sql is None or locally_runnable:
@@ -132,7 +144,7 @@ def resolve_local_expression(expression: dict) -> LocalExpression:
     return LocalExpression(translated, "DUCKDB", True, translated_from=dialect, original=sql)
 
 
-def count_warehouse_only_metrics(metrics: list) -> int:
+def count_warehouse_only_metrics(metrics: list, unknown_dialect_metrics: list | None = None) -> int:
     """How many of ``metrics`` project into ``metric_definitions``
     (``src/semantic/projection.py::project_document``, via
     :func:`resolve_expression_any`) with only a warehouse-specific dialect
@@ -155,6 +167,12 @@ def count_warehouse_only_metrics(metrics: list) -> int:
         if not isinstance(metric, dict):
             continue
         resolved = resolve_local_expression(metric.get("expression") or {})
+        if resolved.sql is not None and not resolved.locally_runnable:
+            count += 1
+    for metric in unknown_dialect_metrics or []:
+        if not isinstance(metric, dict):
+            continue
+        resolved = resolve_unknown_dialect_expression(metric.get("sql"))
         if resolved.sql is not None and not resolved.locally_runnable:
             count += 1
     return count

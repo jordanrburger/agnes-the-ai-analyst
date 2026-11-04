@@ -27,6 +27,9 @@ def _register_keboola_table(bucket: str, source_table: str, name: str):
         conn.close()
 
 
+_SNOWFLAKE_PROJECT = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": "snowflake"}}
+
+
 def _model_item(uuid="model-1", name="core"):
     return {"type": "semantic-model", "id": uuid, "attributes": {"name": name}}
 
@@ -84,16 +87,18 @@ class TestSyncSemanticLayer:
         assert row["source"] == "keboola_metastore"
 
     @pytest.mark.parametrize(
-        ("wire_dialect", "warehouse_sql", "duckdb_sql", "runnable"),
+        ("wire_dialect", "backend", "warehouse_sql", "duckdb_sql", "runnable"),
         [
             (
                 "Snowflake",
+                None,
                 'SUM(IFF("status" = \'won\', "amount", 0))',
                 'SELECT SUM(CASE WHEN "status" = \'won\' THEN "amount" ELSE 0 END) FROM "crm_orders" AS t',
                 True,
             ),
             (
                 "Snowflake",
+                "bigquery",
                 'DIV0(SUM("amount"), COUNT(*))',
                 (
                     'SELECT CASE WHEN COUNT(*) = 0 AND NOT SUM("amount") IS NULL THEN 0 ELSE SUM("amount") / COUNT(*) END '
@@ -102,24 +107,28 @@ class TestSyncSemanticLayer:
                 True,
             ),
             (
-                "BigQuery",
+                None,
+                "bigquery",
                 "SAFE_DIVIDE(SUM(`amount`), COUNT(*))",
                 'SELECT CASE WHEN COUNT(*) <> 0 THEN SUM("amount") / COUNT(*) ELSE NULL END FROM "crm_orders" AS t',
                 True,
             ),
-            ("Snowflake", 'APPROX_TOP_K("amount", 3)', 'APPROX_TOP_K("amount", 3)', False),
+            ("Snowflake", None, 'APPROX_TOP_K("amount", 3)', 'APPROX_TOP_K("amount", 3)', False),
+            (None, None, 'SUM("amount")', 'SELECT SUM("amount") FROM "crm_orders" AS t', True),
+            (None, "redshift", 'SUM(IFF("won", "amount", 0))', 'SUM(IFF("won", "amount", 0))', False),
         ],
     )
     def test_warehouse_dialect_metric_projects_as_duckdb_or_server_side(
-        self, e2e_env, wire_dialect, warehouse_sql, duckdb_sql, runnable
+        self, e2e_env, wire_dialect, backend, warehouse_sql, duckdb_sql, runnable
     ):
         from connectors.keboola.semantic_layer import sync_semantic_layer
         from src.repositories import metric_repo
 
         _register_keboola_table("in.c-example_source", "orders", "crm_orders")
-        model = {**_model_item(), "attributes": {"name": "core", "sql_dialect": wire_dialect}}
+        attributes = {"name": "core", **({"sql_dialect": wire_dialect} if wire_dialect else {})}
+        model = {**_model_item(), "attributes": attributes}
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": backend}}
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [model],
@@ -141,7 +150,7 @@ class TestSyncSemanticLayer:
         notes = " ".join(row["notes"] or [])
         if runnable:
             assert row["table_name"] == "crm_orders"
-            assert warehouse_sql in notes
+            assert wire_dialect is None or warehouse_sql in notes
         else:
             assert row["table_name"] is None
             assert "not locally runnable" in notes
@@ -302,7 +311,7 @@ class TestSyncSemanticLayer:
         from src.repositories import metric_repo
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -335,7 +344,7 @@ class TestSyncSemanticLayer:
         _register_keboola_table("in.c-example_source", "orders", "crm_orders")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -465,7 +474,7 @@ class TestSyncSemanticLayerRelationships:
         _register_keboola_table("in.c-a", "activities", "crm_activities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -497,7 +506,7 @@ class TestSyncSemanticLayerRelationships:
         _register_keboola_table("in.c-a", "opportunities", "crm_opportunities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],

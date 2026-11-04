@@ -249,8 +249,9 @@ def warehouse_only_metric_count(model: dict) -> int:
     instead.
     """
     from src.semantic.dialect import count_warehouse_only_metrics
+    from src.semantic.projection import unknown_dialect_metrics
 
-    return count_warehouse_only_metrics(model.get("metrics") or [])
+    return count_warehouse_only_metrics(model.get("metrics") or [], unknown_dialect_metrics(model))
 
 
 def object_counts(model: dict) -> dict[str, int]:
