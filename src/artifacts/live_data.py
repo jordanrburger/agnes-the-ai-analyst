@@ -1316,7 +1316,7 @@ class LiveDataService:
         tables: list[str] = []
         metrics: list[str] = []
         for query in manifest.queries if manifest is not None else ():
-            tables.extend(self._tables_of(query) or [])
+            tables.extend(self._query_table_ids(query))
             if query.metric is not None:
                 metrics.append(query.metric_id)
         return {"tables": tables, "metrics": metrics}

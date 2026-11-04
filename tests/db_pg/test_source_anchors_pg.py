@@ -954,7 +954,7 @@ def test_rename_keeps_the_node_and_same_titles_stay_apart(repo):
                 sa.text("SELECT natural_key FROM node_aliases WHERE fact_id = :id"), {"id": first["node"]}
             )
         }
-    assert aliases == {f"artifact:id:{artifact}", "New title", "artifact:new-title"}
+    assert aliases == {f"artifact:id:{artifact}", "New title", "artifact:new-title:record"}
 
     other = _evidence(repo, "artifact", _artifact(OWNER, title="New title"), name="New title")
     assert other["node"] != first["node"]

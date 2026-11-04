@@ -18,6 +18,7 @@ ANCHOR_CREATED_BY = "system"
 TABLE_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}table"
 MAX_READABLE_ANCHORS = 10_000
 RECORD_CITATION_LABEL = "record"
+SEARCH_KEY_SUFFIX = ":record"
 CORE_NODE_TYPES = ("table", "metric", "artifact")
 CORE_EDGE_TYPES: frozenset[tuple[str, str, str]] = frozenset(
     {
@@ -103,12 +104,14 @@ def source_node_key(kind: str, source_id: str) -> str:
 
 
 def source_search_key(kind: str, name: str) -> str:
-    return f"{kind}:{name.casefold().replace(' ', '-')}"
+    return f"{kind}:{name.casefold().replace(' ', '-')}{SEARCH_KEY_SUFFIX}"
 
 
 def is_source_node_key(natural_key: str) -> bool:
     kind, separator, rest = natural_key.partition(":")
-    return bool(separator) and kind in _READERS and " " not in rest
+    if not separator or kind not in _READERS:
+        return False
+    return rest.startswith("id:") or rest.endswith(SEARCH_KEY_SUFFIX)
 
 
 def without_source_node_keys(natural_keys: Iterable[str]) -> list[str]:

@@ -87,7 +87,7 @@ def records_reconcile(
         body["kind"] = kind
     if allow_large_delete:
         body["allow_large_delete"] = True
-    resp = api_post("/api/admin/graph/records/reconcile", json=body or None)
+    resp = api_post("/api/admin/graph/records/reconcile", json=body or None, timeout=600.0)
     if resp.status_code != 200:
         typer.echo(render_error(resp.status_code, resp.json()), err=True)
         raise typer.Exit(1)

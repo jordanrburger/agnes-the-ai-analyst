@@ -220,21 +220,74 @@ def _rows_with_queries(usage: dict[str, dict[str, list[str]]]):
     return rows
 
 
-def test_an_artifacts_real_query_manifest_names_its_tables_and_metrics(repo, monkeypatch):
+def test_an_artifacts_real_query_manifest_names_its_tables(repo, monkeypatch):
     from src.artifacts.queries import parse_manifest
     from src.artifacts.service import ArtifactsService, service
 
     _table("orders")
-    manifest = parse_manifest(
-        {
-            "queries": [
-                {"name": "by_sql", "sql": "SELECT * FROM orders"},
-                {"name": "broken", "sql": "SELECT * FROM not_registered"},
-            ]
-        }
-    )
+    manifest = parse_manifest({"queries": [{"name": "by_sql", "sql": "SELECT * FROM orders"}]})
     monkeypatch.setattr(ArtifactsService, "_head_manifest", lambda _self, _artifact: manifest)
     assert service().head_dependencies({"id": "a"})["tables"] == ["orders"]
+
+
+def test_a_failed_query_lookup_keeps_an_artifacts_links_and_counts_as_an_error(repo, monkeypatch):
+    from src.artifacts.service import ArtifactsService
+
+    _route_on()
+    _table("orders")
+    artifact = _artifact(title="Board pack")
+    _force_queries(monkeypatch, {artifact: {"tables": ["orders"]}})
+    _sweep(kinds=("table", "artifact"))
+    before = _anchors().anchor_hashes("artifact")
+
+    def boom(_service, _artifact):
+        raise RuntimeError("catalog down")
+
+    monkeypatch.setattr(ArtifactsService, "head_dependencies", boom)
+    report = _sweep(kinds=("artifact",))["artifact"]
+    assert (report["status"], report["errors"], report["updated"], report["deleted"]) == ("partial", 1, 0, 0)
+    assert _anchors().anchor_hashes("artifact") == before
+    admin = read_scope_for_user(_user(ADMIN, is_admin=True))
+    assert repo.neighbors(admin, _node("artifact", artifact), depth=1)["edges"]
+
+
+def test_a_real_lookup_failure_reaches_the_sweep(repo, monkeypatch):
+    from src.artifacts.live_data import LiveDataService
+    from src.artifacts.queries import parse_manifest
+
+    def boom(_self, _query):
+        raise RuntimeError("catalog down")
+
+    monkeypatch.setattr(LiveDataService, "_query_table_ids", boom)
+    manifest = parse_manifest({"queries": [{"name": "by_sql", "sql": "SELECT 1"}]})
+    from src.artifacts.service import service
+
+    with pytest.raises(RuntimeError):
+        service().live_data.dependencies_of(manifest)
+
+
+def test_a_document_name_shaped_like_a_record_type_stays_visible(repo):
+    from tests.db_pg.test_source_anchors_pg import _document_collection, _grant_collection
+
+    corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
+    node = repo.create_node(type="artifact", natural_key="artifact:board-pack", corpus_id=corpus_id)
+    repo.add_claim(fact_id=node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="d", quote="Board pack")
+    found = repo.search(read_scope_for_user(_user(READER)), q="board-pack")["subjects"]
+    assert [s["aliases"] for s in found] == [["artifact:board-pack"]]
+
+
+def test_a_source_updated_without_a_rename_gets_its_new_date(repo):
+    _route_on()
+    artifact = _artifact(title="Board pack")
+    _sweep(kinds=("artifact",))
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET updated_at = TIMESTAMP '2031-05-06' WHERE id = :id"), {"id": artifact}
+        )
+    assert _sweep(kinds=("artifact",))["artifact"]["updated"] == 1
+    admin = read_scope_for_user(_user(ADMIN, is_admin=True))
+    assert repo.claims(admin, _node("artifact", artifact))["claims"][0]["document_date"] == "2031-05-06"
 
 
 def test_type_only_search_gives_the_same_answer_through_either_evidence_test(repo, monkeypatch):

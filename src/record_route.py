@@ -44,7 +44,11 @@ class SourceRecord:
 
     @property
     def source_hash(self) -> str:
-        fields = {"name": self.name, "edges": sorted((e.type, e.dst_kind, e.dst_id) for e in self.edges)}
+        fields = {
+            "name": self.name,
+            "date": self.document_date.isoformat() if self.document_date else None,
+            "edges": sorted((e.type, e.dst_kind, e.dst_id) for e in self.edges),
+        }
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -127,8 +131,8 @@ def _collect_artifacts() -> Collected:
                 if artifact["queries_key"]
                 else {"tables": [], "metrics": []}
             )
-        except Exception:
-            logger.exception("record route: could not read the head queries of artifact %s", artifact_id)
+        except Exception as exc:
+            logger.warning("record route: keeping artifact %s as it was: %s", artifact_id, exc)
             collected.kept.add(artifact_id)
             collected.errors += 1
             continue

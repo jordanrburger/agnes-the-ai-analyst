@@ -908,7 +908,7 @@ reads fit the time limit there; that read arm is not built.
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
 Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
 and calls no model. For each kind it reads the source's own table, hashes the fields its
-Claims come from (the name and the outgoing relationships) and compares that with the
+Claims come from (the name, the update time and the outgoing relationships) and compares that with the
 anchor: same hash, nothing; different, the anchor's Claims and name are replaced in one
 transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
 created. `sweep_orphans` runs after any change. Relationship types are the constant
@@ -916,7 +916,8 @@ created. `sweep_orphans` runs after any change. Relationship types are the const
 table`), and the writer refuses anything else. An edge Claim's quote is always its source's
 own name, never the other end's, and the other end's name only comes from its own anchor,
 so a reader of a shared artifact who cannot read the table sees the relationship with an
-opaque id.
+opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
+error, so a failing lookup can't remove its links.
 
 Guards, because a sweep deletes: existence comes from the source's table and never a
 reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
@@ -932,7 +933,7 @@ The core ontology is that constant and is not a semantic model: it carries no
 `ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
 it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
 an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
-name also gets a hidden `<kind>:<slug>` alias, because name search matches slugs, so a title
+name also gets a hidden `<kind>:<slug>:record` alias, because name search matches slugs, so a title
 with a space or a three-letter metric name can be found.
 
 **Citations.** A readable anchored Claim carries `source_record: {kind, id, url, label:
