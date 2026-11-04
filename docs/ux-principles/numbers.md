@@ -2,7 +2,7 @@
 
 **Status:** accepted
 
-**Rule:** A number, a file size, a percent or a US-dollar amount is written in the viewer's locale by the one shared formatter for its kind: grouped digits ("12,345"), sizes in binary units with at most one decimal ("1.5 MB"), percents with the locale's percent sign, dollars with the currency symbol.
+**Rule:** A number, a file size, a percent or an amount of money is written in the viewer's locale by the one shared formatter for its kind: grouped digits ("12,345"), sizes in binary units with at most one decimal ("1.5 MB"), percents with the locale's percent sign, money in its own currency with that currency's symbol.
 
 **Applies to:** every count, measure, size, share and cost shown in the React app: table cells, facts, KPI tiles, toasts, placeholders, limits in error messages.
 
