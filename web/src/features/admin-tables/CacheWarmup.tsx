@@ -88,7 +88,12 @@ export function useCacheWarmup(api: ApiClient): {
   })
   const run = useMutation({
     mutationFn: client.run,
-    meta: { success: 'Cache warmup started.' },
+    meta: {
+      success: (result) =>
+        (result as { status?: string } | undefined)?.status === 'already_running'
+          ? 'A cache warmup is already running.'
+          : 'Cache warmup started.',
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: KEY }),
     onError: () => toast.error('Could not start the cache warmup. Try Re-warm all again.'),
   })
