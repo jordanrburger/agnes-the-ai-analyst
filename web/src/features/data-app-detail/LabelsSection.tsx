@@ -46,6 +46,7 @@ export function LabelsSection({ api, app }: { api: ApiClient; app: DataAppDetail
       <TagsEditor
         value={labels}
         tagCounts={counts.data ?? []}
+        noun="label"
         onChange={async (change) => {
           const saved = await unwrap(
             api.PUT('/api/data-apps/{slug}/tags', {

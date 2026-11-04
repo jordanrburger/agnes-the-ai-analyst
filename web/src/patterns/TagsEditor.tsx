@@ -38,6 +38,7 @@ export interface TagPickerProps {
   tagCounts: readonly TagCount[]
   selected: readonly string[]
   closeOnPick?: boolean
+  noun?: 'tag' | 'label'
   onToggle: (tag: string, on: boolean) => void
 }
 
@@ -46,6 +47,7 @@ export function TagPicker({
   tagCounts,
   selected,
   closeOnPick = false,
+  noun = 'tag',
   onToggle,
 }: TagPickerProps) {
   const [open, setOpen] = useState(false)
@@ -58,10 +60,10 @@ export function TagPicker({
   const shown = typed ? matches.filter((t) => !selected.includes(t)) : matches
   const alreadyOn = typed ? matches.filter((t) => selected.includes(t)) : []
   const emptyText = !typed
-    ? 'No tags yet. Type to create one.'
+    ? `No ${noun}s yet. Type to create one.`
     : matches.length > 0
-      ? 'Every matching tag is already on it.'
-      : 'Tags are at most 40 characters.'
+      ? `Every matching ${noun} is already on it.`
+      : `${noun === 'tag' ? 'Tags' : 'Labels'} are at most 40 characters.`
   const pick = (tag: string, on: boolean) => {
     onToggle(tag, on)
     setQuery('')
@@ -80,8 +82,8 @@ export function TagPicker({
         <Command loop shouldFilter={false}>
           <Command.Content>
             <Command.Input
-              aria-label="Find or create a tag"
-              placeholder="Find or create a tag"
+              aria-label={`Find or create a ${noun}`}
+              placeholder={`Find or create a ${noun}`}
               autoFocus
               value={query}
               onValueChange={setQuery}
@@ -140,7 +142,7 @@ export function TagPicker({
                   icon={<Plus aria-hidden size={16} />}
                   onSelect={() => pick(typed, true)}
                 >
-                  Create tag “{typed}”
+                  Create {noun} “{typed}”
                 </Command.Item>
               )}
             </Command.List>
@@ -154,10 +156,12 @@ export function TagPicker({
 export function TagsEditor({
   value,
   tagCounts,
+  noun = 'tag',
   onChange,
 }: {
   value: readonly string[]
   tagCounts: readonly TagCount[]
+  noun?: 'tag' | 'label'
   onChange: (change: { add: string[]; remove: string[] }) => Promise<unknown>
 }) {
   const [current, setCurrent] = useState<string[]>([...value])
@@ -183,7 +187,7 @@ export function TagsEditor({
   return (
     <ul
       ref={listRef}
-      aria-label="Your tags"
+      aria-label={`Your ${noun}s`}
       className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
       style={{ margin: 0, padding: 0, listStyle: 'none' }}
     >
@@ -194,7 +198,7 @@ export function TagsEditor({
             color="gray-inverse"
             suffixVariant="inline"
             suffix={
-              <Badge.Button aria-label={`Remove tag ${tag}`} onClick={() => remove(tag)}>
+              <Badge.Button aria-label={`Remove ${noun} ${tag}`} onClick={() => remove(tag)}>
                 <X aria-hidden size={12} />
               </Badge.Button>
             }
@@ -207,11 +211,12 @@ export function TagsEditor({
         <TagPicker
           tagCounts={tagCounts}
           selected={current}
+          noun={noun}
           onToggle={toggle}
           trigger={
             <Button type="button" variant="invisible" size="small" data-tags-trigger>
               <Plus aria-hidden size={14} />
-              Add tag
+              Add {noun}
             </Button>
           }
         />
