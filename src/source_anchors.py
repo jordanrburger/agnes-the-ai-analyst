@@ -18,7 +18,7 @@ ANCHOR_CREATED_BY = "system"
 TABLE_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}table"
 MAX_READABLE_ANCHORS = 10_000
 RECORD_CITATION_LABEL = "record"
-SEARCH_KEY_SUFFIX = ":record"
+SEARCH_KEY_SUFFIX = ":~"
 CORE_NODE_TYPES = ("table", "metric", "artifact")
 CORE_EDGE_TYPES: frozenset[tuple[str, str, str]] = frozenset(
     {

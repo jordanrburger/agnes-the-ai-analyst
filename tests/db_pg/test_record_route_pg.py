@@ -266,6 +266,17 @@ def test_a_real_lookup_failure_reaches_the_sweep(repo, monkeypatch):
         service().live_data.dependencies_of(manifest)
 
 
+def test_searching_a_common_word_finds_only_names_that_contain_it(repo):
+    _route_on()
+    wanted = _artifact(title="Sales record book")
+    other = _artifact(title="Board pack")
+    _share(wanted, READER)
+    _share(other, READER)
+    _sweep(kinds=("artifact",))
+    found = repo.search(read_scope_for_user(_user(READER)), q="record")["subjects"]
+    assert [s["id"] for s in found] == [_node("artifact", wanted)]
+
+
 def test_a_document_name_shaped_like_a_record_type_stays_visible(repo):
     from tests.db_pg.test_source_anchors_pg import _document_collection, _grant_collection
 

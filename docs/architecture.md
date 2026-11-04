@@ -933,7 +933,7 @@ The core ontology is that constant and is not a semantic model: it carries no
 `ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
 it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
 an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
-name also gets a hidden `<kind>:<slug>:record` alias, because name search matches slugs, so a title
+name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
 with a space or a three-letter metric name can be found.
 
 **Citations.** A readable anchored Claim carries `source_record: {kind, id, url, label:
