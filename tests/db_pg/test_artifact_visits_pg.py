@@ -7,7 +7,10 @@ exercise (two closers, a crash between enqueue and clear).
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import sqlalchemy as sa
@@ -19,7 +22,7 @@ OWNER = _svc.OWNER
 service = _svc.service
 artifact = _svc.artifact
 
-SLACK = 15
+SLACK = 2
 
 
 class _Jobs:
@@ -52,7 +55,19 @@ def jobs(monkeypatch):
     return fake
 
 
-def _report(repo, artifact_id, visit_id=None, *, seq=1, active=5, scroll=20, mode="document", interacted=True, cap=500):
+def _report(
+    repo,
+    artifact_id,
+    visit_id=None,
+    *,
+    seq=1,
+    active=5,
+    scroll=20,
+    mode="document",
+    interacted=True,
+    cap=500,
+    loaded_ago=0,
+):
     visit_id = visit_id or str(uuid.uuid4())
     changed = repo.report(
         visit_id=visit_id,
@@ -60,12 +75,12 @@ def _report(repo, artifact_id, visit_id=None, *, seq=1, active=5, scroll=20, mod
         page_id=None,
         version_number=1,
         utm={"utm_content": "acme-jana"},
+        started_epoch=int(time.time()) - loaded_ago,
         seq=seq,
         active_seconds=active,
         scroll_pct=scroll,
         scroll_mode=mode,
         interacted=interacted,
-        slack_seconds=SLACK,
         max_new_per_hour=cap,
     )
     return visit_id, changed
@@ -127,19 +142,30 @@ def test_a_replayed_or_stale_report_changes_nothing_and_holds_nothing_open(visit
     assert _row(pg_engine, visit_id) == before
 
 
-def test_a_report_inside_the_minimum_gap_is_dropped(visits, pg_engine, artifact):
-    visit_id, _ = _report(visits, artifact["id"], seq=1)
-    assert _report(visits, artifact["id"], visit_id, seq=2, active=6)[1] is False
-    assert _row(pg_engine, visit_id)["seq"] == 1
+def test_a_final_report_right_after_another_is_kept(visits, pg_engine, artifact):
+    visit_id, _ = _report(visits, artifact["id"], seq=1, scroll=20)
+    assert _report(visits, artifact["id"], visit_id, seq=2, scroll=60)[1] is True
+    assert _row(pg_engine, visit_id)["scroll_max_pct"] == 60
 
 
 def test_forged_active_time_is_clamped_to_server_elapsed_time(visits, pg_engine, artifact):
     visit_id, _ = _report(visits, artifact["id"], active=100000)
-    assert _row(pg_engine, visit_id)["active_seconds"] == SLACK
+    assert _row(pg_engine, visit_id)["active_seconds"] <= SLACK + 2 < 10
 
     _age(pg_engine, visit_id, 30)
     _report(visits, artifact["id"], visit_id, seq=2, active=100000)
     assert SLACK + 30 <= _row(pg_engine, visit_id)["active_seconds"] <= SLACK + 32
+
+
+def test_a_late_first_report_is_bounded_from_the_load(visits, pg_engine, artifact):
+    visit_id, _ = _report(visits, artifact["id"], active=29, loaded_ago=30)
+
+    row = _row(pg_engine, visit_id)
+
+    assert row["active_seconds"] == 29
+    assert row["last_report_at"] > row["started_at"]
+    forged, _ = _report(visits, artifact["id"], active=100000, loaded_ago=30)
+    assert SLACK + 30 <= _row(pg_engine, forged)["active_seconds"] <= SLACK + 32
 
 
 def test_scroll_never_falls_and_interaction_is_sticky(visits, pg_engine, artifact):
@@ -191,8 +217,21 @@ def test_new_visits_stop_at_the_hourly_cap_while_admitted_ones_keep_reporting(vi
     visit_id, _ = _report(visits, artifact["id"], cap=1)
     assert _report(visits, artifact["id"], cap=1)[1] is False
 
-    _age(pg_engine, visit_id, 10)
     assert _report(visits, artifact["id"], visit_id, seq=2, cap=1)[1] is True
+
+
+def test_the_hourly_cap_holds_under_concurrent_first_reports(visits, pg_engine, artifact):
+    workers = 8
+    barrier = threading.Barrier(workers)
+
+    def first_report(_):
+        barrier.wait()
+        return _report(visits, artifact["id"], cap=1)[1]
+
+    with ThreadPoolExecutor(workers) as pool:
+        admitted = list(pool.map(first_report, range(workers)))
+
+    assert sum(admitted) == 1
 
 
 def test_two_closers_never_take_the_same_row(visits, pg_engine, artifact):
@@ -236,12 +275,43 @@ def test_a_closed_visit_reaches_only_a_webhook_subscribed_to_engagement(visits, 
 
     assert engagement.run_close_tick(service)["dispatched"] == 1
 
-    assert [payload["webhook_id"] for payload, _key in jobs.enqueued] == [subscribed["id"]]
-    body = jobs.enqueued[0][0]["body"]
-    assert body["kinds"] == ["engagement"] and body["event_id"] == f"evt_{visit_id}"
-    assert body["engagement"]["utm"] == {"content": "acme-jana"}
-    assert body["engagement"]["active_seconds"] == _row(pg_engine, visit_id)["active_seconds"]
+    assert [payload for payload, _key in jobs.enqueued] == [
+        {"webhook_id": subscribed["id"], "engagement_visit_id": visit_id, "artifact_id": artifact["id"]}
+    ]
     assert _row(pg_engine, visit_id)["webhook_pending"] is False
+
+
+def test_a_delivery_body_comes_from_the_frozen_row_and_repeats_exactly(
+    visits, pg_engine, service, artifact, monkeypatch
+):
+    _enable(service, artifact)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: service.repo)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: service.config)
+    visit_id = _closed_visit(visits, pg_engine, artifact)
+
+    first = engagement.delivery_body(visit_id, artifact["id"])
+    second = engagement.delivery_body(visit_id, artifact["id"])
+
+    assert first == second
+    row = _row(pg_engine, visit_id)
+    assert first["kinds"] == ["engagement"] and first["event_id"] == f"evt_{visit_id}"
+    assert first["ts"] == row["closed_at"].isoformat()
+    assert first["engagement"]["utm"] == {"content": "acme-jana"}
+    assert first["engagement"]["active_seconds"] == row["active_seconds"]
+
+
+def test_a_queued_delivery_is_dropped_when_it_lost_its_reason(visits, pg_engine, service, artifact, monkeypatch):
+    _enable(service, artifact)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: service.repo)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: service.config)
+    visit_id = _closed_visit(visits, pg_engine, artifact)
+    open_visit, _ = _report(visits, artifact["id"])
+
+    assert engagement.delivery_body(open_visit, artifact["id"]) is None
+    assert engagement.delivery_body(str(uuid.uuid4()), artifact["id"]) is None
+    assert engagement.delivery_body(visit_id, "another-artifact") is None
+    service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], readership_enabled=False)
+    assert engagement.delivery_body(visit_id, artifact["id"]) is None
 
 
 def test_a_webhook_created_with_the_default_events_is_not_subscribed(visits, service, artifact):
@@ -267,8 +337,9 @@ def test_a_crash_between_enqueue_and_clear_repeats_the_same_event(
 
     monkeypatch.setattr(visits, "clear_webhook_pending", original)
     assert engagement.run_close_tick(service)["dispatched"] == 1
-    first, second = [payload["body"]["event_id"] for payload, _key in jobs.enqueued]
-    assert first == second == f"evt_{visit_id}"
+    first, second = [key for _payload, key in jobs.enqueued]
+    assert first == second
+    assert jobs.enqueued[0][0]["engagement_visit_id"] == visit_id
     assert _row(pg_engine, visit_id)["webhook_pending"] is False
 
 
@@ -298,14 +369,16 @@ def test_readership_off_or_trash_at_send_time_cancels_the_webhook(visits, pg_eng
     assert _row(pg_engine, visit_id)["webhook_pending"] is False
 
 
-def test_pruning_removes_old_closed_visits_in_batches_and_keeps_open_ones(visits, pg_engine, artifact):
+def test_pruning_removes_old_and_stranded_visits_in_batches_and_keeps_recent_ones(visits, pg_engine, artifact):
     for _ in range(3):
         _closed_visit(visits, pg_engine, artifact)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_visits SET closed_at = closed_at - interval '400 days'"))
+    stranded, _ = _report(visits, artifact["id"])
+    _age(pg_engine, stranded, 400 * 86400)
     open_visit, _ = _report(visits, artifact["id"])
 
-    assert visits.prune_older_than(365, batch=2) == 3
+    assert visits.prune_older_than(365, batch=2) == 4
 
     assert visits.list(artifact["id"], include_uninteracted=True)["rows"][0]["id"] == open_visit
 
