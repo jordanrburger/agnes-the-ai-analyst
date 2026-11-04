@@ -147,11 +147,12 @@ export const AssistantMessage = ({
             }
             if (segment.kind === 'steps') return null
             return (
-              <AnswerMarkdown
-                key={segment.key}
-                text={live ? segment.text : linkArtifactIds(segment.text, claims)}
-                streaming={live && index === segments.length - 1}
-              />
+              <div key={segment.key} data-answer-text>
+                <AnswerMarkdown
+                  text={live ? segment.text : linkArtifactIds(segment.text, claims)}
+                  streaming={live && index === segments.length - 1}
+                />
+              </div>
             )
           })}
           {artifactCards &&

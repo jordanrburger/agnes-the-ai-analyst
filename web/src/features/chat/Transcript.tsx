@@ -153,7 +153,8 @@ export const Transcript = ({
     const endsOnAnswer = last?.kind === 'message' && last.message.role === 'assistant'
     if (!atBottom || !el || !endsOnAnswer) return
     const answers = el.querySelectorAll<HTMLElement>('[data-answer]')
-    reveal(answers[answers.length - 1] ?? null)
+    const answer = answers[answers.length - 1]
+    reveal(answer?.querySelector<HTMLElement>('[data-answer-text]') ?? answer ?? null)
   })
 
   useLayoutEffect(() => {
