@@ -77,7 +77,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -272,6 +272,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
   - ← `kaiAgent` kai-agent engine — Session-scoped broker tickets and the workspace tarball [HTTP]
+  - ← `hostCollector` Host telemetry collector — Scrapes /metrics and probes readyz and /api/health [HTTP]
 
 #### Platform
 
@@ -2965,6 +2966,18 @@ Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings t
   - → `api` role: api — Stops and recreates the app container around a backend switch [Docker socket]
   - → `scheduler` Scheduler — Recreates the scheduler after a backend switch [Docker socket]
 
+### Host telemetry collector — `hostCollector`
+
+*Container · OpenTelemetry Collector, systemd*
+
+Opt-in OpenTelemetry Collector the customer-instance module installs as a host systemd service next to the Datadog agent (otel_collector_enabled): host, container, app, Postgres, HTTP/TLS-check and heartbeat metrics plus the compose containers' and host jobs' logs, masked before they leave the host, sent to the operator's OTLP backend.
+
+- Uses:
+  - → `api` role: api — Scrapes /metrics and probes readyz and /api/health [HTTP]
+  - → `appState` App state — Reads database-level statistics as the monitoring role [SQL]
+  - → `stateDisk` Instance data disk — Reads the heartbeat and backup marker ages [File]
+  - → `otlpBackend` OTLP backend — Sends metrics and masked logs [OTLP over gRPC]
+
 ### Database backup jobs — `dbBackupJobs`
 
 *Container · Bash, systemd*
@@ -3170,6 +3183,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `dbBackupJobs` Database backup jobs — Dumps the database and restores it into scratch databases [Docker socket]
+  - ← `hostCollector` Host telemetry collector — Reads database-level statistics as the monitoring role [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3344,6 +3358,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
   - ← `appsRunner` apps-runner — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
   - ← `nativeRuntimeHost` Native runtime host operations — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
+  - ← `hostCollector` Host telemetry collector — Reads the heartbeat and backup marker ages [File]
   - ← `dbBackupJobs` Database backup jobs — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - ← `apiManifest` Distribution and sync API — Uploaded session transcripts and CLAUDE.local.md [File]
@@ -3752,6 +3767,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
+- **OTLP backend** — `otlpBackend`: Any OpenTelemetry backend an operator points the host collector at (Dash0, Grafana Cloud, a self-hosted collector); it receives the VM's metrics and masked logs. Linked to: `hostCollector`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.

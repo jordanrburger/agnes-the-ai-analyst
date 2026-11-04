@@ -147,6 +147,7 @@ flowchart TB
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
     e_stateApplier["DB backend state applier<br/>[Container: bash, systemd]"]
+    e_hostCollector["Host telemetry collector<br/>[Container: OpenTelemetry Collector, systemd]"]
     e_dbBackupJobs["Database backup jobs<br/>[Container: Bash, systemd]"]
     e_dataMigrate["DuckDB-to-Postgres copy<br/>[Container: Python]"]
     e_oneShotExtract["One-shot extract<br/>[Container: Python]"]
@@ -243,6 +244,9 @@ flowchart TB
   e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
   e_dbBackupJobs -->|"Dumps the database and restores it into scratch databases [Docker socket]"| e_appState
+  e_hostCollector -->|"Scrapes /metrics and probes readyz and /api/health [HTTP]"| e_api
+  e_hostCollector -->|"Reads database-level statistics as the monitoring role [SQL]"| e_appState
+  e_hostCollector -->|"Reads the heartbeat and backup marker ages [File]"| e_stateDisk
   e_dbBackupJobs -->|"Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]"| e_stateDisk
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -252,7 +256,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
