@@ -88,7 +88,10 @@ export function SplitView({
 }: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
+  const shownKey = useRef(paneKey)
   useEffect(() => {
+    if (paneKey === undefined || paneKey === shownKey.current) return
+    shownKey.current = paneKey
     paneRef.current?.scrollTo?.({ top: 0 })
   }, [paneKey])
   const height = useViewportRest(ref, framed)
