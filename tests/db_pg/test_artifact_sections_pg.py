@@ -271,7 +271,7 @@ def test_two_writers_on_different_sections_lose_nothing(kind, state_backend, see
             except ArtifactError as exc:
                 if exc.code != "publish_in_progress":
                     raise
-                time.sleep(0.2)
+                threading.Event().wait(0.2)
         raise AssertionError("never published")
 
     workers = [
