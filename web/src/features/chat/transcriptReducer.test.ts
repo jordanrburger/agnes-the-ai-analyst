@@ -365,6 +365,43 @@ describe('transcript reducer', () => {
     expect(notices(state).map((n) => n.id)).toEqual(['stopped-a1'])
   })
 
+  it('keeps a stopped notice placed after the first answer of the newest page on refresh', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+        ],
+      },
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'u3', role: 'user', content: 'more' },
+        ],
+      },
+    ])
+    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.id))).toEqual([
+      'u1',
+      'a2',
+      'stopped-a1',
+      'u2',
+      'u3',
+    ])
+  })
+
   it('keeps the text an interrupted answer had already written', () => {
     const state = run([
       {

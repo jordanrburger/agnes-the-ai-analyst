@@ -953,6 +953,34 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         )
 }
 
+const carryStoppedNotices = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const regenerated = new Set(rows.flatMap((i) => (i.kind === 'notice' ? [i.notice.id] : [])))
+  const carried = new Map<string, TranscriptItem[]>()
+  previous.forEach((item, index) => {
+    const before = previous[index - 1]
+    if (
+      item.kind === 'notice' &&
+      item.notice.id.startsWith('stopped-') &&
+      !regenerated.has(item.notice.id) &&
+      before?.kind === 'message' &&
+      before.message.persistedId !== undefined
+    ) {
+      const key = before.message.persistedId
+      carried.set(key, [...(carried.get(key) ?? []), item])
+    }
+  })
+  if (carried.size === 0) return [...rows]
+  return rows.flatMap((item) => [
+    item,
+    ...(item.kind === 'message' && item.message.persistedId !== undefined
+      ? (carried.get(item.message.persistedId) ?? [])
+      : []),
+  ])
+}
+
 const standingAction = (value: string): 'add' | 'update' | 'remove' | null =>
   value === 'add' || value === 'update' || value === 'remove' ? value : null
 
@@ -1051,7 +1079,7 @@ export const transcriptReducer = (
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
           ...keepOlder(state.items, loaded),
-          ...withDecisions,
+          ...carryStoppedNotices(state.items, withDecisions),
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
           ...keepRestartNotice(state.items),
