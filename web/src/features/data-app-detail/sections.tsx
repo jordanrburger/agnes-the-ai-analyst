@@ -62,7 +62,6 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -1139,7 +1138,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       value: <code>{(app.deployed_sha || '—').slice(0, 7)}</code>,
     })
   }
-  const owner = ownerOf(app)
   facts.push(
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
@@ -1148,7 +1146,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
-        {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
