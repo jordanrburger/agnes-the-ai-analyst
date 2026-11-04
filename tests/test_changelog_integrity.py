@@ -399,7 +399,7 @@ def test_live_unreleased_bullets_are_parsed_where_they_exist(changelog_text: str
     """
     start, end = _unreleased_bounds(changelog_text)
     raw_bullet_lines = [
-        line for line in changelog_text.splitlines()[start:end] if line.startswith("- ") or line.startswith("* ")
+        line for line in changelog_text.splitlines()[start:end] if line.startswith(("- ", "* "))
     ]
     blocks = _unreleased_bullet_blocks(changelog_text)
     if raw_bullet_lines:
