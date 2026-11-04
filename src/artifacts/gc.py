@@ -110,7 +110,6 @@ def is_asset_key(key: str) -> bool:
 
 
 ORPHAN_ASSET_MIN_AGE_S = 2 * 1800
-ORPHAN_ASSET_SCAN_CAP = 100_000
 
 
 def sweep_orphan_asset_objects(*, assets: Any, store: ObjectStore, limit: int, now: datetime) -> int:
@@ -139,15 +138,13 @@ def sweep_orphan_asset_objects(*, assets: Any, store: ObjectStore, limit: int, n
             deleted += 1
         batch.clear()
 
-    scanned = 0
     for key in store.list_keys("artifacts/"):
         if not is_asset_key(key):
             continue
-        scanned += 1
         batch.append(key)
         if len(batch) >= 500:
             flush()
-        if deleted >= limit or scanned >= ORPHAN_ASSET_SCAN_CAP:
+        if deleted >= limit:
             break
     if deleted < limit:
         flush()

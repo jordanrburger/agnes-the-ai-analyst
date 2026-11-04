@@ -223,7 +223,7 @@ def upload(
     actor_id: str,
     spool: AssetSpool,
     filename: str | None,
-    authorize: Callable[[], None],
+    authorize: Callable[..., None],
     store: Any = None,
     assets: Any = None,
     now: datetime | None = None,

@@ -60,8 +60,8 @@ def _editor(svc: Any, user: Any, pub: dict) -> None:
 
 
 def _authorizer(svc: Any, user: Any, artifact_id: str) -> Any:
-    def check() -> None:
-        artifact = svc.repo.get(artifact_id)
+    def check(conn: Any = None) -> None:
+        artifact = svc.repo.get(artifact_id) if conn is None else svc.repo.get_in(conn, artifact_id)
         if artifact is None:
             raise NotFound("Artifact not found")
         _editor(svc, user, artifact)

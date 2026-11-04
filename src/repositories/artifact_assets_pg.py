@@ -96,13 +96,13 @@ class ArtifactAssetsPgRepository:
         pending_ttl_s: int,
         lease_ttl_s: int,
         now: datetime | None = None,
-        guard: Callable[[], None] | None = None,
+        guard: Callable[[Connection], None] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         now = _now(now)
         with self.engine.begin() as conn:
             status = self._lock_artifact(conn, artifact_id)
             if status is not None and guard is not None:
-                guard()
+                guard(conn)
             if status is None:
                 return "missing_artifact", None
             if status == "trashed":
@@ -193,14 +193,14 @@ class ArtifactAssetsPgRepository:
         holder: str,
         lease_ttl_s: int,
         now: datetime | None = None,
-        guard: Callable[[], None] | None = None,
+        guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         now = _now(now)
         with self.engine.begin() as conn:
             if self._lock_artifact(conn, artifact_id) is None:
                 return None
             if guard is not None:
-                guard()
+                guard(conn)
             row = (
                 conn.execute(
                     sa.text(
@@ -286,14 +286,14 @@ class ArtifactAssetsPgRepository:
         sha256: str,
         *,
         now: datetime | None = None,
-        guard: Callable[[], None] | None = None,
+        guard: Callable[[Connection], None] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         now = _now(now)
         with self.engine.begin() as conn:
             if self._lock_artifact(conn, artifact_id) is None:
                 return "missing", None
             if guard is not None:
-                guard()
+                guard(conn)
             row = self._row(conn, artifact_id, sha256, lock=True)
             if row is None:
                 return "missing", None
