@@ -175,7 +175,6 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/agents_admin.py:duplicate_agent": "keeps attachments after _load_agent applied the reach rule",
     "app/api/agents_admin.py:set_agent_scope": "owner-only write",
     "app/api/agents_admin.py:caller_admin": "the cached flag; disclosure uses caller_reaches",
-    "app/api/artifact_watches.py:list_watches": "who watches an artifact the caller can already read",
     "app/api/artifacts.py:rerun_code_review": "re-runs a review on an artifact the caller manages",
     "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; the route needs a super admin",
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
