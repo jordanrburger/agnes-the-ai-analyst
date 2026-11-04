@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useKnowledgeHome } from '../../features/knowledge/KnowledgeHome'
-import { LandingPage } from '../../patterns/LandingPage'
+import { KnowledgeHelp } from '../../features/knowledge/KnowledgeHelp'
+import { KnowledgeHomeBody } from '../../features/knowledge/KnowledgeHome'
+import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
+import { IndexPage } from '../../patterns'
 
 export const Route = createFileRoute('/knowledge/')({
   component: KnowledgeIndexRoute,
@@ -8,10 +10,15 @@ export const Route = createFileRoute('/knowledge/')({
 
 function KnowledgeIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { title, aside, lead, hero, body } = useKnowledgeHome(api, bootstrap)
   return (
-    <LandingPage title={title} aside={aside} lead={lead} hero={hero}>
-      {body}
-    </LandingPage>
+    <IndexPage
+      header={{
+        title: 'Knowledge',
+        subtitle: 'What your company agreed, what Agnes learned, and the data it reads.',
+        help: <KnowledgeHelp />,
+      }}
+      nav={knowledgeNav(api, bootstrap)}
+      sections={<KnowledgeHomeBody api={api} bootstrap={bootstrap} />}
+    />
   )
 }

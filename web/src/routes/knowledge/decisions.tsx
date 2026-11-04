@@ -1,3 +1,4 @@
+import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -58,7 +59,7 @@ import { NothingFoundIn } from '../../features/knowledge/NothingFoundIn'
 import { useTopicOf, withTopic } from '../../features/knowledge/topicParts'
 import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
-import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
+import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 
 interface KnowledgeDecisionsSearch {
@@ -96,7 +97,7 @@ const columnsFor = (
   },
   textColumn(
     'area',
-    'Area',
+    'Subject',
     (row: KnowledgeDecisionRow) => row.area ?? NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
@@ -127,7 +128,6 @@ function splitKey(key: string | undefined): { kind: 'decision' | 'request'; id: 
 }
 
 function KnowledgeDecisionsRoute() {
-  const knowledgeViews = useKnowledgeViews('decisions')
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
   const requestsClient = useMemo(() => decisionRequestsApi(api), [api])
@@ -266,8 +266,8 @@ function KnowledgeDecisionsRoute() {
 
   return (
     <IndexPage
-      header={KNOWLEDGE_HEADER}
-      viewsModel={knowledgeViews}
+      header={knowledgeHeader('decisions')}
+      nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       primaryAction={
         rightsKnown && canRecord

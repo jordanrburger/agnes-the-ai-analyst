@@ -192,6 +192,10 @@
       "kind": "hosted",
       "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
     },
+    "features/knowledge/KnowledgeHome.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A search box; the term stays in the field and retyping it costs nothing."
+    },
     "features/library-collection/FilesBody.tsx": {
       "kind": "not-a-draft",
       "reason": "A file search box (role=search); a query is not a draft."

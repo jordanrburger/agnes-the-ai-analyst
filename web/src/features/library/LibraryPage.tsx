@@ -1,12 +1,14 @@
 import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './state'
 import { ALL_LABEL, SLIM_LIBRARY_SUBTITLE, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
 import {
-  KNOWLEDGE_HEADER,
+  knowledgeHeader,
   knowledgePath,
   useKnowledge as useKnowledgeSwitch,
-  useKnowledgeViews,
 } from '../knowledge/tabs'
 import { Button } from '@keboola/design'
+import { useRouter } from '@tanstack/react-router'
+import type { Bootstrap } from '../../bootstrap'
+import { knowledgeNav } from '../knowledge/KnowledgeNav'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -606,7 +608,9 @@ export function useLibraryPage({
       })
   }
   const path = destination?.path ?? SURFACE_PATHS[surface]
-  const knowledgeViews = useKnowledgeViews(slice === 'files' ? 'documents' : 'data')
+  const routerContext = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
+  const knowledgeSidebar =
+    slim && routerContext?.bootstrap ? knowledgeNav(api, routerContext.bootstrap) : undefined
   const viewsModel: IndexViewsModel = {
     tabs: showSlices
       ? [
@@ -824,7 +828,7 @@ export function useLibraryPage({
         }
       : slim
         ? {
-            ...KNOWLEDGE_HEADER,
+            ...knowledgeHeader(slice === 'files' ? 'documents' : 'data'),
             ...(narrowedPage ? { count: 'auto' as const } : {}),
           }
         : narrowedPage
@@ -837,12 +841,8 @@ export function useLibraryPage({
       narrowedPage ? 'files' : slice,
       heldKinds.has('files'),
     ),
-    viewsModel:
-      slim && !narrowedPage
-        ? knowledgeViews
-        : showSlices || savedHere.length > 0
-          ? viewsModel
-          : undefined,
+    viewsModel: slim ? undefined : showSlices || savedHere.length > 0 ? viewsModel : undefined,
+    nav: knowledgeSidebar,
     notice: (
       <>
         <MissingMemoryNote

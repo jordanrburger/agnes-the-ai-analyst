@@ -240,7 +240,7 @@ export const DECISION_GROUPINGS: readonly IndexGrouping<KnowledgeDecisionRow>[] 
     order: [NEEDS_MY_ACTION, YOUR_REQUESTS, AGREED, IN_PROGRESS, HISTORY],
     head: (label) => ({ hint: STATE_HINTS[label] }),
   },
-  { id: 'area', label: 'Area', groupOf: areaOf },
+  { id: 'area', label: 'Subject', groupOf: areaOf },
   { id: 'decider', label: 'Decided by', groupOf: (row) => row.decider ?? 'Not decided yet' },
   { id: 'none', label: 'No grouping' },
 ]
@@ -265,7 +265,7 @@ export const DECISION_FACETS: readonly Facet<KnowledgeDecisionRow>[] = [
     values: (row) => [row.state],
     order: [AGREED, IN_PROGRESS, HISTORY],
   },
-  { key: 'area', label: 'Area', values: (row) => [areaOf(row)] },
+  { key: 'area', label: 'Subject', values: (row) => [areaOf(row)] },
   {
     key: 'decider',
     label: 'Decided by',

@@ -1,5 +1,6 @@
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   IndexPage,
   ResourceName,
@@ -41,18 +42,20 @@ import {
   fromModel,
   type KnowledgeDefinitionRow,
 } from '../../../features/knowledge/definitionGroups'
-import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
+import { knowledgeHeader } from '../../../features/knowledge/tabs'
 import { useFolded } from '../../../features/knowledge/useFolded'
 
 interface DefinitionsSearch {
   q?: string
   sel?: string
+  kind?: string
 }
 
 export const Route = createFileRoute('/knowledge/definitions/')({
   validateSearch: (raw: Record<string, unknown>): DefinitionsSearch => ({
     ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
     ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
+    ...(typeof raw.kind === 'string' && raw.kind !== '' ? { kind: raw.kind } : {}),
   }),
   component: KnowledgeDefinitionsRoute,
 })
@@ -94,11 +97,17 @@ const columnsFor = (
 ]
 
 function KnowledgeDefinitionsRoute() {
-  const knowledgeViews = useKnowledgeViews('definitions')
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [selection, setSelection] = useState<FacetSelection>({})
+  const kindParam = search.kind
+  const definitionsPage =
+    kindParam === 'Ready answer' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
+  const kindSelection = (kind: string | undefined): FacetSelection => (kind ? { kind: [kind] } : {})
+  const [selection, setSelection] = useState<FacetSelection>(() => kindSelection(kindParam))
+  useEffect(() => {
+    setSelection(kindSelection(kindParam))
+  }, [kindParam])
   const [grouping, setGrouping] = useState(DEFINITION_GROUPINGS[0]!.id)
   const [ordering, setOrdering] = useState(DEFINITION_ORDERINGS[0]!.id)
   const [folded, setFolded] = useFolded('definitions', [])
@@ -147,8 +156,8 @@ function KnowledgeDefinitionsRoute() {
 
   return (
     <IndexPage
-      header={KNOWLEDGE_HEADER}
-      viewsModel={knowledgeViews}
+      header={knowledgeHeader(definitionsPage)}
+      nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       notice={
         partly.length > 0 ? <p>Some definitions could not load: {partly.join(', ')}.</p> : undefined

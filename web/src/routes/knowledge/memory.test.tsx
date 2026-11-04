@@ -226,12 +226,12 @@ describe('Knowledge memory list', () => {
     expect(screen.getByText('Dismissed')).toBeInTheDocument()
   })
 
-  it('keeps the toolbar and tab switch on an empty member list', async () => {
+  it('keeps the toolbar and sidebar on an empty member list', async () => {
     world.items = []
     mount('/knowledge/memory')
     expect(await screen.findByText('Nothing in Memory reaches you yet')).toBeInTheDocument()
-    const views = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(views).getByRole('link', { name: /Definitions/ })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open Improvement' })).not.toBeInTheDocument()
   })
@@ -247,11 +247,11 @@ describe('Knowledge memory list', () => {
     )
   })
 
-  it('shows a failure in place and keeps the tabs', async () => {
+  it('shows a failure in place and keeps the sidebar', async () => {
     world.failed = true
     mount('/knowledge/memory')
     expect(await screen.findByText(/Memory could not load/)).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: 'Views' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Knowledge' })).toBeInTheDocument()
   })
 
   it('filters by mark and groups by area', async () => {
@@ -272,7 +272,7 @@ describe('Knowledge memory list', () => {
     mount('/knowledge/memory')
     await screen.findByText(FISCAL)
     await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    await screen.findByRole('button', { name: /^Area/ })
+    await screen.findByRole('button', { name: /^Subject/ })
     expect(screen.queryByRole('button', { name: /^Needs my action/ })).not.toBeInTheDocument()
   })
 

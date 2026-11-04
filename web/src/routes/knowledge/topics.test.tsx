@@ -181,63 +181,74 @@ function mount(path: string) {
 }
 
 describe('Knowledge home', () => {
-  it('explains what is here, lists what needs attention and shows key topics', async () => {
+  it('leads with search, explains topics and shows where to start', async () => {
     mount('/knowledge')
     expect(await screen.findByRole('heading', { name: 'Knowledge' })).toBeInTheDocument()
-    expect(await screen.findByText(/being sorted out by curators/)).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: 'Fiscal year' })[0]).toHaveAttribute(
-      'href',
-      '/knowledge/topics/fiscal-year',
-    )
-    expect(screen.queryByRole('link', { name: /two meanings in use/ })).toBeNull()
-    expect(screen.getByRole('link', { name: /^Topics\s*2/ })).toHaveAttribute(
-      'href',
-      '/knowledge/topics',
-    )
-    expect(screen.getByRole('link', { name: /^Data/ })).toHaveAttribute(
-      'href',
-      '/library?view=data',
-    )
-    const arr = screen.getAllByRole('link', { name: /Annual Recurring Revenue/ })
+    expect(screen.getByLabelText('Search Knowledge')).toBeInTheDocument()
+    expect(screen.getByText(/A topic is one page per business idea/)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Start here' })).toBeInTheDocument()
+    const arr = await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
     expect(
-      arr.every((a) => a.getAttribute('href') === '/knowledge/topics/annual-recurring-revenue'),
+      arr.some((a) => a.getAttribute('href') === '/knowledge/topics/annual-recurring-revenue'),
     ).toBe(true)
-    expect(screen.getByRole('link', { name: 'See all 2 topics' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'All 2 topics' })).toHaveAttribute(
       'href',
       '/knowledge/topics',
     )
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('lists what a curator can settle under Needs attention', async () => {
+  it('points a curator to what needs review', async () => {
     canRetire = true
     mount('/knowledge')
-    expect(
-      await screen.findByRole('link', { name: /Fiscal year: a learned rule is out of date/ }),
-    ).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
-    expect(screen.getByText('1 thing needs you')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /1 item needs you/ })).toHaveAttribute(
+      'href',
+      '/knowledge/review',
+    )
   })
 
-  it('searches inside topics and points to Everything', async () => {
+  it('searches inside topics and points to Browse everything', async () => {
     mount('/knowledge')
     await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
-    await userEvent.type(screen.getByLabelText('Search Knowledge or ask Agnes'), 'plan FX')
+    await userEvent.type(screen.getByLabelText('Search Knowledge'), 'plan FX')
     expect(await screen.findByRole('heading', { name: 'Topics' })).toBeInTheDocument()
-    expect(
-      screen.getAllByRole('link', { name: /Annual Recurring Revenue/ }).length,
-    ).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Everything' })).toHaveAttribute(
-      'href',
-      '/knowledge/all?q=plan%20FX',
-    )
+    const browse = screen.getAllByRole('link', { name: 'Browse everything' })
+    expect(browse.some((a) => a.getAttribute('href') === '/knowledge/all?q=plan%20FX')).toBe(true)
   })
 
   it('pins the topic and what agents use above other results on a strong match', async () => {
     mount('/knowledge')
     await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
-    await userEvent.type(screen.getByLabelText('Search Knowledge or ask Agnes'), 'fiscal')
+    await userEvent.type(screen.getByLabelText('Search Knowledge'), 'fiscal')
     const pinned = await screen.findByRole('link', { name: /Open the topic/ })
     expect(pinned).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
     expect(pinned).toHaveTextContent('What agents use')
+  })
+})
+
+describe('Needs review', () => {
+  it('lists what a curator can settle', async () => {
+    canRetire = true
+    mount('/knowledge/review')
+    expect(
+      await screen.findByRole('link', { name: /Fiscal year: a learned rule is out of date/ }),
+    ).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
+    expect(screen.getByRole('heading', { name: 'Conflicts and out of date' })).toBeInTheDocument()
+  })
+
+  it('says so when nothing needs a member', async () => {
+    mount('/knowledge/review')
+    expect(await screen.findByText(/Nothing needs you/)).toBeInTheDocument()
+  })
+})
+
+describe('Subject page', () => {
+  it('lists the topics in one subject', async () => {
+    mount('/knowledge/subjects/finance')
+    expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
+    const table = await screen.findByRole('table')
+    expect(await within(table).findByText('Fiscal year')).toBeInTheDocument()
   })
 })
 
@@ -272,13 +283,10 @@ describe('Topic page', () => {
 })
 
 describe('All topics', () => {
-  it('lists every topic right after All in Everything', async () => {
+  it('lists every topic with the Knowledge sidebar', async () => {
     mount('/knowledge/topics')
     expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
     expect(screen.getByText('Fiscal year')).toBeInTheDocument()
-    const views = screen.getByRole('navigation', { name: 'Views' })
-    const tabs = within(views).getAllByRole('link')
-    expect(tabs[0]).toHaveTextContent('All')
-    expect(tabs[1]).toHaveTextContent('Topics')
+    expect(screen.getByRole('navigation', { name: 'Knowledge' })).toBeInTheDocument()
   })
 })

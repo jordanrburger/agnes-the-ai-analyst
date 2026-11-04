@@ -45,8 +45,10 @@ export function decisionsApi(api: ApiClient) {
       let offset = 0
       for (;;) {
         const page = await list({ ...params, offset })
-        found.push(...page.items)
-        if (!page.has_more || page.items.length === 0) return found
+        const seen = new Set(found.map((d) => d.id))
+        const fresh = page.items.filter((d) => !seen.has(d.id))
+        found.push(...fresh)
+        if (!page.has_more || fresh.length === 0) return found
         offset += page.items.length
       }
     },

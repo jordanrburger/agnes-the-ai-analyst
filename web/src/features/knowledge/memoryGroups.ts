@@ -16,7 +16,7 @@ export const AREA_GROUPING = 'area'
 export const NEEDS_MY_ACTION = 'Needs you'
 export const CONFLICTS = 'Conflicts'
 export const NOT_CHECKED = 'Not reviewed'
-export const NO_AREA = 'No area'
+export const NO_AREA = 'No subject'
 
 export const CONFLICT = 'Conflict'
 export const OUT_OF_DATE = 'Out of date'
@@ -124,7 +124,7 @@ export const memoryGroupings = (
   },
   {
     id: AREA_GROUPING,
-    label: 'Area',
+    label: 'Subject',
     groupOf: areaOf,
     head: (label) => ({ end: areaEnd(label) }),
   },
@@ -148,7 +148,11 @@ const MARKS = [CONFLICT, WAITING_ON_YOU, OUT_OF_DATE, CHECKED, NOT_CHECKED, 'Ret
 
 const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   { key: 'status', label: 'Status', values: (row) => [row.state], order: [IN_USE, HISTORY] },
-  { key: 'area', label: 'Area', values: (row) => (row.areas.length > 0 ? row.areas : [NO_AREA]) },
+  {
+    key: 'area',
+    label: 'Subject',
+    values: (row) => (row.areas.length > 0 ? row.areas : [NO_AREA]),
+  },
   {
     key: 'mark',
     label: 'Mark',
@@ -225,4 +229,12 @@ export function memoryAskSelection(intent: AskIntent): FacetSelection {
 export function areaHref(row: KnowledgeMemoryRow, isAdmin: boolean): string | null {
   const slug = row.item.domain_slugs[0]
   return slug && (isAdmin || row.item.reaches_me) ? `/memory/d/${encodeURIComponent(slug)}` : null
+}
+
+export function layerOf(
+  item: Pick<KnowledgeMemoryItem, 'scope'>,
+): 'Company' | 'Group' | 'Just you' {
+  if (item.scope === 'all') return 'Company'
+  if (item.scope.startsWith('group:')) return 'Group'
+  return 'Just you'
 }

@@ -1442,6 +1442,10 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
         not_found="topic_not_found",
     ),
+    "subject": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="subject_not_found",
+    ),
     "company_decision": EntityLookup(
         exists=lambda value, user: False,
         not_found="decision_not_found",

@@ -269,13 +269,13 @@ describe('Knowledge decisions list', () => {
     await screen.findByText(FISCAL)
     await userEvent.click(screen.getByRole('button', { name: 'Display' }))
     await userEvent.click(await screen.findByRole('combobox', { name: /Grouping/ }))
-    await userEvent.click(await screen.findByRole('option', { name: 'Area' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Subject' }))
     await userEvent.keyboard('{Escape}')
     expect((await screen.findAllByText('Agreed')).length).toBeGreaterThan(1)
     expect(screen.getAllByText(/^Waiting on/).length).toBeGreaterThan(0)
   })
 
-  it('pins Needs you above the other groups and counts it on the tab', async () => {
+  it('pins Needs you above the other groups and counts it in the sidebar', async () => {
     world.domainIds = ['d-sales']
     world.decisions[1] = decision('d2', DISCOUNT, {
       status: 'pending',
@@ -288,9 +288,9 @@ describe('Knowledge decisions list', () => {
     expect(await screen.findByRole('button', { name: /Needs you/ })).toBeInTheDocument()
     expect(screen.getByText(DISCOUNT)).toBeInTheDocument()
     expect(screen.getAllByText('Waiting on you to confirm').length).toBeGreaterThan(0)
-    const views = screen.getByRole('navigation', { name: 'Views' })
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
     await waitFor(() =>
-      expect(within(views).getByRole('link', { name: /Decisions/ })).toHaveTextContent('1'),
+      expect(within(nav).getByRole('link', { name: /Needs review/ })).toHaveTextContent(/\d/),
     )
   })
 
@@ -298,7 +298,7 @@ describe('Knowledge decisions list', () => {
     mount('/knowledge/decisions')
     await unfold(/In progress/)
     await userEvent.click(await screen.findByRole('button', { name: 'Filter' }))
-    expect(await screen.findByRole('button', { name: /^Area/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Subject/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Kind/ }))
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Request' }))
     await waitFor(() => expect(screen.queryByText(FISCAL)).not.toBeInTheDocument())

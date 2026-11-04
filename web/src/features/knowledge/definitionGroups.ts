@@ -162,7 +162,7 @@ export const DEFINITION_GROUPINGS: readonly IndexGrouping<KnowledgeDefinitionRow
     order: Object.values(KIND_LABELS),
     head: (label) => ({ hint: KIND_HINTS[label] }),
   },
-  { id: 'area', label: 'Area', groupOf: (row) => row.area ?? 'No area' },
+  { id: 'area', label: 'Subject', groupOf: (row) => row.area ?? 'No subject' },
   { id: 'model', label: 'Model', groupOf: (row) => row.modelName ?? 'No model' },
   { id: 'owner', label: 'Owner', groupOf: (row) => row.owner ?? 'No owner' },
   { id: 'none', label: 'No grouping' },
@@ -188,7 +188,7 @@ export const DEFINITION_FACETS: readonly Facet<KnowledgeDefinitionRow>[] = [
     order: Object.values(KIND_SINGULAR),
   },
   { key: 'status', label: 'Status', values: (row) => [statusLabel(row)], order: STATUS_ORDER },
-  { key: 'area', label: 'Area', values: (row) => (row.area ? [row.area] : []) },
+  { key: 'area', label: 'Subject', values: (row) => (row.area ? [row.area] : []) },
   { key: 'owner', label: 'Owner', values: (row) => (row.owner ? [row.owner] : []) },
 ]
 

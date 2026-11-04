@@ -1,3 +1,4 @@
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import {
@@ -15,7 +16,7 @@ import {
   statusColumn,
   textColumn,
 } from '../../../features/knowledge/columns'
-import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
+import { knowledgeHeader } from '../../../features/knowledge/tabs'
 import { topicMark } from '../../../features/knowledge/topicParts'
 import { NO_AREA } from '../../../features/knowledge/TopicPage'
 import { familyLine, topicFlags, topicHref, type Topic } from '../../../features/knowledge/topics'
@@ -82,13 +83,13 @@ const COLUMNS: Column<Topic>[] = [
       )
     },
   },
-  textColumn('area', 'Area', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
+  textColumn('area', 'Subject', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
   statusColumn((t: Topic) => topicMark(t), null),
   textColumn('items', 'Items', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
 ]
 
 const FACETS: Facet<Topic>[] = [
-  { key: 'area', label: 'Area', values: (t) => [t.area ?? NO_AREA] },
+  { key: 'area', label: 'Subject', values: (t) => [t.area ?? NO_AREA] },
   { key: 'status', label: 'Status', values: (t) => [topicMark(t)?.label ?? 'Not reviewed'] },
   { key: 'flag', label: 'Attention', values: topicFlags },
 ]
@@ -102,13 +103,12 @@ function TopicsRoute() {
     ...(search.area ? { area: [search.area] } : {}),
   }))
   const navigate = Route.useNavigate()
-  const views = useKnowledgeViews('topics')
   const { topics, pending, failed } = useTopics(api, bootstrap)
   const rows = useMemo(() => [...topics].sort((a, b) => a.name.localeCompare(b.name)), [topics])
   return (
     <IndexPage
-      header={KNOWLEDGE_HEADER}
-      viewsModel={views}
+      header={knowledgeHeader('topics')}
+      nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       search={{
         label: 'Search topics',

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -121,27 +121,25 @@ describe('Knowledge', () => {
     expect(screen.queryByText('Sales reporting')).not.toBeInTheDocument()
   })
 
-  it('carries the search to the other tabs and offers them when nothing matches', async () => {
-    mount('/knowledge/definitions?q=zzzz')
-    expect(await screen.findByText('Nothing in Definitions matches “zzzz”.')).toBeInTheDocument()
-    const views = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(views).getByRole('link', { name: /Decisions/ })).toHaveAttribute(
+  it('shows the Knowledge sidebar with places, types and sources', async () => {
+    mount('/knowledge/definitions')
+    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(within(nav).getByRole('link', { name: 'Ready answers' })).toHaveAttribute(
       'href',
-      '/knowledge/decisions?q=zzzz',
+      '/knowledge/definitions?kind=Ready%20answer',
     )
-    expect(within(views).getByRole('link', { name: 'Memory' })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: 'Semantic models' })).toHaveAttribute(
       'href',
-      '/knowledge/memory?q=zzzz',
+      '/knowledge/definitions?kind=Model',
     )
-  })
-
-  it('counts matches on the other tabs and links only the tabs that have some', async () => {
-    mount('/knowledge/definitions?q=zzzz')
-    const views = await screen.findByRole('navigation', { name: 'Views' })
-    await waitFor(() =>
-      expect(within(views).getByRole('link', { name: /Decisions/ })).toHaveTextContent(/\d/),
+    expect(within(nav).getByRole('link', { name: 'Data' })).toHaveAttribute(
+      'href',
+      '/library?view=data',
     )
-    expect(await screen.findByRole('link', { name: /^Decisions \(\d+\)$/ })).toBeInTheDocument()
   })
 
   it('lists semantic models as their own group', async () => {
@@ -150,18 +148,23 @@ describe('Knowledge', () => {
     expect(screen.getAllByText('Model').length).toBeGreaterThan(0)
   })
 
-  it('hides the Decisions tab where company decisions are unavailable', async () => {
+  it('hides Decisions in the sidebar where company decisions are unavailable', async () => {
     mount('/knowledge/definitions', { company_decisions: false })
-    const views = await screen.findByRole('navigation', { name: 'Views' })
-    expect(within(views).queryByRole('link', { name: /Decisions/ })).not.toBeInTheDocument()
-    expect(within(views).getByRole('link', { name: /Memory/ })).toBeInTheDocument()
+    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).queryByRole('link', { name: 'Decisions' })).not.toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Learned' })).toBeInTheDocument()
   })
 
-  it('keeps the tab switch on an empty tab', async () => {
+  it('titles the page after the type the sidebar opened', async () => {
+    mount('/knowledge/definitions?kind=Model')
+    expect(await screen.findByRole('heading', { name: 'Semantic models' })).toBeInTheDocument()
+  })
+
+  it('keeps the sidebar on an empty list', async () => {
     noDecisions = true
     mount('/knowledge/decisions')
     expect(await screen.findByText('No decisions yet')).toBeInTheDocument()
-    const views = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(views).getByRole('link', { name: /Definitions/ })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
   })
 })

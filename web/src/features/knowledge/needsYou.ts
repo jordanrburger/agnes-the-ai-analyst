@@ -14,7 +14,7 @@ const STALE_MS = 5 * 60_000
 
 export type KnowledgeNeeds = Partial<Record<KnowledgeTabId, number>>
 
-function useKnowledgeData() {
+export function useKnowledgeData() {
   const router = useRouter()
   const context = router.options.context as { bootstrap?: Bootstrap; api?: ApiClient } | undefined
   const bootstrap = context?.bootstrap

@@ -1,3 +1,4 @@
+import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -52,7 +53,7 @@ import {
   metaLine,
   type KnowledgeMemoryRow,
 } from '../../features/knowledge/memoryGroups'
-import { KNOWLEDGE_HEADER, knowledgePath, useKnowledgeViews } from '../../features/knowledge/tabs'
+import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 
 interface KnowledgeMemorySearch {
@@ -93,7 +94,7 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
   },
   textColumn(
     'area',
-    'Area',
+    'Subject',
     (row: KnowledgeMemoryRow) => row.areas.join(', ') || NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
@@ -103,7 +104,6 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
 ]
 
 function KnowledgeMemoryRoute() {
-  const knowledgeViews = useKnowledgeViews('memory')
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => knowledgeMemoryApi(api), [api])
   const search = Route.useSearch()
@@ -162,8 +162,8 @@ function KnowledgeMemoryRoute() {
 
   return (
     <IndexPage
-      header={KNOWLEDGE_HEADER}
-      viewsModel={knowledgeViews}
+      header={knowledgeHeader('memory')}
+      nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       notice={
         <>

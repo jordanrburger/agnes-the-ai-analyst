@@ -20,7 +20,7 @@ import { definitionReportTarget } from './DefinitionBody'
 import { memoryReportTarget } from './MemoryBody'
 import type { DefinitionRow } from './definitions'
 import { knowledgeStatus } from './KnowledgeStatus'
-import type { KnowledgeMemoryRow } from './memoryGroups'
+import { layerOf, type KnowledgeMemoryRow } from './memoryGroups'
 import { useMemoryActions, type MemoryActions } from './memoryActions'
 import { pageActions, ReportFooter, type ReportOpener } from './panelParts'
 import type { ReportTarget } from './report'
@@ -37,6 +37,7 @@ import {
 } from './topics'
 import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
+import { subjectHref } from './KnowledgeNav'
 import './KnowledgeHome.css'
 
 type PackageRef = { slug: string; name: string; href: string }
@@ -94,7 +95,7 @@ export function topicHeader(
 ): DetailHeader {
   const mark = topicMark(t)
   const owners = topicOwners(t)
-  const meta = ['Topic', t.area, agreedLine(t), owners.length ? `Owner ${owners.join(', ')}` : null]
+  const meta = ['Topic', agreedLine(t), owners.length ? `Owner ${owners.join(', ')}` : null]
     .filter(Boolean)
     .join(' · ')
   return {
@@ -102,6 +103,7 @@ export function topicHeader(
     subtitle: meta,
     status: mark ? knowledgeStatus(mark) : undefined,
     back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
+    crumbs: t.area ? [{ href: subjectHref(t.area), label: t.area }] : undefined,
     ...pageActions({
       onAsk: () => askAgnes(`Tell me what we know about ${t.name}.`),
       report,
@@ -359,6 +361,7 @@ const memoryRow = (base: string, r: KnowledgeMemoryRow, detail: string) => (
     href={selHref(base, topicItemKey.memory(r.item.id))}
     title={r.title}
     detail={detail}
+    note={layerOf(r.item)}
     mark={markOf(r.mark)}
   />
 )
@@ -467,6 +470,11 @@ export function topicSections(
           From <SourceChips base={base} sources={[use.source, ...use.rules.map((r) => r.source)]} />
           {use.agreed ? null : <span> Nobody has agreed it yet.</span>}
         </p>
+        <p className="topic-uses__bind">
+          {use.agreed
+            ? 'Binding: agents follow this over anything they learned or read in documents, and cite it in their answers.'
+            : 'Agents use this for now and say it is not agreed yet.'}
+        </p>
       </div>
     ) : (
       <div className="topic-uses topic-uses--none">
@@ -562,7 +570,7 @@ export const NO_AREA = '—'
 export function topicAside(t: Topic, all: readonly Topic[]): DetailSection[] {
   const owners = topicOwners(t)
   const facts = [
-    { label: 'Area', value: t.area ?? NO_AREA },
+    { label: 'Subject', value: t.area ?? NO_AREA },
     ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),
     ...(t.aliases.length
       ? [{ label: 'Also called', value: t.aliases.slice(0, 6).join(', ') }]

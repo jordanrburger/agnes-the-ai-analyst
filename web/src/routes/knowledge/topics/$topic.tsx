@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useCuratorReview } from '../../../features/knowledge/curatorReview'
 import { useDecisionRights } from '../../../features/knowledge/decisionRights'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
@@ -32,6 +33,7 @@ function TopicRoute() {
   return (
     <DetailPage<Topic>
       query={query}
+      nav={knowledgeNav(api, bootstrap)}
       header={(t) => topicHeader(t, report.open, { canRecord: rights.canRecordIn(t.area) })}
       sections={(t) => topicSections(t, { actions, report: report.open, usedFor, review })}
       aside={(t) => topicAside(t, topics)}

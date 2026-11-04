@@ -1,17 +1,22 @@
 ### Added
 - **Knowledge, one place for what Agnes knows, behind a new switch (off by default).** With
   `features.knowledge_enabled` on, the menu gets a single Knowledge row that replaces Library and Decisions.
-  Its home has a search that pins the matching topic and what agents use and asks Agnes when nothing matches;
-  for admins and curators, a count of agreed, waiting, not reviewed, conflicting, out-of-date and ownerless
-  topics that each open the filtered list; Conflicts and Out of date; a map of topics and the data they use next to
-  the sources Agnes reads; and the most used topics. A topic gathers
+  Every Knowledge page shares one sidebar: a jump box for subjects and topics; Home, Needs review (with a count of
+  what waits on you), Browse everything and Map; By type (Definitions, Decisions, Learned, Ready answers, Semantic
+  models); a Subjects tree (Finance, Sales…) that opens each subject's topics; and Sources (Data, Documents, People
+  and projects). On a phone the sidebar folds behind a Browse Knowledge button. Home has a search that pins the
+  matching topic and asks Agnes when nothing matches, the topics to start with, what changed recently and, for
+  curators, the health of agreed knowledge. Needs review lists conflicts, decisions to confirm, open questions you can
+  answer, definitions you own that need a look and learned items to review. A topic gathers
   everything about one business concept on one page: what agents use, a side-by-side card when two items
   disagree (curators can settle it there), the definition, decisions, what Agnes learned, ready answers and the
-  data that uses it; items open in a side panel on the topic. The header says who agreed it, when, and who owns
-  it; what agents use names its sources, and falls back to the definition marked "Not agreed yet". Record a
+  data that uses it; items open in a side panel on the topic. A breadcrumb leads back to its subject, and the
+  header says who agreed it, when, and who owns it; what agents use names its sources, says agents follow it over
+  what they learned or read in documents, and falls back to the definition marked "Not agreed yet". Learned items
+  say who they apply to: Company, Group or Just you. Record a
   decision sits in the topic's menu and in ⌘K, opens with the area filled in, and points to an open request on
-  the same question. Everything lists All, Topics, Definitions, Decisions, Memory, Data and Documents in one tab
-  row; the Library's data and files become its Data and Documents tabs. ⌘K lists matching topics first.
+  the same question. The Library's data and files open as Knowledge's Data and Documents. ⌘K lists matching topics
+  first.
   Old Decisions, Memory and Semantic layer index links open the matching list with their search kept. Off:
   nothing changes. Documented in `docs/feature-flags.md`.
 - `GET /api/knowledge/topics` (behind the `knowledge` switch, 404 while off; people only). Topics are built once

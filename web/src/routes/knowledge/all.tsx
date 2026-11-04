@@ -1,3 +1,4 @@
+import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -24,7 +25,7 @@ import { kindInfo } from '../../features/knowledge/definitions'
 import { useMemoryActions } from '../../features/knowledge/memoryActions'
 import { useCuratorReview } from '../../features/knowledge/curatorReview'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
-import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
+import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
@@ -182,7 +183,11 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
 
 const FACETS: Facet<AllRow>[] = [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
-  { key: 'area', label: 'Area', values: (row) => (row.href ? [] : [row.area ?? 'No area yet']) },
+  {
+    key: 'area',
+    label: 'Subject',
+    values: (row) => (row.href ? [] : [row.area ?? 'No subject yet']),
+  },
   {
     key: 'status',
     label: 'Status',
@@ -193,7 +198,6 @@ const FACETS: Facet<AllRow>[] = [
 function AllRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const views = useKnowledgeViews('all')
   const { rows, data, api, bootstrap } = useRows()
   const [selection, setSelection] = useState<FacetSelection>({})
   const report = useReportOrAsk(api)
@@ -218,8 +222,8 @@ function AllRoute() {
     })
   return (
     <IndexPage
-      header={KNOWLEDGE_HEADER}
-      viewsModel={views}
+      header={knowledgeHeader('all')}
+      nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       search={{
         label: 'Search everything',

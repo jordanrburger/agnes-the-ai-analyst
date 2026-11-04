@@ -134,14 +134,14 @@ function mount(path: string, knowledge: boolean) {
 }
 
 describe('Library polish behind the knowledge switch', () => {
-  it('opens on the Data tab of Everything and lists every file on Documents', async () => {
+  it('opens on Data inside Knowledge and lists every file on Documents', async () => {
     const router = mount('/library', true)
-    await screen.findByRole('heading', { name: 'Everything' })
+    await screen.findByRole('heading', { name: 'Data' })
     expect(screen.queryByText('Report 0')).not.toBeInTheDocument()
-    await userEvent.click(screen.getAllByRole('link', { name: /^Documents/ })[0]!)
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    await userEvent.click(within(nav).getByRole('link', { name: 'Documents' }))
     expect(await screen.findByText('Report 6')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ view: 'files' })
-    expect(screen.getAllByRole('link', { name: /^Topics/ }).length).toBeGreaterThan(0)
   })
 
   it('leaves the All list uncapped with the switch off', async () => {
@@ -152,7 +152,7 @@ describe('Library polish behind the knowledge switch', () => {
 
   it('leaves the map to the Knowledge home and links back to it', async () => {
     mount('/library', true)
-    expect(await screen.findByRole('heading', { name: 'Everything' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Data' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Knowledge/ })).toHaveAttribute('href', '/knowledge')
     expect(screen.queryByText('What Agnes knows')).not.toBeInTheDocument()
   })
