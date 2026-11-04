@@ -3369,14 +3369,13 @@ CATALOG: dict[str, AuditEvent] = {
         "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
     # Standalone fact-graph trigger — build the graph over an already-indexed
-    # corpus, no crawl required. Mirrors sweep_triggered's own "handler
-    # writes nothing itself; fallback middleware emits this" posture
-    # (src/audit_posture.py).
+    # corpus, no crawl required.
     "sharepoint_facts.extraction_triggered": AuditEvent(
         "sharepoint_facts.extraction_triggered",
         "mutation",
         "An admin manually triggered a standalone SharePoint fact-extraction pass for one connection "
-        "(POST .../facts-extract).",
+        "(POST .../facts-extract). A re-read or a trial on named documents also records mode, documents, "
+        "estimated_cost_usd and cost_basis in params.",
     ),
     # -- read-only view-as (app/auth/view_as.py) ---------------------------
     # Both rows are attributed to the VIEWER and name the target in

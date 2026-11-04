@@ -134,7 +134,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from cli.client import api_get, api_patch, api_post
+from cli.client import api_get, api_patch, api_post, error_detail_object
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
@@ -429,6 +429,13 @@ def facts_extract(
         help="Hard ceiling for this one run, seconds (0 = unbounded). Default: the configured "
         "extraction.facts.run_timeout_s.",
     ),
+    reread: bool = typer.Option(
+        False,
+        "--reread",
+        help="Read again every document extracted under an older model, prompt or ontology. Shows the document "
+        "count and estimated cost, then asks before starting.",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="With --reread: start without asking, after showing the count."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
@@ -448,6 +455,9 @@ def facts_extract(
     ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
+
+    With ``--doc-id`` it runs while ``extraction.facts.enabled`` is off, and
+    reads only those documents. With ``--reread`` it needs the switch on.
     """
     payload: dict = {}
     if doc_id:
@@ -455,10 +465,22 @@ def facts_extract(
     if timeout_s is not None:
         payload["timeout_s"] = timeout_s
 
-    resp = api_post(
-        f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
-        json=payload or None,
-    )
+    url = f"/api/admin/sharepoint/connections/{connection_id}/facts-extract"
+    if reread:
+        payload["reread"] = True
+    resp = api_post(url, json=payload or None)
+    if reread and resp.status_code == 409:
+        detail = error_detail_object(resp) or {}
+        if detail.get("error") == "facts_reread_confirmation_required":
+            documents = int(detail.get("documents") or 0)
+            typer.echo(detail.get("message"))
+            if not documents:
+                return
+            cost = detail.get("estimated_cost_usd")
+            typer.echo(f"Estimated cost: {'unknown, no cost history yet' if cost is None else f'${cost:.2f}'}")
+            if not yes and not typer.confirm(f"Read {documents} documents?"):
+                raise typer.Exit(1)
+            resp = api_post(url, json={**payload, "confirm_documents": documents})
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
@@ -1761,6 +1783,8 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
+    if facts.get("facts_stop"):
+        return f" · [bold yellow]{n} left, limit reached[/bold yellow]"
     state = "continuing" if facts.get("facts_pass_running") else "not running"
     return f" · {n} backlog, {state}"
 
@@ -1890,6 +1914,9 @@ def _print_provider_limit_conditions(conditions: Optional[List[Dict[str, Any]]])
 
 def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     _print_provider_limit_conditions(body.get("conditions"))
+    spend_cap = body.get("facts_spend_cap") or {}
+    if spend_cap.get("status") not in (None, "off"):
+        _console.print(terminal_text(spend_cap.get("message")))
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"

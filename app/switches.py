@@ -2272,6 +2272,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_spend_cap",
+        purpose="rollout",
+        introduced="2026-11-04",
+        issue=6500,
+        config_keys=("extraction", "facts", "spend_cap_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A daily spend cap on fact extraction, across every SharePoint connection, set in "
+            "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
+            "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
+            "next day or until an admin raises the number. On with no number set caps nothing, and "
+            "status says so."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),
@@ -2295,7 +2315,8 @@ SWITCHES: tuple[Switch, ...] = (
             "the fact-graph surface off the pass is skipped rather than writing claims no "
             "endpoint would serve. Spreadsheets and CSVs are never sent (deterministic "
             "converters own structured data), and a re-run re-extracts only documents whose "
-            "content, model, or prompt actually changed."
+            "content changed. A model or prompt change reaches existing documents only through "
+            "a re-read an admin starts."
         ),
     ),
     Switch(

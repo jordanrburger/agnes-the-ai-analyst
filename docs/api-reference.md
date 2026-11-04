@@ -2888,24 +2888,48 @@ this always triggers a real sweep rather than a same-day no-op.
 connection's collections ALREADY hold, without running a crawl first (the
 only way this pass ran before this route existed was chained onto a crawl's
 tail, `maybe_run_after_crawl`, sharing that crawl's own budget). Optional
-JSON body `{doc_ids?, timeout_s?}`: `doc_ids` narrows the pass to specific
-documents (`corpus_file_sources.source_doc_id`), `timeout_s` overrides this
+JSON body `{doc_ids?, timeout_s?, reread?, confirm_documents?}`: `doc_ids` narrows
+the pass to specific documents (`corpus_file_sources.source_doc_id`) and runs with
+`extraction.facts.enabled` off, `timeout_s` overrides this
 run's OWN wall-clock budget (`extraction.facts.run_timeout_s`, default 3600s,
-0 = unbounded — never the crawl's `extraction.timeout_s`). Enqueues
-`{"connection_id": connection_id, ["doc_ids"], ["timeout_s"]}` and returns
+0 = unbounded — never the crawl's `extraction.timeout_s`). `reread: true` reads
+again every document extracted under an older model, prompt or ontology: without a matching
+`confirm_documents` it starts nothing and answers `409
+facts_reread_confirmation_required` with `{documents, estimated_cost_usd,
+cost_basis, message}` (`estimated_cost_usd` is `null` with `cost_basis:
+no_history`); sending both `doc_ids` and `reread` is `422
+facts_reread_with_doc_ids`. Enqueues
+`{"connection_id": connection_id, ["doc_ids"], ["timeout_s"], ["reread"], ["max_documents"]}` and returns
 `202 {"job_id", "status"}`; `409 feature_disabled` when the `sharepoint`
 switch is off (router-level gate); `409 facts_extraction_disabled` when
 either of the stage's own two switches (`extraction.facts.enabled`,
 `graph.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
 never gets a job that fails 30+ minutes later in a worker; `409
+facts_spend_cap_reached` while the daily spend cap stops extraction; `409
 facts_extraction_already_running` when one is already queued/running for
 this connection (its own idempotency key, distinct from every other kind's
 — a facts-extraction trigger never dedups against a crawl, an ACL sync or a
 subtree sweep). The `facts_extraction_disabled` body also names the config
 key that is off in `switch` (`extraction.facts.enabled` or `graph.enabled`).
-CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
+CLI: `agnes admin sharepoint facts-extract <connection_id>` (`--doc-id`,
+`--reread`, `--yes`); UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
-renders disabled with that same reason while either switch is off.
+renders disabled with that same reason while either switch is off, and
+**Re-read documents**. No MCP tool starts extraction.
+
+`GET …/extraction/status` adds `facts_older_version_documents`, `facts_stop`
+(`{reason, limit, at, documents_left}` while a pass stopped at its document limit
+with documents left, else `null`) and `facts_spend_cap` (`{status, cap_usd,
+spent_usd, resets_at, blocks_extraction, message}`, `status` one of `off`,
+`no_cap_set`, `under_cap`, `reached`, `unreadable`). The fleet route adds the first
+two per connection and `facts_spend_cap` at the top level. A pass report adds
+`docs_submitted`, `document_limit` and `documents_left`, and `interrupted_reason`
+can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
+(`{documents, new_types, estimated_cost_usd, cost_basis, message}`, or absent or
+`null` when no document is on an older version) comes back from `POST
+/api/admin/semantic-models` for an ontology document, `POST
+/api/admin/ontology/drafts/{draft_id}/save` and `PUT
+/api/admin/prompts/facts-extraction`.
 
 **Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
 …/extraction/facts-config` accepts `exclude_paths`: a list of globs matched

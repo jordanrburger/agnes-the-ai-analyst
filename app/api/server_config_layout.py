@@ -2098,6 +2098,32 @@ FIELDS: dict[str, _Field] = {
         "many files are ingested. 0 means only run after the crawl "
         "finishes.",
     },
+    "extraction.facts.max_documents_per_pass": {
+        "label": "Documents per fact pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "documents",
+        "help": "Most documents one fact pass reads, whatever started it. Past this it "
+        "stops and reports how many are left. 0 means no limit.",
+    },
+    "extraction.facts.spend_cap_enabled": {
+        "label": "Daily spend cap",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "help": "Turns on the daily spend cap below. On with no amount set caps nothing.",
+        "control": "toggle",
+    },
+    "extraction.facts.daily_spend_cap_usd": {
+        "label": "Daily spend cap amount",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
+        "until the next day or until you raise it.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
