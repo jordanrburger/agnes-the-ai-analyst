@@ -3956,6 +3956,16 @@ FIELDS: dict[str, _Field] = {
         "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
         "caching prompts.",
     },
+    "ai.providers": {
+        "label": "AI providers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "More AI companies or gateways next to the one above, each with the model ids it serves; a model "
+        "route or tier that names one of those models runs there. One this instance does not use yet is saved only "
+        "once you confirm it, since customer data goes there. Set each one's key with agnes admin ai-key set "
+        "--provider NAME. Used while Route AI calls by task is on.",
+    },
     "auth.providers": {
         "label": "How people sign in",
         "area": "access",
@@ -5361,7 +5371,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

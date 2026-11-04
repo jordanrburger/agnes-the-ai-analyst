@@ -924,6 +924,16 @@ class LlmRouteRow(BaseModel):
     cascade_only_cost_per_call_usd: float | None
     max_input_tokens: int
     warnings: list[str]
+    provider: str | None = None
+    cascade_provider: str | None = None
+
+
+class LlmProviderStatus(BaseModel):
+    provider: str
+    models: list[str]
+    subprocessor: str
+    key_set: bool | None
+    host_allowed: bool | None
 
 
 class LlmRoutesResponse(BaseModel):
@@ -931,6 +941,36 @@ class LlmRoutesResponse(BaseModel):
     window: str
     tiers: dict[str, str]
     routes: list[LlmRouteRow]
+    providers: dict[str, LlmProviderStatus] = {}
+
+
+def provider_statuses(ai: dict) -> dict[str, dict[str, Any]]:
+    from connectors.llm.providers import named_providers, provider_status
+
+    return {name: provider_status(provider) for name, provider in sorted(named_providers(ai).items())}
+
+
+def _provider_warnings(
+    workload: str, decision: Any, ai: dict, statuses: dict[str, dict[str, Any]], *, enabled: bool
+) -> list[str]:
+    from connectors.llm.providers import providers_listing
+    from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, runtime_enabled
+
+    if not enabled or not statuses:
+        return []
+    listings = [providers_listing(model, ai) for model in (decision.model, decision.cascade_model) if model]
+    if workload in CLAUDE_ONLY_WORKLOADS:
+        return ["provider_not_followed"] if any(listings) else []
+    codes = ["provider_ambiguous"] if any(len(listing) > 1 for listing in listings) else []
+    for name in dict.fromkeys(n for n in (decision.provider, decision.cascade_provider) if n):
+        status = statuses.get(name) or {}
+        if status.get("key_set") is False:
+            codes.append("provider_key_missing")
+        if status.get("host_allowed") is False:
+            codes.append("provider_host_not_allowed")
+        if status.get("provider") in RUNTIME_ONLY_PROVIDERS and not runtime_enabled():
+            codes.append("provider_runtime_off")
+    return list(dict.fromkeys(codes))
 
 
 def _string_map(ai: dict, name: str) -> dict[str, str]:
@@ -974,7 +1014,14 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
     return found
 
 
-def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) -> list[dict[str, Any]]:
+def build_llm_routes(
+    stats: list[dict[str, Any]],
+    ai: dict,
+    *,
+    enabled: bool,
+    statuses: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    statuses = provider_statuses(ai) if statuses is None else statuses
     by_target: dict[tuple[str, str | None], dict[str, Any]] = {
         (s["workload"], s["purpose"]): {**s, "warnings": []} for s in stats
     }
@@ -1054,6 +1101,7 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
             )
         if cost_per_call is not None and cascade_only is not None and cost_per_call > cascade_only:
             warnings.append("cascade_costs_more")
+        warnings.extend(_provider_warnings(workload, decision, ai, statuses, enabled=enabled))
         rows.append(
             {
                 "workload": workload,
@@ -1072,6 +1120,8 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "cascade_only_cost_per_call_usd": cascade_only,
                 "max_input_tokens": row["max_input_tokens"],
                 "warnings": warnings,
+                "provider": decision.provider,
+                "cascade_provider": decision.cascade_provider,
             }
         )
     return rows
@@ -1097,7 +1147,8 @@ def llm_routes(
 
     ai = _load_ai_config_or_none() or {}
     enabled = routing_enabled()
-    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled)
+    statuses = provider_statuses(ai)
+    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled, statuses=statuses)
 
     log_safe(
         user_id=admin.get("id"),
@@ -1112,6 +1163,7 @@ def llm_routes(
         "window": window,
         "tiers": {tier: resolve_tier(tier, ai) for tier in TIERS},
         "routes": rows,
+        "providers": statuses,
     }
 
 

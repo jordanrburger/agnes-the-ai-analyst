@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from urllib.parse import urlparse
 from src.observability.llm_context import llm_context
 
 from .base import StructuredExtractor
+
+logger = logging.getLogger(__name__)
 
 PROVIDER_KINDS: tuple[str, ...] = ("anthropic", "vertex", "openai_compat", "google", "openai")
 PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -102,6 +105,31 @@ def serving_provider(model: str | None, ai_config: dict | None) -> NamedProvider
         names = ", ".join(sorted(provider.name for provider in listing))
         raise ValueError(f"{model} is listed by more than one AI provider in ai.providers ({names}); keep it under one")
     return listing[0] if listing else None
+
+
+def provider_status(provider: NamedProvider) -> dict[str, Any]:
+    key_set: bool | None = None
+    if provider.kind != "vertex":
+        try:
+            from src.repositories import system_secrets_repo
+
+            key_set = bool(system_secrets_repo().has(provider_key_secret(provider.name)))
+        except Exception:
+            logger.warning("could not check the key of AI provider %s in the vault", provider.name, exc_info=True)
+            key_set = False
+    host_allowed: bool | None = None
+    if provider.kind == "openai_compat":
+        from src.orchestrator_security import is_llm_base_url_host_allowed
+
+        base_url = provider.settings.get("base_url")
+        host_allowed = isinstance(base_url, str) and is_llm_base_url_host_allowed(base_url)
+    return {
+        "provider": provider.kind,
+        "models": list(provider.models),
+        "subprocessor": subprocessor_label(provider.identity),
+        "key_set": key_set,
+        "host_allowed": host_allowed,
+    }
 
 
 class ProviderBoundExtractor:

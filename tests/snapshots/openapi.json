@@ -62423,6 +62423,56 @@
         "title": "LlmCostResponse",
         "type": "object"
       },
+      "LlmProviderStatus": {
+        "properties": {
+          "host_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Allowed"
+          },
+          "key_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Set"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "subprocessor": {
+            "title": "Subprocessor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "models",
+          "subprocessor",
+          "key_set",
+          "host_allowed"
+        ],
+        "title": "LlmProviderStatus",
+        "type": "object"
+      },
       "LlmRoutePreviewResponse": {
         "properties": {
           "cached_input_share": {
@@ -62561,6 +62611,17 @@
             ],
             "title": "Cascade Only Cost Per Call Usd"
           },
+          "cascade_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Provider"
+          },
           "cost_per_call_usd": {
             "anyOf": [
               {
@@ -62613,6 +62674,17 @@
           "ok_calls": {
             "title": "Ok Calls",
             "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "purpose": {
             "anyOf": [
@@ -62667,6 +62739,14 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "providers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LlmProviderStatus"
+            },
+            "default": {},
+            "title": "Providers",
+            "type": "object"
           },
           "routes": {
             "items": {
