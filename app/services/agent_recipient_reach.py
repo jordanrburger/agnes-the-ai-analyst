@@ -82,12 +82,13 @@ def _readable_memory_domains(caller_id: str, domain_ids: list[str]) -> frozenset
     return frozenset(d for d in domain_ids if d in granted)
 
 
-def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
+def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool, surface: str = "all"):
     if sees_all:
         return lambda item: True
 
     from app.auth.access import _allowed_ids_for_user
 
+    reader = {"id": caller_id, "credential_surface": surface}
     allowed: dict[str, frozenset[str]] = {}
     for item_type, resource_type in _GRANT_TYPE.items():
         if not any(i["type"] == item_type for i in items):
@@ -96,7 +97,7 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
             if item_type == "table":
                 from src.rbac import get_accessible_tables
 
-                tables = get_accessible_tables({"id": caller_id})
+                tables = get_accessible_tables(reader)
                 allowed[item_type] = frozenset(str(t) for t in (tables or []))
             elif item_type == "memory_domain":
                 allowed[item_type] = _readable_memory_domains(
@@ -105,7 +106,7 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
             elif item_type == "collection":
                 from app.auth.access import accessible_collection_ids
 
-                ids = accessible_collection_ids({"id": caller_id})
+                ids = accessible_collection_ids(reader)
                 allowed[item_type] = frozenset(str(i) for i in (ids or []))
             else:
                 allowed[item_type] = _allowed_ids_for_user(caller_id, resource_type)
@@ -209,7 +210,12 @@ def _missing_count(agent: dict[str, Any]) -> int:
 
 
 def build_recipient_reach(
-    agent: dict[str, Any], *, caller_id: str, caller_is_admin: bool, viewer: dict[str, Any] | None = None
+    agent: dict[str, Any],
+    *,
+    caller_id: str,
+    caller_is_admin: bool,
+    viewer: dict[str, Any] | None = None,
+    caller_surface: str = "all",
 ) -> dict[str, Any]:
     from src.repositories import users_repo
 
@@ -238,8 +244,12 @@ def build_recipient_reach(
         return out
 
     items = list(built.get("items") or [])
-    visible = _visibility(items, str(caller_id), sees_all=is_owner or caller_is_admin)
-    openable = visible if not is_owner or caller_is_admin else _visibility(items, str(caller_id), sees_all=False)
+    visible = _visibility(items, str(caller_id), sees_all=is_owner or caller_is_admin, surface=caller_surface)
+    openable = (
+        visible
+        if not is_owner or caller_is_admin
+        else _visibility(items, str(caller_id), sees_all=False, surface=caller_surface)
+    )
     has_connections = any(i["type"] == "connection" for i in items)
     openable_sources = _openable_sources(viewer) if has_connections else frozenset()
     states = _connection_states(viewer) if has_connections else {}
