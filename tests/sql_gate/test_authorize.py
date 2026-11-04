@@ -1,8 +1,13 @@
 import pytest
 
 from src.sql_gate import GatePrincipal, Refusal, check_sql, refusal_to_http
-from src.sql_gate.authorization import _FUNCTION_MESSAGE, _FUNCTION_UNKNOWN_LOCALLY_MESSAGE
+from src.sql_gate.authorization import (
+    _FUNCTION_MESSAGE,
+    _FUNCTION_NOT_IN_DUCKDB_MESSAGE,
+    _FUNCTION_UNKNOWN_LOCALLY_MESSAGE,
+)
 from src.sql_gate.catalog_view import CatalogView
+from src.sql_gate.dialect_hints import duckdb_equivalent_hint
 from src.sql_gate.parse import ParsedSql
 
 VIEW = CatalogView(
@@ -139,14 +144,16 @@ def test_functions_refused_for_everyone(sql, admin):
     [
         ("SELECT format_date('%Y', current_date())", "format_date", _FUNCTION_UNKNOWN_LOCALLY_MESSAGE),
         ("SELECT getenv('HOME')", "getenv", _FUNCTION_MESSAGE),
-        ("SELECT format_date('%Y', current_date()) FROM orders", "format_date", _FUNCTION_MESSAGE),
+        ("SELECT format_date('%Y', current_date()) FROM orders", "format_date", _FUNCTION_NOT_IN_DUCKDB_MESSAGE),
+        ("SELECT IFF(id > 0, 'a', 'b') FROM orders", "iff", _FUNCTION_NOT_IN_DUCKDB_MESSAGE),
         ("SELECT * FROM external_query('c', 'select 1')", "external_query", _FUNCTION_MESSAGE),
     ],
 )
-def test_function_refusal_explains_the_local_engine_only_for_a_table_less_scalar_call(sql, name, message):
+def test_function_refusal_tells_a_missing_duckdb_function_from_a_forbidden_one(sql, name, message):
     refusal = _check(sql)
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
-    assert refusal.message == message.format(name=name)
+    hint = "" if message is _FUNCTION_MESSAGE else duckdb_equivalent_hint(name)
+    assert refusal.message == message.format(name=name) + hint
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():

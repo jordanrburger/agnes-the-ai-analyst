@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
+from src.sql_gate.dialect_hints import duckdb_equivalent_hint
 from src.sql_gate.functions import DENIED, function_allowed
 from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 from src.sql_safe import SQL_INTROSPECTION_RE
@@ -26,6 +27,10 @@ _FUNCTION_UNKNOWN_LOCALLY_MESSAGE = (
     "the server's local engine, which has no such function. A remote source's own functions (BigQuery, "
     "Snowflake, Databricks) are available only in a statement that reads one of that source's registered "
     "tables; query registered views by name."
+)
+_FUNCTION_NOT_IN_DUCKDB_MESSAGE = (
+    "The function {name!r} does not exist here: this statement runs on DuckDB, which has no such function. "
+    "Functions from other SQL dialects (Snowflake, BigQuery, Databricks) are not available; rewrite it in DuckDB SQL."
 )
 
 
@@ -109,11 +114,12 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
         if not function_allowed(function.name, function.kind):
             if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
                 return _metadata_refusal()
-            if function.kind == "scalar" and not resolved and function.name.lower() not in DENIED:
+            if function.kind == "scalar" and function.name.lower() not in DENIED:
+                message = _FUNCTION_NOT_IN_DUCKDB_MESSAGE if resolved else _FUNCTION_UNKNOWN_LOCALLY_MESSAGE
                 return Refusal(
                     "sql_function_not_allowed",
                     400,
-                    _FUNCTION_UNKNOWN_LOCALLY_MESSAGE.format(name=function.name),
+                    message.format(name=function.name) + duckdb_equivalent_hint(function.name),
                     subject=function.name,
                 )
             return Refusal(
