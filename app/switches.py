@@ -3412,8 +3412,8 @@ SWITCHES: tuple[Switch, ...] = (
             "An Apps page in the Activity center (`/admin/app-usage`) lists opens, different people and last "
             "opened per app for the window chosen at the top of the page. The optional `days` of `GET "
             "/api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool "
-            "`admin_data_apps_usage` limit the same counts to a period and work whatever this switch says. "
-            "Counts exist only for apps counted by `open_counts`. Off: the page and its menu entry are hidden and the page answers 404. Read on every request."
+            "`admin_data_apps_usage` limit the same counts to a period only while this switch is on. "
+            "Counts exist only for apps counted by `open_counts`. Off: the page and its menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. Read on every request."
         ),
     ),
     Switch(

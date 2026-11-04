@@ -7475,7 +7475,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "app_opens_telemetry", False),
             "hint": (
                 "An Apps page in the Activity center: opens, different people and last opened per app for the "
-                "chosen window. OFF hides the page and its menu entry. Counts exist only for apps counted by "
+                "chosen window. OFF hides the page and its menu entry and ignores the period of the usage API, CLI and MCP "
+                "tool. Counts exist only for apps counted by "
                 "the open_counts switch."
             ),
         },

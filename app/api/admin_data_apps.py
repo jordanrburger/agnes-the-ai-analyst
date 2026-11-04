@@ -22,6 +22,7 @@ from app.api.data_apps import (
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
@@ -199,6 +200,8 @@ def admin_data_apps_usage(
     _admin: dict = Depends(require_admin),
 ) -> AdminUsageResponse:
     _feature_gate()
+    if not switch_value("app_opens_telemetry"):
+        days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps()
     emails = _owner_emails(rows)

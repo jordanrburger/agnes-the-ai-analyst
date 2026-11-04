@@ -1,5 +1,5 @@
 import {
-  FactStrip,
+  KpiTiles,
   TimeRange,
   Timestamp,
   TitleCell,
@@ -106,10 +106,14 @@ export function AppUsageIntro({
   const opened = apps.filter((row) => (row.opens_total ?? 0) > 0).length
   return (
     <>
-      <TimeRange value={window} options={APP_USAGE_OPTIONS} onChange={onWindowChange} />
-      <FactStrip
+      <div className="tw:mb-3 tw:flex tw:items-center tw:justify-between tw:gap-3">
+        <h2 className="tw:m-0 tw:text-xl tw:font-semibold">This window</h2>
+        <TimeRange value={window} options={APP_USAGE_OPTIONS} onChange={onWindowChange} />
+      </div>
+      <KpiTiles
         label="App totals"
-        facts={[
+        columns={3}
+        tiles={[
           {
             label: 'Opens',
             value: count(apps.reduce((sum, row) => sum + (row.opens_total ?? 0), 0)),
