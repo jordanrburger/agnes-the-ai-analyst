@@ -35,9 +35,10 @@ Accepted with it as defaults:
 1. **Order:**
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
-   3. A customer running in collection mode.
-   4. Instances in SharePoint document mode, once ticket 13 is done.
-   5. Declared claims and extraction, later and separately.
+   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later".
+   4. A customer running in collection mode.
+   5. Instances in SharePoint document mode, once ticket 13 is done.
+   6. Other declared claims and extraction, later and separately.
 2. **What must pass before any customer gets it:**
    - Questions 1 to 3 of ticket 07 pass on the rerun.
    - The customer question passes once the entity list is in, including two organisations with the same name staying

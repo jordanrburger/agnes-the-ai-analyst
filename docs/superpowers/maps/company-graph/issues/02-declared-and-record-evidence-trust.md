@@ -30,6 +30,21 @@ claim can only say "this artifact is about that entity". It carries no attribute
 cannot connect two other entities. This is a recommendation; the scope limit is Jordan's
 call, because his example was "entities and connections".
 
+**Update (Jordan, 4 Nov).** "About" links keep this limit and come right after organisations (ticket 10). They need
+artifact anchors and organisation nodes to point at, so they can't come before the record route. Two parts are proposed
+and not built:
+
+- **Match ordinary keywords against the entity list in the reconcile sweep.** The ontology lists only kinds of things, so
+  an agent can't pick an entity from it, and keywords are public lower-case topics, so entities shouldn't be written into
+  them. On the internal instance, about 630 of 1,010 artifacts look migrated (matched on a tag or keyword), and all of
+  those have keywords, so this may cover most of the backfill for free. Keyword quality is untested, so this gets tested
+  first.
+- **An optional entity ID from the agent, for ambiguous names.** Matching can't separate a customer from a vendor with the
+  same name, and the vendor may not be on the list, so ticket 05's "two rows match" rule wouldn't catch it.
+
+How a page maps to an anchor is an open question with the artifact pages work. The proposal is one anchor per artifact,
+quote checks per page version, and a trashed page dropping its claims.
+
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
 come from the record route with no author trust and no tokens. They are rare, though:
