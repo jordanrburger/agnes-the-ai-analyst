@@ -1165,6 +1165,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ai/providers/{name}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Provider Key Status
+         * @description Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
+         *     llm_model_routing switch is on.
+         */
+        get: operations["provider_key_status_api_admin_ai_providers__name__key_get"];
+        /**
+         * Set Provider Key
+         * @description Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
+         *     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
+         *     llm_model_routing switch is on.
+         */
+        put: operations["set_provider_key_api_admin_ai_providers__name__key_put"];
+        post?: never;
+        /**
+         * Remove Provider Key
+         * @description Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
+         *     llm_model_routing switch is on.
+         */
+        delete: operations["remove_provider_key_api_admin_ai_providers__name__key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/analytics/migrate": {
         parameters: {
             query?: never;
@@ -57569,6 +57601,19 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** LlmProviderStatus */
+        LlmProviderStatus: {
+            /** Host Allowed */
+            host_allowed: boolean | null;
+            /** Key Set */
+            key_set: boolean | null;
+            /** Models */
+            models: string[];
+            /** Provider */
+            provider: string;
+            /** Subprocessor */
+            subprocessor: string;
+        };
         /** LlmRoutePreviewResponse */
         LlmRoutePreviewResponse: {
             /** Cached Input Share */
@@ -57612,6 +57657,8 @@ export interface components {
             cascade_model: string | null;
             /** Cascade Only Cost Per Call Usd */
             cascade_only_cost_per_call_usd: number | null;
+            /** Cascade Provider */
+            cascade_provider?: string | null;
             /** Cost Per Call Usd */
             cost_per_call_usd: number | null;
             /** Cost Usd */
@@ -57630,6 +57677,8 @@ export interface components {
             observed_models: string[];
             /** Ok Calls */
             ok_calls: number;
+            /** Provider */
+            provider?: string | null;
             /** Purpose */
             purpose: string | null;
             /** Source */
@@ -57643,6 +57692,13 @@ export interface components {
         LlmRoutesResponse: {
             /** Enabled */
             enabled: boolean;
+            /**
+             * Providers
+             * @default {}
+             */
+            providers: {
+                [key: string]: components["schemas"]["LlmProviderStatus"];
+            };
             /** Routes */
             routes: components["schemas"]["LlmRouteRow"][];
             /** Tiers */
@@ -64710,6 +64766,16 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /**
+         * ProviderKeyStatus
+         * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
+         */
+        ProviderKeyStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Set */
+            set: boolean;
+        };
         /** PublishFileBody */
         PublishFileBody: {
             /** Content System */
@@ -69141,6 +69207,12 @@ export interface components {
          *     be true to repoint a data source that already has registrations.
          */
         ServerConfigUpdateRequest: {
+            /**
+             * Acknowledge Subprocessor
+             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @default false
+             */
+            acknowledge_subprocessor: boolean;
             /**
              * Confirm Connection Change
              * @description Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)
@@ -80389,6 +80461,147 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_key_status_api_admin_ai_providers__name__key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_key_api_admin_ai_providers__name__key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_key_api_admin_ai_providers__name__key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -730,6 +730,16 @@ ignored:
   `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
   that does not cache prompts. A model {{ brand }} already prices cannot be
   given another price.
+- **Named providers** adds AI companies or OpenAI-compatible gateways next to
+  the one above, each named and listing the model ids it serves, for example an
+  OpenAI account for one model or a gateway in your own region. A route or tier
+  that names one of those models runs on that named provider; nothing else
+  moves. It shows while **Route AI calls by task** is on. Each named provider
+  has its own key, set with `agnes admin ai-key set --provider NAME`; it never
+  uses the instance's AI key. A named provider your instance does not use yet
+  receives customer data, so {{ brand }} asks you to confirm it as a new
+  subprocessor before it saves. A gateway's address must also be allowed by
+  whoever runs the server; until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade without a route, a cascade onto a model with no price (while

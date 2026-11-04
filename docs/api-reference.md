@@ -824,6 +824,13 @@ it or the `bigquery` block so the static value applies) moves every BigQuery
 table without a `bq_fqn`; when that would move any table from passthrough to
 service the save answers `409 enforcement_mode_would_widen` with the `tables`,
 writing nothing, until it is resent with `confirm_widen: true`.
+A save whose `ai.providers` holds a named provider whose company or host the
+instance does not use yet (not `ai.provider`, not `chat.llm.provider`, not a
+named provider already saved) answers `409 ai_provider_needs_acknowledgement`
+with `providers` (each `name` and `subprocessor`), writing nothing, until it is
+resent with `acknowledge_subprocessor: true`; the `instance_config.update`
+audit row then lists them under `subprocessors_acknowledged`. See
+[`llm-routing.md`](llm-routing.md#named-providers).
 `POST /api/admin/configure` with `bigquery_project` applies the same check and
 takes the same `confirm_widen`. While another BigQuery enforcement change is
 being saved, a save that changes the data project answers
@@ -3790,6 +3797,26 @@ status|set|clear` (`set` reads the key from a hidden prompt or one line of
 stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
 
 - /api/admin/ai/key
+
+### `/api/admin/ai/providers/{name}/key` — a named AI provider's key
+
+The key of one AI provider under `ai.providers` (see
+[`llm-routing.md`](llm-routing.md#named-providers)): admin-only, write-only vault
+secret `ai/providers/<name>/api_key` (writes need a super admin while super admin
+mode is on). `name` is a provider name (`422 bad_provider_name` otherwise), and every
+method answers `404 llm_model_routing_disabled` while the `llm_model_routing`
+switch is off.
+`GET` → `{set, configured}` (presence only; `configured` says whether
+`ai.providers` names it), `PUT {value}` → `204` (`422` empty, `409
+vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. A key may
+be set before its provider is saved. Calls routed to the provider read the row
+on every build and use nothing else: never `ai/api_key`, `ai.api_key` or the
+environment. The value is never returned or audited (`ai.key.update`,
+`ai.key.read`, with `params.provider`). CLI: `agnes admin ai-key
+status|set|clear --provider NAME`; no MCP tool (vault writes are never
+MCP-exposed).
+
+- /api/admin/ai/providers/{name}/key
 
 ### `/api/admin/slack-secrets` — Slack secret management
 
