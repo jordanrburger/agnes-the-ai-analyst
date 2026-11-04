@@ -2498,6 +2498,15 @@ FIELDS: dict[str, _Field] = {
         "its close button discards it, and before the browser tab closes. Off by default.",
         "control": "toggle",
     },
+    "features.mutation_success_toast": {
+        "label": "Confirm actions with a success message",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
+        "warmup) confirms with a short success message. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
