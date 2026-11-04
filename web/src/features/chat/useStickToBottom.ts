@@ -13,7 +13,8 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     const el = ref.current
     if (!el) return
     const near = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX
-    const ownScroll = revealedAt.current !== null && Math.abs(el.scrollTop - revealedAt.current) <= 1
+    const ownScroll =
+      revealedAt.current !== null && Math.abs(el.scrollTop - revealedAt.current) <= 1
     if (near && !ownScroll) held.current = false
     if (!ownScroll) revealedAt.current = null
     setAtBottom(near)
