@@ -485,8 +485,19 @@ def test_publish_and_gc_claim_serialize_on_the_artifact_row(world):
     with world["engine"].begin() as conn:
         world["assets"].sync_holder(conn, aid, "revision", home_page_id(aid), 77, [sha], strict=True)
         thread.start()
-        time.sleep(0.6)
-        assert thread.is_alive()
+        waiting = False
+        for _ in range(200):
+            waiting = bool(
+                sql(
+                    world,
+                    "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND query ILIKE '%FROM artifacts WHERE id%FOR UPDATE%'",
+                )
+            )
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting and thread.is_alive()
     thread.join(15)
     assert outcome["claim"] is None
     row = asset_row(world, aid, sha)
@@ -745,3 +756,33 @@ def test_a_saturated_stream_limit_answers_503_at_once_and_never_queues(world, cl
     busy = client.get(url)
     assert busy.status_code == 503 and busy.headers["retry-after"] == "2"
     assert client.head(url).status_code == 200
+
+
+def test_a_pending_page_that_attaches_brings_its_saved_asset_refs(world):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    sha = put(world, aid, PNG)
+    copies = world["working_copies"]
+    root = copies.create(
+        working_copy_id="wc-root-1",
+        owner_user_id=OWNER,
+        artifact_id=None,
+        title="Doc",
+        markdown="# Doc",
+        mode="document",
+        base_version=None,
+    )
+    child = copies.create_child(
+        working_copy_id="wc-child-1",
+        owner_user_id=OWNER,
+        parent_working_copy_id=root["id"],
+        planned_page_id="ap_" + "1" * 32,
+        title="Page",
+        markdown=f"# Page\n\n![x](agnes-asset:{sha})\n",
+    )
+    assert child is not None and refs_of(world, aid, sha) == []
+    attached = copies.attach_child(
+        "wc-child-1", OWNER, root_working_copy_id=root["id"], artifact_id=aid, revision=child["revision"], version=1
+    )
+    assert attached is not None
+    assert [r["holder_kind"] for r in refs_of(world, aid, sha)] == ["working_copy"]

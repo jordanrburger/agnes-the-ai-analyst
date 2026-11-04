@@ -787,6 +787,16 @@ def test_a_page_too_large_once_built_is_caught_before_the_home_goes_live(env, pa
     assert _row(root["id"])["artifact_id"] is None
 
 
+def test_a_page_naming_an_unknown_asset_is_caught_before_the_home_goes_live(env, pages_switch):
+    root, kids = _family(env, titles=("Alpha",))
+    marker = "9" * 64
+    assert _save(env, kids[0], markdown=f"# Alpha\n\n![x](agnes-asset:{marker})").status_code == 200
+    refused = _publish(env, root)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "pages_invalid"
+    assert refused.json()["detail"]["pages"][0]["code"] == "unknown_asset"
+    assert _row(root["id"])["artifact_id"] is None
+
+
 def test_adding_a_page_rechecks_both_switches_after_waiting_for_the_owner_lock(env, pages_switch, switch, monkeypatch):
     from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
 

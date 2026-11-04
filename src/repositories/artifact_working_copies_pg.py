@@ -252,6 +252,8 @@ class ArtifactWorkingCopiesPgRepository:
         version: int,
         guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
+        from src.artifacts import asset_refs
+
         with self._engine.begin() as conn:
             if guard is not None:
                 guard(conn)
@@ -284,6 +286,8 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                asset_refs.sync_draft(conn, artifact_id, working_copy_id, asset_refs.draft_hashes(row["markdown"]))
         return dict(row) if row else None
 
     def get(self, working_copy_id: str) -> dict[str, Any] | None:
