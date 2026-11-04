@@ -21,12 +21,16 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   tool calls and errors. An administrator sends older days on purpose with
   `agnes admin ops-export run --days`.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
-  calls and errors, sessions, audit errors, signals, proposals, memory items and
-  checks. They cover the same last days as the totals, so the first run sends a
+  calls and errors, chat turns (how each ended, its call counts and cost),
+  links from failed calls to their turn, sessions, audit errors, signals,
+  proposals, memory items and checks. Turns of private conversations are left
+  out. They cover the same last days as the totals, so the first run sends a
   week of rows too, not the whole retention. An administrator can turn the lists
   off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The model routing snapshot**, while model routing is on: which model each
+  tier and each workload and purpose resolves to, and why.
 - **The name of this instance**, on every row, so rows of different instances
   stay apart.
 
