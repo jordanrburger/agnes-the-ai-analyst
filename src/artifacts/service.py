@@ -111,6 +111,7 @@ from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
 from src.artifacts.revision_links import record as record_links
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
+from src.artifacts.section_edit import prepare_outline, record_outline
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -593,7 +594,12 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     @classmethod
     def _build(
-        cls, content: Any, title: str | None, design_systems: Any = None, design_store: Any = None
+        cls,
+        content: Any,
+        title: str | None,
+        design_systems: Any = None,
+        design_store: Any = None,
+        fallback_design_ref: str | None = None,
     ) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
@@ -618,6 +624,7 @@ class ArtifactsService:
                 design_systems=design_systems,
                 store=design_store,
                 web_editor=cls._web_editor_on(),
+                fallback_design_ref=fallback_design_ref,
             )
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
@@ -768,6 +775,7 @@ class ArtifactsService:
         content_system_ref: Any = None,
         content_system_viewer: str | None = None,
         writing_style_ref: Any = None,
+        fallback_design_ref: str | None = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -802,7 +810,7 @@ class ArtifactsService:
             "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
-            "built": cls._build(content, title, design_systems, design_store),
+            "built": cls._build(content, title, design_systems, design_store, fallback_design_ref),
             "design_change": change,
         }
 
@@ -880,6 +888,7 @@ class ArtifactsService:
         imported: Any = None,
         editor_gate: bool = False,
         summary_source: str | None = None,
+        section_hint: Any = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -920,6 +929,7 @@ class ArtifactsService:
                 keywords=keywords,
                 inherit_keywords=inherit_keywords,
                 summary_source=summary_source,
+                section_hint=section_hint,
             )
         if import_ctx is not None:
             return self._replay_version(
@@ -941,6 +951,15 @@ class ArtifactsService:
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
         revision_links = prepare_links(source_bytes)
+        revision_outline = prepare_outline(
+            source_bytes,
+            document.source_type,
+            section_hint,
+            base_version=base_version,
+            page_id=home_page_id(artifact_id),
+            version_row=lambda number: self.repo.get_version(artifact_id, number),
+            store=self.store,
+        )
         self._check_retention(artifact_id, state)
 
         actor_key = self._actor_key(actor)
@@ -1031,6 +1050,7 @@ class ArtifactsService:
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
                 record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
+                record_outline(conn, artifact_id, home_page_id(artifact_id), number, base_version, revision_outline)
             except ReservationLost as exc:
                 # The upload outlived the grace window and the expiry job
                 # claimed the reservation; its blobs are already on the
@@ -1645,6 +1665,8 @@ class ArtifactsService:
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
+        section_hint: Any = None,
+        revision_title: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1705,7 +1727,7 @@ class ArtifactsService:
             if header_change.kind != "omitted" and header_ref != base.get("design_system_ref"):
                 raise InsufficientLevel("Changing the design system requires Editor access")
         checked = self.validate_version_input(
-            title=title,
+            title=title if title is not None else revision_title,
             note=note,
             summary=summary,
             keywords=keywords,
@@ -1717,8 +1739,9 @@ class ArtifactsService:
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
             design_system_ref=change,
-            design_systems=self._design_repo(content, change),
+            design_systems=self._design_repo(content, change, fallback=section_hint is not None and base),
             design_store=self.store,
+            fallback_design_ref=base.get("design_system_ref") if section_hint is not None else None,
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),
@@ -1771,6 +1794,7 @@ class ArtifactsService:
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
+            section_hint=section_hint,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -4525,8 +4549,10 @@ class ArtifactsService:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
         return self._require_version(artifact_id, int(base_version), servable=True)
 
-    def _design_repo(self, content: Any, change: RefChange) -> Any:
+    def _design_repo(self, content: Any, change: RefChange, fallback: Any = None) -> Any:
         if self._markdown_page(content) and design_header_of(content["markdown"]).kind != "absent":
+            return self.design_systems
+        if fallback and fallback.get("design_system_ref"):
             return self.design_systems
         return self._design_systems_for(change)
 

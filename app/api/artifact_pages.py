@@ -6,8 +6,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
-from app.api.artifacts_models import ArtifactPageLink
 from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
+from app.api.artifacts_models import ArtifactPageLink
 from app.artifacts.access import require_artifacts_enabled
 from app.cursor import MAX_OFFSET
 from src.artifacts.errors import ArtifactError
@@ -256,5 +256,153 @@ class PageLinks(BaseModel):
 def page_links(artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)) -> dict:
     try:
         return svc.links(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+class SectionEntry(BaseModel):
+    id: str
+    ordinal: int
+    level: int
+    heading: str
+    parent_id: str | None = None
+    start: int
+    end: int
+    size: int
+    sha256: str
+    content_sha256: str
+
+
+class SectionFrame(BaseModel):
+    artifact_id: str
+    page_id: str
+    canonical_id: str
+    kind: Literal["home", "page"]
+    version: int
+    head_version: int | None = None
+    head_pinned: bool
+    status: Literal["ok", "no_source", "too_many"]
+    source_sha256: str | None = None
+    parser_version: int
+
+
+class PageOutline(SectionFrame):
+    section_count: int
+    sections: list[SectionEntry]
+
+
+class SectionContent(SectionFrame):
+    section: SectionEntry
+    total_chars: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = None
+    content: str
+
+
+class SectionReplace(BaseModel):
+    expected_sha256: str = Field(min_length=64, max_length=64)
+    markdown: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    note: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
+
+
+class SectionReplaced(BaseModel):
+    artifact_id: str
+    page_id: str
+    canonical_id: str
+    kind: Literal["home", "page"]
+    revision: int
+    published_version: int
+    title: str
+    head_version: int | None = None
+    head_pinned: bool
+    replayed: bool
+    source_sha256: str | None = None
+    section: SectionEntry | None = None
+
+
+def _sections(svc: Any = Depends(_pages)) -> Any:
+    from src.artifacts.section_edit import SectionEditor
+
+    return SectionEditor(svc)
+
+
+@router.get("/{artifact_id}/pages/{page_id}/outline", response_model=PageOutline)
+def page_outline(
+    artifact_id: str,
+    page_id: str,
+    version: int | None = Query(default=None, ge=1),
+    user: Any = Depends(_require_read),
+    editor: Any = Depends(_sections),
+) -> dict:
+    try:
+        return editor.outline(
+            actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, version=version
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/pages/{page_id}/sections/{section_id}", response_model=SectionContent)
+def read_section(
+    artifact_id: str,
+    page_id: str,
+    section_id: str,
+    version: int | None = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    limit: int = Query(default=40000, ge=1, le=200000),
+    user: Any = Depends(_require_read),
+    editor: Any = Depends(_sections),
+) -> dict:
+    try:
+        return editor.read(
+            actor=_actor(user[0], level=user[2]),
+            artifact_id=artifact_id,
+            page_id=page_id,
+            section_id=section_id,
+            version=version,
+            offset=offset,
+            limit=limit,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.put("/{artifact_id}/pages/{page_id}/sections/{section_id}", response_model=SectionReplaced)
+def replace_section(
+    artifact_id: str,
+    page_id: str,
+    section_id: str,
+    body: SectionReplace,
+    user: Any = Depends(_require_read),
+    editor: Any = Depends(_sections),
+) -> dict:
+    from src.artifacts.section_edit import OMITTED
+
+    optional = {
+        name: getattr(body, name)
+        for name in ("title", "summary", "keywords")
+        if name in body.model_fields_set and (getattr(body, name) is not None or name == "summary")
+    }
+    try:
+        return editor.replace(
+            actor=_actor(user[0], level=user[2]),
+            artifact_id=artifact_id,
+            page_id=page_id,
+            section_id=section_id,
+            expected_sha256=body.expected_sha256,
+            markdown=body.markdown,
+            base_version=body.base_version,
+            idempotency_key=body.idempotency_key,
+            note=body.note,
+            title=optional.get("title", OMITTED),
+            summary=optional.get("summary", OMITTED),
+            keywords=optional.get("keywords", OMITTED),
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
