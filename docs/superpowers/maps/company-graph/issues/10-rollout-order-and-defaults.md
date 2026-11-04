@@ -45,6 +45,8 @@ Accepted with it as defaults:
      apart.
    - The source-parity check (ticket 01, condition 8) passes for a real non-admin. A paused admin does not count, because
      some paths ignore the pause.
+   - Type-only graph search on a large record type stays inside the 20 s budget. A 183k-node document type is still over
+     budget, taking 29 to 32 s to time out with anchored claims live, and the cause isn't diagnosed (#6552).
    - The first record claim on an instance with document claims and unbuilt stats does not change reads unexpectedly,
      because stats-backed reads switch on at that point. Tracked on #6500.
 3. **One rollout switch per route**, off by default, turned on for one instance at a time (rule 19).
