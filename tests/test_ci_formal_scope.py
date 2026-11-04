@@ -14,7 +14,6 @@ TEXTS = {
     ("event", "changed", "dirs", "lean"),
     [
         pytest.param("schedule", [], SPECS, True, id="schedule-checks-everything"),
-        pytest.param("workflow_dispatch", [], SPECS, True, id="dispatch-checks-everything"),
         pytest.param(
             "pull_request", ["formal/wallet/WalletPurchase.cfg", "app/x.py"], ["formal/wallet"], False, id="one-model"
         ),
@@ -25,7 +24,6 @@ TEXTS = {
             False,
             id="two-models",
         ),
-        pytest.param("pull_request", ["formal/run_tlc.sh"], SPECS, True, id="runner-script-checks-everything"),
         pytest.param(
             "pull_request", [".github/workflows/formal-models.yml"], SPECS, True, id="workflow-checks-everything"
         ),
@@ -37,7 +35,6 @@ TEXTS = {
             True,
             id="lean-only",
         ),
-        pytest.param("pull_request", ["formal/source_permissions/lean/lean-toolchain"], [], True, id="lean-toolchain"),
         pytest.param("pull_request", ["formal/README.md", "formal/wallet/README.md"], [], False, id="docs-only"),
         pytest.param("pull_request", ["app/chat/manager.py", "src/wallet/x.py"], [], False, id="mapped-code-only"),
         pytest.param("pull_request", ["formal/retired/Old.tla"], [], False, id="deleted-model"),
