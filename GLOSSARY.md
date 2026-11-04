@@ -1618,6 +1618,10 @@ _Avoid_: custom price, price override, price mapping
 An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
 _Avoid_: cost forecast, cost simulation, projection
 
+**Named Provider**:
+An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: secondary provider, extra provider, provider profile, gateway (one kind of Named Provider)
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

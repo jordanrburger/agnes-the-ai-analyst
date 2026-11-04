@@ -188,6 +188,9 @@ wkFacts -> wkAnonymize "Builds its LLM client and retry classification through t
 wkLlmClient -> anthropic "Structured extraction" "HTTPS"
 wkLlmClient -> vertex "Claude on Vertex with application default credentials" "HTTPS"
 wkLlmClient -> openaiCompat "Structured output with progressive fallback" "HTTPS"
+wkLlmClient -> geminiApi "Gemini models on the in-process runtime, with the AI key or a named provider's key" "HTTPS"
+wkLlmClient -> openaiApi "OpenAI models on the in-process runtime, with the AI key or a named provider's key" "HTTPS"
+wkLlmClient -> appState "Reads the AI key and each named provider's key from system_secrets" "SQL"
 wkLlmClient -> apiEgressSafety "Base-URL host allowlist" "in-process"
 wkLlmClient -> apiLlmObservability "One trace per call" "in-process"
 

@@ -458,6 +458,7 @@ flowchart TB
   e_wkFacts -->|"Builds its LLM client and retry classification through the anonymization…"| e_wkAnonymize
   e_wkLlmClient -->|"Structured extraction [HTTPS]"| e_anthropic
   e_wkLlmClient -->|"Claude on Vertex with application default credentials [HTTPS]"| e_vertex
+  e_wkLlmClient -->|"Reads the AI key and each named provider's key from system_secrets [SQL]"| e_appState
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
@@ -3058,6 +3059,8 @@ flowchart LR
   e_entra["Microsoft Entra ID<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_geminiApi["Google Gemini API<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiAudit["Audit log<br/>[Component in role: api: Python]"]
@@ -3158,6 +3161,9 @@ flowchart LR
   e_wkLlmClient -->|"Structured extraction [HTTPS]"| e_anthropic
   e_wkLlmClient -->|"Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkLlmClient -->|"Structured output with progressive fallback [HTTPS]"| e_openaiCompat
+  e_wkLlmClient -->|"Gemini models on the in-process runtime, with the AI key or a named provider's…"| e_geminiApi
+  e_wkLlmClient -->|"OpenAI models on the in-process runtime, with the AI key or a named provider's…"| e_openaiApi
+  e_wkLlmClient -->|"Reads the AI key and each named provider's key from system_secrets [SQL]"| e_appState
   e_wkLlmClient -->|"Base-URL host allowlist [in-process]"| e_apiEgressSafety
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
@@ -3175,7 +3181,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
-  class e_sharepoint,e_entra,e_anthropic,e_vertex,e_openaiCompat external
+  class e_sharepoint,e_entra,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat external
   class e_coordination infra
 ```
 
