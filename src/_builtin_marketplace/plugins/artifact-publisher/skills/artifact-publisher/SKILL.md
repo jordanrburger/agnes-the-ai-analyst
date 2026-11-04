@@ -24,8 +24,8 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, space membership and agent content editing grants |
-| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, page backlinks, space membership and agent content editing grants |
+| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
@@ -209,7 +209,10 @@ Policy blocks every external host:
   files are up to 3.5 MB each; pasting one inline bloats every version and
   can hit the size limit. The full list and recipes: `references/visualizations.md`.
 - Images and any font that is not bundled go in as `data:` URIs; `img-src`
-  accepts only `data:` and `blob:`.
+  accepts only `data:` and `blob:`. Where `artifact_knowledge_spaces` is on,
+  upload images, video and audio as artifact assets and use their
+  `agnes-asset:` markers instead (`references/knowledge-spaces.md`); the
+  CSP allows that artifact's own asset path.
 - Fonts: prefer the bundled families —
   `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.

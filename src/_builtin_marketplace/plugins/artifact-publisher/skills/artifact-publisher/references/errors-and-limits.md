@@ -82,6 +82,27 @@ limits in `design-systems.md`.
   not retry a denied operation through another surface or self-grant access.
   Only the human Artifact owner manages agent content grants.
 
+- `409 upload_in_progress` or `409 asset_deleting` on an upload: wait a moment and
+  send the same file again.
+- `409 asset_not_ready` on a delete: the file is still being uploaded; delete
+  it once `artifact_asset_get` shows it ready. `409 asset_in_use`: a revision
+  still references the file, older retained revisions included. Removing it
+  from the current Page alone does not free it, so tell the user.
+- `asset_quota_exceeded` or `asset_count_exceeded`: the artifact is at its
+  file caps. Check `artifact_asset_list` and tell the user; an admin changes
+  the caps. A conversion that would pass them leaves the Page as it was.
+- A publish refused because the content references an asset that is not
+  stored or not ready: upload the file first, then publish again.
+- `409 section_conflict` on a section edit: read the section again and
+  reapply; do not resend the old text.
+- `422 edited_projection` on import: a readable file in the ZIP was changed;
+  the error names them. Export again or put the files back.
+- `422 archive_invalid` on import: the ZIP is damaged or passes a limit of this
+  instance; a new export does not fix a limit, so report the message.
+- `export_too_large`: the artifact passes the size cap; try `--scope current`.
+- `403 principal_not_supported` on an import: imports need a person's
+  credential, so ask the user to run it.
+
 ## Published space reader and curation
 
 - `404 artifact_space_reader_disabled`: the nested default-off reader
