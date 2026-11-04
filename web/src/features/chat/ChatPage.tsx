@@ -747,9 +747,9 @@ export const ChatPage = ({
     }
   })
   useEffect(() => {
-    if (!lookingForMain || embeddedAgent === null) return
+    if (!lookingForMain || embeddedAgent === null || agents.isPending) return
     let cancelled = false
-    findMainConversation(client, embeddedAgent).then(
+    findMainConversation(client, embeddedAgent, agents.data).then(
       (sessionId) => {
         if (cancelled) return
         setMainLooked(embeddedAgent)
@@ -762,7 +762,7 @@ export const ChatPage = ({
     return () => {
       cancelled = true
     }
-  }, [lookingForMain, embeddedAgent, client])
+  }, [lookingForMain, embeddedAgent, client, agents.isPending, agents.data])
 
   const paneAgentId = panelInParent
     ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))

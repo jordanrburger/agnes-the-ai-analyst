@@ -24,24 +24,20 @@ export const agentLinkOutcome = (
 
 export interface MainConversationClient {
   rail: () => Promise<readonly { session_id: string; agent_id: string; agent_slug: string }[]>
-  mainConversation: (ref: string) => Promise<{ session_id: string }>
+  agents: () => Promise<readonly PickerAgent[]>
   ensureMainConversation: (ref: string) => Promise<{ session_id: string }>
 }
 
 export const findMainConversation = async (
   client: Omit<MainConversationClient, 'ensureMainConversation'>,
   ref: string,
+  agents?: readonly PickerAgent[],
 ): Promise<string | null> => {
-  const rows = await client.rail()
-  const listed = rows.find((row) => row.agent_id === ref)
-  if (listed) return listed.session_id
-  if (!rows.some((row) => row.agent_slug === ref)) return null
-  try {
-    return (await client.mainConversation(ref)).session_id
-  } catch (error) {
-    if (errorStatus(error) === 404 && errorCode(error) === 'conversation_not_found') return null
-    throw error
-  }
+  const [rows, known] = await Promise.all([client.rail(), agents ?? client.agents()])
+  const agent =
+    known.find((a) => a.id === ref) ?? known.find((a) => a.mine === true && a.slug === ref)
+  if (!agent) return null
+  return rows.find((row) => row.agent_id === agent.id)?.session_id ?? null
 }
 
 export const openMainConversation = async (

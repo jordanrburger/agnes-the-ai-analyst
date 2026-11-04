@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { agentLinkOutcome, openMainConversation } from './useAgentLink'
+import type { PickerAgent } from './api'
+import { agentLinkOutcome, findMainConversation, openMainConversation } from './useAgentLink'
 import { homeFilesShortfall, seededDraft } from './useBootHandoffs'
 
 describe('boot hand-offs', () => {
@@ -35,23 +36,33 @@ describe('opening the main conversation from a link', () => {
   const failing = (status: number, code: string) =>
     new ApiError(String(status), status, [], { detail: code })
   const clientWith = (
-    get: () => Promise<{ session_id: string }>,
     post: () => Promise<{ session_id: string }>,
     rail: () => Promise<{ session_id: string; agent_id: string; agent_slug: string }[]> = () =>
       Promise.resolve([]),
-  ) => ({ rail, mainConversation: get, ensureMainConversation: post })
+    agents: () => Promise<PickerAgent[]> = () => Promise.resolve([]),
+  ) => ({ rail, agents, ensureMainConversation: post })
 
   it('creates the conversation when there is none yet', async () => {
-    const client = clientWith(
-      () => Promise.reject(failing(404, 'conversation_not_found')),
-      () => Promise.resolve({ session_id: 's2' }),
-    )
+    const client = clientWith(() => Promise.resolve({ session_id: 's2' }))
     await expect(openMainConversation(client, 'sales')).resolves.toBe('s2')
+  })
+
+  it('matches a slug only to an agent the caller owns', async () => {
+    const client = clientWith(
+      () => Promise.resolve({ session_id: 's2' }),
+      () => Promise.resolve([{ session_id: 's1', agent_id: 'bob', agent_slug: 'sales' }]),
+      () =>
+        Promise.resolve([
+          { id: 'bob', slug: 'sales', mine: false },
+          { id: 'own', slug: 'sales', mine: true },
+        ]),
+    )
+    await expect(findMainConversation(client, 'sales')).resolves.toBeNull()
+    await expect(findMainConversation(client, 'bob')).resolves.toBe('s1')
   })
 
   it('falls back to a plain chat when conversations are disabled', async () => {
     const client = clientWith(
-      () => Promise.reject(new Error('unused')),
       () => Promise.reject(new Error('unused')),
       () => Promise.reject(failing(409, 'agent_conversations_disabled')),
     )
