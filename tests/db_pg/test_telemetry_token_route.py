@@ -401,6 +401,7 @@ def test_a_pat_with_no_stored_scope_is_judged_by_its_claim(seeded_app):
     year, grant = timedelta(days=365), timedelta(seconds=1800)
     refused = [
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", year),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", None),
         _unscoped_row_pat("analyst1", "analyst@test.com", "telemetry", timedelta(days=90)),
     ]
     resolved = [
@@ -409,7 +410,7 @@ def test_a_pat_with_no_stored_scope_is_judged_by_its_claim(seeded_app):
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-git:demo", year),
         _unscoped_row_pat("svc1", "svc@test.com", "telemetry", timedelta(days=90)),
     ]
-    assert [_resolve_everywhere(t) for t in refused] == [(None, "pat_scope_forbidden")] * 2
+    assert [_resolve_everywhere(t) for t in refused] == [(None, "pat_scope_forbidden")] * 3
     assert [_resolve_everywhere(t)[1] for t in resolved] == [None] * 4
 
 

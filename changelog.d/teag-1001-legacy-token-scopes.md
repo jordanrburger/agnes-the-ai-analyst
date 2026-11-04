@@ -7,9 +7,11 @@
   request" on every route, and so does a person's `telemetry` token that has an
   expiry, which only `POST /auth/tokens` could mint. A token minted there
   before 2026-10-07 has no stored scope, so its `scope` claim decides: a
-  `data-app-preview:<slug>` claim living longer than the 30-minute preview
-  grant, or a person's `telemetry` claim with an expiry, is refused the same
-  way, and so is every token minted by a refused token. Service-account
+  `data-app-preview:<slug>` claim with no expiry or living longer than the
+  30-minute preview grant, or a person's `telemetry` claim with an expiry, is
+  refused the same way. A token, data-app viewer token, artifact reader
+  credential or agent file link minted from a token whose stored scope is
+  refused is refused too. Service-account
   `telemetry` tokens keep working with or without an expiry, as do tokens from
   `POST /auth/tokens/telemetry` (`agnes telemetry enable`). The rows are not
   revoked or deleted: they stay on the tokens pages and in the audit log, and
@@ -23,7 +25,8 @@
   entries with `scope` `telemetry` that carry `surface` but neither `replaced`
   nor `for_user_id`, and revoke the matching tokens. On a Postgres app-state
   database, this read-only query lists the tokens with a stored scope that
-  the change now refuses (ids and prefixes only): `SELECT p.id, p.prefix, p.user_id, p.name, p.scopes,
+  the change now refuses (ids and prefixes only; not the tokens minted from
+  them): `SELECT p.id, p.prefix, p.user_id, p.name, p.scopes,
   p.expires_at FROM personal_access_tokens p JOIN users u ON u.id = p.user_id
   WHERE p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at >
   now()) AND p.scopes IS NOT NULL AND (p.scopes NOT IN ('general',

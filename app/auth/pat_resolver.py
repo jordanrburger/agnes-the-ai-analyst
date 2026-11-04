@@ -238,10 +238,10 @@ def lineage_refusal(
         row = tokens_repo.get_by_id(token_id)
         if not row or row.get("revoked_at") is not None:
             return "pat_parent_revoked"
-        if row.get("scopes") is not None and row["scopes"] not in _RESOLVABLE_STORED_PAT_SCOPES:
-            return "pat_scope_forbidden"
         if check_expiry and pat_is_expired(row):
             return "pat_parent_expired"
+        if row.get("scopes") is not None and row["scopes"] not in _RESOLVABLE_STORED_PAT_SCOPES:
+            return "pat_scope_forbidden"
     return None
 
 
@@ -363,6 +363,8 @@ def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], pa
     if stored is None:
         claim = payload.get("scope") or ""
         if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
+            if payload.get("exp") is None:
+                return True
             lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
             return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
         if claim != TELEMETRY_SCOPE:

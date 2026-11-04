@@ -7894,9 +7894,10 @@ route was restricted), or a person's `telemetry` token that has an expiry, gets
 `401` "Token scope does not allow this request" on every route; the row stays
 until revoked. A token minted here before its scope was stored has no stored
 scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
-that lives longer than the 30-minute preview grant, or a person's `telemetry`
-claim with an expiry, gets the same `401`, and so does any token minted by a
-refused token.
+with no expiry or one that lives longer than the 30-minute preview grant, or a
+person's `telemetry` claim with an expiry, gets the same `401`. So does a token,
+data-app viewer token, artifact reader credential or agent file link minted
+from a token whose stored scope is refused.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
