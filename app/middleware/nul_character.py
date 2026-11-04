@@ -22,7 +22,6 @@ BODY_SCANNED_PATHS = frozenset(
 )
 BODY_SCAN_LIMIT = 65536
 BODY_TOO_LARGE = {"detail": "Request body is too large.", "error": "body_too_large"}
-_FORM_MEDIA_TYPES = frozenset({"application/x-www-form-urlencoded", "multipart/form-data"})
 _JSON_ESCAPED_NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000", re.IGNORECASE)
 
 
@@ -30,9 +29,11 @@ def body_has_nul(body: bytes, content_type: str) -> bool:
     if b"\x00" in body:
         return True
     media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type == "multipart/form-data":
+        return False
     is_json = media_type == "application/json" or media_type.endswith("+json")
-    is_form = media_type in _FORM_MEDIA_TYPES
-    if not is_form and _JSON_ESCAPED_NUL.search(body) is not None:
+    is_urlencoded = media_type == "application/x-www-form-urlencoded"
+    if not is_urlencoded and _JSON_ESCAPED_NUL.search(body) is not None:
         return True
     return not is_json and b"%00" in body
 
