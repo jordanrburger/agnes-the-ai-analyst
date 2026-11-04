@@ -17,7 +17,7 @@ class ArtifactMediaConversionsPgRepository:
         artifact_id: str,
         page_id: str,
         publish_token: str,
-        revision: int,
+        revision: int | None,
         *,
         converted: int,
         uploaded: int,
@@ -28,7 +28,7 @@ class ArtifactMediaConversionsPgRepository:
             sa.text(
                 "INSERT INTO artifact_media_conversions (artifact_id, page_id, publish_token, revision, converted, "
                 "uploaded, skipped, inline_bytes_removed) VALUES (:artifact, :page, :token, :revision, :converted, "
-                ":uploaded, CAST(:skipped AS jsonb), :removed)"
+                ":uploaded, CAST(:skipped AS jsonb), :removed) ON CONFLICT DO NOTHING"
             ),
             {
                 "artifact": artifact_id,

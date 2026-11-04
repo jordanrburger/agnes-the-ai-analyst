@@ -17,7 +17,7 @@ def upgrade() -> None:
             artifact_id text NOT NULL,
             page_id text NOT NULL,
             publish_token text NOT NULL,
-            revision integer NOT NULL,
+            revision integer,
             converted integer NOT NULL,
             uploaded integer NOT NULL,
             skipped jsonb NOT NULL DEFAULT '{}'::jsonb,

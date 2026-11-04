@@ -13,12 +13,14 @@ import sqlalchemy as sa
 
 from src.artifacts import asset_refs
 from src.artifacts import assets as asset_service
-from src.artifacts.errors import ArtifactError, InvalidContent, InvalidState, NotFound, StorageFailed
+from src.artifacts.errors import ArtifactError, BaseNotHead, InvalidContent, InvalidState, NotFound, StorageFailed
 from src.artifacts.media_scan import (
+    NotConvertible,
     Payload,
     Refused,
     Scan,
     Span,
+    TooManyMedia,
     inspect,
     iter_decoded,
     scan_html,
@@ -120,21 +122,11 @@ class MediaConverter:
             "head_pinned": pinned,
         }
 
-    def _answer(self, artifact_id: str, ref: Any, record: dict | None, *, replayed: bool) -> dict:
+    def _answer(self, artifact_id: str, ref: Any, record: dict, *, replayed: bool) -> dict:
         frame = self._frame(artifact_id, ref)
-        if record is None:
-            return {
-                **frame,
-                "published_version": None,
-                "converted": 0,
-                "uploaded": 0,
-                "skipped": {},
-                "inline_bytes_removed": 0,
-                "replayed": replayed,
-            }
         return {
             **frame,
-            "published_version": int(record["revision"]),
+            "published_version": None if record["revision"] is None else int(record["revision"]),
             "converted": int(record["converted"]),
             "uploaded": int(record["uploaded"]),
             "skipped": dict(record["skipped"] or {}),
@@ -143,6 +135,9 @@ class MediaConverter:
         }
 
     def _replay(self, artifact_id: str, ref: Any, token: str) -> dict | None:
+        record = _repo().get(ref.canonical_id, token)
+        if record is not None:
+            return self._answer(artifact_id, ref, record, replayed=True)
         existing = self.editor._receipt(artifact_id, ref, token)
         if existing is None:
             return None
@@ -153,15 +148,12 @@ class MediaConverter:
                 "This media conversion is still being published",
                 hint="retry with the same idempotency_key in a moment",
             )
-        record = _repo().get(ref.canonical_id, token)
-        if record is None:
-            raise ArtifactError(
-                "conversion_receipt_missing",
-                409,
-                "This idempotency_key already published a revision that was not a media conversion",
-                hint="use a fresh idempotency_key",
-            )
-        return self._answer(artifact_id, ref, record, replayed=True)
+        raise ArtifactError(
+            "conversion_receipt_missing",
+            409,
+            "This idempotency_key already published a revision that was not a media conversion",
+            hint="use a fresh idempotency_key",
+        )
 
     def convert(
         self,
@@ -245,7 +237,20 @@ class MediaConverter:
     def _plan(self, kind: str, text: str, companion: str | None) -> Plan:
         configured = asset_service.limits()
         max_bytes = configured["max_asset_bytes"]
-        scan: Scan = scan_markdown(text) if kind == "markdown" else scan_html(text)
+        cap = media_limits()["max_media_conversions_per_call"]
+        try:
+            scan: Scan = scan_markdown(text, cap * 10) if kind == "markdown" else scan_html(text, cap * 10)
+            side = scan_markdown(companion, cap * 10) if companion is not None else None
+        except NotConvertible as exc:
+            raise ArtifactError(
+                "document_not_convertible",
+                422,
+                f"the page cannot be converted safely because it contains {exc.construct}",
+                hint="rewrite that part of the page, or upload the media and reference it with agnes-asset: markers",
+                extra={"construct": exc.construct},
+            ) from exc
+        except TooManyMedia as exc:
+            raise self._too_many(cap) from exc
         skipped: Counter = Counter(scan.skipped)
         memo: dict[tuple[str, str], Payload | Refused] = {}
 
@@ -263,8 +268,7 @@ class MediaConverter:
             else:
                 primary.append((span, outcome))
         secondary: list[tuple[Span, Payload]] = []
-        if companion is not None:
-            side = scan_markdown(companion)
+        if side is not None:
             skipped.update(side.skipped)
             referenced = {payload.sha256 for _, payload in primary}
             referenced.update(asset_refs.extract(text, strict=False, limit=None))
@@ -277,19 +281,30 @@ class MediaConverter:
                 else:
                     skipped["companion_only"] += 1
         plan = Plan(kind, text, companion, primary, secondary, skipped)
-        cap = media_limits()["max_media_conversions_per_call"]
         if plan.occurrences > cap:
-            raise ArtifactError(
-                "too_many_media",
-                413,
-                f"the page has {plan.occurrences} inline media to convert, over the limit of {cap} per call",
-                hint="split the page, or raise artifacts.limits.max_media_conversions_per_call in /admin/server-config",
-            )
+            raise self._too_many(cap)
         return plan
+
+    @staticmethod
+    def _too_many(cap: int) -> ArtifactError:
+        return ArtifactError(
+            "too_many_media",
+            413,
+            f"the page has more inline media than the limit of {cap} per call",
+            hint="split the page, or raise artifacts.limits.max_media_conversions_per_call in /admin/server-config",
+        )
 
     def _existing_refs(self, plan: Plan) -> list[str]:
         if plan.kind == "markdown":
-            return asset_refs.draft_hashes(plan.text) or []
+            found = asset_refs.draft_hashes(plan.text)
+            if found is None:
+                raise ArtifactError(
+                    "document_not_convertible",
+                    422,
+                    "the page cannot be converted safely because its Markdown is nested too deeply",
+                    extra={"construct": "deeply nested Markdown"},
+                )
+            return found
         return asset_refs.extract(plan.text, strict=False, limit=None)
 
     def _preflight(self, artifact_id: str, plan: Plan) -> None:
@@ -370,14 +385,36 @@ class MediaConverter:
                 "Another revision of this page is being published",
                 hint="retry in a moment with the same idempotency_key",
             )
-        if base_version < 1 or base_version > live:
+        if base_version < 1:
             raise InvalidContent("The base version does not exist")
+        if base_version > live:
+            raise BaseNotHead(
+                f"base_version v{base_version} is ahead of the newest revision v{live}",
+                hint="re-read the current head and convert against that version",
+                extra={"head_version": live, "base_version": base_version},
+            )
         self.artifacts._refuse_stale_base(int(base_version), int(live))
         row = self.editor._row(artifact_id, ref, live)
         kind, text, companion = self._load(artifact_id, row)
         plan = self._plan(kind, text, companion)
         if plan.occurrences == 0:
-            return {**self._answer(artifact_id, ref, None, replayed=False), "skipped": dict(plan.skipped)}
+            repo = _repo()
+            with repo.engine.begin() as conn:
+                repo.store(
+                    conn,
+                    artifact_id,
+                    ref.canonical_id,
+                    token,
+                    None,
+                    converted=0,
+                    uploaded=0,
+                    skipped=dict(plan.skipped),
+                    inline_bytes_removed=0,
+                )
+            record = repo.get(ref.canonical_id, token)
+            if record is None:
+                raise StorageFailed("The conversion receipt was not recorded")
+            return self._answer(artifact_id, ref, record, replayed=False)
         self._preflight(artifact_id, plan)
         self._upload(actor, artifact_id, plan)
         replacements = [(span.start, span.end, asset_refs.PREFIX + payload.sha256) for span, payload in plan.primary]
@@ -399,7 +436,7 @@ class MediaConverter:
             actor, artifact_id, ref, row, int(live), plan.kind, new_text, new_companion, note, token, receipt
         )
         record = _repo().get(ref.canonical_id, token)
-        if record is None or int(record["revision"]) != int(written["number"]):
+        if record is None or record["revision"] != int(written["number"]):
             raise StorageFailed("The conversion receipt was not recorded")
         return self._answer(artifact_id, ref, record, replayed=False)
 

@@ -5602,15 +5602,16 @@ Inline media conversion (`src/artifacts/media_conversion.py`, scanners in `src/a
 per-page operation: `POST .../pages/{page}/convert-media`. It publishes one new revision or nothing. The scanners return
 exact value spans of media positions only (Markdown image destinations after the Markdown tokenizer confirms they render
 as images, and `img/src`, `video/src`, `video/poster`, `audio/src`, `source/src` in HTML read by a tokenizer of its own so
-the result does not depend on the Python version); script, style, textarea, title and comment text, `a/href`, duplicate
-or malformed attributes and reference definitions are skipped with a reason, and the new text is the old text with only
+the result does not depend on the Python version); script, style, textarea, title and comment text, code, `a/href`, duplicate
+attributes and reference definitions are skipped and counted by reason, markup it cannot classify with certainty refuses
+the whole conversion (`422 document_not_convertible`) before any upload, and the new text is the old text with only
 those spans replaced. A Markdown page patches its source and renders through the normal publish; an HTML page keeps
 `source_type` and its bytes outside the spans, and its Markdown companion is patched only where a payload's hash is
 referenced by the resulting HTML. The plan (positions, decoded sizes and hashes, the replacement ceiling, the distinct
 reference ceiling of the result and an advisory quota check) runs before any upload; payloads are then decoded one at a
 time into an `AssetSpool` and stored with the ordinary upload path. An upload failure publishes nothing and leaves the
 uploaded assets stored under their lease. `base_version` must be the newest revision. The result counts are written to
-`artifact_media_conversions` in the finalize transaction of the revision, keyed by page and publish token, so a retry
+`artifact_media_conversions` in the finalize transaction of the revision (a no-op conversion stores its receipt without a revision), keyed by page and publish token, so a retry
 after a lost response returns the original answer. Earlier revisions keep their inline media; comment anchors resolve as
 they do for any new revision, with no promise beyond that.
 

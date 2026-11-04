@@ -1500,7 +1500,7 @@ class ArtifactMediaConversion(Base):
     artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
     page_id: Mapped[str] = mapped_column(Text, primary_key=True)
     publish_token: Mapped[str] = mapped_column(Text, primary_key=True)
-    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[int | None] = mapped_column(Integer)
     converted: Mapped[int] = mapped_column(Integer, nullable=False)
     uploaded: Mapped[int] = mapped_column(Integer, nullable=False)
     skipped: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))

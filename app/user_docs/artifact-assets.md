@@ -35,7 +35,7 @@ its HTML; media that appears only in its Markdown companion stays inline too.
 
 The conversion is all or nothing: if the page has more media than the admin's per-call limit, would
 pass the limit of distinct files on one page or the artifact's storage limits, nothing is changed and
-nothing is stored. The base version must be the newest revision, so read the page again if someone else
+nothing is stored. The same happens when {{ brand }} cannot tell with certainty how the page would be read, for example a tag that is never closed or an `<svg>` that holds images; the answer names the construct. The base version must be the newest revision, so read the page again if someone else
 published first. Retrying with the same key returns the original answer. Earlier revisions keep their
 inline media, so the artifact's storage grows first and is not released by the conversion.
 

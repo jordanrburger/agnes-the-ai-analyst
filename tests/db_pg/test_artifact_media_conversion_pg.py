@@ -270,7 +270,7 @@ def test_script_strings_comments_links_svg_and_other_types_stay_inline_and_are_c
     saved = _convert(aid, page)
 
     assert saved["converted"] == 1 and saved["uploaded"] == 1
-    assert saved["skipped"] == {"link_target": 1, "unsupported_type": 1}
+    assert saved["skipped"] == {"comment": 1, "raw_text": 2, "link_target": 1, "unsupported_type": 1}
     result = _html(aid, page, 2)
     assert result == html.replace(f'<img src="{_uri(real)}">', f'<img src="{PREFIX}{_sha(real)}">', 1)
     assert result.count(_uri(real)) == 4 and _uri(svg, "image/svg+xml") in result
@@ -575,3 +575,66 @@ def test_two_conversions_from_the_same_base_publish_exactly_one_revision(
     assert isinstance(losers[0]["error"], ArtifactError)
     assert losers[0]["error"].code in {"base_not_head", "publish_in_progress"}
     assert _live_count(aid, page) == 2 and _receipts(aid) == 1
+
+
+def test_an_html_page_keeps_every_byte_outside_the_replaced_values(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    pic = _png(150)
+    html = (
+        "<!DOCTYPE html>\r\n<html lang='cs'>\r\n\t<body>  \r\n<p>P\u0159\u00edli\u0161 \u017elu\u0165ou\u010dk\u00fd</p>\r\n"
+        f"<IMG SRC='{_uri(pic)}'   ALT=x >  \r\n</body>\r\n</html>  "
+    )
+    aid, page = _html_page(c, tok, html, "# Doc\n\ntext\n")
+
+    saved = _convert(aid, page)
+
+    assert saved["converted"] == 1
+    assert _html(aid, page, 2).encode("utf-8") == html.replace(_uri(pic), PREFIX + _sha(pic)).encode("utf-8")
+
+
+def test_a_page_with_markup_that_cannot_be_classified_is_refused_before_any_upload(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    pic = _png(160)
+    html = f'<html><body><img src="{_uri(pic)}"><img "oops"><img src="{_uri(pic)}"></body></html>'
+    aid, page = _html_page(c, tok, html, "# Doc\n\ntext\n")
+
+    with pytest.raises(ArtifactError) as refused:
+        _convert(aid, page)
+
+    assert refused.value.code == "document_not_convertible" and refused.value.status == 422
+    assert "construct" in refused.value.as_dict()
+    assert _assets(aid) == 0 and _live_count(aid, page) == 1 and _receipts(aid) == 0
+
+
+@KINDS
+def test_nothing_to_convert_is_remembered_so_a_retry_after_the_page_changed_answers_the_same(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid, page = _setup(c, tok, kind, "# Plain\n\ntext\n")
+
+    first = _convert(aid, page)
+    url = f"/api/artifacts/{aid}/versions" if page == "home" else f"/api/artifacts/{aid}/pages/{page}/versions"
+    assert c.post(url, json={"markdown": _doc(_png(170)), "base_version": 1}, headers=tok).status_code == 201
+    again = _convert(aid, page)
+
+    assert first["published_version"] is None and first["replayed"] is False
+    assert again["published_version"] is None and again["replayed"] is True and again["converted"] == 0
+    assert _receipts(aid) == 1 and _live_count(aid, page) == 2 and _assets(aid) == 0
+
+
+@KINDS
+def test_a_base_ahead_of_the_newest_revision_is_a_conflict_not_a_validation_error(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid, page = _setup(c, tok, kind, _doc(_png(180)))
+
+    with pytest.raises(ArtifactError) as refused:
+        _convert(aid, page, base=7)
+
+    assert refused.value.code == "base_not_head" and refused.value.status == 409
+    assert refused.value.extra["head_version"] == 1
+    assert _assets(aid) == 0 and _live_count(aid, page) == 1
