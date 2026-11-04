@@ -48,12 +48,12 @@ describe('an upload placeholder in the editor', () => {
 
   it('keeps the width of a resized asset image when it is copied as HTML', () => {
     editor.commands.setContent(`![a](${MARKER}){width=40%}\n`, { contentType: 'markdown' })
-    expect(editor.getHTML()).toContain('width:40%')
+    expect(editor.getHTML()).toMatch(/width:\s*40%/)
   })
 
   it('shows the placeholder text instead of a broken image when the preview fails', () => {
     editor.commands.setContent(`![chart](${MARKER})\n`, { contentType: 'markdown' })
-    const img = editor.view.dom.querySelector('img') as HTMLImageElement
+    const img = editor.view.dom.querySelector('img[alt="chart"]') as HTMLImageElement
     img.dispatchEvent(new Event('error'))
     expect(img.style.display).toBe('none')
     expect(editor.view.dom.textContent).toContain('Image not available: chart')
