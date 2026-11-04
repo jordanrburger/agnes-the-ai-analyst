@@ -201,7 +201,7 @@ class ResizableImageView implements NodeView {
 
 export const ResizableImage = Image.extend<ImageOptions & { artifactId: () => string | null }>({
   addOptions() {
-    return { ...this.parent?.(), artifactId: () => null }
+    return { ...(this.parent?.() as ImageOptions), artifactId: () => null }
   },
 
   addAttributes() {

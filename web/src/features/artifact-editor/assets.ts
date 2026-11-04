@@ -46,18 +46,15 @@ export function mediaKind(type: string): MediaKind | null {
 }
 
 function failure(status: number, text: string): AssetUploadError {
-  let code = ''
-  let message = ''
+  let body: { error?: unknown; message?: unknown } = {}
   try {
-    const parsed = JSON.parse(text) as { detail?: unknown; error?: unknown; message?: unknown }
-    const body = (
-      parsed.detail && typeof parsed.detail === 'object' ? parsed.detail : parsed
-    ) as { error?: unknown; message?: unknown }
-    code = typeof body.error === 'string' ? body.error : ''
-    message = typeof body.message === 'string' ? body.message : ''
+    const parsed = JSON.parse(text) as { detail?: unknown }
+    body = (parsed.detail && typeof parsed.detail === 'object' ? parsed.detail : parsed) as typeof body
   } catch {
-    code = ''
+    body = {}
   }
+  const code = typeof body.error === 'string' ? body.error : ''
+  const message = typeof body.message === 'string' ? body.message : ''
   return new AssetUploadError(message || `The upload failed (HTTP ${status}).`, code)
 }
 
