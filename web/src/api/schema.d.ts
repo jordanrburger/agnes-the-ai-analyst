@@ -42006,6 +42006,9 @@ export interface components {
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+         *
+         *     ``head_version`` is the version readers see now and ``head_pinned`` says
+         *     whether the head is pinned, in which case it is not the new version.
          */
         ArtifactVersionPublished: {
             /** Actions */
@@ -42050,6 +42053,13 @@ export interface components {
             design_system_ref?: string | null;
             /** Finalized At */
             finalized_at?: string | null;
+            /**
+             * Head Pinned
+             * @default false
+             */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
             /** Html Bytes */
             html_bytes?: number | null;
             /** Html Key */
@@ -63066,6 +63076,8 @@ export interface components {
             artifact_id: string;
             /** Canonical Id */
             canonical_id?: string | null;
+            /** Head Pinned */
+            head_pinned?: boolean | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
@@ -63081,6 +63093,8 @@ export interface components {
              * @default 0
              */
             position: number;
+            /** Published Version */
+            published_version?: number | null;
             /** Reader Url */
             reader_url?: string | null;
             /**

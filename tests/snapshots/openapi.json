@@ -18440,7 +18440,7 @@
         "type": "object"
       },
       "ArtifactVersionPublished": {
-        "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.",
+        "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.\n\n``head_version`` is the version readers see now and ``head_pinned`` says\nwhether the head is pinned, in which case it is not the new version.",
         "properties": {
           "actions": {
             "anyOf": [
@@ -18670,6 +18670,22 @@
               }
             ],
             "title": "Finalized At"
+          },
+          "head_pinned": {
+            "default": false,
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
           },
           "html_bytes": {
             "anyOf": [
@@ -78771,6 +78787,17 @@
             ],
             "title": "Canonical Id"
           },
+          "head_pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Pinned"
+          },
           "head_version": {
             "anyOf": [
               {
@@ -78823,6 +78850,17 @@
             "default": 0,
             "title": "Position",
             "type": "integer"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
           },
           "reader_url": {
             "anyOf": [

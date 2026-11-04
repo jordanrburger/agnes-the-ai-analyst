@@ -1049,7 +1049,13 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         resource=pub["id"],
         params={"number": v["number"], "state": v["state"]},
     )
-    return {**v, **svc.reader_urls(pub)}
+    fresh = svc.repo.get(pub["id"]) or pub
+    return {
+        **v,
+        **svc.reader_urls(pub),
+        "head_version": fresh.get("head_version"),
+        "head_pinned": fresh.get("head_mode") == "pinned",
+    }
 
 
 @router.get("/{artifact_id}/versions", response_model=ArtifactVersionsResponse, response_model_exclude_unset=True)

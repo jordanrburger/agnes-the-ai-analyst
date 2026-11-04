@@ -108,6 +108,7 @@ class ArtifactPagesService:
             "title": artifact["title"],
             "kind": "home",
             "head_version": artifact.get("head_version"),
+            "head_pinned": artifact.get("head_mode") == "pinned",
             "latest_version": artifact.get("head_version"),
             "position": -1,
             "trashed_at": None,

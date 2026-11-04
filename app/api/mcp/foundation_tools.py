@@ -12669,7 +12669,8 @@ def register_foundation_tools(
                 timeout=60,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            published = r.json()
+            return _with_pinned_head_notice(published, artifact_id, published.get("number"))
 
     @tool(read_only=True)
     async def artifact_get(artifact_id: str) -> dict:
@@ -13955,6 +13956,18 @@ def register_foundation_tools(
         body = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/spaces")
         return {**body, "source": "server", "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
 
+    def _with_pinned_head_notice(body: dict, artifact_id: str, number: int | None) -> dict:
+        head = body.get("head_version")
+        if body.get("head_pinned") and head is not None and head != number:
+            return {
+                **body,
+                "head_notice": (
+                    f"Readers still see v{head}: the current version is pinned. "
+                    f"Show the new version with: agnes artifact head {artifact_id} latest"
+                ),
+            }
+        return body
+
     def _artifact_page_data(body: dict) -> dict:
         from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
@@ -14079,7 +14092,7 @@ def register_foundation_tools(
                 **({"keywords": keywords} if keywords is not None else {}),
             },
         )
-        return _artifact_page_data(body)
+        return _with_pinned_head_notice(_artifact_page_data(body), artifact_id, body.get("published_version"))
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact Page")
     async def artifact_page_trash(artifact_id: str, page_id: str) -> dict:

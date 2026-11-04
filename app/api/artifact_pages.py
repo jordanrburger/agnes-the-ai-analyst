@@ -28,6 +28,8 @@ class PageItem(BaseModel):
     artifact_id: str
     title: str
     head_version: int | None = None
+    head_pinned: bool | None = None
+    published_version: int | None = None
     latest_version: int | None = None
     position: int = 0
     trashed_at: datetime | None = None
@@ -155,8 +157,11 @@ def publish_page(
     svc: Any = Depends(_pages),
 ) -> dict:
     try:
-        svc.publish(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, **body.model_dump())
-        return svc.get(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+        published = svc.publish(
+            actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, **body.model_dump()
+        )
+        item = svc.get(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+        return {**item, "published_version": published.get("number")}
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
