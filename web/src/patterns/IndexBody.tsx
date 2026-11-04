@@ -34,7 +34,7 @@ declare global {
 export interface Column<T> {
   id: string
   header: ReactNode
-  cell: (row: T) => ReactNode
+  cell: (row: T, shown: ReadonlySet<string>) => ReactNode
   className?: string
   /** Class on the `<th>` — a responsive rule that hides a column by class
       has to reach its header as well as its cells. */
@@ -45,6 +45,25 @@ export interface Column<T> {
   col?: { className?: string; width?: string }
   compact?: 'hide'
   hideBelow?: number
+}
+
+const FLEXIBLE_COLUMN_MIN = 240
+const SELECT_COLUMN_WIDTH = 40
+
+const pixels = (width: string | undefined): number =>
+  width?.endsWith('px') ? Number.parseFloat(width) : 0
+
+function fitToWidth<T>(columns: Column<T>[], width: number, reserved: number): Column<T>[] {
+  if (width <= 0) return columns
+  const kept = [...columns]
+  let fixed = kept.reduce((sum, col) => sum + pixels(col.col?.width), reserved)
+  for (let i = kept.length - 1; i >= 0 && fixed + FLEXIBLE_COLUMN_MIN > width; i--) {
+    const col = kept[i]
+    if (col.compact !== 'hide' || pixels(col.col?.width) === 0) continue
+    fixed -= pixels(col.col?.width)
+    kept.splice(i, 1)
+  }
+  return kept
 }
 
 export interface QuietRowActions<T> {
@@ -319,11 +338,16 @@ export function IndexBody<T>({
 }: IndexBodyProps<T>) {
   const layout = useContext(IndexLayoutContext)
   const compact = compactProp ?? layout.compact
-  const columns = allColumns.filter(
-    (col) =>
-      !(compact && col.compact === 'hide') &&
-      !(col.hideBelow !== undefined && layout.width > 0 && layout.width < col.hideBelow),
+  const columns = fitToWidth(
+    allColumns.filter(
+      (col) =>
+        !(compact && col.compact === 'hide') &&
+        !(col.hideBelow !== undefined && layout.width > 0 && layout.width < col.hideBelow),
+    ),
+    layout.width,
+    (selection ? SELECT_COLUMN_WIDTH : 0) + (rowActions ? pixels(actionsColumn?.col?.width) : 0),
   )
+  const shown = new Set(columns.map((col) => col.id))
   const quietActions = rowActions && typeof rowActions !== 'function' ? rowActions : undefined
   const renderActions = (row: T): ReactNode =>
     typeof rowActions === 'function' ? (
@@ -478,7 +502,7 @@ export function IndexBody<T>({
       )}
       {columns.map((col) => (
         <Table.Cell key={col.id} className={col.className}>
-          {col.cell(row)}
+          {col.cell(row, shown)}
         </Table.Cell>
       ))}
       {rowActions && (
