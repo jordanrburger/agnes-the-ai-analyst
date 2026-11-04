@@ -197,7 +197,7 @@ export function CommentFocus({
               link.resolve(id)
             }}
           >
-            Resolve comment
+            Resolve on publish
           </Button>
         )}
         {applied && resolved === id && (
@@ -205,7 +205,7 @@ export function CommentFocus({
             role="status"
             style={{ alignSelf: 'center', fontSize: 13, color: 'var(--ds-text-muted)' }}
           >
-            Resolved
+            Resolves when you publish
           </span>
         )}
       </div>

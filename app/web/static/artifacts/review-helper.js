@@ -36,8 +36,6 @@
   var script = document.currentScript;
   var ORIGIN = script ? String(script.getAttribute("data-origin") || "") : "";
   if (!ORIGIN) { return; }
-  /* The artifact viewer asks for quieter marks it can keep selected and that
-     a keyboard can reach; the review page keeps its own look. */
   var VIEWER = !!script && script.getAttribute("data-mode") === "viewer";
 
   var MAX_EXACT = 2000;
@@ -416,8 +414,6 @@
     chip = null;
   }
 
-  /* The viewer's "Comment" button sits next to the selection, outside
-     <body> so it never becomes part of the text a quote is matched against. */
   function showChip(quote) {
     hideChip();
     var selection = window.getSelection();

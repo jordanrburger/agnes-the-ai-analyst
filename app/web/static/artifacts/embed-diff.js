@@ -1,4 +1,4 @@
-/* The "what changed" highlight of a side-by-side version comparison.
+/* The "what changed" highlight of the compare modal's side-by-side preview.
  *
  * WHERE THIS RUNS. Appended by the reader host to a version EMBED
  * (/p/{s}/v/{n}/embed?vs={other}) after the last byte of the author's HTML,
@@ -11,8 +11,7 @@
  * #agnes-embed-diff, the texts of THIS version's blocks that the other one
  * does not have. This script finds those blocks in the rendered page and
  * tints them: green on the newer side, red on the older. A small pill
- * bottom-right counts them and steps between them; with ?pill=0 the page
- * that frames it shows the count and steps instead, over postMessage.
+ * bottom-right counts them and steps between them.
  *
  * normalize() MUST stay identical to src/artifacts/visual_diff.py::normalize,
  * and the block tag list to BLOCK_TAGS there: the server computes the keys,

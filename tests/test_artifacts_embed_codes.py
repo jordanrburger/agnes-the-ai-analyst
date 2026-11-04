@@ -63,6 +63,18 @@ def chat_switch(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def viewer_switch(monkeypatch):
+    import app.switches
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    return state
+
+
 @pytest.fixture
 def coordination_reset():
     from app.coordination.factory import reset_coordination_for_tests
@@ -781,3 +793,12 @@ def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, 
 def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))
+
+
+def test_view_codes_need_the_viewer_switch(hosts, live_artifact, viewer_switch):
+    code = _view_code(hosts["main"])
+    viewer_switch["on"] = False
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML))
+    response = hosts["main"].post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [1], "purpose": "view"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"] == "artifact_viewer_disabled"

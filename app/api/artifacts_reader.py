@@ -1882,7 +1882,7 @@ def _menu_tail(
         if at_least(ctx.level, "manage"):
             origin = main_origin()
             if origin:
-                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="") + "#pd-sheet"
+                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
                 from app.artifacts.edit_entry import edit_entry
 
                 entry = edit_entry(request.app, ctx.user, pub, ctx.level) if page is None else None
@@ -1901,6 +1901,7 @@ def _menu_tail(
             manage_query["page_version" if page is not None else "version"] = str(int(number))
         if manage_query:
             manage_url += "?" + urlencode(manage_query)
+        manage_url += "#pd-sheet"
     if copy_path is None:
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
         if number is not None and not head:
@@ -2874,6 +2875,11 @@ def version_embed(
         if redeemed is None:
             return _embed_gate_response(request, share_id, "sign_in")
         ctx, mode = redeemed
+        if mode == "view":
+            from app.switches import switch_value
+
+            if not switch_value("artifact_viewer"):
+                mode = "embed"
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)

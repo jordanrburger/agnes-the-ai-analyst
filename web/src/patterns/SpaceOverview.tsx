@@ -13,9 +13,8 @@ export interface SpaceOverviewItem {
   title: string
   summary?: string | null
   href: string
-  /** A real cover (uploaded or taken from the document); without one the card draws its own. */
   cover?: string | null
-  /** One quiet line under the title, e.g. when it was last updated. */
+  coverSrcSet?: string
   meta?: string
 }
 
@@ -34,7 +33,6 @@ export interface SpaceOverviewProps {
   search: { value: string; onChange: (value: string) => void }
   notice?: string
   more?: { onClick: () => void; busy: boolean }
-  /** One line for someone who can change the Space, with the way to change it. */
   editorNote?: { text: string; action: { label: string; onClick: () => void } }
   onOpen?: (item: SpaceOverviewItem) => void
 }
@@ -58,6 +56,10 @@ function Media({ item }: { item: SpaceOverviewItem }) {
     <img
       className="space-overview__cover"
       src={item.cover}
+      srcSet={item.coverSrcSet}
+      sizes="(max-width: 640px) 100vw, 33vw"
+      width={1200}
+      height={630}
       alt=""
       loading="lazy"
       decoding="async"

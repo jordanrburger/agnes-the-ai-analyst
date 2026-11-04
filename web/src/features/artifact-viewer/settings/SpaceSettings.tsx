@@ -102,11 +102,19 @@ export function SpaceSettings({
   })
   const curationKey = ['artifact-detail', id, 'space-curation']
   const refresh = () =>
-    cache.invalidateQueries({
-      queryKey: KEYS.detail(id),
-      predicate: (query) => query.queryKey[2] !== 'space-curation',
-    })
+    Promise.all([
+      cache.invalidateQueries({
+        queryKey: KEYS.detail(id),
+        predicate: (query) => query.queryKey[2] !== 'space-curation',
+      }),
+      cache.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+    ])
   const chain = useRef<Promise<unknown>>(Promise.resolve())
+  const queue = <T,>(task: () => Promise<T>) => {
+    const queued = chain.current.then(task, task)
+    chain.current = queued.catch(() => undefined)
+    return queued
+  }
 
   const body = (next: Curation): CurationInput => ({
     base_revision: next.revision,
@@ -136,10 +144,17 @@ export function SpaceSettings({
         void refresh()
       }
     }
-    const queued = chain.current.then(run, run)
-    chain.current = queued.catch(() => undefined)
-    return queued as Promise<void>
+    return queue(run)
   }
+  const changeMembers = (task: () => Promise<unknown>) =>
+    queue(async () => {
+      try {
+        await task()
+      } finally {
+        await cache.refetchQueries({ queryKey: curationKey })
+        void refresh()
+      }
+    })
 
   const titles = new Map((members.data?.data ?? []).map((m) => [m.id, m.title]))
   const order: Member[] = curation.data?.members ?? []
@@ -174,15 +189,13 @@ export function SpaceSettings({
     const removed = order[index]
     const title = titles.get(memberId) ?? 'The document'
     try {
-      await client.removeSpaceMember(id, memberId)
-      await cache.invalidateQueries({ queryKey: KEYS.detail(id) })
+      await changeMembers(() => client.removeSpaceMember(id, memberId))
       toast.success(`${title} removed from this space`, {
         action: {
           label: 'Undo',
           onClick: () => {
             void (async () => {
-              await client.addSpaceMember(id, memberId)
-              await cache.invalidateQueries({ queryKey: KEYS.detail(id) })
+              await changeMembers(() => client.addSpaceMember(id, memberId))
               if (locked || !removed) {
                 toast.success(`${title} is back, at the end of the list`)
                 return

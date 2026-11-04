@@ -103,6 +103,7 @@ export function LiveEditor({
   const [localBackup, setLocalBackup] = useState(true)
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
+  const resolveOnPublish = useRef(new Set<string>())
   const [busy, setBusy] = useState(false)
   const publishMemo = useRef<PublishMemo>({
     summary: '',
@@ -735,13 +736,7 @@ export function LiveEditor({
       setPanelOpen(true)
     },
     resolve: (id) => {
-      const thread = threadsShown.find((t) => t.id === id)
-      if (!thread || baseVersion === null) return
-      comments.state.status.mutate({
-        thread,
-        body: { status: 'addressed', addressed_in_version: baseVersion },
-        done: 'Comment resolved',
-      })
+      resolveOnPublish.current.add(id)
     },
   }
   const commentsTab: PanelTab | null =
@@ -1004,6 +999,16 @@ export function LiveEditor({
             setPublishedRevision(saverRef.current?.revision ?? revision)
             setArtifactId(result.artifact_id)
             setBaseVersion(result.version)
+            for (const id of resolveOnPublish.current) {
+              const thread = threadsShown.find((t) => t.id === id)
+              if (!thread) continue
+              comments.state.status.mutate({
+                thread,
+                body: { status: 'addressed', addressed_in_version: result.version },
+                done: 'Comment resolved',
+              })
+            }
+            resolveOnPublish.current.clear()
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
             if (assistantTab) refreshAssistantChat(slotContext)
           }}

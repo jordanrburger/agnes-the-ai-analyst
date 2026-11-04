@@ -1669,6 +1669,11 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
+    if body.purpose == "view":
+        from app.switches import switch_value
+
+        if not switch_value("artifact_viewer"):
+            raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
     for number in numbers:
         version = repo.get_version(pub["id"], number)
         if version is None or version["state"] != "live":

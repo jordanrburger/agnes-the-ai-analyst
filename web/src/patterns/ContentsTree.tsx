@@ -7,15 +7,12 @@ export interface ContentsItem {
   id: string
   label: string
   href?: string
-  /** Opens outside the app, in a new tab (the reader's full map). */
   external?: boolean
   icon?: ReactNode
   meta?: string
-  /** Undefined: listed first, above any group (an artifact's Pages). Null: no group, listed last. */
   group?: string | null
   current?: boolean
   onPath?: boolean
-  /** Another place the current item sits in this structure: shown as a quiet reference, never expanded. */
   alias?: boolean
   locked?: { action?: { label: string; href: string; external?: boolean } }
   children?: ContentsItem[]

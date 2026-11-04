@@ -56,10 +56,10 @@ export function mergeIndex(
           id: item.id,
           title: item.title,
           summary: item.summary,
-          cover:
-            item.cover_url && (item.cover_source === 'author' || item.cover_source === 'extracted')
-              ? `/api/artifacts/${encodeURIComponent(item.id)}/cover?w=480`
-              : null,
+          ...(item.cover_url &&
+          (item.cover_source === 'author' || item.cover_source === 'extracted')
+            ? coverUrls(item.id)
+            : { cover: null }),
           meta: item.updated_at ? `Updated ${formatRelative(item.updated_at)}` : undefined,
           href:
             trail === null
@@ -144,4 +144,9 @@ export function SpaceHome({
       onOpen={(item) => void router.navigate({ href: item.href })}
     />
   )
+}
+
+function coverUrls(id: string) {
+  const base = `/api/artifacts/${encodeURIComponent(id)}/cover`
+  return { cover: `${base}?w=480`, coverSrcSet: `${base}?w=480 480w, ${base} 1200w` }
 }

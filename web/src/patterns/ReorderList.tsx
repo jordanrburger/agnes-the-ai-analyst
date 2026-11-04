@@ -9,7 +9,6 @@ export interface ReorderItem {
   title: string
   href?: string
   icon?: ReactNode
-  /** A control or quiet text at the row's end, before ⋯ (a group field). */
   end?: ReactNode
   menu?: OverflowMenuItem[]
 }
@@ -17,8 +16,6 @@ export interface ReorderItem {
 export interface ReorderListProps {
   label: string
   items: ReorderItem[]
-  /** Moves the item `id` from `from` to `to` (indexes as drawn; `to - from` is the step). Omit to show
-      the list without reordering. */
   onMove?: (from: number, to: number, id: string) => void
   empty?: ReactNode
 }

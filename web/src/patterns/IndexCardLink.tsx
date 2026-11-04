@@ -6,9 +6,7 @@ export interface IndexCardLinkProps {
   description?: ReactNode
   detail?: ReactNode
   media?: ReactNode
-  /** The media band's height in px; 144 unless a denser grid asks for less. */
   mediaHeight?: number
-  /** The media band runs to the card's edges, square-cornered, for a card whose cover is its top. */
   mediaFlush?: boolean
   actions?: ReactNode
   onActivate?: () => void

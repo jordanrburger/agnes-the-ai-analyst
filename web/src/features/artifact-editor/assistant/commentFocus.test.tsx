@@ -23,7 +23,7 @@ describe('CommentFocus', () => {
     render(<CommentFocus link={l} id="c1" applied={false} />)
     expect(screen.getByText('Fixing Dana’s comment')).toBeInTheDocument()
     expect(screen.getByText('Book economy for flights under 6 hours.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Resolve comment' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resolve on publish' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to comment' }))
     expect(l.show).toHaveBeenCalledWith('c1')
   })
@@ -32,12 +32,12 @@ describe('CommentFocus', () => {
     const user = userEvent.setup()
     const l = link()
     render(<CommentFocus link={l} id="c1" applied />)
-    await user.click(screen.getByRole('button', { name: 'Resolve comment' }))
+    await user.click(screen.getByRole('button', { name: 'Resolve on publish' }))
     expect(l.resolve).toHaveBeenCalledWith('c1')
   })
 
   it('offers no Resolve on a comment that is already resolved', () => {
     render(<CommentFocus link={link(false)} id="c1" applied />)
-    expect(screen.queryByRole('button', { name: 'Resolve comment' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resolve on publish' })).not.toBeInTheDocument()
   })
 })
