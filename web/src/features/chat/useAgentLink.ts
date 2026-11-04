@@ -36,6 +36,7 @@ export const findMainConversation = async (
   const rows = await client.rail()
   const direct = rows.find((row) => row.agent_id === ref)
   if (direct) return direct.session_id
+  if (!rows.some((row) => row.agent_slug === ref)) return null
   const known = agents ?? (await client.agents())
   const agent =
     known.find((a) => a.id === ref) ?? known.find((a) => a.mine === true && a.slug === ref)
