@@ -326,6 +326,37 @@ def test_all_evidence_mode_hides_a_subject_with_an_unreadable_anchor(repo):
     assert repo.count_visible_nodes_by_type(scope) == {}
 
 
+def test_facet_menu_under_all_evidence_lists_a_subject_search_hides_with_a_readable_name_only(repo):
+    corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
+    evidence = _evidence(repo, "artifact", _artifact(), name="Acquisition of Northwind", quote="Private quote")
+    repo.add_alias(fact_id=evidence["node"], type="artifact", natural_key="Northwind Ltd", corpus_id=corpus_id)
+    repo.add_claim(
+        fact_id=evidence["node"], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="Readable"
+    )
+    _write_config(True, extra="  visibility_mode: all_evidence\n")
+
+    scope = read_scope_for_user(_user(READER))
+    assert repo.search(scope, type="artifact")["subjects"] == []
+    assert not _visible(repo, scope, evidence["node"])
+
+    menu = repo.facet_top_values_for_collections(scope, [corpus_id], types=["artifact"], limit_per_type=20)
+    assert [item["label"] for item in menu["artifact"]] == ["Northwind Ltd"]
+    typed = repo.facet_top_values_for_collections(scope, [corpus_id], types=["artifact"], limit_per_type=20, q="Acquisition")
+    assert typed.get("artifact", []) == []
+
+
+def test_facet_menu_for_a_partial_admin_leaves_out_unreadable_anchored_subjects(repo):
+    theirs = _evidence(repo, "artifact", _artifact(OWNER, title="Theirs"), name="Theirs", quote="their quote")
+    _evidence(repo, "artifact", _artifact(ADMIN, title="Mine"), name="Mine")
+    scope = read_scope_for_user(_user(ADMIN))
+    assert scope.accessible_collection_ids is None
+    menu = repo.facet_top_values_for_collections(scope, None, types=["artifact"], limit_per_type=20)
+    items = menu.get("artifact", [])
+    assert "Theirs" not in {item["label"] for item in items}
+    assert theirs["node"] not in {item["fact_id"] for item in items}
+
+
 def test_a_name_follows_the_file_not_the_collection(repo):
     readable = _artifact(READER, title="Open note")
     private = _artifact(title="Acquisition of Northwind")

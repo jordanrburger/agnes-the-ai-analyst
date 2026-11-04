@@ -333,3 +333,18 @@ def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
             json={"group_id": "does-not-matter", "resource_type": resource_type, "resource_id": resource_id},
         )
         assert response.status_code in (404, 422), (resource_type, response.status_code, response.text)
+
+
+def test_server_config_says_why_document_mode_blocks_source_anchors(anchored_matrix):
+    import os
+
+    from app.instance_config import reset_cache
+
+    am = anchored_matrix
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    overlay.write_text("graph:\n  enabled: true\n  source_anchors: true\nsharepoint:\n  read_model: document\n")
+    reset_cache()
+    overview = am["http"].get("/api/admin/server-config/overview", headers=_bearer(am["admin_token"])).json()
+    item = next(a for a in overview["attention"] if a["id"] == "source_anchors_document_mode")
+    assert item["target"] == "graph.source_anchors"
+    assert "document" in item["text"]

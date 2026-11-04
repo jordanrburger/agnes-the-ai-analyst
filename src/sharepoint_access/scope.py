@@ -659,7 +659,7 @@ class ReadScope:
     def collection_membership_visible(self, alias: str) -> Sql:
         readable = self.accessible_collection_ids
         if readable is None:
-            return _TRUE
+            return _TRUE if self._anchor_reads.every_kind_all else Sql(not_anchor_sql(f"{alias}.corpus_id"))
         return Sql(
             f"{alias}.corpus_id = ANY(:rs_untiered_collections)",
             {"rs_untiered_collections": sorted(readable - self._tiered_readable_collections)},

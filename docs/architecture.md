@@ -863,6 +863,45 @@ groups match its audience and who is granted one of its memory domains. See
 
 ---
 
+## Source anchors: graph evidence beyond documents
+
+A graph Claim needs a `corpus_file_id`, and every read path decides visibility from
+it. A Claim whose source is a Source Record (an artifact or a table so far) keeps
+those columns by citing a **source anchor**: a `corpus_files` row with no chunks and
+no blob, in a hidden `anchor_<kind>` collection, with the object's id in
+`corpus_file_sources.source_stable_id`. `sha256` holds a hash of the source's fields.
+`anchor` is a word for code; users and admins see **Source Record**. Switch:
+`graph_source_anchors`. Writer: `source_anchors_repo()`, PG-only.
+
+**Read rule (`src/source_anchors.py`, `ReadScope`).** The source decides on every read:
+
+- `SourceAnchorGate` calls each kind's reader and maps the answer to anchor file ids.
+  `ReadScope` then admits a Claim in an anchor collection only through those ids, or
+  through the whole collection when the reader answers "all". `@prepares_source_anchors`
+  runs this before any public `GraphPgRepository` method that takes a `scope` opens a
+  connection, with no connection held while readers run.
+- A reader that raises, or a kind with no reader, returns nothing. The writer refuses a
+  kind with no reader.
+- Anchor collections are removed from every readable set and refuse grants, so a grant
+  to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
+  routes do not see them, including for admins.
+- Names follow the file through `node_alias_file_sources`, never the collection.
+- An admin keeps `unrestricted` and the fast paths only while every anchor collection
+  that exists answers "all".
+- Over `MAX_READABLE_ANCHORS` (10,000, the size the array form was timed at) a caller's
+  anchored Claims are hidden and a warning is logged.
+
+**Off states.** While no anchor collection exists, graph reads are byte-for-byte what
+they were, plus one check for an anchor collection before the read. Once one exists,
+with the switch off or `sharepoint.read_model: document`, anchored Claims are hidden from
+everyone and none can be written. Document mode stays blocked until anchor-only `edges`
+reads fit the time limit there; that read arm is not built.
+
+**Still open.** Nothing fills anchors yet. There is no reconcile sweep, so nothing removes
+an anchor whose source was deleted; the reader already hides it. How a Source Record
+citation reads in chat and on the graph page is unspecified, and the Library evidence
+panel's preview of one reports that the document could not be loaded.
+
 ## Hosted Data Apps
 
 Off by default (`data_apps.enabled`). Lets analysts host their own web
