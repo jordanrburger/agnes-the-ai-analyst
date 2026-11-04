@@ -353,6 +353,21 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
 TELEMETRY_SCOPE = "telemetry"
+_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
+
+
+def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any]) -> bool:
+    stored = record.get("scopes")
+    if stored is None:
+        return False
+    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
+        return True
+    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
+        from src.service_accounts import is_service_account
+
+        return not is_service_account(user)
+    return False
+
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -837,6 +852,8 @@ def resolve_token_to_user(
 
     if pat_is_expired(record):
         return None, "pat_expired"
+    if _stored_scope_refused(record, user):
+        return None, "pat_scope_forbidden"
 
     # Defense-in-depth: stored token_hash must match sha256(bearer JWT).
     # Protects against a forged-but-unrevoked JWT using a stolen signing key.

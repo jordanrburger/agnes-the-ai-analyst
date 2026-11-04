@@ -7888,7 +7888,11 @@ session (a personal access token gets `403`) and returns `201` with the token,
 shown once. `expires_in_days` defaults to 90 and `ttl_seconds` wins over it;
 both are capped at one year, and a token must expire. `scope` is `general`
 (the default) or `bootstrap-analyst` (clamped to at most one hour); any other
-scope, `telemetry` included, is `400`. CLI: `agnes auth token create`.
+scope, `telemetry` included, is `400`. CLI: `agnes auth token create`. A
+personal access token whose stored scope is anything else (minted before this
+route was restricted), or a person's `telemetry` token that has an expiry, gets
+`401` "Token scope does not allow this request" on every route; the row stays
+until revoked.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
@@ -7899,7 +7903,8 @@ once). The scope reaches only the OTLP ingest endpoints, so a leaked copy
 cannot read data. Minting again for the same device revokes the earlier active
 token named `telemetry · <device>`. The device name is stripped of leading
 and trailing spaces; a name that is empty after that, or outside printable
-ASCII, is `422`. A person may hold at most 20 active telemetry tokens; a
+ASCII, is `422`. A person may hold at most 20 active (not revoked, not
+expired) telemetry tokens; a
 request that would add a 21st for a new device answers `409` and mints nothing
 (minting again for an existing device still replaces it). Only a signed-in person's own session or
 personal access token may call it: a telemetry token, a service account or any

@@ -115,7 +115,7 @@ def test_a_service_account_pat_cannot_mint(seeded_app):
     from src.repositories import users_repo
 
     users_repo().create_service_account("svc1", "svc@test.com", "Svc")
-    minted = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="svc", scope="cli-login"))
+    minted = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="svc", scope="general"))
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
     assert r.status_code == 403
     assert [t for t in access_token_repo().list_for_user("svc1") if t["name"].startswith("telemetry")] == []
@@ -295,3 +295,70 @@ def test_a_telemetry_token_minted_by_a_successor_ends_with_the_first_pat(seeded_
         headers={**_bearer(r.json()["token"]), "Content-Type": "application/x-protobuf"},
     )
     assert otlp.status_code == 401
+
+
+def _resolve_everywhere(token):
+    from starlette.requests import Request
+
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/api/catalog/tables", "headers": [], "query_string": b""}
+    )
+    return resolve_token_to_user(
+        None,
+        token,
+        request,
+        allow_data_app_git_scope=True,
+        allow_data_app_preview_scope=True,
+        allow_telemetry_scope=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    ["data-app-preview:demo", "data-app-git:demo", "data-app:demo", "chat", "mcp-oauth", "cli-login", "loadtest"],
+)
+def test_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app, scope):
+    minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope=scope))
+    assert _resolve_everywhere(minted.token) == (None, "pat_scope_forbidden")
+    assert seeded_app["client"].get("/api/catalog/tables", headers=_bearer(minted.token)).status_code == 401
+    assert access_token_repo().get_by_id(minted.id)["revoked_at"] is None
+
+
+def test_an_expiring_telemetry_pat_resolves_only_for_a_service_account(seeded_app):
+    from src.repositories import users_repo
+
+    users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    person = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry"))
+    service = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="t", scope="telemetry"))
+    device = mint_pat(
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="telemetry · old", scope="telemetry", expires_in_days=None),
+    )
+    assert _resolve_everywhere(person.token) == (None, "pat_scope_forbidden")
+    assert _resolve_everywhere(service.token)[0]["id"] == "svc1"
+    assert _resolve_everywhere(device.token)[0]["id"] == "analyst1"
+    for scope in ("general", "bootstrap-analyst"):
+        minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="g", scope=scope))
+        assert _resolve_everywhere(minted.token)[0]["id"] == "analyst1"
+
+
+def test_expired_legacy_telemetry_pats_leave_the_cap(seeded_app):
+    from datetime import UTC, datetime, timedelta
+
+    for n in range(20):
+        access_token_repo().create(
+            id=f"legacy-{n}",
+            user_id="analyst1",
+            name=f"telemetry · legacy-{n}",
+            token_hash=f"h{n}",
+            prefix=f"legacy{n:02d}",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+            scopes="telemetry",
+        )
+    r = seeded_app["client"].post(
+        "/auth/tokens/telemetry", json={"device": "new-laptop"}, headers=_bearer(seeded_app["analyst_token"])
+    )
+    assert r.status_code == 201, r.text
