@@ -51,6 +51,13 @@ describe('spaces in the Artifacts list', () => {
     expect(facet.display?.('s')).toBe('Policies')
   })
 
+  it('keeps naming a chosen space when the results come back empty', () => {
+    const first = rowFacets(null, 'all').find((f) => f.key === 'space')!
+    first.values(row({ spaces: [{ id: 'kept', title: 'Handbook' }] }))
+    const next = rowFacets(null, 'all').find((f) => f.key === 'space')!
+    expect(next.display?.('kept')).toBe('Handbook')
+  })
+
   it('keeps same-named spaces apart in the filter', () => {
     const facet = rowFacets(null, 'all').find((f) => f.key === 'space')!
     const rows = [

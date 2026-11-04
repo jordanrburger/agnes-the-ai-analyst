@@ -60,6 +60,8 @@ export interface TagMatch {
   onTopicMatchChange?: (match: FacetMatch) => void
 }
 
+const spaceTitles = new Map<string, string>()
+
 export function rowFacets(
   me: string | null,
   place: Place,
@@ -67,7 +69,6 @@ export function rowFacets(
   now = new Date(),
   readable = false,
 ): RowFacet[] {
-  const spaceTitles = new Map<string, string>()
   const facets: RowFacet[] = [
     {
       key: 'kind',
@@ -80,11 +81,13 @@ export function rowFacets(
     {
       key: 'space',
       label: 'In space',
-      values: (row) =>
-        (row.spaces ?? []).map((space) => {
+      values: (row) => {
+        if (row.is_space && row.title) spaceTitles.set(row.id, row.title)
+        return (row.spaces ?? []).map((space) => {
           spaceTitles.set(space.id, space.title)
           return space.id
-        }),
+        })
+      },
       display: (id) => spaceTitles.get(id) ?? id,
       multi: true,
     },
