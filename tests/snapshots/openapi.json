@@ -55832,6 +55832,11 @@
             "title": "Connections",
             "type": "array"
           },
+          "decision_function_ready": {
+            "default": true,
+            "title": "Decision Function Ready",
+            "type": "boolean"
+          },
           "skills": {
             "default": 0,
             "title": "Skills",

@@ -3,7 +3,8 @@ import { channelErrorCode } from '../../channels/errors'
 const ERRORS: Record<string, string> = {
   collaborative_sessions_disabled: 'Collaborative Sessions are not turned on here.',
   guard_rails_required: 'Write your guard rails first.',
-  post_to_main_needs_member: 'Only you can carry your view into the main session, from your own message.',
+  post_to_main_needs_member:
+    'Only you can carry your view into the main session, from your own message.',
   artifact_access_not_revoked:
     "Editor access to the session's artifact could not be removed, so nothing changed. Try again.",
   guard_rails_too_long: 'Your guard rails are too long. Keep them under 10,000 characters.',

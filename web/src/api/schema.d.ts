@@ -55473,6 +55473,11 @@ export interface components {
             /** Connections */
             connections?: components["schemas"]["HarnessConnectionOut"][];
             /**
+             * Decision Function Ready
+             * @default true
+             */
+            decision_function_ready: boolean;
+            /**
              * Skills
              * @default 0
              */
