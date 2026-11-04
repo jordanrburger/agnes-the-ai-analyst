@@ -212,6 +212,7 @@ def test_empty_body_and_control_characters_in_the_label_are_refused_before_stora
 
     assert _put(c, tok, aid, b"").status_code == 400
     assert _put(c, tok, aid, _png(4), name="bad\x01name.png").status_code == 400
+    assert _put(c, tok, aid, _png(4), name="   ").status_code == 400
     assert _sql("SELECT 1 FROM artifact_assets WHERE artifact_id = :a", a=aid) == []
 
 
@@ -322,16 +323,16 @@ def test_a_commit_whose_response_was_lost_is_an_idempotent_retry(state_backend, 
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _artifact(c, tok)
     data = _png(30)
-    repo = _repo()
-    real_finalize = repo.finalize
+    repo_class = type(_repo())
+    real_finalize = repo_class.finalize
 
-    def commit_then_lose(*args, **kwargs):
-        real_finalize(*args, **kwargs)
+    def commit_then_lose(self, *args, **kwargs):
+        real_finalize(self, *args, **kwargs)
         raise RuntimeError("connection reset after commit")
 
-    monkeypatch.setattr(repo, "finalize", commit_then_lose)
+    monkeypatch.setattr(repo_class, "finalize", commit_then_lose)
     lost = _put(c, tok, aid, data)
-    monkeypatch.setattr(repo, "finalize", real_finalize)
+    monkeypatch.setattr(repo_class, "finalize", real_finalize)
 
     assert lost.status_code == 503
     row = _row(aid, _sha(data))
@@ -679,7 +680,7 @@ def test_a_reader_and_a_stranger_get_the_same_answer_for_a_known_and_an_unknown_
     from src.repositories import artifacts_repo, users_repo
 
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
-    aid = _artifact(c, tok, visibility="private")
+    aid = _artifact(c, tok)
     data = _png(150)
     sha = _sha(data)
     _upload(aid, data, store)

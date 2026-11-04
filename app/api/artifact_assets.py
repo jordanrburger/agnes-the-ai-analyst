@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 from pydantic import BaseModel
 
 from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
@@ -106,7 +107,7 @@ async def upload_asset(
     user, pub, _level = ctx
     actor_id = human_id(user)
     try:
-        _editor(svc, user, pub)
+        await run_in_threadpool(_editor, svc, user, pub)
         filename = asset_service.clean_filename(request.headers.get("X-Filename"))
         limit = asset_service.limits()["max_asset_bytes"]
         with asset_service.upload_slot():
@@ -125,6 +126,8 @@ async def upload_asset(
                 )
             finally:
                 spool.discard()
+    except ClientDisconnect as exc:
+        raise _translate(ArtifactError("upload_interrupted", 400, "the upload was cut off before it finished")) from exc
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(

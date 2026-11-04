@@ -61,9 +61,11 @@ def clean_filename(raw: str | None) -> str | None:
     except UnicodeEncodeError as exc:
         raise InvalidContent("the filename is not valid Unicode") from exc
     name = raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not name:
+        raise InvalidContent("the filename is empty")
     if len(name) > MAX_FILENAME_CHARS:
         raise InvalidContent(f"the filename is over {MAX_FILENAME_CHARS} characters")
-    return name or None
+    return name
 
 
 def switch_on() -> bool:
