@@ -2140,8 +2140,8 @@ nothing an owner/manager could not already infer from the artifact itself.
 
 ### Visits: time and scroll on public links
 
-With `readership_enabled` on, a public-link reader who has no reader-host
-session is measured as well (TEAG-1394). It has no rollout switch by a
+With `readership_enabled` on, on Postgres app state, a public-link reader who
+has no reader-host session is measured as well (TEAG-1394). It has no rollout switch by a
 deliberate product decision (exception to the repository's rollout rule, to be
 re-confirmed before this leaves `rnd`), so `readership_enabled` is the only
 gate, and deploying turns measuring on for artifacts that already have it on.
@@ -2171,22 +2171,27 @@ visits. An expired but readable artifact is still measured.
   `204` with no body. At each write it re-checks that the artifact exists and is
   not in the bin, the share id, generation and password epoch are unchanged, the
   link is still public and readership is on.
-- **Bounds.** Only a higher `seq` is accepted, at least 2 s after the last
-  accepted report, so a stale report never moves `last_report_at`. Active time
-  is capped at the server's elapsed time since `started_at` plus one report
-  interval; scroll is 0 to 100 and never falls; `interacted` is sticky. The row
+- **Bounds.** Only a higher `seq` is accepted, so a stale report never moves
+  `last_report_at`. Active time is capped at the server's elapsed time since
+  `started_at` plus a fixed 2 s, so an immediate forged first report cannot reach
+  `min_active_seconds`; scroll is 0 to 100 and never falls; `interacted` is sticky. The row
   is inserted by the first report, under `max_new_visits_per_hour` per artifact;
-  above that, or above the per-IP limit, measuring is skipped silently. The
-  labels are frozen from the token.
+  above that, or above the per-IP report limit, measuring is skipped silently.
+  A host gets at most 60 tokens per hour per artifact and then no tag, so one
+  host cannot burn the hourly cap. The
+  labels are frozen from the token. `started_at` is the load, the token's mint
+  time, so a late first report is bounded the same way. The cap is exact under
+  concurrency: the insert branch takes a per-artifact advisory lock.
 - **Script.** `app/web/static/artifacts/engagement.js` adds up intervals on the
   monotonic clock against the idle deadline, starting at load and again after
-  the tab returns or a bfcache restore. Only `isTrusted` input counts, so
-  `present.js`'s synthetic events do not; a scroll event refreshes the idle
-  deadline but does not set `interacted`, because a script can cause one. It
-  scrolls the document unless the document does not scroll; then it measures
+  the tab returns or a bfcache restore. Only `isTrusted` wheel, key, pointer,
+  mouse and touch input refreshes the idle deadline and sets `interacted`, so
+  `present.js`'s synthetic events do not; a scroll event only measures, because
+  a script can cause one. It measures the document unless the document does not scroll; then it measures
   `[data-agnes-scroll-root]` or exactly one scrollable element covering at least
-  half the window, chosen once per load. Several candidates, or presentation
-  mode, report `scroll_mode: none`. It uses no storage.
+  half the window, chosen once per load. Several candidates, a page that does
+  not scroll with `overflow: hidden` on `html` or `body` and no candidate, or
+  presentation mode report `scroll_mode: none`. It uses no storage.
 - **Closing.** The job `artifact-visits-close` runs every minute. One statement
   closes a batch of visits silent for `close_minutes` (`FOR UPDATE SKIP LOCKED`),
   freezes the numbers and sets `webhook_pending` when `active_seconds` reaches
@@ -2199,8 +2204,11 @@ visits. An expired but readable artifact is still measured.
   A second step of the job queues one `artifact-webhook-deliver` per active
   subscribed webhook, then clears `webhook_pending`. A crash between the two
   repeats the delivery with the same `event_id`; it never loses one, so
-  receivers de-duplicate. With readership off or the artifact in the bin, the
-  pending flag is cleared without sending, and a queued delivery is dropped.
+  receivers de-duplicate. The job payload holds only ids: the delivery builds
+  the body from the frozen row at send time, with `ts` set to `closed_at`, so a
+  retry is byte-identical and the queue stores no label or number. With
+  readership off or the artifact in the bin, the pending flag is cleared without
+  sending; a queued delivery is dropped quietly, as it is when the row is gone.
 - **Labels.** The five standard `utm_*` parameters. The first occurrence wins; a
   value over 100 characters or with control characters is dropped. A label names
   a channel, not a person. The script carries labels only to the same artifact's
@@ -2213,10 +2221,16 @@ visits. An expired but readable artifact is still measured.
   visits`. MCP: `artifact_visits`.
 - **Settings.** `artifacts.engagement.idle_seconds` (60), `report_seconds` (15),
   `close_minutes` (15), `min_active_seconds` (10), `max_new_visits_per_hour`
-  (500), read per call. `retention.artifact_visits_days` (365) prunes closed
-  visits in the daily `retention-prune` sweep; `artifact_reads` is not pruned.
+  (500), read per call. `retention.artifact_visits_days` (365) prunes visits in
+  the daily `retention-prune` sweep, by `closed_at`, or `last_report_at` for a
+  visit stranded open; `artifact_reads` is not pruned.
   Purging an artifact removes its visits by foreign key. ZIP transfer does not
   carry them.
+- **Known limits.** Returning to a tab after its visit closed is not counted:
+  the late report is dropped and no new visit starts until a reload. Scroll is
+  the maximum reached in the load, so it keeps a value reached before entering
+  presentation mode, and it never falls when content grows later, which can
+  also make it show more than the person saw.
 
 ### Open counts for every artifact
 

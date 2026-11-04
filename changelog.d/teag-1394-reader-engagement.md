@@ -8,6 +8,6 @@
   when it closes. The numbers are untrusted telemetry from the reader's browser.
   No rollout switch: artifacts that already have Access analytics on start
   measuring on deploy, and their readers see the longer notice "Reads, time and
-  scroll depth are recorded". Closed visits are kept for
+  scroll depth are recorded". Visits are kept for
   `retention.artifact_visits_days`, 365 by default. See `docs/artifacts.md` ->
   *Visits: time and scroll on public links*.

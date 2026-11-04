@@ -1427,7 +1427,8 @@ depth**. Readers see the notice "Reads, time and scroll depth are recorded".
 - A **UTM label** names a channel, such as `utm_content=acme-jana`. Anyone can
   change it and a forwarded link carries the same label, so two people can share
   one label. Do not put an email address in it. Build a link with
-  `agnes artifact utm-link <id> --content acme-jana`, or ask your agent.
+  `agnes artifact utm-link <id> --content acme-jana`, or ask your agent. In the
+  web, use **Create UTM link** in Access analytics.
 - A visit is one load: a reload or another Page is another visit, and the label
   follows links to the same artifact's Pages.
 - A visit ends 15 minutes after the last report. A load with no input, such as a
