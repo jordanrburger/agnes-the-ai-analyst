@@ -413,16 +413,17 @@ _BLOCK_PARSER = MarkdownIt("commonmark")
 def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
     starts = [0, *(m.end() for m in re.finditer(r"\r\n|\r|\n", markdown)), len(markdown)]
     blocks = [
-        (starts[min(t.map[0], len(starts) - 1)], starts[min(t.map[1], len(starts) - 1)])
+        (t.type, starts[min(t.map[0], len(starts) - 1)], starts[min(t.map[1], len(starts) - 1)])
         for t in _BLOCK_PARSER.parse(markdown)
-        if t.type in ("fence", "code_block") and t.map
+        if t.type in ("fence", "code_block", "inline") and t.map
     ]
     out: list[str] = []
     pos = 0
-    for start, end in blocks:
-        out += [_outside_code_spans(markdown[pos:start], fn), markdown[start:end]]
+    for kind, start, end in blocks:
+        block = markdown[start:end]
+        out += [fn(markdown[pos:start]), _outside_code_spans(block, fn) if kind == "inline" else block]
         pos = end
-    out.append(_outside_code_spans(markdown[pos:], fn))
+    out.append(fn(markdown[pos:]))
     return "".join(out)
 
 
@@ -433,7 +434,7 @@ def _outside_code_spans(markdown: str, fn: Callable[[str], str]) -> str:
         spans.append(m.group(0))
         return f"\x00{len(spans) - 1}\x00"
 
-    masked = _CODE_SPAN_RE.sub(_mask, markdown.replace("\x00", "�"))
+    masked = _CODE_SPAN_RE.sub(_mask, markdown.replace("\x00", "\ufffd"))
     return re.sub("\x00([0-9]+)\x00", lambda m: spans[int(m.group(1))], fn(masked))
 
 
