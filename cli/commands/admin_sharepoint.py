@@ -134,7 +134,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from cli.client import api_get, api_patch, api_post, error_detail_object
+from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
@@ -465,13 +465,12 @@ def facts_extract(
     if timeout_s is not None:
         payload["timeout_s"] = timeout_s
 
-    url = f"/api/admin/sharepoint/connections/{connection_id}/facts-extract"
     if reread:
         payload["reread"] = True
-    resp = api_post(url, json=payload or None)
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/facts-extract", json=payload or None)
     if reread and resp.status_code == 409:
-        detail = error_detail_object(resp) or {}
-        if detail.get("error") == "facts_reread_confirmation_required":
+        detail = resp.json().get("detail")
+        if isinstance(detail, dict) and detail.get("error") == "facts_reread_confirmation_required":
             documents = int(detail.get("documents") or 0)
             typer.echo(detail.get("message"))
             if not documents:
@@ -480,7 +479,10 @@ def facts_extract(
             typer.echo(f"Estimated cost: {'unknown, no cost history yet' if cost is None else f'${cost:.2f}'}")
             if not yes and not typer.confirm(f"Read {documents} documents?"):
                 raise typer.Exit(1)
-            resp = api_post(url, json={**payload, "confirm_documents": documents})
+            resp = api_post(
+                f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
+                json={**payload, "confirm_documents": documents},
+            )
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
