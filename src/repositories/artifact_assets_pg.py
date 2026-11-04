@@ -125,6 +125,7 @@ class ArtifactAssetsPgRepository:
                             ),
                             {"now": now, "artifact": artifact_id, "sha": sha256},
                         )
+                        existing = {**existing, "unused_since": now}
                     return "ready", existing
                 if existing["state"] == "deleting":
                     return "deleting", existing
