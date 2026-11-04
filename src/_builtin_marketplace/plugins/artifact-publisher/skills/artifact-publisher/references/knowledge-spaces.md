@@ -223,9 +223,11 @@ report that instead of retrying.
 ### Images, video, audio and files
 
 Upload first, publish second. `agnes artifact asset upload ID FILE` streams the
-file and prints a marker `agnes-asset:<sha256>`. It is CLI or `PUT /assets`
-only: no MCP tool takes a file. Without the CLI, tell the user the upload
-is the one step you cannot do. The same bytes
+file and prints a marker `agnes-asset:<sha256>`. No MCP tool takes a file.
+Without the CLI, send the raw file as the body of
+`PUT /api/artifacts/{id}/assets` with a personal access token and an optional
+`X-Filename` header; the answer carries the same marker. With neither, tell
+the user the upload is the one step you cannot do. The same bytes
 uploaded twice are stored once, so a cut-off upload is simply sent again.
 
 The type comes from the content, not the file name. PNG, JPEG, GIF and WebP

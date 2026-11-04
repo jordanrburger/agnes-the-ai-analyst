@@ -6639,7 +6639,7 @@ artifact_knowledge_spaces_disabled` while it is off). CLI: `agnes artifact
 export <id> [-o FILE] [--force] [--scope history|current] [--json]`. There is no MCP tool: the response is a
 binary archive.
 
-- **Format** `agnes-artifact-export`, `schema: 2`, defined in
+- **Format** `agnes-artifact-export`, `schema: 3`, defined in
   `src/artifacts/transfer.py`. One archive is both a vault you can read in
   Obsidian and a byte-exact transfer of the whole artifact. At the root: a
   generated `README.md` (what this is, scope, how to open and import it),
