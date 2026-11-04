@@ -5,6 +5,7 @@
   bundle's "Agnes Cowork Setup (auto-generated)" token, so on the API
   settings page (`/settings/api`, under **Personal access tokens**) you can
   tell which token came from a leaked bundle and revoke it. Revoking the
+  bundle's setup token (`DELETE /api/user/setup-tokens/{token_id}`) or its
   "Agnes Cowork Setup (auto-generated)" token does not revoke this token.
   Tokens created before this change keep the name "Agnes Cowork
   (auto-generated)".
