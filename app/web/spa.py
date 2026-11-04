@@ -2042,13 +2042,7 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    from app.switches import switch_value
-
-    return {
-        "artifacts": safe(_artifacts_available),
-        "agents": safe(get_agent_profiles_enabled),
-        "credential_connection_link": safe(lambda: switch_value("home_credential_connection_link")),
-    }
+    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:

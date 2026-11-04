@@ -405,10 +405,7 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
-    from src.artifacts.live_data import exposed_connection
-
-    refused = {"error": result["error"], "error_connection": snapshot.get("error_connection")}
-    connection = exposed_connection(refused) if mode == "viewer" else None
+    connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)
     return result

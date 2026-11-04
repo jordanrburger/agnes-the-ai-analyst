@@ -92,7 +92,6 @@ class PersonalAgentPageData(BaseModel):
 class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
-    credential_connection_link: bool = False
 
 
 class NotSharedReason(BaseModel):

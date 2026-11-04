@@ -1,0 +1,3 @@
+### Changed
+
+- When a number on Home fails because your own account for its source is missing or has expired, **Connect your account** opens that source's connection in Settings → Connections on every instance, on a number you are about to pin and on a pinned number, and a pinned number that fails this way offers that fix instead of **Retry**. The artifact data read (REST, `agnes artifact query`, the `artifact_query` MCP tool) always names the connection in `error_connection`. There is no switch to turn on: `home_credential_connection_link` is removed, and `GET /api/page-data/home` no longer returns `credential_connection_link`.
