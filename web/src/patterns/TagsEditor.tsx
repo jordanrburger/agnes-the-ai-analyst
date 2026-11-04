@@ -33,6 +33,9 @@ export function matchTags(tags: readonly string[], query: string): string[] {
   return [...starts, ...contains]
 }
 
+const PLURAL = { tag: 'tags', label: 'labels' } as const
+const PLURAL_TITLE = { tag: 'Tags', label: 'Labels' } as const
+
 export interface TagPickerProps {
   trigger: ReactNode
   tagCounts: readonly TagCount[]
@@ -60,10 +63,10 @@ export function TagPicker({
   const shown = typed ? matches.filter((t) => !selected.includes(t)) : matches
   const alreadyOn = typed ? matches.filter((t) => selected.includes(t)) : []
   const emptyText = !typed
-    ? `No ${noun}s yet. Type to create one.`
+    ? `No ${PLURAL[noun]} yet. Type to create one.`
     : matches.length > 0
       ? `Every matching ${noun} is already on it.`
-      : `${noun === 'tag' ? 'Tags' : 'Labels'} are at most 40 characters.`
+      : `${PLURAL_TITLE[noun]} are at most 40 characters.`
   const pick = (tag: string, on: boolean) => {
     onToggle(tag, on)
     setQuery('')
@@ -187,7 +190,7 @@ export function TagsEditor({
   return (
     <ul
       ref={listRef}
-      aria-label={`Your ${noun}s`}
+      aria-label={`Your ${PLURAL[noun]}`}
       className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
       style={{ margin: 0, padding: 0, listStyle: 'none' }}
     >
