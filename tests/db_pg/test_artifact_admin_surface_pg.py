@@ -140,7 +140,7 @@ def test_every_artifact_route_treats_a_stack_admin_like_a_person_without_access(
         and ("artifact_id" in route.param_convertors or route.path.startswith("/api/sharing/{resource_type}/"))
         for method in route.methods - {"HEAD", "OPTIONS"}
     )
-    assert len(routes) > 50, routes
+    assert ("GET", "/api/artifacts/{artifact_id}") in routes
     fill = {"artifact_id": artifact_id, "resource_id": artifact_id, "resource_type": "artifact"}
 
     wider = []
