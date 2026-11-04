@@ -454,9 +454,9 @@ source's own page shows **Apps this server lists** when the server lists apps;
 ```bash
 agnes app list                                  # apps you can see
 agnes app list sales dashboard                  # find apps by name or description
-agnes app list --tag q3                         # apps you labelled "q3"
-agnes app tag <slug> --add q3 --remove old      # your private labels on an app (--clear empties them)
-agnes app tags                                  # every label you use, with how many apps carry it
+agnes app list --label q3                       # apps you labelled "q3"
+agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
+agnes app labels                                # every label you use, with how many apps carry it
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
