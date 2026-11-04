@@ -32,6 +32,21 @@ receivers:
       agnes.chat-sandbox: agnes_chat_sandbox
     env_vars_to_metric_labels:
       AGNES_VERSION: agnes_version
+    metrics:
+      container.uptime:
+        enabled: true
+      container.restarts:
+        enabled: true
+      container.cpu.limit:
+        enabled: true
+      container.cpu.throttling_data.periods:
+        enabled: true
+      container.cpu.throttling_data.throttled_periods:
+        enabled: true
+      container.cpu.throttling_data.throttled_time:
+        enabled: true
+      container.pids.count:
+        enabled: true
 
   prometheus/app:
     config:
