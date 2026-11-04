@@ -25,6 +25,7 @@ import {
   withOwnerNames,
   type ResourceRow,
 } from '../../../features/admin-access/model'
+import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { ResourceHolders, ShareButton } from '../../../features/admin-access/ResourceHolders'
 
 const FACET_KEYS = ['kind', 'reach', 'tier', 'origin'] as const
@@ -120,10 +121,7 @@ function AccessResourcesRoute() {
 
   return (
     <IndexPage<ResourceRow>
-      header={{
-        title: 'Access',
-        subtitle: 'Who can use each thing on this instance, and how they get it.',
-      }}
+      header={ACCESS_HEADER}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access/resources')} />}
       notice={
         files.isError || handoffTable || truncated ? (

@@ -36496,6 +36496,13 @@ export interface components {
             audiences: components["schemas"]["AccessOverviewAudience"][];
             /** Families */
             families: components["schemas"]["AccessOverviewFamily"][];
+            /**
+             * Grant Names
+             * @default {}
+             */
+            grant_names: {
+                [key: string]: string;
+            };
             /** Grants */
             grants: components["schemas"]["AccessOverviewGrant"][];
             /** Groups */

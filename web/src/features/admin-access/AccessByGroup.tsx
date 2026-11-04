@@ -7,6 +7,7 @@ import {
   ConfirmAction,
   DetailPage,
   Note,
+  PageHeader,
   PrimaryActionButton,
   StateView,
   type DetailSection,
@@ -19,6 +20,7 @@ import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
+import { ACCESS_HEADER } from './header'
 import { GroupMembers } from './GroupMembers'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
 import {
@@ -107,7 +109,6 @@ export function AccessByGroup({
 
   const list = (
     <>
-      {tabs}
       <GroupList
         groups={groups}
         accountTotal={accountTotal}
@@ -341,13 +342,24 @@ export function AccessByGroup({
       </DetailPage>
     ) : null
 
+  const paneOnly = narrow && Boolean(open)
   return (
-    <>
+    <div className="index-page">
+      {paneOnly ? null : (
+        <>
+          <PageHeader {...ACCESS_HEADER} />
+          {tabs}
+        </>
+      )}
       <SplitView
+        framed={!narrow}
+        paneKey={selected?.id}
         list={list}
         pane={open || !narrow ? pane : null}
         empty={
-          badLink ? (
+          overview.isPending ? (
+            <StateView state="loading" message="Loading groups" />
+          ) : badLink ? (
             <StateView
               state="not_found"
               message="That group does not exist any more. Pick one from the list."
@@ -384,6 +396,6 @@ export function AccessByGroup({
       ) : null}
       {waiting.review.dialogs}
       {waiting.review.panel}
-    </>
+    </div>
   )
 }

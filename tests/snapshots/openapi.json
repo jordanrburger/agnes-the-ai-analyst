@@ -955,6 +955,14 @@
             "title": "Families",
             "type": "array"
           },
+          "grant_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Grant Names",
+            "type": "object"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/AccessOverviewGrant"

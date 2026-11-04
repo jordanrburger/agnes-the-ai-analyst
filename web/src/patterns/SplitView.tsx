@@ -32,21 +32,57 @@ export interface SplitViewProps {
   asideOpen?: boolean
   resizableAside?: boolean
   empty?: ReactNode
+  /** Sits inside a page, under its header and tabs, rather than filling the
+      viewport on its own: it fits the rest of the screen and each side
+      scrolls on its own, so the page above never scrolls away. */
+  framed?: boolean
+  /** Changing it scrolls the pane back to the top: a new record opens at
+      its header, not where the last one was left. */
+  paneKey?: string
 }
 
-function useViewportRest(ref: React.RefObject<HTMLElement | null>): number {
+function bottomInsets(el: HTMLElement): number {
+  let total = 0
+  for (
+    let node: HTMLElement | null = el;
+    node && node !== document.body;
+    node = node.parentElement
+  ) {
+    const style = window.getComputedStyle(node)
+    total += parseFloat(style.marginBottom) || 0
+    if (node !== el)
+      total += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0)
+  }
+  return total
+}
+
+function useViewportRest(ref: React.RefObject<HTMLElement | null>, framed: boolean): number {
   const [height, setHeight] = useState(0)
   useLayoutEffect(() => {
     const measure = () => {
       const el = ref.current
       if (!el) return
-      const top = el.getBoundingClientRect().top + window.scrollY
-      setHeight(Math.max(MIN_HEIGHT, window.innerHeight - top))
+      const box = el.getBoundingClientRect()
+      const top = box.top + window.scrollY
+      // A framed view leaves room for the page's own bottom padding, so the
+      // page itself never scrolls. Read from the ancestors' styles, never from
+      // the document's height: that one moves with this view's own height.
+      const below = framed ? bottomInsets(el) : 0
+      setHeight(Math.max(MIN_HEIGHT, window.innerHeight - top - below))
     }
     measure()
+    // Framed, the page around the view can change height after mount (a
+    // header that wraps, a notice that appears): measure again when it does.
+    const parent = ref.current?.parentElement
+    const observer =
+      framed && parent && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    if (parent) observer?.observe(parent)
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [ref])
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [ref, framed])
   return height
 }
 
@@ -57,9 +93,15 @@ export function SplitView({
   aside,
   asideOpen = true,
   resizableAside = false,
+  framed = false,
+  paneKey,
 }: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const height = useViewportRest(ref)
+  const paneRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    paneRef.current?.scrollTo?.({ top: 0 })
+  }, [paneKey])
+  const height = useViewportRest(ref, framed)
   const narrow = useNarrow(SPLIT_QUERY)
   const asideRef = useRef<PanelImperativeHandle | null>(null)
   const [wide, setWide] = useState(false)
@@ -86,7 +128,7 @@ export function SplitView({
   return (
     <div
       ref={ref}
-      className="split-view"
+      className={framed ? 'split-view split-view--framed' : 'split-view'}
       style={size}
       data-aside-open={asideShown ? '' : undefined}
       data-wide={asideShown && wide ? '' : undefined}
@@ -101,7 +143,7 @@ export function SplitView({
           {resizableAside ? (
             <ResizablePanelGroup orientation="horizontal" className="split-view__group">
               <ResizablePanel id="split-pane" minSize={PANE_MIN}>
-                <div className="split-view__column split-view__column--pane">
+                <div ref={paneRef} className="split-view__column split-view__column--pane">
                   <SplitPaneContext.Provider value={true}>
                     {pane ?? empty ?? null}
                   </SplitPaneContext.Provider>
@@ -127,7 +169,7 @@ export function SplitView({
             </ResizablePanelGroup>
           ) : (
             <>
-              <div className="split-view__column split-view__column--pane">
+              <div ref={paneRef} className="split-view__column split-view__column--pane">
                 <SplitPaneContext.Provider value={true}>
                   {pane ?? empty ?? null}
                 </SplitPaneContext.Provider>

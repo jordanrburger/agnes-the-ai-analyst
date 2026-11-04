@@ -16,6 +16,16 @@
   flex: 1 1 auto;
 }
 
+.split-view--framed {
+  --split-view-list-width: 320px;
+  margin-top: 8px;
+}
+
+.split-view--framed > .split-view__column--pane {
+  padding: 0 0 24px 32px;
+  overflow-y: auto;
+}
+
 .split-view__column--list {
   flex: 0 0 var(--split-view-list-width);
   border-right: 1px solid var(--ds-border);
