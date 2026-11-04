@@ -2877,6 +2877,15 @@ tr.is-expired,
   border-top-right-radius: 12px;
 }
 
+/* Sections that share one set of columns read as one table: the column
+   labels show once, on the first section, not again under every group. */
+.index-section--grouped.index-section--shared-columns
+  + .index-section--grouped.index-section--shared-columns
+  thead
+  tr:not(.fbar-grouprow) {
+  display: none;
+}
+
 .index-section--grouped:not(:has(+ .index-section--grouped)) .data-table {
   border-bottom-width: 1px;
   border-bottom-left-radius: 12px;

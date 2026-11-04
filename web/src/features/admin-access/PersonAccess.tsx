@@ -107,8 +107,10 @@ const itemColumns: Column<EffectiveAccessItem>[] = [
     id: 'name',
     header: 'What',
     cell: (item) => {
+      // Everyone-scoped grants come back as "Everyone (workspace)"; the
+      // group is called Everyone everywhere else on this page.
       const via = viaGroups(item)
-        .map((g) => g.group_name)
+        .map((g) => (g.kind === 'scope' ? 'Everyone' : g.group_name))
         .join(', ')
       return (
         <ResourceName

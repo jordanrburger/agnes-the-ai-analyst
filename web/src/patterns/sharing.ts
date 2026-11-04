@@ -20,6 +20,10 @@ export const TIER_LABEL: Record<GrantTier, string> = {
   required: 'Automatic',
 }
 
+/** What the two tiers mean to the members who get the grant. */
+export const TIER_HELP =
+  'Optional: members see it and add it from their Library when they want it. Automatic: it is always in every member’s stack.'
+
 export const SHARING_PENDING = 'Waiting for approval'
 export const SHARING_PENDING_HELP = 'An admin reviews it'
 export const SHARING_DECLINED = 'Declined by an admin'

@@ -107,6 +107,20 @@ function AccessResourcesRoute() {
     [overview.data, baseSections, files.data, people.data],
   )
   const facets = useMemo(() => resourceFacets(sections), [sections])
+  // One level of headers: each type is its own section, in family order. Two
+  // stacked levels (Knowledge › Collections) drew identically and read as one.
+  const typeSections = useMemo(
+    () =>
+      sections.flatMap((family) =>
+        kindGroups(family.rows).map((group) => ({
+          key: group.key,
+          name: String(group.label),
+          about: typeof group.hint === 'string' ? group.hint : '',
+          rows: group.rows,
+        })),
+      ),
+    [sections],
+  )
   const selected = findRow(sections, search.resource)
   const handoffTable = search.resource?.startsWith('table:') ? search.resource.slice(6) : null
   const containing =
@@ -173,7 +187,7 @@ function AccessResourcesRoute() {
               ),
             ),
         },
-        sections: sections.map((family) =>
+        sections: typeSections.map((family) =>
           sharedSection({
             id: family.key,
             name: family.name,
@@ -188,12 +202,12 @@ function AccessResourcesRoute() {
       }}
       sections={
         <>
-          {sections.map((family) => (
+          {typeSections.map((family) => (
             <IndexSection<ResourceRow>
               key={family.key}
-              title={family.name}
+              className="index-section--shared-columns"
+              title={family.about ? <span title={family.about}>{family.name}</span> : family.name}
               sectionId={family.key}
-              meta={family.blurb || undefined}
               query={{
                 data: family.rows,
                 isPending: overview.isPending,
@@ -204,7 +218,6 @@ function AccessResourcesRoute() {
               body={{
                 columns: RESOURCE_COLUMNS,
                 rowKey: (row) => row.key,
-                groups: kindGroups,
                 tableExtraClassName: 'data-table--stack',
                 selectedKey: selected?.key,
                 onRowActivate: open,

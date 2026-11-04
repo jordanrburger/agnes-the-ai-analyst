@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { Badge } from '@keboola/design'
 import {
@@ -89,6 +89,8 @@ export function AccessByGroup({
   })
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A double click lands before `busy` re-renders the button disabled.
+  const deletingNow = useRef(false)
 
   const groups = overview.data?.groups
   const ordered = orderedGroups(groups ?? [])
@@ -145,7 +147,8 @@ export function AccessByGroup({
   )
 
   const remove = async () => {
-    if (!selected) return
+    if (!selected || deletingNow.current) return
+    deletingNow.current = true
     setBusy(true)
     try {
       await client.deleteGroup(selected.id)
@@ -156,6 +159,7 @@ export function AccessByGroup({
     } catch (error) {
       toast.error(`Could not delete ${groupName(selected)}: ${errorText(error)}`)
     } finally {
+      deletingNow.current = false
       setBusy(false)
     }
   }

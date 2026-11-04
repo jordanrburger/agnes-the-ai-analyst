@@ -180,6 +180,7 @@ export {
   SHARING_LEVELS,
   SHARING_PENDING,
   SHARING_PENDING_HELP,
+  TIER_HELP,
   TIER_LABEL,
   levelOfReach,
   levelOfVisibility,

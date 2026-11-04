@@ -92,8 +92,9 @@
    banner's own presence via :has(), so a page with no banner is untouched —
    there is no body class to set and no page to update. */
 body:has(.view-as-banner) {
+  padding-top: 45px;
+  /* The same height, for the shell's own top gap (shell.css). */
   --view-as-offset: 45px;
-  padding-top: var(--view-as-offset);
 }
 
 .identity-watch {

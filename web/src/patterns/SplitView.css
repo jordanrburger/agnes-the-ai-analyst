@@ -21,6 +21,17 @@
   margin-top: 8px;
 }
 
+/* Under a page header the list keeps clear of the page edge and of its
+   divider: rows' hover and selected fills stop short of both, and the list
+   title, search and row text share one left edge. */
+.split-view--framed .list-pane-header {
+  --lph-edge: 12px;
+}
+
+.split-view--framed .split-view__rows {
+  padding: 4px 20px 24px 12px;
+}
+
 .split-view--framed > .split-view__column--pane {
   padding: 0 0 24px 32px;
   overflow-y: auto;
@@ -97,4 +108,20 @@
   padding: 6px 8px 24px;
   overflow-y: auto;
   scrollbar-gutter: stable;
+}
+
+/* On a phone the same view stacks into the page: one scroll (the page's),
+   and the list title, search and rows start on the page's own left edge. */
+.index-page > .split-view:not(.split-view--framed),
+.index-page > .split-view:not(.split-view--framed) > .split-view__column {
+  height: auto;
+}
+
+.index-page > .split-view:not(.split-view--framed) .split-view__rows {
+  overflow: visible;
+  padding: 4px 0 24px;
+}
+
+.index-page > .split-view:not(.split-view--framed) .list-pane-header {
+  --lph-edge: 0px;
 }
