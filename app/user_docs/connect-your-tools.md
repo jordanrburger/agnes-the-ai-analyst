@@ -125,16 +125,30 @@ Google account, connect yours once. See
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
-- **A Cowork setup bundle, once used,** creates a token named
-  "Agnes Cowork (bundle a1b2c3d4)", where `a1b2c3d4` is the prefix of the
-  bundle's "Agnes Cowork Setup (auto-generated)" token. Revoking the
-  "Agnes Cowork Setup (auto-generated)" token does not revoke that token,
-  and it does not stop a bundle that has not been used yet: the bundle can
-  still be used until it expires, 24 hours after it was generated. If a
-  bundle leaked, revoke both tokens under **Personal access tokens**, and if
-  the bundle had not been used yet, check the list again until it expires
-  and revoke the "Agnes Cowork (bundle a1b2c3d4)" token if it appears. A
-  bundle used before this naming was introduced created a token named
+- **A Cowork setup bundle** is exchanged for a token named
+  "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
+  where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
+  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
+  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
+  still be exchanged by anyone who holds it until it expires, 24 hours after
+  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  under **Personal access tokens** stops neither the exchange nor the
+  "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
+  1. Stop the bundle: with one of your tokens, call
+     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
+     once its dashes are removed, and call
+     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
+     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
+     it was already exchanged or has expired, which does not mean its tokens
+     are revoked.
+  2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
+     (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
+     token, if there is one.
+  3. A minute later, check the list again and revoke an "Agnes Cowork
+     (bundle a1b2c3d4)" token that appeared since: an exchange that started
+     before you stopped the bundle, or before it expired, can still finish.
+
+  A bundle used before this naming was introduced created a token named
   "Agnes Cowork (auto-generated)" instead; if such a bundle leaked, revoke
   every token with that name, then set up Cowork again on your other
   computers, because their tokens have the same name.
