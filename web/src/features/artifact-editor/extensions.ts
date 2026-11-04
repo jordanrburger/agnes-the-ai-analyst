@@ -14,6 +14,8 @@ import { OpaqueBlock } from './opaqueBlock'
 import { MarkdownOrderedList } from './orderedList'
 import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
+import { PendingUpload } from './pendingUpload'
+import { isAssetMarker } from './assets'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
 export { IMAGE_DATA_URL }
@@ -32,12 +34,14 @@ export interface ExtensionOptions {
   getMode?: () => EditorMode
   onEditFormula?: (target: FormulaTarget) => void
   getLinkTargets?: () => readonly LinkTarget[]
+  getArtifactId?: () => string | null
 }
 
 export function editorExtensions({
   getMode,
   onEditFormula,
   getLinkTargets,
+  getArtifactId,
 }: ExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -51,7 +55,9 @@ export function editorExtensions({
         autolink: false,
         linkOnPaste: true,
         isAllowedUri: (url, context) =>
-          isPageHref(url) ? pageLinkId(url) !== null : context.defaultValidate(url),
+          isPageHref(url)
+            ? pageLinkId(url) !== null
+            : isAssetMarker(url) || context.defaultValidate(url),
       },
     }),
     Markdown,
@@ -65,8 +71,13 @@ export function editorExtensions({
     TableCell.extend({ content: 'paragraph' }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    ResizableImage.configure({ allowBase64: true, inline: true }),
+    ResizableImage.configure({
+      allowBase64: true,
+      inline: true,
+      artifactId: getArtifactId ?? (() => null),
+    }),
     OpaqueBlock,
+    PendingUpload,
     MathInline.configure({ onEdit: onEditFormula }),
     MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,

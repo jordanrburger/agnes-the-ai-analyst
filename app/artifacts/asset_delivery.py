@@ -367,7 +367,10 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
     plan = await asyncio.to_thread(authorize, request, share_id, sha256)
     if plan is None:
         return not_found()
-    row = plan.row
+    return await respond(request, plan.row, sha256)
+
+
+async def respond(request: Request, row: dict, sha256: str) -> Response:
     size = int(row["size"])
     headers = base_headers(row, sha256)
     head_request = request.method == "HEAD" or bool(request.scope.get("agnes_head"))

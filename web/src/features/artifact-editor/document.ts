@@ -1,3 +1,4 @@
+import { withoutPending } from './pendingUpload'
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
@@ -133,7 +134,9 @@ function withCanonicalMath(node: JSONContent, ordered = false): JSONContent {
 }
 
 function meaningKey(editor: Editor, tolerant: boolean): string {
-  const base = withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true)))
+  const base = withTidyText(
+    withPlainImages(withoutEmptyParagraphs(withoutPending(editor.getJSON()), true)),
+  )
   return JSON.stringify(tolerant ? withCanonicalMath(base) : base)
 }
 
@@ -144,7 +147,7 @@ export function contentKey(editor: Editor): string {
 export function serializeContent(editor: Editor, content: JSONContent, escapeStray = true): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
-  const prepared = prepareMath(withoutEmptyParagraphs(content), escapeStray)
+  const prepared = prepareMath(withoutEmptyParagraphs(withoutPending(content)), escapeStray)
   const markdown = prepared.restore(
     restoreSizeLookalikes(manager.serialize(protectSizeLookalikes(prepared.content))),
   )
