@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { ApiError, irreversible, unwrap } from '../../api/errors'
 import type {
   ApprovalBlock,
   ApprovalPreview,
@@ -96,7 +96,7 @@ export function metricsApi(api: ApiClient) {
         }),
       ),
     revoke: (metricId: string, reason: string): Promise<ApprovalBlock> =>
-      unwrap(
+      irreversible(
         api.POST('/api/metric-approvals/{metric_id}/revoke', {
           params: { path: { metric_id: metricId } },
           body: { reason },
