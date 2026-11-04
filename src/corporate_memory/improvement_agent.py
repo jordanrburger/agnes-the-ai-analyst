@@ -289,7 +289,8 @@ class _Run:
         payload = proposal.get("payload") or {}
         if payload.get(OUTSIDE_LISTED_GROUPS_KEY) or str(payload.get("scope") or ALL) != ALL:
             return
-        self.proposals.set_payload_value(proposal_id, OUTSIDE_LISTED_GROUPS_KEY, True)
+        if not self.proposals.set_payload_value(proposal_id, OUTSIDE_LISTED_GROUPS_KEY, True):
+            return
         self.proposals.set_payload_value(
             proposal_id, "reason", f"{payload.get('reason') or ''} {OUTSIDE_LISTED_REASON}".strip()
         )
@@ -299,14 +300,14 @@ class _Run:
         author = self._author_scope(signal)
         if author.held_reason:
             self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
-        if author.outside_listed:
-            self._note_author_outside_groups(proposal_id)
         try:
             self.proposals.add_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise
             return False
+        if author.outside_listed:
+            self._note_author_outside_groups(proposal_id)
         self.stats["attached"] += 1
         self._touch(proposal_id)
         self._after_write(proposal_id)

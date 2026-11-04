@@ -76,9 +76,10 @@ def authors_outside_listed_groups() -> int:
 
     def still_outside(row: Mapping) -> bool:
         evidence = (proposals.get(row["id"], reader=reader) or {}).get("evidence") or []
-        authors = {e["user_id"] for e in evidence if e.get("user_id")}
+        active = [e for e in evidence if e.get("withdrawn_at") is None]
+        authors = {e["user_id"] for e in active if e.get("user_id")}
         if not authors:
-            return True
+            return bool(active)
         return any(author_scope(members.list_group_names_for_user(user), listed).outside_listed for user in authors)
 
     return sum(1 for row in flagged if still_outside(row))
