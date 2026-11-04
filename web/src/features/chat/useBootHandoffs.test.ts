@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { agentLinkOutcome, openMainConversation } from './useAgentLink'
+import type { PickerAgent } from './api'
+import { agentLinkOutcome, findMainConversation, openMainConversation } from './useAgentLink'
 import { homeFilesShortfall, seededDraft } from './useBootHandoffs'
 
 describe('boot hand-offs', () => {
@@ -35,22 +36,30 @@ describe('opening the main conversation from a link', () => {
   const failing = (status: number, code: string) =>
     new ApiError(String(status), status, [], { detail: code })
   const clientWith = (
-    get: () => Promise<{ session_id: string }>,
     post: () => Promise<{ session_id: string }>,
-  ) => ({ mainConversation: get, ensureMainConversation: post })
+    rail: () => Promise<{ session_id: string; agent_id: string; agent_slug: string }[]> = () =>
+      Promise.resolve([]),
+    agents: () => Promise<PickerAgent[]> = () => Promise.resolve([]),
+  ) => ({ rail, agents, ensureMainConversation: post })
 
   it('creates the conversation when there is none yet', async () => {
-    const client = clientWith(
-      () => Promise.reject(failing(404, 'conversation_not_found')),
-      () => Promise.resolve({ session_id: 's2' }),
-    )
+    const client = clientWith(() => Promise.resolve({ session_id: 's2' }))
     await expect(openMainConversation(client, 'sales')).resolves.toBe('s2')
+  })
+
+  it('opens a listed conversation by agent id when the picker fails', async () => {
+    const client = clientWith(
+      () => Promise.reject(new Error('unused')),
+      () => Promise.resolve([{ session_id: 's1', agent_id: 'a1', agent_slug: 'sales' }]),
+      () => Promise.reject(failing(503, 'unavailable')),
+    )
+    await expect(findMainConversation(client, 'a1')).resolves.toBe('s1')
   })
 
   it('falls back to a plain chat when conversations are disabled', async () => {
     const client = clientWith(
-      () => Promise.reject(failing(409, 'agent_conversations_disabled')),
       () => Promise.reject(new Error('unused')),
+      () => Promise.reject(failing(409, 'agent_conversations_disabled')),
     )
     await expect(openMainConversation(client, 'sales')).resolves.toBeNull()
   })

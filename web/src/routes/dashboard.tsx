@@ -17,8 +17,13 @@ function DashboardRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
   const client = useMemo(
-    () => homeDashboardApi(api, { artifacts: features.artifacts, agents: features.agents }),
-    [api, features.artifacts, features.agents],
+    () =>
+      homeDashboardApi(api, {
+        artifacts: features.artifacts,
+        agents: features.agents,
+        credential_connection_link: features.credential_connection_link ?? false,
+      }),
+    [api, features.artifacts, features.agents, features.credential_connection_link],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const remote = useMemo(

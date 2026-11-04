@@ -348,6 +348,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_credential_connection_link": SweptFlag(("features", "home_credential_connection_link")),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),
         (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),

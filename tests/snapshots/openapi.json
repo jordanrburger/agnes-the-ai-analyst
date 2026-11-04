@@ -12692,6 +12692,26 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactErrorConnection": {
+        "properties": {
+          "key": {
+            "description": "The source connection to connect, as Settings \u2192 Connections names it.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "The connection's display name.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ArtifactErrorConnection",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -16390,6 +16410,17 @@
               }
             ],
             "title": "Error"
+          },
+          "error_connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactErrorConnection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
           "mode": {
             "title": "Mode",
@@ -55312,6 +55343,11 @@
           },
           "artifacts": {
             "title": "Artifacts",
+            "type": "boolean"
+          },
+          "credential_connection_link": {
+            "default": false,
+            "title": "Credential Connection Link",
             "type": "boolean"
           }
         },

@@ -385,12 +385,6 @@ export const chatApi = (api: ApiClient) => {
           params: { path: { agent_ref: agentRef } },
         }),
       ),
-    mainConversation: (agentRef: string) =>
-      call(
-        api.GET('/api/v1/agents/{agent_id}/conversation', {
-          params: { path: { agent_id: agentRef } },
-        }),
-      ),
     ensureMainConversation: (agentRef: string) =>
       call(
         api.POST('/api/v1/agents/{agent_id}/conversation', {

@@ -11,7 +11,15 @@ type Client = ReturnType<typeof homeDashboardApi>
 export interface CandidateFailure {
   fix: FailureFix
   detail?: string
+  connection?: string
 }
+
+export type FixTarget = Pick<TileCandidate, 'artifact_id' | 'query_name' | 'artifact_title'>
+
+const CREDENTIAL_FIXES: ReadonlySet<FailureFix> = new Set(['connect', 'data_account'])
+
+export const credentialFailure = (failure: CandidateFailure | undefined) =>
+  failure && CREDENTIAL_FIXES.has(failure.fix) ? failure : undefined
 
 export interface CandidateFix {
   action?: ReactNode
@@ -27,7 +35,10 @@ const whoConnects = (ownerName: string | null) =>
     ? `${ownerName}, its owner, can connect that account or pick another one.`
     : 'Its owner can connect that account or pick another one.'
 
-const CONNECTIONS_HREF = '/settings/connections'
+const connectionsHref = (connection?: string) =>
+  connection
+    ? `/settings/connections?tool=${encodeURIComponent(`credential:${connection}`)}`
+    : '/settings/connections'
 
 const artifactHref = (artifactId: string, section = '') =>
   `/artifacts/${encodeURIComponent(artifactId)}${section}`
@@ -42,7 +53,7 @@ export function useCandidateFix({
   onFix,
 }: {
   client: Client
-  candidate: TileCandidate
+  candidate: FixTarget
   failure: CandidateFailure | undefined
   brand: string
   retrying: boolean
@@ -79,7 +90,7 @@ export function useCandidateFix({
     return {
       technical,
       action: (
-        <AppLink href={CONNECTIONS_HREF} className="landing-card__link">
+        <AppLink href={connectionsHref(failure.connection)} className="landing-card__link">
           Connect your account
         </AppLink>
       ),

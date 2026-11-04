@@ -7624,7 +7624,12 @@ optional second positional `[query]` for `q`) and `graph_search`/
 `graph_neighbors`/`graph_claims` (MCP foundation tools) call the same
 repository directly — facts have no local scope, so every result is labeled
 `[server]` on the CLI's stderr, a deliberate deviation from the `--scope
-auto|local|server` convention (spec §12).
+auto|local|server` convention (spec §12). The REST routes stay raw for their
+programmatic callers. Every MCP graph tool adds `untrusted: true` and a
+`notice`, and fences aliases, attribute values, attribute names that are not
+plain identifiers, quotes, facet labels and document names and paths between `UNTRUSTED_ARTIFACT_CONTENT` markers, inside
+the tool output budget. `agnes graph` fences its table output and adds the flag
+and notice to `--json`.
 
 **Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
@@ -7892,7 +7897,20 @@ session (a personal access token gets `403`) and returns `201` with the token,
 shown once. `expires_in_days` defaults to 90 and `ttl_seconds` wins over it;
 both are capped at one year, and a token must expire. `scope` is `general`
 (the default) or `bootstrap-analyst` (clamped to at most one hour); any other
-scope, `telemetry` included, is `400`. CLI: `agnes auth token create`.
+scope, `telemetry` included, is `400`. CLI: `agnes auth token create`. A
+personal access token whose stored scope is anything else (minted before this
+route was restricted), or a person's `telemetry` token that has an expiry, is
+refused with `401` on every route ("Token scope does not allow this request" on
+the REST API; the OTLP ingest answers `otlp_unauthorized`); the row stays until
+revoked. A token minted here before its scope was stored has no stored
+scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
+with no expiry or one that lives longer than the 30-minute preview grant, a
+person's `telemetry` claim with an expiry, or a `data-app:<slug>` claim held by
+anyone but that app's owner, gets the same `401`. So does a token,
+data-app viewer token, artifact reader credential or agent file link minted
+from a token whose stored scope is not `general`, `bootstrap-analyst` or
+`telemetry`. Any other claim on a token without
+a stored scope keeps working as before, as its owner.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
@@ -7903,8 +7921,9 @@ once). The scope reaches only the OTLP ingest endpoints, so a leaked copy
 cannot read data. Minting again for the same device revokes the earlier active
 token named `telemetry · <device>`. The device name is stripped of leading
 and trailing spaces; a name that is empty after that, or outside printable
-ASCII, is `422`. A person may hold at most 20 active telemetry tokens; a
-request that would add a 21st for a new device answers `409` and mints nothing
+ASCII, is `422`. A person may hold at most 20 active (not revoked, not
+expired) telemetry tokens; a request that would add a 21st for a new device
+answers `409` and mints nothing
 (minting again for an existing device still replaces it). Only a signed-in person's own session or
 personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with

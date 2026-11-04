@@ -53,7 +53,7 @@ def repo(pg_env):
     return GraphPgRepository(db_pg.get_engine())
 
 
-_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False)
+_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False, known_readable=None)
 
 
 def _dict_user(user_id: str) -> dict:
