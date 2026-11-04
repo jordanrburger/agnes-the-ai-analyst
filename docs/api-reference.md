@@ -7890,9 +7890,10 @@ both are capped at one year, and a token must expire. `scope` is `general`
 (the default) or `bootstrap-analyst` (clamped to at most one hour); any other
 scope, `telemetry` included, is `400`. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
-route was restricted), or a person's `telemetry` token that has an expiry, gets
-`401` "Token scope does not allow this request" on every route; the row stays
-until revoked. A token minted here before its scope was stored has no stored
+route was restricted), or a person's `telemetry` token that has an expiry, is
+refused with `401` on every route ("Token scope does not allow this request" on
+the REST API; the OTLP ingest answers `otlp_unauthorized`); the row stays until
+revoked. A token minted here before its scope was stored has no stored
 scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
 with no expiry or one that lives longer than the 30-minute preview grant, or a
 person's `telemetry` claim with an expiry, gets the same `401`. So does a token,

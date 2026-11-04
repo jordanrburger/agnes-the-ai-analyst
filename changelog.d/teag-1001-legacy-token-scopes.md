@@ -3,8 +3,9 @@
   `bootstrap-analyst` stop working.** A personal access token whose stored
   scope is anything but `general`, `bootstrap-analyst` or `telemetry` (for
   example a year-long `data-app-preview:<slug>` token that opened a hosted data
-  app without the viewer check) now gets `401` "Token scope does not allow this
-  request" on every route, and so does a person's `telemetry` token that has an
+  app without the viewer check) is now refused with `401` on every route ("Token
+  scope does not allow this request" on the REST API; the OTLP ingest answers
+  `otlp_unauthorized`), and so is a person's `telemetry` token that has an
   expiry, which only `POST /auth/tokens` could mint. A token minted there
   before 2026-10-07 has no stored scope, so its `scope` claim decides: a
   `data-app-preview:<slug>` claim with no expiry or living longer than the
@@ -33,7 +34,8 @@
   now()) AND p.scopes IS NOT NULL AND (p.scopes NOT IN ('general',
   'bootstrap-analyst', 'telemetry') OR (p.scopes = 'telemetry' AND
   p.expires_at IS NOT NULL AND u.kind <> 'service'))`, and this one the
-  ambiguous telemetry entries: `SELECT resource, params FROM audit_log WHERE
+  `telemetry` tokens minted on `POST /auth/tokens`, expiring ones included:
+  `SELECT resource, params FROM audit_log WHERE
   action = 'token.create' AND params->>'scope' = 'telemetry' AND NOT
   params ? 'replaced' AND NOT params ? 'for_user_id'`.
   Tokens without a stored scope that are now refused show in the audit log as
