@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
-import { CopyValue, DialogShell } from '../../patterns'
-import { UTM_FIELDS, UTM_MAX, utmLinkUrl, type UtmField } from './visits'
+import { CopyValue, DialogShell, Note } from '../../patterns'
+import { UTM_FIELDS, UTM_MAX, utmLinkProblem, utmLinkUrl, type UtmField } from './visits'
 
 const LABELS: Record<UtmField, string> = {
   source: 'Source',
@@ -20,6 +20,7 @@ export interface UtmLinkDialogProps {
 export function UtmLinkDialog({ open, publicUrl, onClose }: UtmLinkDialogProps) {
   const prefix = useId()
   const [values, setValues] = useState<Partial<Record<UtmField, string>>>({})
+  const problem = utmLinkProblem(values)
   return (
     <DialogShell
       open={open}
@@ -51,7 +52,11 @@ export function UtmLinkDialog({ open, publicUrl, onClose }: UtmLinkDialogProps) 
           )}
         </FormGroup>
       ))}
-      <CopyValue label="Link with UTM label" value={utmLinkUrl(publicUrl, values)} />
+      {problem ? (
+        <Note tone="danger">{problem}</Note>
+      ) : (
+        <CopyValue label="Link with UTM label" value={utmLinkUrl(publicUrl, values)} />
+      )}
     </DialogShell>
   )
 }

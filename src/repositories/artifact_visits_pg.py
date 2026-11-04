@@ -135,7 +135,7 @@ class ArtifactVisitsPgRepository:
                      WHERE (
                         SELECT count(*) FROM artifact_visits
                          WHERE artifact_id = CAST(:pid AS TEXT)
-                           AND started_at > now() - interval '1 hour'
+                           AND admitted_at > now() - interval '1 hour'
                      ) < CAST(:cap AS INTEGER)
                     ON CONFLICT (id) DO NOTHING
                     """

@@ -51,7 +51,7 @@ def visits(monkeypatch):
 
 @pytest.fixture
 def measured(reader_state, monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.artifacts.engagement._on_postgres", lambda: True)
     reader_state["artifact"].update(readership_enabled=True, share_generation=0)
     return reader_state
 
@@ -102,7 +102,7 @@ def test_no_tag_with_readership_off_or_a_link_that_is_not_measured(reader_client
 
 
 def test_no_tag_when_app_state_is_not_postgres(reader_client, measured, monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    monkeypatch.setattr("src.artifacts.engagement._on_postgres", lambda: False)
     assert not _TAG.search(reader_client.get(f"/p/{SHARE}").content)
 
 

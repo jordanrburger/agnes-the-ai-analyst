@@ -55,14 +55,19 @@ def settings() -> dict[str, int]:
     }
 
 
+def _on_postgres() -> bool:
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
 def link_open(artifact: dict) -> bool:
     """Whether this artifact's public link is measured right now."""
     from app.artifacts.access import artifacts_enabled
     from app.instance_config import artifacts_config
-    from src.repositories import use_pg
 
     return (
-        use_pg()
+        _on_postgres()
         and artifacts_enabled()
         and artifact.get("status") != "trashed"
         and artifact.get("visibility") == "public"

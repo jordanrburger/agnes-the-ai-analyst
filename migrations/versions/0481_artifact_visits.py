@@ -29,6 +29,7 @@ def upgrade() -> None:
             scroll_max_pct smallint,
             scroll_mode text NOT NULL DEFAULT 'none',
             started_at timestamptz NOT NULL DEFAULT now(),
+            admitted_at timestamptz NOT NULL DEFAULT now(),
             last_report_at timestamptz NOT NULL DEFAULT now(),
             closed_at timestamptz,
             webhook_pending boolean NOT NULL DEFAULT false,
@@ -39,6 +40,7 @@ def upgrade() -> None:
     )
     op.execute("CREATE INDEX ix_artifact_visits_closing ON artifact_visits (closed_at, last_report_at)")
     op.execute("CREATE INDEX ix_artifact_visits_artifact ON artifact_visits (artifact_id, started_at)")
+    op.execute("CREATE INDEX ix_artifact_visits_admitted ON artifact_visits (artifact_id, admitted_at)")
     op.execute("CREATE INDEX ix_artifact_visits_webhook_pending ON artifact_visits (closed_at) WHERE webhook_pending")
 
 

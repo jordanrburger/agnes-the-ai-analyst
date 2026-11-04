@@ -27,6 +27,31 @@ export function scrollText(visit: Pick<Visit, 'scroll_max_pct' | 'scroll_mode'>)
   return `${visit.scroll_max_pct}%`
 }
 
+const UTM_MAX_JSON_CHARS = 2000
+const UTM_REFUSED_CHARS = /[\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}]/u
+
+function jsonEscapedLength(value: string): number {
+  let length = 2
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    if (code > 0xffff) length += 12
+    else if (code > 0x7e) length += 6
+    else length += char === '"' || char === '\\' ? 2 : 1
+  }
+  return length
+}
+
+export function utmLinkProblem(values: Partial<Record<UtmField, string>>): string | null {
+  const given = UTM_FIELDS.map((field) => values[field]?.trim() ?? '').filter(Boolean)
+  if (given.some((value) => UTM_REFUSED_CHARS.test(value))) {
+    return 'Remove invisible or control characters from the labels; the reader would drop them.'
+  }
+  if (given.reduce((total, value) => total + jsonEscapedLength(value), 0) > UTM_MAX_JSON_CHARS) {
+    return 'These labels are too long together; the reader would drop some of them.'
+  }
+  return null
+}
+
 export function utmLinkUrl(base: string, values: Partial<Record<UtmField, string>>): string {
   const params = new URLSearchParams()
   for (const field of UTM_FIELDS) {

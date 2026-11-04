@@ -75,7 +75,8 @@
 
   function pickRoot() {
     var page = document.scrollingElement || document.documentElement;
-    if (scrollable(page)) {
+    var hidden = overflowHidden();
+    if (scrollable(page) && !hidden) {
       scrollMode = "document";
       scrollEl = page;
       return;
@@ -84,7 +85,7 @@
     if (roots.length === 1) {
       scrollMode = "element";
       scrollEl = roots[0];
-    } else if (roots.length > 1 || overflowHidden()) {
+    } else if (roots.length > 1 || hidden) {
       scrollMode = "none";
     } else {
       scrollMode = "document";

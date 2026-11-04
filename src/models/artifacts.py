@@ -604,6 +604,7 @@ class ArtifactVisit(Base):
     scroll_max_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     scroll_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'none'"))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    admitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     last_report_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
