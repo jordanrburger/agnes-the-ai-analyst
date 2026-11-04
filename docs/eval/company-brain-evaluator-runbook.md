@@ -56,11 +56,11 @@ run in order; each is a separate decision about spend.
 
 | Step | Command | Model calls | Cost |
 |---|---|---|---|
-| 1. Company build | `run_eval build-company` | ontology once, then every document | $0.09 on `outfitters-3`, about $0.30 estimated, once per lock version |
+| 1. Company build | `run_eval build-company` | ontology once, then every document | $0.09 for the pinned build, about $0.30 estimated, once per build |
 | 2. Pin the build | `run_eval pin-build`, then commit | none | free |
 | 3. Load the build on a fresh stack | `run_eval load-build` | none | free |
 | 4. Extraction score | `run_eval score-build` | none | free |
-| 5. Test B | `run_eval check --tier comparison --kind graph` | 510 answers plus the judges | about $34 estimated |
+| 5. Test B | `run_eval check --tier comparison --kind graph` | 546 answers plus the judges | about $37 estimated |
 
 **Step 1.** It provisions the company's users and groups, uploads each document into the collection for its audience
 with that group's grant, and scopes the eval agent to those collections. Without that scope the agent reads nothing even
@@ -91,7 +91,7 @@ value that appears only in held-out facts. The manifest records the input docume
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval pin-build --lock tests/fixtures/eval/outfitters/protocol.lock \
-  --build tests/fixtures/eval/outfitters/saved_build --version outfitters-3
+  --build tests/fixtures/eval/outfitters/saved_build --version outfitters-5
 ```
 
 **Step 3.** Later runs start here, for free.
@@ -123,6 +123,19 @@ the verdict. The rule is in the lock (`thresholds.graph_tool_use.min_candidate_s
 - If the graph-off arm called a graph tool, the arms are not distinct and the status is `unverified` (`arms_not_distinct`).
 - If graph-on got a non-empty graph result in under 25% of its answers, the finding is `graph_rarely_used`, and the
   verdict carries the caveat that no difference means the agent did not use the graph.
+
+**Store-crossing cases.** The first real build gave every store two ids, one document saying `store:harbor-street` and
+another `store:harbor-street-store`, so stocking edges and a store's lead, rating and region can land on different
+nodes. The six `join/stocked-product-store-*` cases need both sides to answer. The generator chooses them from
+`facts.jsonl` and the split alone, never from a build:
+
+- The product is stocked by exactly one store across all of `facts.jsonl`, so the question names one store.
+- The stocking fact and the answer fact are both held out, and they come from different documents.
+- Each store uses one product, the first by id, for each of operations lead, review rating and region.
+
+They reach only three stores, because the other nine have no such product or no such held-out answer, so they are not
+independent evidence. The verdict pools them with the other graph cases, so read them by `case_id` in `answers.jsonl`.
+They are not in the regression set, so `regression.yaml` and Test A do not change.
 
 ### What Test B cannot show
 

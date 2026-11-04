@@ -37576,6 +37576,8 @@ export interface components {
             kind: string;
             /** Last Deploy At */
             last_deploy_at?: string | null;
+            /** Last Opened At */
+            last_opened_at?: string | null;
             /** Last Request At */
             last_request_at?: string | null;
             /** Name */
@@ -37793,6 +37795,8 @@ export interface components {
         AdminUsageResponse: {
             /** Apps */
             apps: components["schemas"]["AdminAppRow"][];
+            /** Days */
+            days?: number | null;
             /** Total */
             total: number;
         };
@@ -82587,7 +82591,9 @@ export interface operations {
     };
     admin_data_apps_usage_api_admin_data_apps_usage_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

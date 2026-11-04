@@ -1,0 +1,101 @@
+# Map: One company knowledge graph across every source
+
+## Destination
+
+A plan-ready spec for Agnes building and maintaining one knowledge graph
+automatically across structured data, unstructured documents, artifacts,
+plugins and skills, and memories, at the lowest LLM cost that works, with every
+existing security principle intact. Jordan's example: with a defined ontology,
+each artifact publishes its entities and connections as part of publishing.
+
+## Notes
+
+- **Why the graph is empty today.** On the internal instance (3 Nov, profile
+  `internal`, GET-only) `agnes graph type-map` shows nothing, while the catalog
+  lists tables and metrics, the artifact list has 782 rows and five uploaded
+  collections are visible. `claims.corpus_file_id` is required and the only
+  built-in producer, `connectors/sharepoint/facts_extraction.py`, is keyed to a
+  SharePoint connection. That instance has none.
+- **Reaching a customer depends on Test B, which has not run.** Test B asks whether
+  the graph earns its place at all. Jordan ruled on 4 Nov that the internal instance
+  does not wait for it, and that no customer gets the record route until it reports
+  (ticket 10). Tickets 01, 02, 04, 05, 09, 11, 12 and 13 are about how to build this
+  safely and hold whatever Test B says. Tickets 03, 07, 08 and 10 commit real scope,
+  and they are the ones to revisit if Test B comes back negative. Ticket 07 ran a free check on the internal instance that did not
+  wait for it.
+- **Starting view.** Three routes in, cheapest first: read off records (no LLM);
+  declared at publish (no extra LLM call); extraction (only for prose nobody
+  authored for the graph). Two ontology layers: a generic core the product ships
+  plus each company's own types. Treat this as a hypothesis. Challenges so far:
+  - "No extra LLM call" is not free. The publishing agent spends output tokens
+    on the entries, and a person publishing through the web or CLI has no agent
+    in the loop (tickets 02, 08).
+  - Declared claims turn any approved publisher into a graph writer. Today
+    `POST /api/graph/ingest` is admin-only (ticket 02).
+  - Few artifacts would hit a publish-time route. On the internal instance 2 of 989
+    came through an agent profile and 595 of the 782 this profile can read are migrated
+    from Confluence, so they never fire a publish hook (ticket 11).
+  - Tables and metrics are already reachable through the catalog and semantic
+    tools. Copying them into the graph only pays if questions cross them with
+    other sources (ticket 07).
+- **Ticket 07 is ruled.** Run on the internal instance on 3 Nov: of 10 answers, 6 partly answered and 4
+  failed. On 4 Nov Jordan ruled that Agnes must answer questions about real-world things across sources, so
+  the build is a graph on anchored claims, not a plain lookup. Tickets 03 and 05 are now on the critical path.
+- **Who holds what.**
+  - The Knowledge Graph Coordinator session keeps the prune, the baseline, the
+    merge tool, Test B and KG-16. Cross-document entity resolution and the shared
+    ontology moved out of its plan on 3 Nov, so they are decided here (tickets 03,
+    05). Ask it directly for evidence. Its state file holds customer names and
+    figures that must not reach this repository.
+  - Rulings for Jordan go through the Company brain coordinator session, never to
+    Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
+    stay open until he answers.
+- **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
+  should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
+  on it (ticket 10).
+- **Related work.** The [source-permissions map](../source-permissions/map.md)
+  already ruled that a derived artifact is "checked at every read, never frozen"
+  ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
+  Ticket 01 here follows that.
+- **Skills and docs.** `ontology-building`, `agnes-rbac`, `agnes-connectors`,
+  `agnes-domain-language` (a new user-visible word goes in `GLOSSARY.md`);
+  `docs/leak-matrix.md`; the spec
+  `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`.
+- **Limits on this map.** Docs only. No product code, migrations, paid runs or
+  LLM calls over real data. A customer instance is written `<instance>`.
+
+## Decisions so far
+
+- [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read.
+- [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Scope is Jordan's call. Graph tool results need untrusted marking first, whichever way that goes.
+- [03 — What is in the core ontology?](issues/03-core-ontology-and-company-extension.md) — Ruled by Jordan: a small core of product objects plus organisation. Customer, vendor and partner are company relationships, not types. People and teams are named only through objects the caller can read.
+- [04 — How does adding a type avoid re-extracting everything?](issues/04-adding-a-type-without-reextraction.md) — Records, entity lists and memory are free. Today any ontology edit, even an attribute, marks every document stale, so the core ontology must stay out of the extraction fingerprint.
+- [05 — How do entities resolve across sources?](issues/05-entity-resolution-across-sources.md) — Ruled by Jordan: organisations merge automatically only through an admin-named entity list, keyed by row id. Ambiguous names stay unlinked for review, and existing duplicates use the reviewed merge in PR #6288.
+- [06 — What stays out of the shared graph?](issues/06-what-stays-out-of-the-shared-graph.md) — Ruled by Jordan: personal memory, chats and sensitive categories stay out. Table rows enter only as names and ids from an admin-named entity list on a table with no access policy.
+- [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
+- [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
+- [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.
+- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Test B must report before any customer gets the record route, along with the ticket 07 rerun and a source-parity check as a real non-admin.
+- [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
+- [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
+
+## Not yet specified
+
+- How a claim from a non-document source reads as a citation in chat, CLI and the
+  graph page, and what the glossary calls it.
+- Which surfaces change: REST, CLI, MCP and web chat for declaring or inspecting
+  source evidence (rule 8), and what the analyst prompt tells agents.
+- How this meets the one data-access gateway of source-permissions ticket 16, if
+  that gets built.
+- What a customer on SharePoint document mode sees when one entity has both
+  SharePoint and source evidence.
+- Whether the graph page needs a way to filter or label by route.
+
+## Out of scope
+
+- A second graph store or a graph database. The destination is one graph on the
+  existing tables.
+- The prune, baseline, merge tool, Test B and KG-16. The Knowledge Graph
+  Coordinator owns them.
+- Bulk extraction of every document as the way in. At about $0.02 to $0.05 per
+  document, one customer's 316k pending documents would cost about $6.8k.

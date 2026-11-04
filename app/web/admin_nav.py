@@ -580,6 +580,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/telemetry", "/admin/usage"],
             },
             {
+                "label": "Apps",
+                "href": "/admin/app-usage",
+                "gloss": "Opens and people per app",
+                "match": ["/admin/app-usage"],
+                "when": "can_app_usage",
+            },
+            {
                 "label": "Analyst sessions",
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",

@@ -2148,3 +2148,37 @@ def test_failed_renewal_on_pause_wake_reconciles_with_the_container(
     row = repo.get(app_id)
     assert row["state"] == state
     assert row["service_token_id"] == token_id
+
+
+@pytest.fixture
+def subdomain_ws(proxy_client, running_app, proxy_env):
+    import app.data_apps_subdomain as subdomain_mod
+
+    subdomain_mod._ACCESS_GATE.reset()
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com", allow_same_origin=False)
+    return proxy_client
+
+
+def test_ws_on_subdomain_with_session_cookie_reaches_the_bridge_and_is_audited(subdomain_ws):
+    from src.repositories import audit_repo
+
+    with (
+        subdomain_ws.websocket_connect(
+            "/_stcore/stream", headers={"host": "s.apps.example.com", "cookie": _session_cookie()}
+        ) as ws,
+        pytest.raises(WebSocketDisconnect) as excinfo,
+    ):
+        ws.receive_text()
+    assert excinfo.value.code == 1011
+
+    rows, _ = audit_repo().query(action="data_app.access", limit=20)
+    assert [(r["user_id"], r["resource"]) for r in rows] == [("owner1", "data_app:s")]
+
+
+def test_ws_on_subdomain_without_cookie_gets_the_proxys_refusal(subdomain_ws):
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        subdomain_ws.websocket_connect("/_stcore/stream", headers={"host": "s.apps.example.com"}),
+    ):
+        pass
+    assert excinfo.value.code == 4403
