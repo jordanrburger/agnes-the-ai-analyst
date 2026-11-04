@@ -21,6 +21,8 @@ import { ApiError } from '../../../api/errors'
 import { topicMark } from '../../../features/knowledge/topicParts'
 import { familyLine, topicFlags, topicHref, type Topic } from '../../../features/knowledge/topics'
 import { useTopics } from '../../../features/knowledge/useTopics'
+import { formatPercent } from '../../../patterns/numberFormat'
+import { pluralize } from '../../../patterns/pluralize'
 
 interface TopicsSearch {
   q?: string
@@ -49,7 +51,7 @@ export const Route = createFileRoute('/knowledge/subjects/$subject')({
 
 function itemsLine(t: Topic): string {
   const n = t.definitions.length + t.decisions.length + t.memory.length + t.answers.length
-  return n === 1 ? '1 item' : `${n} items`
+  return pluralize(n, 'item')
 }
 
 function lead(t: Topic): string {
@@ -119,7 +121,7 @@ function SubjectRoute() {
         title: name,
         subtitle: pending
           ? 'Gathering topics'
-          : `${inSubject.length === 1 ? '1 topic' : `${inSubject.length} topics`} · ${inSubject.length ? Math.round((agreed / inSubject.length) * 100) : 0}% agreed`,
+          : `${pluralize(inSubject.length, 'topic')} · ${formatPercent(inSubject.length ? agreed / inSubject.length : 0)} agreed`,
         help: <KnowledgeHelp />,
       }}
       nav={knowledgeNav(api, bootstrap)}

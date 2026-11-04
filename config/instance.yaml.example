@@ -2672,7 +2672,7 @@ studio:
 # agnes, github, linear), plus a per-trigger hourly rate limit and delivery
 # dedupe. That is why it is off by default and needs an explicit opt-in here
 # (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
-# answers 404; owners can still create and manage triggers.
+# answers 404 and creating a trigger answers 403.
 #
 # Requirements when on: the Postgres app-state backend (the tables are
 # Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),

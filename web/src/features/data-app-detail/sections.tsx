@@ -78,6 +78,8 @@ import {
   type DataAppPatchResult,
   type DataAppTable,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -115,10 +117,10 @@ const IDLE_TIMEOUT_CUSTOM = 'custom'
 function formatIdleTimeout(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return hours === 1 ? '1 hour' : `${hours} hours`
+    return pluralize(hours, 'hour')
   }
   const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  return pluralize(minutes, 'minute')
 }
 
 const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
@@ -856,12 +858,6 @@ function FileThumbnail({ file }: { file: DataAppFile }) {
   )
 }
 
-function bytesLabel(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function FilesSection({
   api,
   app,
@@ -906,7 +902,7 @@ export function FilesSection({
 
   const columns: Column<DataAppFile>[] = [
     { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
-    { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
+    { id: 'size', header: 'Size', cell: (f) => formatBytes(f.size_bytes) },
     { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
     { id: 'updated', header: 'Updated', cell: (f) => <Timestamp value={f.updated_at} /> },
     {

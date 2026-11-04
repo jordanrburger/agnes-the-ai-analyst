@@ -136,7 +136,7 @@ describe('humanError', () => {
       api(503, { error: 'data_app_files_unavailable', reason: 'local_root_invalid' }),
       /folder for app files is not usable/,
     ],
-    [api(413, { error: 'file_too_large', max_bytes: 10485760 }), /10 MiB/],
+    [api(413, { error: 'file_too_large', max_bytes: 10485760 }), /10 MB/],
     [api(501, { error: 'requires_postgres_backend' }), /Postgres/],
     [new ApiError('{"error":"empty_file"}', 422), /empty/],
     [api(500, 'some_unmapped_code'), /Reload the page/],

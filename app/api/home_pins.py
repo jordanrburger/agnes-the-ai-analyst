@@ -23,7 +23,9 @@ CHAT_PIN_QUERY = "value"
 CHAT_PIN_ARTIFACT_LIMIT = 20
 FROM_QUERY_PER_MINUTE = 10
 
-UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held"]
+UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held", "usage_off"]
+PinKind = Literal["artifact", "usage"]
+UsageScope = Literal["personal", "instance"]
 
 
 def _require_home_dashboard(request: Request, user: Any = Depends(get_current_user)) -> None:
@@ -49,6 +51,10 @@ class HomePin(BaseModel):
     artifact_id: str
     query_name: str
     position: int
+    kind: PinKind = "artifact"
+    usage_scope: UsageScope | None = Field(
+        default=None, description="For a usage number: whether it counts only the caller or the whole instance."
+    )
     artifact_title: str | None = None
     query_description: str | None = None
     available: bool
@@ -67,6 +73,10 @@ class HomePinList(BaseModel):
 class HomePinCreate(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
     query_name: str = Field(min_length=1, max_length=200)
+
+
+class HomePinUsage(BaseModel):
+    key: str = Field(min_length=1, max_length=200, description="A usage number's key from `tile-candidates`.")
 
 
 class HomePinFromQuery(BaseModel):
@@ -88,8 +98,21 @@ class TileCandidate(BaseModel):
     artifact_updated_at: datetime | None = None
 
 
+class UsageCandidate(BaseModel):
+    key: str
+    label: str
+    description: str
+    scope: UsageScope
+    period_days: int
+    pinned: bool
+
+
 class TileCandidateList(BaseModel):
     candidates: list[TileCandidate]
+    usage: list[UsageCandidate] = Field(
+        default_factory=list,
+        description="Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+    )
 
 
 def _repo() -> Any:
@@ -110,6 +133,21 @@ def _head_queries(pub: dict) -> dict[str, str | None]:
     return {q.name: q.description for q in manifest.queries}
 
 
+def _usage_view(user: Any, base: dict) -> HomePin:
+    from app.services import home_usage_numbers as usage
+
+    number = usage.find(base["query_name"])
+    if number is None:
+        return HomePin(**base, kind="usage", available=False, unavailable_reason="removed")
+    info = {"kind": "usage", "usage_scope": number.scope, "artifact_title": usage.USAGE_SOURCE}
+    info["query_description"] = number.label
+    if not usage.enabled():
+        return HomePin(**base, **info, available=False, unavailable_reason="usage_off")
+    if not usage.may_see(user, number):
+        return HomePin(**base, **info, available=False, unavailable_reason="no_access")
+    return HomePin(**base, **info, available=True)
+
+
 def _view(user: Any, row: dict) -> HomePin:
     base = {
         "id": row["id"],
@@ -117,6 +155,8 @@ def _view(user: Any, row: dict) -> HomePin:
         "query_name": row["query_name"],
         "position": row["position"],
     }
+    if row.get("kind") == "usage":
+        return _usage_view(user, base)
     pub = artifacts_repo().get(row["artifact_id"])
     if pub is None or pub.get("status") == "trashed":
         return HomePin(**base, available=False, unavailable_reason="removed")
@@ -143,8 +183,24 @@ def _pin_list(user: Any, rows: list[dict]) -> HomePinList:
     return HomePinList(pins=[_view(user, row) for row in rows])
 
 
+def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
+    from app.services import home_usage_numbers as usage
+
+    number = usage.find(key)
+    if number is None or not usage.enabled() or not usage.may_see(user, number):
+        return None
+    if number.scope == "instance":
+        from app.api.activity import audit_filtered_read
+
+        audit_filtered_read(user, "home.usage.read", {"key": key})
+    return ArtifactQueryResult.model_validate(usage.value(number, human_id(user)))
+
+
 def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResult | None:
     from src.artifacts.agent_access import read_query
+
+    if pin.kind == "usage":
+        return _usage_value(user, pin.query_name)
 
     pub = artifacts_repo().get(pin.artifact_id)
     if pub is None:
@@ -217,6 +273,47 @@ def create_pin(
     else:
         response.status_code = 200
     return _view(user, row)
+
+
+@router.post("/pins/usage", response_model=HomePin, status_code=201)
+def create_usage_pin(
+    body: HomePinUsage,
+    response: Response,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> HomePin:
+    """Pin one counted usage number to the caller's Home; no artifact is involved."""
+    from app.services import home_usage_numbers as usage
+
+    number = usage.find(body.key)
+    if not usage.enabled() or number is None or not usage.may_see(user, number):
+        raise HTTPException(status_code=404, detail={"error": "usage_number_not_found"})
+    uid = human_id(user)
+    try:
+        row, created = _repo().add(uid, "", number.key, limit=HOME_PIN_LIMIT, kind="usage")
+    except HomePinLimitReached:
+        raise HTTPException(
+            status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
+        ) from None
+    if created:
+        log_safe(
+            user_id=uid,
+            action="home.pin.add",
+            resource=f"usage:{number.key}",
+            params={"pin_id": row["id"], "usage_key": number.key},
+        )
+    else:
+        response.status_code = 200
+    return _view(user, row)
+
+
+@router.get("/usage/{key}", response_model=ArtifactQueryResult)
+def usage_number(key: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> ArtifactQueryResult:
+    """One counted usage number for the last 30 days, with the 30 days before as `previous` where it applies."""
+    result = _usage_value(user, key)
+    if result is None:
+        raise HTTPException(status_code=404, detail={"error": "usage_number_not_found"})
+    return result
 
 
 def _rate_limit(uid: str) -> None:
@@ -449,7 +546,8 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
         offset=0,
         **filters,
     )
-    pinned = {(p["artifact_id"], p["query_name"]) for p in _repo().list_for_user(uid)}
+    pins = _repo().list_for_user(uid)
+    pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") != "usage"}
     out: list[TileCandidate] = []
     for row in rows:
         mode = row.get("data_mode")
@@ -471,4 +569,21 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
             )
         if len(out) >= CANDIDATE_LIMIT:
             break
-    return TileCandidateList(candidates=out)
+    return TileCandidateList(candidates=out, usage=_usage_candidates(user, pins))
+
+
+def _usage_candidates(user: Any, pins: list[dict]) -> list[UsageCandidate]:
+    from app.services import home_usage_numbers as usage
+
+    pinned = {p["query_name"] for p in pins if p.get("kind") == "usage"}
+    return [
+        UsageCandidate(
+            key=n.key,
+            label=n.label,
+            description=n.description,
+            scope=n.scope,
+            period_days=usage.PERIOD_DAYS,
+            pinned=n.key in pinned,
+        )
+        for n in usage.offered(user)
+    ]

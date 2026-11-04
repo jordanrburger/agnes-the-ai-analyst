@@ -6431,6 +6431,142 @@
         "title": "AgentRef",
         "type": "object"
       },
+      "AgentResponseFailureDetail": {
+        "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          }
+        },
+        "title": "AgentResponseFailureDetail",
+        "type": "object"
+      },
+      "AgentResponseFailureOut": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentResponseFailureDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "title": "AgentResponseFailureOut",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -20596,6 +20732,17 @@
             "title": "Lint Only",
             "type": "boolean"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -34187,6 +34334,8 @@
             "title": "Description"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           }
@@ -35130,10 +35279,14 @@
       "CreateUserRequest": {
         "properties": {
           "email": {
+            "maxLength": 320,
+            "minLength": 1,
             "title": "Email",
             "type": "string"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -55194,6 +55347,15 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "default": "artifact",
+            "enum": [
+              "artifact",
+              "usage"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "last_value": {
             "anyOf": [
               {
@@ -55232,7 +55394,8 @@
                   "no_access",
                   "query_gone",
                   "no_live_data",
-                  "held"
+                  "held",
+                  "usage_off"
                 ],
                 "type": "string"
               },
@@ -55241,6 +55404,22 @@
               }
             ],
             "title": "Unavailable Reason"
+          },
+          "usage_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "personal",
+                  "instance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a usage number: whether it counts only the caller or the whole instance.",
+            "title": "Usage Scope"
           }
         },
         "required": [
@@ -55340,6 +55519,22 @@
           "ids"
         ],
         "title": "HomePinOrder",
+        "type": "object"
+      },
+      "HomePinUsage": {
+        "properties": {
+          "key": {
+            "description": "A usage number's key from `tile-candidates`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "HomePinUsage",
         "type": "object"
       },
       "HomeStatsResponse": {
@@ -56811,6 +57006,26 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAssignedAwaitingReporter": {
+        "properties": {
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "waiting": {
+            "default": true,
+            "description": "True marks an open report as waiting on its reporter; false takes that back and reopens it.",
+            "title": "Waiting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "IssueAssignedAwaitingReporter",
+        "type": "object"
+      },
       "IssueAssignedResolve": {
         "properties": {
           "resolution_note": {
@@ -56853,6 +57068,18 @@
           "filename"
         ],
         "title": "IssueAttachmentRef",
+        "type": "object"
+      },
+      "IssueAwaitingReporter": {
+        "properties": {
+          "waiting": {
+            "default": true,
+            "description": "True marks an open report as waiting on its reporter; false takes that back and reopens it.",
+            "title": "Waiting",
+            "type": "boolean"
+          }
+        },
+        "title": "IssueAwaitingReporter",
         "type": "object"
       },
       "IssueComment": {
@@ -57097,6 +57324,22 @@
         "additionalProperties": true,
         "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
         "properties": {
+          "awaiting_reporter": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mark",
+                  "undo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.",
+            "title": "Awaiting Reporter"
+          },
           "body": {
             "anyOf": [
               {
@@ -98891,7 +99134,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.",
+            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.",
             "title": "Users"
           }
         },
@@ -110546,6 +110789,14 @@
             },
             "title": "Candidates",
             "type": "array"
+          },
+          "usage": {
+            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/UsageCandidate"
+            },
+            "title": "Usage",
+            "type": "array"
           }
         },
         "required": [
@@ -116546,6 +116797,48 @@
           "verdict"
         ],
         "title": "UrlPolicyVerdict",
+        "type": "object"
+      },
+      "UsageCandidate": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "period_days": {
+            "title": "Period Days",
+            "type": "integer"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "instance"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description",
+          "scope",
+          "period_days",
+          "pinned"
+        ],
+        "title": "UsageCandidate",
         "type": "object"
       },
       "UsageFacetCount": {
@@ -135588,7 +135881,10 @@
                   "support_reopen",
                   "support_follow_up",
                   "duplicate",
-                  "duplicate_received"
+                  "duplicate_received",
+                  "await_reporter",
+                  "reporter_replied",
+                  "await_undone"
                 ],
                 "type": "string"
               },
@@ -135893,6 +136189,81 @@
           }
         },
         "summary": "List Issue Queue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/admin/issues/{issue_id}/awaiting-reporter": {
+      "post": {
+        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the\nswitch on (`404 not_found`).",
+        "operationId": "mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueAwaitingReporter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Awaiting Reporter",
         "tags": [
           "issues"
         ]
@@ -179750,7 +180121,7 @@
     },
     "/api/collections/{collection_id}": {
       "delete": {
-        "description": "Soft-delete a collection (owner or admin).\n\nThe creator can delete their own upload; admins can delete any. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
+        "description": "Soft-delete a collection (owner, or an admin on a full-surface credential).\n\nThe creator can delete their own upload. An admin needs a full-surface\ncredential (browser session, regular personal access token or\n``agnes init --as-admin``); on a narrowed credential (``surface='stack'``)\nanother person's collection is refused with 403 ``collection_not_owned``. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
         "operationId": "delete_collection_api_collections__collection_id__delete",
         "parameters": [
           {
@@ -179867,7 +180238,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a collection or change its description/slug (owner or admin).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
+        "description": "Rename a collection or change its description/slug (owner, or an admin\non a full-surface credential).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
         "operationId": "update_collection_api_collections__collection_id__patch",
         "parameters": [
           {
@@ -180206,7 +180577,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/move": {
       "post": {
-        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty and the caller may delete it (its\nowner or an admin), it is soft-deleted and its grants are removed: a\nsingle-file artifact IS its file in the Library, so dragging that file into\na folder must not strand an empty husk in the listing. For anyone else, and\nfor a collection a source connection feeds, the empty collection stays.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
+        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty and the caller may delete it (its\nowner or an admin), it is soft-deleted and its grants are removed: a\nsingle-file artifact IS its file in the Library, so dragging that file into\na folder must not strand an empty husk in the listing. For anyone else, and\nfor a collection a source connection feeds, the empty collection stays.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in when the caller can reach it, so a client can\nre-target or refresh rather than retry blindly into the same race.",
         "operationId": "move_file_api_collections__collection_id__files__file_id__move_post",
         "parameters": [
           {
@@ -188974,6 +189345,81 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/awaiting-reporter": {
+      "post": {
+        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
+        "operationId": "mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueAssignedAwaitingReporter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Assigned Awaiting Reporter",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/comments": {
       "post": {
         "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
@@ -196754,6 +197200,72 @@
         ]
       }
     },
+    "/api/me/home/pins/usage": {
+      "post": {
+        "description": "Pin one counted usage number to the caller's Home; no artifact is involved.",
+        "operationId": "create_usage_pin_api_me_home_pins_usage_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePinUsage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Usage Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/pins/{pin_id}": {
       "delete": {
         "operationId": "delete_pin_api_me_home_pins__pin_id__delete",
@@ -196861,6 +197373,71 @@
           }
         },
         "summary": "Tile Candidates",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/usage/{key}": {
+      "get": {
+        "description": "One counted usage number for the last 30 days, with the 30 days before as `previous` where it applies.",
+        "operationId": "usage_number_api_me_home_usage__key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Usage Number",
         "tags": [
           "me-home"
         ]
@@ -204350,7 +204927,7 @@
     },
     "/api/metrics/{metric_id}": {
       "get": {
-        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the\nstandard ``table_not_in_stack_message``) if it exists but the caller\nlacks access to (any of) its table(s).",
+        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403\n(``metric_not_shared_message``, naming only the metric id) if it exists\nbut the caller lacks access to (any of) its table(s).",
         "operationId": "get_metric_api_metrics__metric_id__get",
         "parameters": [
           {
@@ -206595,7 +207172,7 @@
     },
     "/api/semantic-models/builder/turn": {
       "post": {
-        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nanyone signed in: an admin's eventual Save publishes, anyone else's\nqueues for review, but drafting is not itself gated on that.",
+        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nan admin, and to anyone else signed in only while the Studio is on\n(``403 studio_disabled`` otherwise), the same gate as queueing a Save.",
         "operationId": "semantic_model_builder_turn_api_semantic_models_builder_turn_post",
         "parameters": [
           {
@@ -220233,6 +220810,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The turn failed with nothing answered, such as an engine error"
           }
         },
         "summary": "Create Agent Response",

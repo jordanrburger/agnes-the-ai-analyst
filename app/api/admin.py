@@ -4341,7 +4341,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(session titles and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "(reading a web page it fetched and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
                 "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
                 "that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
@@ -7698,6 +7698,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "library_upload_scan_ocr": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_upload_scan_ocr", False),
+            "hint": (
+                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
+                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
+                "rejects such a PDF as a scan."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -8301,6 +8310,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "report. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_awaiting_reporter": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_awaiting_reporter", False),
+            "hint": (
+                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
+                "tracker holds. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_duplicates": {
             "kind": "bool",
             "default": _flag_default("features", "issue_duplicates", False),
@@ -8382,6 +8400,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Unset, it follows the new look: whoever sees the new look gets Home. "
                 "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
+            ),
+        },
+        "home_usage_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_usage_numbers", False),
+            "hint": (
+                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
+                "(questions asked, agent runs finished, active people) that need no artifact. "
+                "Admins can also pin the instance-wide ones. Needs Home on."
             ),
         },
         "library_knowledge_map": {
@@ -8806,8 +8833,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("instance", "client_navigation", False),
             "hint": (
-                "Off by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Rollout switch for client-side navigation."
+                "On by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Off: the server draws them, as before. Rollout switch for "
+                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and

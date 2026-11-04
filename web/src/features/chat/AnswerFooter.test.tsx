@@ -1,7 +1,7 @@
 import { TooltipProvider } from '@keboola/design'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
@@ -23,7 +23,7 @@ const renderFooter = (pin: PinToHome) =>
         copyText=""
         question="how much?"
         turnId="t1"
-        onFeedback={async () => true}
+        onFeedback={async () => undefined}
         onAskAgain={undefined}
         pinToHome={{ candidate, pin }}
       />
@@ -75,11 +75,16 @@ describe('Pin to Home action', () => {
 
 describe('Bad answer comment', () => {
   it('sends the same comment again after a failed send', async () => {
+    const unhandled: unknown[] = []
+    const recordUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', recordUnhandled)
+    onTestFinished(() => {
+      process.off('unhandledRejection', recordUnhandled)
+    })
     const sent: (string | undefined)[] = []
-    const results = [true, false, true]
     const onFeedback = vi.fn<SendFeedback>(async (_turn, _vote, comment) => {
       sent.push(comment)
-      return results.shift() ?? true
+      if (sent.length === 2) throw new Error('offline')
     })
     const user = userEvent.setup()
     render(
@@ -98,6 +103,7 @@ describe('Bad answer comment', () => {
     const comment = await screen.findByRole('textbox', { name: 'What was wrong? (optional)' })
     await user.type(comment, 'Wrong quarter{Enter}')
     await waitFor(() => expect(sent).toEqual([undefined, 'Wrong quarter']))
+    await waitFor(() => expect(unhandled).toEqual([new Error('offline')]))
     await user.type(comment, '{Enter}')
     await waitFor(() => expect(sent).toEqual([undefined, 'Wrong quarter', 'Wrong quarter']))
   })
@@ -111,7 +117,7 @@ describe('Copy message', () => {
           copyText="Revenue was 42."
           question="how much?"
           turnId="t1"
-          onFeedback={async () => true}
+          onFeedback={async () => undefined}
           onAskAgain={undefined}
           pinToHome={undefined}
         />

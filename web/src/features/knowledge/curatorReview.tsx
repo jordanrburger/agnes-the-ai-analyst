@@ -12,6 +12,7 @@ import { useProposalDecisions } from '../improvement/useProposalDecisions'
 import './KnowledgeHome.css'
 import { MEMORY_QUERY_KEY } from './memory'
 import { TOPICS_KEY } from './useTopics'
+import { pluralize } from '../../patterns/pluralize'
 
 export const CURATOR_PROPOSALS_KEY = ['improvement', 'proposals', 'knowledge', 'open'] as const
 
@@ -177,9 +178,7 @@ export function NewToReview({
   return (
     <section className="knowledge-review" aria-labelledby="knowledge-review-title">
       <h2 id="knowledge-review-title">
-        {fresh.length === 1
-          ? '1 proposal waiting for you'
-          : `${fresh.length} proposals waiting for you`}
+        {`${pluralize(fresh.length, 'proposal')} waiting for you`}
       </h2>
       <p className="knowledge-review__lead">
         Agnes learned these from conversations. Nothing changes until you approve.

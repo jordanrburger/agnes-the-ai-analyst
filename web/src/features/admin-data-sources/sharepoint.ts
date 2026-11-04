@@ -10,6 +10,7 @@ import type {
   SpTreeLevel,
   SpTreeSearch,
 } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SpCredential = 'upload' | 'env' | 'secret'
 
@@ -227,7 +228,7 @@ export async function loadSpLevel(
       [
         item.unique_permissions ? 'Unique permissions' : '',
         typeof item.child_count === 'number' && item.is_folder
-          ? `${item.child_count} ${item.child_count === 1 ? 'item' : 'items'}`
+          ? pluralize(item.child_count, 'item')
           : '',
       ]
         .filter(Boolean)
@@ -249,10 +250,10 @@ export function searchMatches(result: SpTreeSearch) {
 export function searchNotice(result: SpTreeSearch): string | null {
   const parts = [
     result.truncated
-      ? `Stopped after ${result.visited} folder${result.visited === 1 ? '' : 's'} visited. ${result.hint ?? ''}`.trim()
+      ? `Stopped after ${pluralize(result.visited, 'folder')} visited. ${result.hint ?? ''}`.trim()
       : '',
     result.skipped.length > 0
-      ? `${result.skipped.length} location${result.skipped.length === 1 ? ' was' : 's were'} not accessible to this connection and skipped: ${result.skipped
+      ? `${pluralize(result.skipped.length, 'location was', 'locations were')} not accessible to this connection and skipped: ${result.skipped
           .map((s) => s.display_path ?? s.site_name ?? s.scope)
           .join(', ')}.`
       : '',
@@ -331,7 +332,7 @@ export async function testSharePoint(
   try {
     const root = await client.spTree(id, {})
     const n = root.items.length
-    return { tone: 'ok', text: `Connected — ${n} site${n === 1 ? '' : 's'} reachable` }
+    return { tone: 'ok', text: `Connected — ${pluralize(n, 'site')} reachable` }
   } catch (error) {
     if (testDetail(error)?.error !== 'sharepoint_discovery_forbidden')
       return { tone: 'fail', text: detailText(error) }
@@ -355,7 +356,7 @@ export async function testSharePoint(
     if (!sites.has(sid)) sites.set(sid, s.display_path || sid)
   }
   const note = unchecked
-    ? ` ${unchecked} folder/library scope${unchecked === 1 ? '' : 's'} not checked.`
+    ? ` ${unchecked} folder/library ${pluralWord(unchecked, 'scope')} not checked.`
     : ''
   if (sites.size === 0)
     return {
@@ -374,7 +375,7 @@ export async function testSharePoint(
       return { tone: 'fail', text: `Checking ${name} failed: ${detailText(error)}` }
     }
   }
-  const summary = `${sites.size - denied.length} of ${sites.size} saved site${sites.size === 1 ? '' : 's'} reachable`
+  const summary = `${sites.size - denied.length} of ${sites.size} saved ${pluralWord(sites.size, 'site')} reachable`
   if (denied.length === 0)
     return {
       tone: 'ok',

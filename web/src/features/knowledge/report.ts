@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ReportTargetType = components['schemas']['ReportIn']['target_type']
 export type ReportIntent = components['schemas']['ReportIn']['intent']
@@ -68,7 +69,7 @@ export function intentChoices(type: ReportTargetType): IntentChoice[] {
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 2) return names.join(' and ')
   const rest = names.length - 2
-  return `${names.slice(0, 2).join(', ')} and ${rest} ${rest === 1 ? 'other' : 'others'}`
+  return `${names.slice(0, 2).join(', ')} and ${pluralize(rest, 'other')}`
 }
 
 export function reportErrorText(error: unknown): string {

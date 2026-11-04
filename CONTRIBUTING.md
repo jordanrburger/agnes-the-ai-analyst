@@ -319,6 +319,42 @@ locked set through `uv export --frozen` and `uv pip install`, for environments
 without a project venv). Without those extras, tests fail locally with
 `extraction_dependencies_missing` while CI is green.
 
+## PR ticket requirement
+
+Every agent creating a PR in this repository follows this rule, including
+drafts, documentation changes, internal refactors and release work. Resolve
+the ticket before creating the PR through the CLI, an API or a web UI:
+
+1. If the task already establishes the ticket, use it. If the ticket is
+   missing or ambiguous, explicitly ask the user which ticket the PR belongs
+   to and wait for the answer. Do not guess a ticket from a similar title or
+   treat silence as permission to proceed without one.
+2. If the user says no ticket exists, require a ticket to be created before
+   opening the PR. A concrete exception, such as restoring service during an
+   urgent production outage, may proceed without one; explain why this PR
+   needs to proceed without a ticket. A small diff, a draft, or the words
+   "hotfix" or "no ticket" alone are not a justification.
+3. Fill the PR body's `## Ticket` section with the full Linear ticket link.
+   For an exception, put `No ticket — <specific reason for the exception>`
+   directly in that same section, in place of the ticket link. Do not put
+   the reason only in another section, a comment or the chat. Empty sections,
+   template instructions, `N/A`, and a bare statement that no ticket exists
+   do not satisfy the requirement.
+
+Use [the PR template](.github/pull_request_template.md), including when
+supplying a custom body with `gh pr create --body-file` or an API. Keep any
+relevant GitHub issue-closing reference alongside the Linear link; it does
+not replace the `Ticket` section. Preserve the ticket link or exception
+reason when updating the PR body.
+
+For example, a ticketless emergency PR can use:
+
+```markdown
+## Ticket
+
+No ticket — Production sign-in is unavailable; restoring access cannot wait for ticket creation.
+```
+
 ## Landing a PR — the merge queue is the gate, not the review badge
 
 What merges a ready (non-draft) PR is GitHub's **merge queue** on `main`
@@ -429,9 +465,11 @@ head saying the analysis completed (a status saying the review was skipped appro
   the cut PR opened rides the next cut, and a cut PR that conflicts with
   `main` is closed and re-dispatched, never resolved by hand
   (`docs/RELEASING.md`).
-- **A PR that answers a client-reported problem carries its tracker ID** in the
-  title, body or branch name, so the client-side issue links back to what
-  shipped; the rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.
+- **Every agent-created PR carries its ticket link or a concrete exception reason** in the
+  body's `Ticket` section ([PR ticket requirement](#pr-ticket-requirement)).
+  A PR answering a client-reported problem also names its tracker ID, so the
+  client-side issue links back to what shipped; the rules are in
+  `.claude/skills/agnes-feedback-triage/SKILL.md`.
 
 ### Commits and attribution
 
@@ -676,15 +714,25 @@ produces phantom failures that cost more to disprove than the run was worth.
 
 What CI treats as documentation-only is decided by `scripts/ci/ci_scope.py`: a
 pull request or merge-queue entry in which every changed path is a root-level
-`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or `changelog.d/`, or any
-file under `docs/product/product-pages/` (the product pages and their
-generator, published as artifacts, never shipped or tested by the suite).
-Such a diff skips the test matrices and `docker-build` and runs only the
-`docs-tests` job: the test files whose string literals name the changed tree
-(or a `*.md` glob), plus `ALWAYS_RUN`. A non-markdown file under those trees,
-or a markdown file that non-test runtime code names (`docs/api-reference.md` is
-rendered by the web and CLI, and root `CLAUDE.md` and `README.md` are named
-too), is a code change and gets the scope in
+`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/`, `.github/` or
+`changelog.d/`, or any file under `docs/product/product-pages/` (the product
+pages and their generator, published as artifacts, never shipped or tested by
+the suite). Such a diff skips the test matrices and `docker-build` and runs
+only the `docs-tests` job: the test files measured opening a changed file or
+listing one of its directories, the test files whose string literals hold its
+full path, the test files added or changed since the measurement that name it,
+and `ALWAYS_RUN`. The weekly `coverage-map` workflow measures this:
+`scripts/ci/markdown_reads_plugin.py` records which test file opens which
+tracked `*.md` and lists which directory (in the test process and in the Python
+subprocesses it starts) and uploads the table as the `markdown-reads` artifact.
+A file added since that run also selects the tests that read its directory's
+other markdown. Without the artifact the lane falls back to the test files
+whose string literals name the changed tree. A non-markdown file
+under those trees, or a markdown file that non-test runtime code names
+(`docs/api-reference.md` is rendered by the web and CLI, root `README.md` is
+named too; the contributor router `CLAUDE.md` is not, as runtime code only
+names the analyst workspace's file of that name), is a code change and gets the
+scope in
 [What CI runs, per event](#what-ci-runs-per-event). `release.yml` decides
 whether to build an image with its own rule, `scripts/ci/docs_only_change.py`.
 
@@ -778,6 +826,7 @@ mirror is missing.
 
 | Change | Mirror surface that MUST update | Severity | CI guard? |
 |---|---|---|---|
+| An agent creates or updates a PR body | `## Ticket` contains the Linear ticket link or, in the same section, `No ticket — <specific reason for the exception>`; before creation, a missing or ambiguous ticket is explicitly resolved with the user, and a missing ticket without a justified exception must be created first. Full rule: [PR ticket requirement](#pr-ticket-requirement) | BLOCKING | none — review only; `.github/pull_request_template.md` provides the required field |
 | Method on an EXISTING (frozen pre-A3) `src/repositories/X.py` pair | sibling in `src/repositories/X_pg.py` | BLOCKING | partial |
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
 | New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |

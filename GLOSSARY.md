@@ -989,8 +989,12 @@ A person's own start page: what needs them, what their agents reported, recent c
 _Avoid_: Dashboard (on its own), overview, landing page
 
 **Home pin**:
-One live-data query of an Artifact that a person put on their Home, shown as a number tile with its last value. It never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
+One live-data query of an Artifact, or one Usage number, that a person put on their Home, shown as a number tile with its last value. For an Artifact it never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
 _Avoid_: Widget, KPI, favourite, tile (on its own)
+
+**Usage number**:
+A count Agnes already measures about its own use — questions asked, agent runs finished, active people — that a person can pin to Home without an Artifact. It counts a fixed window against the one before it and says whether it counts only the viewer or the whole instance; the instance-wide ones are offered only to people who may see the admin usage figures. It is a counted fact, never an estimate such as time saved.
+_Avoid_: KPI, usage metric, stat, built-in number
 
 ## Notifications
 
@@ -1703,7 +1707,7 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, each resolve and reopen, here or in the support tracker, and each move to waiting on reporter and back, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
 **Participant**:
@@ -1713,6 +1717,10 @@ _Avoid_: Watcher, follower (a participant also replies), collaborator, CC, membe
 **Duplicate**:
 An issue report a responder of it, or an admin, marked as the same problem as another report, its original. The duplicate is resolved and reads "Tracked in #N" to its reporter, takes no more replies, and its reporter and participants join the original as participants; one the support tracker holds is withdrawn from it. Shown in both reports' responder history.
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
+
+**Waiting on Reporter**:
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+_Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.

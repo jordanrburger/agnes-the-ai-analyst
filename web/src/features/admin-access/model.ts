@@ -3,6 +3,7 @@ import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { SHARING_LABEL, TIER_LABEL } from '../../patterns'
 import type { AccessOverview, OverviewGrant, OverviewGroup } from './api'
 import { readableFileName } from '../../patterns/fileName'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface ManagedBy {
   label: string
@@ -300,7 +301,7 @@ export function reachText(row: ResourceRow): string {
   if (row.holders.length === 0) return 'Granted to nobody'
   if (row.holders.some((h) => h.everyone)) return 'Everyone, and anyone who joins'
   const n = row.holders.length
-  return `${n} ${n === 1 ? 'group' : 'groups'}`
+  return pluralize(n, 'group')
 }
 
 function originOf(holder: Holder): string {

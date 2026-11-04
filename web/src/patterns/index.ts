@@ -445,6 +445,8 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export { pluralize, pluralWord } from './pluralize'
+export { formatBytes, formatNumber, formatPercent, formatUsd } from './numberFormat'
 export {
   Composer,
   type ComposerHandle,

@@ -39,6 +39,8 @@ import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
 import { subjectHref } from './KnowledgeNav'
 import './KnowledgeHome.css'
+import { formatNumber } from '../../patterns/numberFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 type PackageRef = { slug: string; name: string; href: string }
 
@@ -381,9 +383,7 @@ function memoryRows(
       {dups.length > 0 ? (
         <details className="topic-fold">
           <summary>
-            {dups.length === 1
-              ? '1 says the same as an agreed decision'
-              : `${dups.length} say the same as an agreed decision`}
+            {`${formatNumber(dups.length)} ${pluralWord(dups.length, 'says', 'say')} the same as an agreed decision`}
           </summary>
           <ul className="topic-rows">
             {dups.map((r) => memoryRow(base, r, 'Says the same as the agreed decision.'))}
@@ -512,7 +512,7 @@ export function topicSections(
     sections.push({
       id: 'definitions',
       frame: false,
-      title: t.family ? 'Measures' : t.definitions.length === 1 ? 'Definition' : 'Definitions',
+      title: t.family ? 'Measures' : pluralWord(t.definitions.length, 'Definition'),
       body: definitionRows(base, t.definitions, sources),
     })
   if (t.decisions.length)

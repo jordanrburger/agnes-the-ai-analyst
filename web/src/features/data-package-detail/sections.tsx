@@ -10,14 +10,15 @@ import {
   useNarrow,
 } from '../../patterns'
 import { deliveryLines } from './delivery'
-import { ageAgo, editHref, plural } from './format'
+import { ageAgo, editHref } from './format'
 import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 import { StateView } from '../../patterns/StateView'
+import { pluralize } from '../../patterns/pluralize'
 
 function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) {
   const who = share.is_everyone
     ? 'the whole company — every account'
-    : plural(share.member_count, 'member', 'members')
+    : pluralize(share.member_count, 'member', 'members')
   const tier = share.requirement === 'required' ? 'gets it automatically' : 'can add it themselves'
   return (
     <div className={'apd-share-row' + (isFrom ? ' is-from' : '')} data-share-group={share.group_id}>

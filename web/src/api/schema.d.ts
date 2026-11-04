@@ -3640,6 +3640,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issues/{issue_id}/awaiting-reporter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Awaiting Reporter
+         * @description Mark an open report as waiting on its reporter, or take that back (admin only).
+         *
+         *     The reporter and the participants are notified when it is marked, not when it is taken back. A reply from the
+         *     reporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds
+         *     (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the
+         *     switch on (`404 not_found`).
+         */
+        post: operations["mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issues/{issue_id}/resolve": {
         parameters: {
             query?: never;
@@ -17880,9 +17905,12 @@ export interface paths {
         post?: never;
         /**
          * Delete Collection
-         * @description Soft-delete a collection (owner or admin).
+         * @description Soft-delete a collection (owner, or an admin on a full-surface credential).
          *
-         *     The creator can delete their own upload; admins can delete any. Sets
+         *     The creator can delete their own upload. An admin needs a full-surface
+         *     credential (browser session, regular personal access token or
+         *     ``agnes init --as-admin``); on a narrowed credential (``surface='stack'``)
+         *     another person's collection is refused with 403 ``collection_not_owned``. Sets
          *     ``deleted_at``; the collection becomes invisible on GET list and
          *     returns 404 on entity-scoped reads. Derived table_registry rows, parquets,
          *     and extract.duckdb views are purged synchronously (they are regenerable from
@@ -17894,7 +17922,8 @@ export interface paths {
         head?: never;
         /**
          * Update Collection
-         * @description Rename a collection or change its description/slug (owner or admin).
+         * @description Rename a collection or change its description/slug (owner, or an admin
+         *     on a full-surface credential).
          *
          *     The gate is deliberately OWNER-OR-ADMIN rather than
          *     ``require_collection_access``: a group grant conveys READ access, and a
@@ -18087,8 +18116,8 @@ export interface paths {
          *
          *     Answers ``409 move_conflict`` when someone else moved the same file while
          *     this request was in flight. The response names the collection the file
-         *     actually ended up in, so a client can re-target or refresh rather than
-         *     retry blindly into the same race.
+         *     actually ended up in when the caller can reach it, so a client can
+         *     re-target or refresh rather than retry blindly into the same race.
          */
         post: operations["move_file_api_collections__collection_id__files__file_id__move_post"];
         delete?: never;
@@ -20950,6 +20979,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/awaiting-reporter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Assigned Awaiting Reporter
+         * @description Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
+         *
+         *     The admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller
+         *     read: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on
+         *     (`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.
+         */
+        post: operations["mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/comments": {
         parameters: {
             query?: never;
@@ -23520,6 +23573,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/pins/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Usage Pin
+         * @description Pin one counted usage number to the caller's Home; no artifact is involved.
+         */
+        post: operations["create_usage_pin_api_me_home_pins_usage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/pins/{pin_id}": {
         parameters: {
             query?: never;
@@ -23546,6 +23619,26 @@ export interface paths {
         };
         /** Tile Candidates */
         get: operations["tile_candidates_api_me_home_tile_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/usage/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Number
+         * @description One counted usage number for the last 30 days, with the 30 days before as `previous` where it applies.
+         */
+        get: operations["usage_number_api_me_home_usage__key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25659,9 +25752,9 @@ export interface paths {
          * Get Metric
          * @description Get a single metric definition by ID.
          *
-         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the
-         *     standard ``table_not_in_stack_message``) if it exists but the caller
-         *     lacks access to (any of) its table(s).
+         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403
+         *     (``metric_not_shared_message``, naming only the metric id) if it exists
+         *     but the caller lacks access to (any of) its table(s).
          */
         get: operations["get_metric_api_metrics__metric_id__get"];
         put?: never;
@@ -26466,8 +26559,8 @@ export interface paths {
          *     Stateless like ``entity_builder`` — a model has no row until *Save*
          *     (``POST /api/semantic-models/apply``), so the draft travels in the
          *     request and nothing here reads or writes ``semantic_models``. Open to
-         *     anyone signed in: an admin's eventual Save publishes, anyone else's
-         *     queues for review, but drafting is not itself gated on that.
+         *     an admin, and to anyone else signed in only while the Studio is on
+         *     (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
          */
         post: operations["semantic_model_builder_turn_api_semantic_models_builder_turn_post"];
         delete?: never;
@@ -38595,6 +38688,35 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** AgentResponseFailureDetail */
+        AgentResponseFailureDetail: {
+            /** Cap */
+            cap?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Sessions */
+            sessions?: string[] | null;
+        };
+        /** AgentResponseFailureOut */
+        AgentResponseFailureOut: {
+            /** Code */
+            code?: string | null;
+            detail?: components["schemas"]["AgentResponseFailureDetail"] | null;
+            /** Message */
+            message?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** AgentResponseRequest */
         AgentResponseRequest: {
             /**
@@ -42727,6 +42849,8 @@ export interface components {
              * @default false
              */
             lint_only: boolean;
+            /** Name */
+            name?: string | null;
             /** Type */
             type: string;
         };
@@ -54627,6 +54751,12 @@ export interface components {
             available: boolean;
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default artifact
+             * @enum {string}
+             */
+            kind: "artifact" | "usage";
             /** @description The query's last stored result as this caller may read it, only with `with_values`; never runs the query. */
             last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             /** Position */
@@ -54636,7 +54766,12 @@ export interface components {
             /** Query Name */
             query_name: string;
             /** Unavailable Reason */
-            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held") | null;
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off") | null;
+            /**
+             * Usage Scope
+             * @description For a usage number: whether it counts only the caller or the whole instance.
+             */
+            usage_scope?: ("personal" | "instance") | null;
         };
         /** HomePinCreate */
         HomePinCreate: {
@@ -54672,6 +54807,14 @@ export interface components {
         HomePinOrder: {
             /** Ids */
             ids: string[];
+        };
+        /** HomePinUsage */
+        HomePinUsage: {
+            /**
+             * Key
+             * @description A usage number's key from `tile-candidates`.
+             */
+            key: string;
         };
         /** HomeStatsResponse */
         HomeStatsResponse: {
@@ -55231,6 +55374,20 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAssignedAwaitingReporter */
+        IssueAssignedAwaitingReporter: {
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+            /**
+             * Waiting
+             * @description True marks an open report as waiting on its reporter; false takes that back and reopens it.
+             * @default true
+             */
+            waiting: boolean;
+        };
         /** IssueAssignedResolve */
         IssueAssignedResolve: {
             /** Resolution Note */
@@ -55247,6 +55404,15 @@ export interface components {
             filename: string;
             /** Id */
             id: string;
+        };
+        /** IssueAwaitingReporter */
+        IssueAwaitingReporter: {
+            /**
+             * Waiting
+             * @description True marks an open report as waiting on its reporter; false takes that back and reopens it.
+             * @default true
+             */
+            waiting: boolean;
         };
         /**
          * IssueComment
@@ -55377,6 +55543,11 @@ export interface components {
          *     the report's responders and admins.
          */
         IssueDetail: {
+            /**
+             * Awaiting Reporter
+             * @description What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.
+             */
+            awaiting_reporter?: ("mark" | "undo") | null;
             /** Body */
             body?: string | null;
             /** Comment Count */
@@ -70146,7 +70317,7 @@ export interface components {
             remove_group_ids?: string[] | null;
             /**
              * Users
-             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
@@ -74078,6 +74249,11 @@ export interface components {
         TileCandidateList: {
             /** Candidates */
             candidates: components["schemas"]["TileCandidate"][];
+            /**
+             * Usage
+             * @description Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.
+             */
+            usage?: components["schemas"]["UsageCandidate"][];
         };
         /** TimelineEvent */
         TimelineEvent: {
@@ -75866,6 +76042,24 @@ export interface components {
             reasons: string[];
             /** Verdict */
             verdict: string;
+        };
+        /** UsageCandidate */
+        UsageCandidate: {
+            /** Description */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Period Days */
+            period_days: number;
+            /** Pinned */
+            pinned: boolean;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "personal" | "instance";
         };
         /** UsageFacetCount */
         UsageFacetCount: {
@@ -86319,7 +86513,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
@@ -86483,6 +86677,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueAwaitingReporter"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
                 };
             };
             /** @description Not authenticated */
@@ -122079,6 +122324,57 @@ export interface operations {
             };
         };
     };
+    mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueAssignedAwaitingReporter"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_comment_api_issues__issue_id__comments_post: {
         parameters: {
             query?: never;
@@ -127257,6 +127553,55 @@ export interface operations {
             };
         };
     };
+    create_usage_pin_api_me_home_pins_usage_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinUsage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_pin_api_me_home_pins__pin_id__delete: {
         parameters: {
             query?: never;
@@ -127320,6 +127665,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TileCandidateList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_number_api_me_home_usage__key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
                 };
             };
             /** @description Not authenticated */
@@ -143576,6 +143968,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
+            };
+            /** @description The turn failed with nothing answered, such as an engine error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
                 };
             };
         };

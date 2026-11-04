@@ -48,6 +48,7 @@ import {
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
 import type { SpScope, SpTreeItem } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
 
@@ -524,7 +525,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     await refreshScopes()
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     if (failed > 0)
-      return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
+      return `${pluralize(failed, 'scope')} could not be shared. The rest were applied — try again for the rest.`
     if (relist && widened.length > 0) {
       const relistError = await client
         .spExtract(connectionId, { resync: true })
@@ -698,7 +699,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           </p>
           {unique.length > 0 && (
             <Note tone="warn">
-              {`${unique.length} of your scopes ${unique.length === 1 ? 'has its' : 'have their'} own SharePoint permissions, which are not copied. Everyone you share a collection with can read all of its files, unless the instance uses the Document read model, where SharePoint decides per document.`}
+              {`${unique.length} of your scopes ${pluralWord(unique.length, 'has its', 'have their')} own SharePoint permissions, which are not copied. Everyone you share a collection with can read all of its files, unless the instance uses the Document read model, where SharePoint decides per document.`}
             </Note>
           )}
           {widened.length > 0 && (
@@ -707,7 +708,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
               checked={relist}
               onCheckedChange={(on) => setRelist(on === true)}
             >
-              {`List ${widened.length === 1 ? 'this folder' : 'these folders'} again now so older documents are picked up (${widened.join(', ')})`}
+              {`List ${pluralWord(widened.length, 'this folder', 'these folders')} again now so older documents are picked up (${widened.join(', ')})`}
             </Checkbox>
           )}
           {scopeList.map((scope) => {
@@ -785,7 +786,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         body:
           shared !== null ? (
             <Note tone="neutral">
-              {`Sharing saved for ${shared} ${shared === 1 ? 'scope' : 'scopes'}. The next crawl indexes them into their collections.`}
+              {`Sharing saved for ${pluralize(shared, 'scope')}. The next crawl indexes them into their collections.`}
             </Note>
           ) : (
             <Note tone="neutral">Nothing to share yet.</Note>

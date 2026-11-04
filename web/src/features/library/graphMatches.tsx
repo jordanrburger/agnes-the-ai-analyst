@@ -3,6 +3,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { pluralLabel, subjectName, typeLabel, type GraphSubject } from './knowledge'
 import type { AccessBlock, Entry, RowPage, SectionInfo } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const GRAPH_SECTION_KEY = 'graph_subject'
 const MIN_TERM = 2
@@ -95,7 +96,7 @@ const BLANK_PAGE = {
   try_asking: '',
 }
 
-const mentions = (count: number) => `${count} ${count === 1 ? 'mention' : 'mentions'}`
+const mentions = (count: number) => pluralize(count, 'mention')
 
 export function graphEntries(subjects: readonly GraphSubject[], term: string): Entry[] {
   return subjects.map((subject) => {

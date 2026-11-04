@@ -31,6 +31,7 @@ import { topicItemKey } from './TopicItemPanel'
 import { topicMark } from './topicParts'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const START_HERE = 6
 const RECENT = 8
@@ -211,7 +212,7 @@ export function KnowledgeHomeBody({
               </span>
               <span>
                 <strong>
-                  {needsCount === 1 ? '1 item needs you' : `${needsCount} items need you`}
+                  {`${pluralize(needsCount, 'item')} ${pluralWord(needsCount, 'needs', 'need')} you`}
                 </strong>
                 <span>Conflicts, decisions and questions</span>
               </span>

@@ -348,6 +348,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_usage_numbers": SweptFlag(
+        ("features", "home_usage_numbers"),
+        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
+        surface_needs_on=("home_dashboard", "artifacts"),
+    ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
         (
@@ -375,6 +380,7 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
+    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
     "issue_duplicates": SweptFlag(
         ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
     ),
@@ -470,6 +476,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
+    "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
 }
 
 

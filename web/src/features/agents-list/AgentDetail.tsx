@@ -80,6 +80,7 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
 type ReachArea = AgentReach['areas'][number]
@@ -836,7 +837,7 @@ export function AgentDetail({
             state="pending"
             stateLabel={
               hiddenActs
-                ? `${actsHidden === 1 ? 'It uses' : 'They use'} ${possessive(actsAs)} account: anything changed through ${actsHidden === 1 ? 'it' : 'them'} happens under ${possessive(actsAs)} account.`
+                ? `${pluralWord(actsHidden, 'It uses', 'They use')} ${possessive(actsAs)} account: anything changed through ${pluralWord(actsHidden, 'it', 'them')} happens under ${possessive(actsAs)} account.`
                 : reachOwner
                   ? `Shared with ${reachOwner}, not with you. Ask ${reachOwner} or an admin for access.`
                   : 'Not shared with you. Ask an admin for access.'
@@ -1054,7 +1055,7 @@ export function AgentDetail({
       : null
   const scheduleCount =
     !recipient && !agent.is_default && agent.counts.schedules > 0
-      ? `${agent.counts.schedules} ${agent.counts.schedules === 1 ? 'schedule' : 'schedules'}`
+      ? pluralize(agent.counts.schedules, 'schedule')
       : null
   const ownerWords = agent.is_default
     ? ['Built in', 'Yours']

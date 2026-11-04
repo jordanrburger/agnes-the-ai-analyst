@@ -28,6 +28,7 @@ import { foldText, matchesAllTerms } from './quickFilter'
 import { Segmented } from './Segmented'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
+import { pluralize } from './pluralize'
 
 export interface KnowledgeMapNode {
   id: string
@@ -977,9 +978,7 @@ function Legend({
       })}
       {hidden.size > 0 && (
         <li className="knowledge-map__hidden">
-          <span>
-            {hidden.size} {hidden.size === 1 ? 'type' : 'types'} hidden
-          </span>
+          <span>{pluralize(hidden.size, 'type')} hidden</span>
           <Button type="button" variant="inline" size="small" onClick={onReset}>
             Show all
           </Button>

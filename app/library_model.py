@@ -1865,18 +1865,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # default agent actually USE it. So authoring an entity does not put it in
     # your Stack, and "Add to stack" / "Remove from stack" on these rows write
     # POST / DELETE /api/store/entities/{id}/install.
-    installed_store: dict = {}
-    try:
-        for inst in user_store_installs_repo().list_for_user(uid):
-            installed_store[inst["id"]] = inst
-    except Exception as e:
-        _lost("skills and plugins", e)
-
     try:
         _granted_entity_ids = _granted_store_entity_ids(auth)
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
+
+    installed_store: dict = {}
+    try:
+        for inst in user_store_installs_repo().list_for_user(uid, sorted(_granted_entity_ids)):
+            installed_store[inst["id"]] = inst
+    except Exception as e:
+        _lost("skills and plugins", e)
     _required_entity_ids: frozenset[str] = frozenset()
     from app.instance_config import get_plugins_destination_enabled
 

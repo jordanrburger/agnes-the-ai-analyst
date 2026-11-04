@@ -1,6 +1,7 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { MessagePart } from './model'
 import { unwrapped } from './toolText'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface FactsScope {
   documents: number
@@ -37,9 +38,7 @@ export const factsScopeOf = (parts: readonly MessagePart[]): FactsScope | null =
 }
 
 export const factsScopeLine = ({ documents, collections }: FactsScope): string =>
-  `Answered from ${documents} ${documents === 1 ? 'document' : 'documents'} in ${collections} ${
-    collections === 1 ? 'collection' : 'collections'
-  } you can access.`
+  `Answered from ${pluralize(documents, 'document')} in ${pluralize(collections, 'collection')} you can access.`
 
 export interface FactEvidence {
   quote: string

@@ -12,6 +12,7 @@ import type { IssueDetail, homeDashboardApi } from './api'
 import type { DayItem } from './dayModel'
 import { IssueStage } from './IssueStage'
 import { PRIORITY_WORD, STAGE_WORD, stageWord, type Task } from './tasks'
+import { pluralWord } from '../../patterns/pluralize'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -250,7 +251,7 @@ export function IssueSections({
         </p>
       )}
       {detail && detail.comments.length > 0 && (
-        <SidePanelSection title={detail.comment_count === 1 ? 'Latest comment' : 'Latest comments'}>
+        <SidePanelSection title={pluralWord(detail.comment_count ?? 0, 'Latest comment')}>
           <Comments detail={detail} url={item.about?.url} now={now} />
         </SidePanelSection>
       )}

@@ -40,6 +40,9 @@ SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOP
 MOVE_WITHDRAW = "withdraw"
 WITHDRAW_SEND_GRACE_SECONDS = 120
 MOVE_RELINK = "relink"
+MOVE_AWAIT_REPORTER = "await_reporter"
+MOVE_REPORTER_REPLIED = "reporter_replied"
+MOVE_AWAIT_UNDONE = "await_undone"
 HistoryMove = Literal[
     "triage",
     "triage_unsure",
@@ -54,6 +57,9 @@ HistoryMove = Literal[
     "support_follow_up",
     "duplicate",
     "duplicate_received",
+    "await_reporter",
+    "reporter_replied",
+    "await_undone",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)

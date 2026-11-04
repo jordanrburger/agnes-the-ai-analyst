@@ -16,6 +16,7 @@ import { toast } from '../../patterns/toast'
 import { dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY, USAGE_QUERY_KEY } from './keys'
 import { usageTrackingOf, type DataAppDetail, type DataAppUsage } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const USAGE_DAYS = 14
 
@@ -27,7 +28,7 @@ function errMessage(error: unknown): string {
 }
 
 function pluralOpens(n: number): string {
-  return `${n} ${n === 1 ? 'open' : 'opens'}`
+  return pluralize(n, 'open')
 }
 
 function UsageReport({ usage }: { usage: DataAppUsage }) {

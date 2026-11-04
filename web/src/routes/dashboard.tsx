@@ -43,6 +43,10 @@ function DashboardRoute() {
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const now = new Date()
   const first = firstName(bootstrap.user.name)
+  const onTrack =
+    bootstrap.user.can_chat !== false
+      ? (text: string) => setDraft({ text, caret: text.length, at: Date.now() })
+      : undefined
   const askHref = bootstrap.instance.support?.find((s) => s.href)?.href ?? '/library'
 
   useEffect(() => {
@@ -100,11 +104,7 @@ function DashboardRoute() {
         onLayout={change}
         userId={bootstrap.user.id ?? ''}
         brand={brand}
-        onTrack={
-          bootstrap.user.can_chat !== false
-            ? (text) => setDraft({ text, caret: text.indexOf(' for me'), at: Date.now() })
-            : undefined
-        }
+        onTrack={onTrack}
         onAsk={
           bootstrap.user.can_chat !== false
             ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
@@ -118,6 +118,7 @@ function DashboardRoute() {
           onReset={() => change(DEFAULT_LAYOUT)}
           onDone={() => setArranging(false)}
           features={client.features}
+          numbers={{ client, brand, onTrack }}
         />
       )}
     </LandingPage>

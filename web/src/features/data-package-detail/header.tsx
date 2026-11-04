@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { DetailHeader, StripFact } from '../../patterns'
 import { ageAgo, editHref } from './format'
 import type { PackageOverview } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 type Status = NonNullable<DetailHeader['status']>
 
@@ -29,7 +30,7 @@ function headerFacts(overview: PackageOverview): StripFact[] {
     { label: 'Tables', value: tables.length },
     {
       label: 'Shared with',
-      value: `${sharing.length} ${sharing.length === 1 ? 'group' : 'groups'}`,
+      value: pluralize(sharing.length, 'group'),
     },
     { label: 'Reaches', value: reaches },
     {

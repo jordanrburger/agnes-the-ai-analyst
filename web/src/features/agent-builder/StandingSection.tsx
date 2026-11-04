@@ -5,6 +5,7 @@ import { BuilderSection } from '../../patterns/BuilderShell'
 import { StandingInstructions } from '../personal-agent/StandingInstructions'
 import { standingApi, standingKeys } from '../personal-agent/standing'
 import { useSectionLink } from './sectionLink'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface StandingSectionProps {
   api: ApiClient
@@ -16,7 +17,7 @@ export interface StandingSectionProps {
 export function standingSummary(count: number | undefined, failed: boolean): string {
   if (failed) return ''
   if (count === undefined) return '…'
-  return count ? `${count} ${count === 1 ? 'instruction' : 'instructions'}` : 'None yet'
+  return count ? pluralize(count, 'instruction') : 'None yet'
 }
 
 export function StandingSection({ api, agentId, owner, number }: StandingSectionProps) {

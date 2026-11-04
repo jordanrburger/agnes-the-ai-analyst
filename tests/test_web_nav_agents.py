@@ -19,11 +19,14 @@ contract, mirroring the AI Connector / My connections entries:
 
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_agents_link_in_chrome_for_non_admin(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
@@ -37,6 +40,7 @@ def test_agents_link_in_chrome_for_non_admin(seeded_app):
 
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     """`/news`'s other two entry points are both conditional: /home's "What's
     new" strip needs a published version AND `home_route == '/home'`, and the

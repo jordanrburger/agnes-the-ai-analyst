@@ -40,6 +40,7 @@ import {
   type ReportOpener,
 } from './panelParts'
 import type { ReportTarget } from './report'
+import { pluralize } from '../../patterns/pluralize'
 
 const day = (value: string) => formatAbsolute(value, { dateOnly: true })
 
@@ -114,7 +115,7 @@ function Settles({ row }: { row: Decision }) {
   const count = row.settles_count
   if (count === 0) return null
   return (
-    <SidePanelSection title={`Settles ${count} memory ${count === 1 ? 'item' : 'items'}`}>
+    <SidePanelSection title={`Settles ${pluralize(count, 'memory item')}`}>
       {row.settles.length > 0 ? (
         <ul className="tw:m-0 tw:flex tw:list-disc tw:flex-col tw:gap-1 tw:pl-5">
           {row.settles.map((item) => (

@@ -8,6 +8,7 @@ import type {
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
 import { requestPath, type DecisionRequest } from '../decisions/requests'
 import { decisionPath, type Decision } from '../decisions/types'
+import { pluralize } from '../../patterns/pluralize'
 
 const AGREED = 'Agreed'
 const IN_PROGRESS = 'In progress'
@@ -73,8 +74,7 @@ export function requestStateOf(row: Pick<DecisionRequest, 'status'>): string {
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-export const askedBy = (votes: number) =>
-  votes === 1 ? '1 person asked' : `${votes.toLocaleString('en-US')} people asked`
+export const askedBy = (votes: number) => `${pluralize(votes, 'person', 'people')} asked`
 
 export interface RowMark {
   tone: StatusTone

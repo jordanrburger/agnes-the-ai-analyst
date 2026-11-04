@@ -23,6 +23,8 @@ from app.web.chrome_state import (
     admin_nav_attention,
     admin_nav_attention_hints,
     admin_nav_holder_entries,
+    admin_nav_rights,
+    admin_nav_user,
     admin_setup_rail,
     journey_rail,
 )
@@ -94,9 +96,12 @@ def _section(section: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
+    rights = admin_nav_rights(admin_nav_user(ctx))
     return {
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
-        "sections": [_section(s) for s in visible_sections(lambda flag: bool(ctx.get(flag)))],
+        "sections": [
+            _section(s) for s in visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
+        ],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
         "attention": admin_nav_attention(ctx) if attention else {},
         "hints": admin_nav_attention_hints(ctx) if attention else {},

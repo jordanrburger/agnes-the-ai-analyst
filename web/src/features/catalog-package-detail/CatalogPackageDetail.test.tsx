@@ -367,7 +367,7 @@ describe('CatalogPackageDetail — Tables in this package', () => {
     mount(PATH, ok(pkg({ tables: [{ ...BASE_PACKAGE.tables[0]!, rows: 125000 }] })))
     const row = (await findTableLink('orders')).closest('tr') as HTMLElement
     expect(within(row).getByText('125,000')).toBeInTheDocument()
-    expect(within(row).getByText('3.4 MB')).toBeInTheDocument()
+    expect(within(row).getByText('3.2 MB')).toBeInTheDocument()
   })
 
   it('opens the table side panel when the row itself is clicked', async () => {
@@ -495,7 +495,7 @@ describe('CatalogPackageDetail — aside facts and owner', () => {
     ).toBeInTheDocument()
     const facts = screen.getByLabelText('At a glance')
     expect(within(facts).getByText('1')).toBeInTheDocument()
-    expect(within(facts).getByText('3.4 MB')).toBeInTheDocument()
+    expect(within(facts).getByText('3.2 MB')).toBeInTheDocument()
     expect(within(facts).getByText('Finance')).toBeInTheDocument()
     expect(within(facts).getByText('local')).toBeInTheDocument()
   })

@@ -144,7 +144,17 @@ They are aids, not the verdict: read the PR title and body yourself too.
 The footer is fine there; an "AI-generated" claim in the title or prose is
 Missing — main agent must remove it before opening the PR.
 
-### 4. Issue economy
+### 4. PR ticket and issue economy
+
+For an agent-created PR, read the body (or proposed body) against `CONTRIBUTING.md` →
+[PR ticket requirement](../../CONTRIBUTING.md#pr-ticket-requirement).
+Its `## Ticket` section must contain the full Linear ticket link or
+`No ticket — <specific reason for the exception>` in place of the link.
+Missing sections, template instructions, `N/A`, bare "no ticket" or "hotfix"
+labels, and an exception reason located only elsewhere are Missing and
+blocking. A GitHub issue-closing reference alone is insufficient. If no body
+is available, report this check as unverified; do not infer that the agent
+asked the user or invent an exception reason.
 
 Read the PR body. Red flag: filing a follow-up issue for something that is
 either fixable in this PR (≤30 min, ≤1 file) or moot on current `main`. If

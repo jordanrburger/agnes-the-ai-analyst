@@ -20,6 +20,7 @@ import {
 import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
 declare global {
@@ -141,6 +142,24 @@ function MyIssuesRoute() {
     },
   })
 
+  const awaiting = useMutation({
+    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
+      client.awaitingReporterAssigned(openId!, waiting, version),
+    onSuccess: (done, { waiting }) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : '#' + (done.number ?? '') + ' is back to open.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(humanError(e), 'error')
+      return refresh()
+    },
+  })
+
   const reassign = useMutation({
     mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
       client.reassign(openId!, to, reason, version),
@@ -167,7 +186,7 @@ function MyIssuesRoute() {
       const left = done.left_out.length
       const original = done.duplicate_of.number
       const tail =
-        left > 0 ? ` ${left} ${left === 1 ? 'person' : 'people'} could not join #${original}.` : ''
+        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
       toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
       return refresh()
     },
@@ -303,6 +322,8 @@ function MyIssuesRoute() {
                   markDuplicate.mutate({ of, reason, version })
                 }
                 markingDuplicate={markDuplicate.isPending}
+                onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
+                awaitingReporterPending={awaiting.isPending}
               />
             ) : null
           }

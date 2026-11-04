@@ -19,6 +19,8 @@ import re
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory")
 LIBRARY_ID = "nav-artefacts"
 

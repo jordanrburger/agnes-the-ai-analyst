@@ -2,6 +2,7 @@ import { FactList, ReadMore, ResourceChip, type Fact } from '../../patterns'
 import type { ResourceKind } from '../../patterns/ResourceChip'
 import type { AgentPanel } from '../../features/agent-panel/api'
 import { openEndedLine, otherChannelsLine } from '../../features/agent-panel/model'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 type Area = NonNullable<AgentPanel['reach']>['areas'][number]
 
@@ -57,7 +58,7 @@ function actsAsOwnerFacts(panel: AgentPanel): Fact[] {
     facts.push({
       label: 'Acts as its owner',
       tone: 'warn',
-      value: `${named.join(', ')} ${named.length === 1 ? 'acts' : 'act'} as ${owner}. Anything you change through ${named.length === 1 ? 'it' : 'them'} is changed under their account.`,
+      value: `${named.join(', ')} ${pluralWord(named.length, 'acts', 'act')} as ${owner}. Anything you change through ${pluralWord(named.length, 'it', 'them')} is changed under their account.`,
     })
   const hidden = reach.acts_as_owner_hidden ?? 0
   if (hidden > 0)
@@ -65,7 +66,7 @@ function actsAsOwnerFacts(panel: AgentPanel): Fact[] {
       label: 'Acts as its owner',
       tone: 'warn',
       key: 'acts-as-hidden',
-      value: `${hidden === 1 ? '1 connection you can’t see acts' : `${hidden} connections you can’t see act`} as ${owner}. Anything changed through ${hidden === 1 ? 'it is' : 'them is'} changed under their account.`,
+      value: `${pluralize(hidden, 'connection you can’t see acts', 'connections you can’t see act')} as ${owner}. Anything changed through ${pluralWord(hidden, 'it is', 'them is')} changed under their account.`,
     })
   return facts
 }

@@ -166,8 +166,134 @@ const noLoadingText = {
   },
 }
 
+const PLURAL_WORD_NAME = /^(one|many|other|singular|plural|noun|word)s?$/i
+const COUNTED_ONE = /(^|[^\w.])1 [A-Za-z]/
+const COMPARISONS = new Set(['===', '==', '!==', '!='])
+const NUMBER_WORDS = new Set([
+  'is are',
+  'was were',
+  'has have',
+  'it them',
+  'it they',
+  'its their',
+  'this these',
+  'that those',
+  'person people',
+])
+
+function pluralPair(a, b) {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
+  if (x === y) return true
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  return (
+    long === `${short}s` ||
+    long === `${short}es` ||
+    (short.endsWith('y') && long === `${short.slice(0, -1)}ies`) ||
+    NUMBER_WORDS.has(`${x} ${y}`) ||
+    NUMBER_WORDS.has(`${y} ${x}`)
+  )
+}
+
+function pluralVariants(one, other) {
+  if (one === other) return false
+  const words = (s) => s.split(/\s+/).map((w) => w.replace(/[.,:;!?]+$/, ''))
+  const [a, b] = [words(one), words(other)]
+  return a.length === b.length && a.every((w, i) => pluralPair(w, b[i] ?? ''))
+}
+
+function isOne(node) {
+  return node.type === 'Literal' && node.value === 1
+}
+
+function pluralWordName(node) {
+  if (node.type === 'Identifier') return PLURAL_WORD_NAME.test(node.name)
+  if (node.type === 'MemberExpression' && !node.computed)
+    return PLURAL_WORD_NAME.test(node.property.name)
+  return false
+}
+
+function templateText(node) {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node.type === 'TemplateLiteral') return node.quasis.map((q) => q.value.cooked).join(' ')
+  return null
+}
+
+function picksPluralWords(a, b) {
+  const text = (n) =>
+    n.type === 'Literal' && typeof n.value === 'string'
+      ? n.value
+      : n.type === 'TemplateLiteral' && n.expressions.length === 0
+        ? n.quasis[0].value.cooked
+        : null
+  if (pluralWordName(a) || pluralWordName(b))
+    return (pluralWordName(a) || text(a) !== null) && (pluralWordName(b) || text(b) !== null)
+  if (text(a) !== null && text(b) !== null)
+    return pluralVariants(text(a), text(b)) || COUNTED_ONE.test(text(a))
+  const [ta, tb] = [templateText(a), templateText(b)]
+  return ta !== null && tb !== null && (COUNTED_ONE.test(ta) || COUNTED_ONE.test(tb))
+}
+
+const noManualPlural = {
+  meta: {
+    type: 'problem',
+    messages: {
+      plural:
+        'A count and its word go through pluralize(count, one, other?) or pluralWord(count, one, other?) from web/src/patterns/pluralize, not a `=== 1 ?` ternary (docs/ux-principles/plurals.md).',
+    },
+  },
+  create(context) {
+    return {
+      ConditionalExpression(node) {
+        const test = node.test
+        if (test.type !== 'BinaryExpression' || !COMPARISONS.has(test.operator)) return
+        if (!isOne(test.left) && !isOne(test.right)) return
+        const negated = test.operator === '!==' || test.operator === '!='
+        const picked = negated
+          ? picksPluralWords(node.alternate, node.consequent)
+          : picksPluralWords(node.consequent, node.alternate)
+        if (picked) context.report({ node, messageId: 'plural' })
+      },
+    }
+  },
+}
+
+const RAW_NUMBER_METHODS = new Set(['toFixed', 'toLocaleString'])
+
+const noRawNumberFormat = {
+  meta: {
+    type: 'problem',
+    messages: {
+      raw: 'Numbers, sizes and percents go through formatNumber, formatBytes, formatPercent or formatUsd from web/src/patterns/numberFormat; a date goes through web/src/patterns/timeFormat (docs/ux-principles/numbers.md).',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (
+          callee.type === 'MemberExpression' &&
+          !callee.computed &&
+          RAW_NUMBER_METHODS.has(callee.property.name)
+        )
+          context.report({ node, messageId: 'raw' })
+      },
+      NewExpression(node) {
+        const callee = node.callee
+        if (
+          callee.type === 'MemberExpression' &&
+          callee.object.name === 'Intl' &&
+          callee.property.name === 'NumberFormat'
+        )
+          context.report({ node, messageId: 'raw' })
+      },
+    }
+  },
+}
+
 const agnes = {
   rules: {
+    'no-raw-number-format': noRawNumberFormat,
+    'no-manual-plural': noManualPlural,
     'no-low-contrast-badge': noLowContrastBadge,
     'no-loading-text': noLoadingText,
     'button-variant': buttonVariant,
@@ -215,12 +341,18 @@ const clipboard = [
 ]
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
+const uxExemptions = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'ux-exemptions.json'), 'utf8'),
+)
+const pluralExemptFiles = Object.keys(uxExemptions.plurals ?? {}).map((file) => `src/${file}`)
 const rawErrorToast = {
   selector:
     ":matches(CallExpression[callee.name='toast'], CallExpression[callee.object.name='toast']) MemberExpression[property.name='message']:matches([object.name=/^(e|err|error)$/], [object.property.name='error'])",
   message:
     'A toast shows humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/mutation-feedback.md).',
 }
+
+const numberExemptFiles = Object.keys(uxExemptions.numbers ?? {}).map((file) => `src/${file}`)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -403,6 +535,18 @@ export default defineConfig([
       '**/*.stories.tsx',
     ],
     rules: { 'no-restricted-syntax': ['error', ...clipboard] },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...pluralExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-manual-plural': 'error' },
+  },
+  {
+    files: ['src/{routes,features,chrome,api}/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...numberExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-raw-number-format': 'error' },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

@@ -1,7 +1,7 @@
-const number = new Intl.NumberFormat('en-US')
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 
 export function fmtN(value: number | null | undefined): string {
-  return value == null ? '—' : number.format(value)
+  return value == null ? '—' : formatNumber(value)
 }
 
 export function pct(part: number, whole: number): number {
@@ -10,18 +10,18 @@ export function pct(part: number, whole: number): number {
 
 export function fmtMoney(value: number | null | undefined): string {
   if (!value) return '—'
-  return `$${value < 1 ? value.toFixed(3) : value.toFixed(2)}`
+  return formatUsd(value, value < 1 ? 3 : 2)
 }
 
 export function fmtTokens(value: number | null | undefined): string {
   if (!value) return '—'
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
+  if (value >= 1e6) return `${formatNumber(value / 1e6, { digits: 1, fixed: true })}M`
   if (value >= 1e3) return `${Math.round(value / 1e3)}k`
   return String(value)
 }
 
 export function fmtDistance(value: number | null | undefined): string {
-  return value == null ? '—' : value.toFixed(3)
+  return value == null ? '—' : formatNumber(value, { digits: 3, fixed: true })
 }
 
 export function humanize(value: string | null | undefined, fallback = 'unclassified'): string {
@@ -34,8 +34,4 @@ export function placementLabel(row: {
 }): string {
   if (row.placement === 'probe') return 'Probe & test'
   return row.category_name ?? 'Unplaced'
-}
-
-export function plural(count: number, one: string, other: string): string {
-  return `${fmtN(count)} ${count === 1 ? one : other}`
 }

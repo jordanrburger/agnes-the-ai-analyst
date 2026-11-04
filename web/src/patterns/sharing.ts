@@ -1,3 +1,4 @@
+import { pluralize } from './pluralize'
 export type SharingLevel = 'private' | 'groups' | 'everyone' | 'public'
 
 export const SHARING_FIELD = 'Sharing'
@@ -37,7 +38,7 @@ export function sharingLabel(level: SharingLevel, groups?: SharingGroups): strin
   if (names.length > SHOWN_GROUPS)
     return `${names.slice(0, SHOWN_GROUPS - 1).join(', ')} +${names.length - SHOWN_GROUPS + 1}`
   const count = groups?.count ?? 0
-  return count > 0 ? `${count} ${count === 1 ? 'group' : 'groups'}` : SHARING_LABEL.groups
+  return count > 0 ? pluralize(count, 'group') : SHARING_LABEL.groups
 }
 
 export function sharingTooltip(

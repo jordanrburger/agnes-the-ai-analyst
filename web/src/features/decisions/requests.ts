@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { StatusTone } from '../../patterns'
 import { DECISIONS_PATH } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type DecisionRequest = components['schemas']['DecisionRequestOut']
 export type DecisionRequestList = components['schemas']['DecisionRequestListOut']
@@ -33,9 +34,9 @@ export function newRequestPath(openQuestionId?: string): string {
 export function askedByText(name: string | null | undefined, votes: number, you = false): string {
   const others = Math.max(votes - 1, 0)
   const who = you ? 'You' : name
-  if (!who) return `${votes.toLocaleString('en-US')} ${votes === 1 ? 'person' : 'people'}`
+  if (!who) return pluralize(votes, 'person', 'people')
   if (others === 0) return who
-  return `${who} and ${others.toLocaleString('en-US')} ${others === 1 ? 'other' : 'others'}`
+  return `${who} and ${pluralize(others, 'other')}`
 }
 
 export interface RequestListParams {
