@@ -109,6 +109,9 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
   const sections = state.sections
   const pending = sections.some((s) => s.isPending)
   const failed = sections.some((s) => s.isError)
+  const retryable = sections.filter((s) => s.isError && s.refetch)
+  const onRetry =
+    retryable.length > 0 ? () => retryable.forEach((s) => void s.refetch?.()) : undefined
   const filtered = sections.map((s) => filterSection(state, s, s.rows ?? []))
   const source = sections.reduce((n, s) => n + (s.toFlat ? (s.rows?.length ?? 0) : 0), 0)
   if (import.meta.env.DEV && sections.some((s) => !s.toFlat))
@@ -141,6 +144,7 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
       rows={rows}
       rowKey={flat.rowKey}
       state={viewState}
+      onRetry={onRetry}
       messages={flat.messages}
       rowActions={flat.rowActions}
       actionsColumn={flat.actionsColumn}

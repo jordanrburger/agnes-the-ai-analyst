@@ -688,7 +688,7 @@ export function IndexBody<T>({
 
 export type IndexResultsProps<T> = Pick<
   IndexBodyProps<T>,
-  'messages' | 'emptyAction' | 'onClear' | 'footer'
+  'messages' | 'emptyAction' | 'onClear' | 'onRetry' | 'footer'
 > & {
   results: (rows: T[]) => ReactNode
 }

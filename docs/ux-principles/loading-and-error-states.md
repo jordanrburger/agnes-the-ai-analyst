@@ -19,5 +19,7 @@
 
 - 157 files with 188 findings are `debt`: written before the principle.
 - A page that passes the archetype a hand-built query object without `refetch` gets no Try again; the guard does not see it.
+- A page that passes `DetailPage` its own `failed` node keeps that node as it is; when it is a `StateView` with no action the guard counts it, so the fix is to give it a Try again.
+- The guard counts findings per file: a new loader or failed state that replaces an old one in a listed file keeps the count and passes.
 - Whether the failed message is readable (no raw `error.message`, no HTTP code) is review only; `humanError` is the helper, and agnes#6365 moves the toasts onto it.
 - A part that renders nothing while it loads or after it fails (no `StateView` at all) is review only.

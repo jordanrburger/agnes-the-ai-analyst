@@ -598,6 +598,7 @@ export function SingleList<T>({
       ) : body.results ? (
         <IndexResults
           results={body.results}
+          onRetry={query.refetch ? () => void query.refetch?.() : undefined}
           messages={loadMessages}
           footer={
             footer ? (
