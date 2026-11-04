@@ -1,7 +1,8 @@
 {
   "apply": [
     "0467_home_pin_kind",
-    "0468_data_app_user_tags"
+    "0468_data_app_user_tags",
+    "0469_llm_calls_route_hop"
   ],
-  "stamp": "0469_channel_shared_context"
+  "stamp": "0470_channel_shared_context"
 }

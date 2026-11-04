@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import {
   rankKnowledgeMatches,
   type KnowledgeMapGroup,
@@ -195,6 +195,14 @@ export function documentLabel(name: string): string {
   return name.replace(/(\.[a-z0-9]{2,5})\.md$/i, '$1')
 }
 
+export function refusedByViewAs(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'view_as_read_only'
+}
+
+export function retryKnowledgeRead(failures: number, error: unknown): boolean {
+  return failures < 1 && !refusedByViewAs(error)
+}
+
 export function knowledgeApi(api: ApiClient) {
   const edges = async (edgeType: string) =>
     (await unwrap(
@@ -224,11 +232,17 @@ export function knowledgeApi(api: ApiClient) {
         total: number
         edge_types: TypeCount[]
       }
+      const failures: unknown[] = []
+      const noting = <T>(read: Promise<T>, fallback: T): Promise<T> =>
+        read.catch((error: unknown) => {
+          failures.push(error)
+          return fallback
+        })
       const subjects = new Map<string, GraphSubject>()
       const linkKeys = new Set<string>()
       const links: KnowledgeMapLink[] = []
       const shown = [...map.edge_types].sort((a, b) => b.count - a.count).slice(0, EDGE_TYPES_SHOWN)
-      const batches = await Promise.all(shown.map((t) => edges(t.type).catch(() => null)))
+      const batches = await Promise.all(shown.map((t) => noting(edges(t.type), null)))
       for (const batch of batches) {
         for (const subject of batch?.nodes ?? []) subjects.set(subject.id, subject)
         for (const edge of batch?.edges ?? []) {
@@ -242,8 +256,9 @@ export function knowledgeApi(api: ApiClient) {
         const types = [...map.types]
           .sort((a, b) => b.count - a.count)
           .slice(0, STANDALONE_TYPES_SHOWN)
-        const found = await Promise.all(types.map((t) => standalone(t.type).catch(() => [])))
+        const found = await Promise.all(types.map((t) => noting(standalone(t.type), [])))
         for (const subject of found.flat()) subjects.set(subject.id, subject)
+        if (subjects.size === 0 && failures.length > 0) throw failures[0]
       }
       const degree = new Map<string, number>()
       for (const link of links) {

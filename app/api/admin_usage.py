@@ -49,11 +49,13 @@ from connectors.llm.routing import (
     CALL_SITE_DEFAULTS,
     CLAUDE_ONLY_WORKLOADS,
     DERIVED_CALL_SITES,
+    MODEL_ONLY_WORKLOADS,
     RESOLVER_PURPOSES,
     TIERS,
     call_site_defaults,
     context_window,
     derived_route,
+    fallback_targets,
     followed_route_key,
     follows_routes,
     resolve_route,
@@ -912,6 +914,7 @@ class LlmRouteRow(BaseModel):
     purpose: str | None
     model: str
     cascade_model: str | None
+    fallback_models: list[str]
     source: str
     observed_models: list[str]
     calls: int
@@ -920,6 +923,8 @@ class LlmRouteRow(BaseModel):
     format_failures: int
     escalations: int
     escalation_rate: float | None
+    fallbacks: int
+    fallback_rate: float | None
     cost_per_call_usd: float | None
     cascade_only_cost_per_call_usd: float | None
     max_input_tokens: int
@@ -958,11 +963,18 @@ def _provider_warnings(
 
     if not enabled or not statuses:
         return []
-    listings = [providers_listing(model, ai) for model in (decision.model, decision.cascade_model) if model]
-    if workload in CLAUDE_ONLY_WORKLOADS:
+    models = (decision.model, decision.cascade_model, *decision.fallback_models)
+    listings = [providers_listing(model, ai) for model in models if model]
+    if workload in MODEL_ONLY_WORKLOADS:
         return ["provider_not_followed"] if any(listings) else []
     codes = ["provider_ambiguous"] if any(len(listing) > 1 for listing in listings) else []
-    for name in dict.fromkeys(n for n in (decision.provider, decision.cascade_provider) if n):
+    fallback_names = [
+        listing[0].name
+        for listing in (providers_listing(model, ai) for model in decision.fallback_models)
+        if len(listing) == 1
+    ]
+    names = (decision.provider, decision.cascade_provider, *fallback_names)
+    for name in dict.fromkeys(n for n in names if n):
         status = statuses.get(name) or {}
         if status.get("key_set") is False:
             codes.append("provider_key_missing")
@@ -988,28 +1000,29 @@ def _split_route_key(key: str) -> tuple[str, str | None]:
 def _config_warnings(ai: dict) -> dict[str, list[str]]:
     routes = _string_map(ai, "routes")
     cascades = _string_map(ai, "cascades")
+    fallbacks = _string_map(ai, "fallbacks")
     tiers = _string_map(ai, "tiers")
     gateway = ai.get("provider") == "openai_compat"
     found: dict[str, list[str]] = {}
-    for key in sorted(set(routes) | set(cascades)):
+    for key in sorted(set(routes) | set(cascades) | set(fallbacks)):
         codes: list[str] = []
+        workload = _split_route_key(key)[0]
+        targets = [t for t in (routes.get(key), cascades.get(key)) if t] + fallback_targets(fallbacks.get(key))
         if key in cascades and key not in routes:
             codes.append("cascade_without_route")
-        if gateway:
-            for target in (routes.get(key), cascades.get(key)):
-                tier = tier_of(target) if target else None
-                if tier and tier not in tiers:
-                    codes.append("tier_unset_on_gateway")
-                    break
-        if _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS and any(
-            target and not resolve_target(target, ai).startswith("claude-")
-            for target in (routes.get(key), cascades.get(key))
-        ):
+        if key in fallbacks and key not in routes:
+            codes.append("fallback_without_route")
+        if gateway and any(tier_of(t) is not None and tier_of(t) not in tiers for t in targets):
+            codes.append("tier_unset_on_gateway")
+        if workload in CLAUDE_ONLY_WORKLOADS and any(not resolve_target(t, ai).startswith("claude-") for t in targets):
             codes.append("claude_only_non_claude")
         if not route_followed(key):
             codes.append("route_not_followed")
-        elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
-            codes.append("cascade_not_followed")
+        elif workload in MODEL_ONLY_WORKLOADS:
+            if key in cascades:
+                codes.append("cascade_not_followed")
+            if key in fallbacks:
+                codes.append("fallback_not_followed")
         found[key] = codes
     return found
 
@@ -1036,7 +1049,9 @@ def build_llm_routes(
                 "purpose": purpose,
                 "calls": 0,
                 "ok_calls": 0,
+                "fallbacks": 0,
                 "cost_usd": 0.0,
+                "fallback_cost_usd": 0.0,
                 "max_input_tokens": 0,
                 "format_failures": 0,
                 "models": [],
@@ -1060,12 +1075,12 @@ def build_llm_routes(
             legacy_model=legacy_model,
             default_tier=default_tier,
         )
-        if workload in CLAUDE_ONLY_WORKLOADS and decision.cascade_model is not None:
-            decision = replace(decision, cascade_model=None)
+        if workload in MODEL_ONLY_WORKLOADS:
+            decision = replace(decision, cascade_model=None, fallback_models=())
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))
-        unpriced = [m for m in [*checked, decision.cascade_model] if m]
+        unpriced = [m for m in [*checked, decision.cascade_model, *decision.fallback_models] if m]
         if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in unpriced):
             warnings.append("unknown_model")
         if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
@@ -1073,7 +1088,8 @@ def build_llm_routes(
         ok_calls = row["ok_calls"]
         by_model = {m["model"]: m for m in row["by_model"]}
         cascade = decision.cascade_model if decision.cascade_model not in (None, decision.model) else None
-        escalations = by_model[cascade]["ok_calls"] if cascade in by_model else 0
+        cascade_row = by_model.get(cascade) if cascade is not None else None
+        escalations = cascade_row["ok_calls"] - cascade_row["ok_fallback_calls"] if cascade_row else 0
         cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
         cascade_only = None
         primary = by_model.get(decision.model)
@@ -1083,7 +1099,7 @@ def build_llm_routes(
             and primary is not None
             and resolve_price_key(cascade, external_rates=True) is not None
         ):
-            cascade_spend = by_model[cascade]["cost_usd"] if cascade in by_model else 0.0
+            cascade_spend = cascade_row["cost_usd"] - cascade_row["fallback_cost_usd"] if cascade_row else 0.0
             cascade_only = round(
                 (
                     aggregate_cost_usd(
@@ -1095,6 +1111,7 @@ def build_llm_routes(
                         external_rates=True,
                     )
                     + cascade_spend
+                    + row["fallback_cost_usd"]
                 )
                 / ok_calls,
                 6,
@@ -1108,6 +1125,7 @@ def build_llm_routes(
                 "purpose": purpose,
                 "model": decision.model,
                 "cascade_model": decision.cascade_model,
+                "fallback_models": list(decision.fallback_models),
                 "source": decision.source,
                 "observed_models": observed,
                 "calls": row["calls"],
@@ -1116,6 +1134,8 @@ def build_llm_routes(
                 "format_failures": row["format_failures"],
                 "escalations": escalations,
                 "escalation_rate": round(escalations / ok_calls, 6) if ok_calls else None,
+                "fallbacks": row["fallbacks"],
+                "fallback_rate": round(row["fallbacks"] / ok_calls, 6) if ok_calls else None,
                 "cost_per_call_usd": cost_per_call,
                 "cascade_only_cost_per_call_usd": cascade_only,
                 "max_input_tokens": row["max_input_tokens"],

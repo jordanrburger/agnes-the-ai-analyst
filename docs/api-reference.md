@@ -1671,17 +1671,20 @@ window, use `GET /export`.
 
   `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
   shows, per workload and purpose, the model each LLM call routes to, why
-  (`source`), the optional `cascade_model`, and the calls, completed calls
+  (`source`), the optional `cascade_model`, the `fallback_models` a failed call
+  moves to, and the calls, completed calls
   (`ok_calls`), cost, format failures and largest prompt measured in the
-  window, plus `escalations` (successful calls on the cascade model),
-  `escalation_rate`, `cost_per_call_usd` and
+  window, plus `escalations` (successful calls on the cascade model, except
+  those a fallback made), `escalation_rate`, `fallbacks` (successful calls a
+  fallback model made), `fallback_rate`, `cost_per_call_usd` and
   `cascade_only_cost_per_call_usd` (null without a cascade, without a
   completed call, when the route's own model had no calls in the window, or
   when the cascade model has no known price). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
-  `tier_unset_on_gateway`, `claude_only_non_claude`, `route_not_followed`,
-  `cascade_not_followed` and `cascade_costs_more`. `model` and `source` are what the routing
+  `fallback_without_route`, `tier_unset_on_gateway`, `claude_only_non_claude`,
+  `route_not_followed`, `cascade_not_followed`, `fallback_not_followed` and
+  `cascade_costs_more`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
@@ -8042,7 +8045,12 @@ surface: `agnes app list --linked` / `agnes app set-description` + MCP
 `data_app_set_description` and the `kind` arg on `data_apps_list`.
 A name is trimmed and must be 1 to 100 characters, a description at most 500 (on create, linked create and `PATCH`); a violation answers `422` with `detail.error` `invalid_name` or `invalid_description` plus a `message` and `max_length`. The slugs `detail` and `git` answer `400 reserved_slug`.
 Soft-deleted linked rows (upstream app gone) 404 on every by-slug surface but
-keep their grants for a lossless re-link.
+keep their grants for a lossless re-link. `DELETE /api/data-apps/{slug}` on a
+linked row removes the row and its collaborators only and keeps its
+`(data_app, <slug>)` grants for the same reason, unlike a hosted app, whose
+grants it removes. Only a lister sync that lists the row again gets them back:
+a linked app created again under the slug through `POST /api/data-apps` drops
+them and starts shared with nobody.
 
 Linked rows come from two places, and which one a row came from is the
 `managed` flag:

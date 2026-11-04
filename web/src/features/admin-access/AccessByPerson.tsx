@@ -79,6 +79,7 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
   const viewAs = useMutation({
     mutationFn: (user: AdminUser) =>
       detail.viewAs(user.id, `/admin/access/people?person=${encodeURIComponent(user.id)}`),
+    meta: { success: { inPlace: true } },
     onSuccess: ({ redirect }) => {
       try {
         new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })

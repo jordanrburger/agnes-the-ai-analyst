@@ -117,7 +117,7 @@ so declared text never reaches `.claude/rules` through the graph.
 
 ### What this does not settle
 
-- Whether declared claims are worth their tokens. That depends on ticket 07 and on Test B.
+- Whether declared claims are worth their tokens. That depends on ticket 07.
 - A false "about" edge is still possible. It is low harm, reaches only the artifact's readers and
   carries a label, but it can skew any ranking built on edge counts.
 - The caps' numbers, which belong to ticket 08.

@@ -24,7 +24,7 @@ def _h(app):
     return {"Authorization": f"Bearer {app['admin_token']}"}
 
 
-def _seed(*calls):
+def _seed(*calls, route_hop=None):
     from src.repositories import llm_calls_repo
 
     rows = []
@@ -37,7 +37,7 @@ def _seed(*calls):
         }
         record = build_record(
             kind="generation",
-            context=LlmCallContext(workload=workload, purpose=purpose),
+            context=LlmCallContext(workload=workload, purpose=purpose, route_hop=route_hop),
             provider="anthropic",
             upstream="anthropic",
             model_requested=model,
@@ -198,6 +198,28 @@ def test_routes_counts_escalations_and_cost_per_call(seeded_app_both):
     assert row["cost_per_call_usd"] == pytest.approx(row["cost_usd"] / 12, abs=1e-6)
     assert row["cascade_only_cost_per_call_usd"] is not None
     assert "cascade_costs_more" not in row["warnings"]
+
+
+def test_routes_count_fallbacks_apart_from_escalations(seeded_app_both):
+    _pg_only(seeded_app_both)
+    key = "session_analysis/session_facets"
+    ai = {
+        "routes": {key: "claude-haiku-5-5"},
+        "cascades": {key: "claude-sonnet-5-5"},
+        "fallbacks": {key: "claude-sonnet-5-5", "builder/turn": "heavy"},
+    }
+    rows = [("session_analysis", "session_facets", "claude-haiku-5-5", 1_000, "ok", None)] * 6
+    rows += [("session_analysis", "session_facets", "claude-haiku-5-5", 0, "error", "LLMUpstreamError")]
+    rows += [("session_analysis", "session_facets", "claude-haiku-5-5", 0, "error", "LLMFormatError")]
+    _seed(*rows)
+    _seed(("session_analysis", "session_facets", "claude-sonnet-5-5", 1_000, "ok", None), route_hop="cascade")
+    _seed(("session_analysis", "session_facets", "claude-sonnet-5-5", 1_000, "ok", None), route_hop="fallback")
+    body = _routes(seeded_app_both, ai=ai)
+    row = _row(body, "session_analysis", "session_facets")
+    assert row["fallback_models"] == ["claude-sonnet-5-5"]
+    assert (row["ok_calls"], row["escalations"], row["fallbacks"]) == (8, 1, 1)
+    assert row["fallback_rate"] == pytest.approx(1 / 8, abs=1e-6)
+    assert "fallback_without_route" in _row(body, "builder", "turn")["warnings"]
 
 
 def test_routes_without_successful_calls_has_no_ratios(seeded_app_both):

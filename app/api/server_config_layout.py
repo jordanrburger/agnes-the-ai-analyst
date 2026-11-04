@@ -2507,6 +2507,15 @@ FIELDS: dict[str, _Field] = {
         "its close button discards it, and before the browser tab closes. Off by default.",
         "control": "toggle",
     },
+    "features.mutation_success_toast": {
+        "label": "Confirm actions with a success message",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
+        "warmup) confirms with a short success message. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -3416,7 +3425,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
         "control": "toggle",
     },
     "features.improvement_five_tabs": {
@@ -4009,6 +4018,16 @@ FIELDS: dict[str, _Field] = {
         "help": "For a route key, the tier or model that reruns a call once when its "
         "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
         "and a model with no built-in price needs one in Admin-set prices.",
+    },
+    "ai.fallbacks": {
+        "label": "Model fallbacks",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tiers or models, comma-separated and tried in order, that a call moves "
+        "to when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+        "route under the same key in Model routes, and a model with no built-in price needs one in "
+        "Admin-set prices.",
     },
     "ai.prices": {
         "label": "Admin-set prices",
@@ -5470,7 +5489,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

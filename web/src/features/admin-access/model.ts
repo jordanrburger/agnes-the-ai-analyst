@@ -79,6 +79,11 @@ const GLYPH: Record<string, KindGlyphName> = {
   artifact: 'doc',
   mcp_source: 'connection',
   decision_domain: 'bulb',
+  memory_domain_curation: 'memory',
+  data_app_authoring: 'app',
+  chat: 'chat',
+  slack_channel: 'chat',
+  wallet: 'wallet',
 }
 
 export const NOBODY = 'Nobody'

@@ -84,6 +84,7 @@ class Verdict:
     usage: dict[str, int] | None = None
     escalate: bool = False
     unavailable: bool = False
+    usage_by_model: dict[str, dict[str, int]] | None = None
 
 
 class UnsupportedApprover(Exception):
@@ -245,9 +246,9 @@ def approver_route_models(agent: Mapping[str, Any], ai_config: Mapping[str, Any]
         agent_model=model if agent.get("model") else None,
         enabled=True,
     )
-    if not decision.cascade_model:
-        return (decision.model,)
-    return decision.model, decision.cascade_model
+    cascade = (decision.cascade_model,) if decision.cascade_model else ()
+    fallback = (max(decision.fallback_models, key=_price_rank),) if decision.fallback_models else ()
+    return decision.model, *cascade, *fallback
 
 
 def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
@@ -275,6 +276,8 @@ def approver_extractor(agent: Mapping[str, Any]) -> Any:
 
 
 def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
+    from connectors.llm.cascade import usage_by_model
+
     extractor = approver_extractor(agent)
     escalation = bool(action.get("escalation_allowed"))
     data = extractor.extract_json(
@@ -287,12 +290,19 @@ def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
         max_attempts=1,
     )
     usage = getattr(extractor, "last_usage", None)
+    by_model = usage_by_model(extractor) or None
     decision = data.get("decision") if isinstance(data, dict) else None
     reason = data.get("reason") if isinstance(data, dict) else None
     allowed = ("allow", "deny", "escalate") if escalation else ("allow", "deny")
     if decision not in allowed or not isinstance(reason, str):
-        return Verdict(False, "the approver's answer was malformed", usage, unavailable=True)
-    return Verdict(decision == "allow", reason[:MAX_REASON_CHARS], usage, escalate=decision == "escalate")
+        return Verdict(False, "the approver's answer was malformed", usage, unavailable=True, usage_by_model=by_model)
+    return Verdict(
+        decision == "allow",
+        reason[:MAX_REASON_CHARS],
+        usage,
+        escalate=decision == "escalate",
+        usage_by_model=by_model,
+    )
 
 
 _runner: Runner = model_verdict
@@ -639,8 +649,9 @@ class WorkflowApprovalGate:
                 verdict = Verdict(False, f"the approver could not answer: {type(exc).__name__}", unavailable=True)
                 self._close(runs, run_id, "failed", verdict, error_code="approver_error")
             else:
-                if verdict.usage and priced_model(model):
-                    cost = actual_cost_usd(model, verdict.usage)
+                spent = verdict.usage_by_model or ({model: verdict.usage} if verdict.usage else {})
+                if spent and all(priced_model(name) for name in spent):
+                    cost = sum((actual_cost_usd(name, usage) for name, usage in spent.items()), Decimal(0))
                     ctx.budget.settle(reservation, cost)
                     self._close(runs, run_id, "succeeded", verdict, cost=float(cost))
                 else:

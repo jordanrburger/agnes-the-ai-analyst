@@ -514,6 +514,8 @@ ai:
     knowledge: gemini-2.5-flash
   cascades:
     session_analysis/session_facets: standard
+  fallbacks:
+    session_analysis/session_facets: standard, gemini-2.5-flash
   prices:
     gemini-2.5-flash: input=0.30 output=2.50 cache_read=0.03
 ```
@@ -529,6 +531,10 @@ ai:
 - **`ai.cascades`** maps the same keys to the tier or model a failed answer
   is rerun on. A cascade needs a route under the same key and, while the
   switch is on, a model with a price.
+- **`ai.fallbacks`** maps the same keys to the tiers or models, comma-separated
+  and tried in order, that a call moves to when its model fails (see
+  *Fallback* below). Fallbacks need a route under the same key and, while the
+  switch is on, models with a price.
 - **`ai.prices`** maps a model id to its admin-set price, for a model the
   built-in price table does not know (see *Admin-set prices* below).
 - **`ai.providers`** names more AI providers next to the instance's own, each
@@ -574,11 +580,56 @@ A cascade reruns a structured call once on a stronger model. It triggers when
 the first model's answer fails with `LLMFormatError` (which includes
 `LLMTruncatedError`) or `LLMRefusalError`, after that model's own retries are
 spent. It makes one hop only, so a cascade target has no cascade of its own.
-Timeouts, quota errors and provider errors do not trigger it, and are raised
-as they are. Both attempts share the caller's one deadline: if the first
+Timeouts, quota errors and provider errors do not trigger it; a fallback
+reacts to the last three (see below). Both attempts share the caller's one deadline: if the first
 attempt used it up, the call fails with a timeout instead of starting the
 second. The ledger records both calls, and the usage the caller sees is the
 sum of the two.
+
+### Fallback
+
+A fallback moves a call to another model when the route's model fails, not
+when its answer is malformed. `ai.fallbacks` lists, under a route key, the
+tiers or model ids to try, comma-separated and in order, for example
+`session_analysis/session_facets: standard, gemini-2.5-flash`.
+
+It triggers when the model fails with `LLMUpstreamError` (a provider 5xx),
+`LLMModelNotFoundError` (the provider does not serve the model, such as one not
+enabled in Vertex Model Garden), `LLMRateLimitError` or
+`LLMQuotaExhaustedError`, after that model's own retries are spent. A timeout,
+an authentication error or a malformed answer does not fall back. The fallback
+wraps the route's whole chain: the route's model, its cascade on a malformed
+answer, then each fallback model in turn while the call keeps failing, so a
+cascade call that fails falls back too. A fallback model runs alone, with no
+cascade of its own; an entry equal to the route's own model, or a repeat, is
+skipped. All of them share the caller's one deadline: if none is left, the call
+fails with a timeout instead of starting the next model. A fallback model that
+cannot be built (a non-Claude model after the in-process runtime was turned
+off) is skipped with a warning in the log. The usage the caller sees is the sum
+of the attempts.
+
+A fallback answers the failed call only. The next call, whether the next
+builder turn or the next item of a batch, starts on the route's model again,
+so a model never changes in the middle of a conversation for any other reason.
+The one exception is a model that is gone rather than busy: when the route's
+own model fails with `LLMModelNotFoundError` or `LLMQuotaExhaustedError` and a
+fallback answers, the rest of that unit of work (one turn, one batch, one run)
+goes straight to the fallbacks. The same error from the cascade's model does not
+retire the route's model. Calls running in parallel on one unit of work (the
+session analysis worker runs several at once) each see their own answering model
+and usage, so a stored record names the model that answered it. A quota error usually covers the whole provider
+account, so a fallback on the same provider tends to fail the same way. A
+workload whose own budget is spent does not switch models: the one such budget,
+the memory checks' daily cap, exists to stop spending.
+
+Fallbacks apply only to a model chosen by `ai.routes` (source `route:<key>`),
+on the call sites that build their call through the router; an agent's own
+model has no fallback, and the call sites that take only a model id (see
+below) do not fall back. With the switch off, `ai.fallbacks` is ignored. Every
+attempt is its own row in `llm_calls`: the failed call keeps `status error` and
+its `error_type`, and the call on the fallback model is recorded with
+`route_hop` set to `fallback`. A cascade's call carries `cascade` there, and the
+span carries the same value as `agnes.route_hop`.
 
 ### Admin-set prices
 
@@ -648,7 +699,9 @@ ai:
 
 - **Which calls go there.** With the switch on, a routed decision (source
   `route:<key>` or `default_tier:<tier>`) whose model a named provider lists is
-  built on that provider; so is a cascade model. An agent pin, a feature's own
+  built on that provider; so is a cascade model, and so is each fallback model.
+  A fallback model whose named provider cannot be built is skipped with a
+  warning, and the next one is tried. An agent pin, a feature's own
   model setting, `ai.model` and the default stay on the `ai:` provider even
   when a named provider lists the same model, so adding a provider changes no
   call until a route or tier points at one of its models. A model id is listed
@@ -690,9 +743,11 @@ ai:
   whose host is later removed shows on the server-config overview and in the
   routes view, and its calls fail.
 - **Claude-only workloads never use one.** They call the Anthropic SDK with
-  the instance's own credentials, so a save that routes or cascades one onto a
-  model a named provider lists is refused, and a default tier that lands there
-  (auto-titles on `light`) carries the `provider_not_followed` warning.
+  the instance's own credentials, so a save that routes, cascades or falls back
+  one onto a model a named provider lists is refused, and a default tier that
+  lands there (auto-titles on `light`) carries the `provider_not_followed`
+  warning. The agent run review takes only a model id as well and never runs on
+  a named provider.
 - **What is recorded.** A call made on a named provider carries the span
   attribute `agnes.named_provider`, and its `llm_calls` row has the provider's
   name in `upstream`.
@@ -711,8 +766,11 @@ ai:
   accept only a Claude model. Except `readiness`, they take their model id
   from the route (or, for `auto_title`, from its default tier `light`; for
   `admin_ask`, from `USAGE_ASK_MODEL` when no route matches) but get no
-  cascade: the routes view shows no `cascade_model` for them and warns
-  `cascade_not_followed` on a cascade that names one. The readiness probe is not migrated: it follows `chat.llm`
+  cascade and no fallback: the routes view shows no `cascade_model` or
+  `fallback_models` for them and warns `cascade_not_followed` or
+  `fallback_not_followed` on a cascade or fallback that names one. The agent
+  run review (`agent_review`) also takes only a model id and is shown the same
+  way. The readiness probe is not migrated: it follows `chat.llm`
   whatever the routes say. With the switch on, a Claude-only call whose resolved model or
   cascade does not start with `claude-` (a route to another model, or a tier
   whose `ai.tiers` model is not Claude) drops that decision, resolves as with
@@ -746,7 +804,10 @@ ai:
   `connectors/llm/routing.py` lists them.
 - **Workflow approvals.** The approver agent's own model is a pin, and no
   route overrides it. An approver with no model of its own follows the default
-  chain.
+  chain. The cost it reserves before it runs covers one call on each model its
+  route may bill (its own model, its cascade and the most expensive fallback),
+  each at the most expensive one's price. Once it has answered, each model's
+  tokens are charged at that model's own price.
 - **Guardrails second opinion.** The store guardrails first review is routed
   as `store_guardrails` (purpose `llm_review`). The second opinion overrides
   the first verdict, so it may never be weaker. With the switch on it runs on
@@ -760,7 +821,9 @@ ai:
   has a price the configured second-opinion model runs. With the switch off,
   the configured second-opinion model runs, as before. The second opinion is
   never routed: a `store_guardrails/llm_review_second_opinion` key is refused
-  on save. The routes view shows the model it would run now, computed from the
+  on save, under `ai.routes`, `ai.cascades` and `ai.fallbacks` alike. When its
+  model fails, the verdict records the error and the first verdict, a block,
+  stands. The routes view shows the model it would run now, computed from the
   first review's route as above, with source
   `derived:store_guardrails/llm_review`, and a route or cascade left on its key
   carries the `route_not_followed` warning. `DERIVED_CALL_SITES` in
@@ -778,20 +841,22 @@ ai:
 ### What is refused on save
 
 A save to `POST /api/admin/server-config` that touches `ai.tiers`,
-`ai.routes`, `ai.cascades` or `ai.prices` is refused with 422 and one of these
+`ai.routes`, `ai.cascades`, `ai.fallbacks` or `ai.prices` is refused with 422 and one of these
 error codes, whichever switch state unless the row says otherwise:
 
 | Code | Refused when |
 |---|---|
 | `ai_tier_unknown` | `ai.tiers` names something other than `light`, `standard`, `heavy` (or an alias), or is not a map |
-| `ai_route_bad_key` | a route or cascade key is not `workload` or `workload/purpose` with non-blank parts, has spaces around a part, is `store_guardrails/llm_review_second_opinion` (derived from the first review, never routed), or the section is not a map |
+| `ai_route_bad_key` | a route, cascade or fallback key is not `workload` or `workload/purpose` with non-blank parts, has spaces around a part, is `store_guardrails/llm_review_second_opinion` (derived from the first review, never routed), or the section is not a map |
 | `ai_route_unknown_workload` | the key's workload is not in `WORKLOADS` |
-| `ai_route_empty_target` | a route, cascade or tier value is blank |
-| `ai_route_claude_only_workload` | a Claude-only route or cascade resolves to a model that is not a Claude id (a tier counts by its model in `ai.tiers`, else `MODEL_TIERS`), or an `ai.tiers` value that is not Claude would land on a Claude-only route or cascade that names that tier; checked on every provider |
+| `ai_route_empty_target` | a route, cascade or tier value is blank, or a fallback list has a blank entry |
+| `ai_route_claude_only_workload` | a Claude-only route, cascade or fallback resolves to a model that is not a Claude id (a tier counts by its model in `ai.tiers`, else `MODEL_TIERS`), or an `ai.tiers` value that is not Claude would land on a Claude-only route, cascade or fallback that names that tier; checked on every provider |
 | `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
-| `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
+| `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route, cascade or fallback names a tier that has no model in `ai.tiers` |
 | `ai_cascade_without_route` | a cascade key has no route under the same key |
+| `ai_fallback_without_route` | a fallback key has no route under the same key |
 | `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole, and, in the save that turns the switch on, for any stored cascade (field `features.llm_model_routing_enabled`; add the price in that same save) |
+| `ai_fallback_unpriced` | the same as `ai_cascade_unpriced`, for a model in a fallback list |
 | `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
 | `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
 | `ai_provider_bad_name` | an `ai.providers` name is not lowercase letters, digits, dashes and underscores starting with a letter (at most 32), or reads as a secret's name (it contains `secret`, `token`, `password`, `passwd`, `api_key`, `private`, `credential` or `dsn`), which the settings page would mask whole |
@@ -801,8 +866,8 @@ error codes, whichever switch state unless the row says otherwise:
 | `ai_provider_incomplete` | a provider lists no models, an `openai_compat` provider has no `base_url`, or a `vertex` provider has no `project_id` or a malformed one or region |
 | `ai_provider_key_in_config` | a provider block carries `api_key`, a `${...}` reference, or a `base_url` with a user name or password; its key is its vault row |
 | `ai_provider_model_duplicate` | a model id is listed by two providers |
-| `ai_provider_claude_only_workload` | a route or cascade on a Claude-only workload names a model a named provider lists |
-| `ai_provider_model_still_routed` | the save removes a provider, or a model from its `models`, while a route or cascade (a tier counts by its model) still names that model; its calls would otherwise move to the `ai:` provider. Change or remove the route in the same save |
+| `ai_provider_claude_only_workload` | a route, cascade or fallback on a Claude-only workload names a model a named provider lists |
+| `ai_provider_model_still_routed` | the save removes a provider, or a model from its `models`, while a route, cascade or fallback (a tier counts by its model) still names that model; its calls would otherwise move to the `ai:` provider. Change or remove the route in the same save |
 | `llm_base_url_host_not_allowed` | an `openai_compat` provider's `base_url` host is not in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` |
 
 A provider change is checked against the configuration the save writes, and
@@ -825,7 +890,8 @@ Postgres-backed instances, and only while the `llm_model_routing` switch is
 on; with it off the endpoint answers `404 llm_model_routing_disabled`) show one row per workload and purpose that the
 ledger saw in the window or that `ai.routes` or `ai.cascades` names:
 
-- `model`, `cascade_model` and `source`, as the resolver gives them now;
+- `model`, `cascade_model`, `fallback_models` and `source`, as the resolver
+  gives them now;
 - `observed_models`, the models the ledger recorded for that workload and
   purpose in the window, so a row where the configured model and the observed
   models differ shows a route that was just changed, a pin, or a call site
@@ -834,8 +900,8 @@ ledger saw in the window or that `ai.routes` or `ai.cascades` names:
   `cost_usd` (every call, billed failures included), `format_failures` (failed
   calls whose error was a format, truncation or refusal error, which is what a
   cascade reacts to) and `max_input_tokens`;
-- `escalations`, `escalation_rate`, `cost_per_call_usd` and
-  `cascade_only_cost_per_call_usd`, defined below;
+- `escalations`, `escalation_rate`, `fallbacks`, `fallback_rate`,
+  `cost_per_call_usd` and `cascade_only_cost_per_call_usd`, defined below;
 - `provider` and `cascade_provider`, the named provider each model runs on
   (`null` for the `ai:` provider);
 - `warnings`.
@@ -845,10 +911,15 @@ Next to the rows, `providers` lists each named provider with its kind, models,
 `host_allowed` (`null` unless `openai_compat`).
 
 An escalation is a successful call on the cascade model. `escalations` counts
-the successful calls recorded on `cascade_model` and is 0 when the route has no
-cascade or the cascade model is the route's own model. `escalation_rate` is
-`escalations / ok_calls`: the share of completed calls that needed the stronger
-model.
+the successful calls recorded on `cascade_model`, except those a fallback made
+on the same model, and is 0 when the route has no cascade or the cascade model
+is the route's own model. `escalation_rate` is `escalations / ok_calls`: the
+share of completed calls that needed the stronger model.
+
+`fallbacks` counts the successful calls a fallback model made (recorded with
+`route_hop` `fallback`), and `fallback_rate` is `fallbacks / ok_calls`: the
+share of completed calls the route's own model could not answer. The failed
+attempts before them count in `calls` and `cost_usd`.
 
 `cost_per_call_usd` is `cost_usd / ok_calls`. It counts every call's cost,
 escalations and failed attempts that were billed included, so it is what one
@@ -857,7 +928,7 @@ completed call cost end to end.
 `cascade_only_cost_per_call_usd` is what the same work would have cost with
 only the cascade model: the tokens of the primary model's completed calls,
 priced at the cascade model's rates, plus what the cascade model's own calls
-actually cost, divided by `ok_calls`. The primary model's failed attempts drop
+and the fallback calls actually cost, divided by `ok_calls`. The primary model's failed attempts drop
 out, since running the cascade alone would not have made them. It prices the
 primary tokens at the cascade's normal rate, without the long-prompt tier, so
 it is an approximation for very long prompts. It is empty when the route has
@@ -874,20 +945,22 @@ other settings:
 
 | Warning | Meaning |
 |---|---|
-| `unseen_purpose` | a route or cascade names a workload and purpose the ledger has no call for in the window, often a typo |
+| `unseen_purpose` | a route, cascade or fallbacks name a workload and purpose the ledger has no call for in the window, often a typo |
 | `cascade_without_route` | a cascade has no route under its key, so it never runs |
-| `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
-| `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
-| `cascade_not_followed` | the cascade is on a Claude-only workload, which runs no cascade, so a failed answer is not rerun |
-| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), a chat, agent API or memory check turn (its agent or `chat.llm` sets the model), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
-| `unknown_model` | the model, an observed model or the cascade model has no price in the price table or in `ai.prices` and is not a current Claude model |
+| `fallback_without_route` | fallbacks have no route under their key, so they never run |
+| `tier_unset_on_gateway` | on `openai_compat`, the route, cascade or a fallback names a tier that has no model in `ai.tiers` |
+| `claude_only_non_claude` | the route, cascade or a fallback is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
+| `cascade_not_followed` | the cascade is on a Claude-only workload or the agent run review, which run no cascade, so a failed answer is not rerun |
+| `fallback_not_followed` | the fallbacks are on a Claude-only workload or the agent run review, which take only a model id, so a failed call does not move |
+| `route_not_followed` | the route, cascade or fallbacks name a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), a chat, agent API or memory check turn (its agent or `chat.llm` sets the model), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
+| `unknown_model` | the model, an observed model, the cascade model or a fallback model has no price in the price table or in `ai.prices` and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
 | `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |
-| `provider_key_missing` | the route's named provider has no key in the vault, so its calls fail |
-| `provider_host_not_allowed` | the route's named provider points at a host outside `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, so its calls fail |
-| `provider_runtime_off` | the route's named provider is `google` or `openai` while `inprocess_llm_runtime` is off, so its calls fail |
-| `provider_ambiguous` | the route's model is listed by two named providers (a hand-edited overlay), so its calls fail |
-| `provider_not_followed` | the row is a Claude-only workload whose model a named provider lists; the call runs on the `ai:` provider's credentials instead |
+| `provider_key_missing` | the named provider of the route's model, its cascade or a fallback has no key in the vault, so those calls fail |
+| `provider_host_not_allowed` | the named provider of the route's model, its cascade or a fallback points at a host outside `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, so those calls fail |
+| `provider_runtime_off` | the named provider of the route's model, its cascade or a fallback is `google` or `openai` while `inprocess_llm_runtime` is off, so those calls fail |
+| `provider_ambiguous` | the route's model, its cascade or a fallback is listed by two named providers (a hand-edited overlay), so those calls fail |
+| `provider_not_followed` | the row is a Claude-only workload or the agent run review whose model a named provider lists; the call runs on the `ai:` provider's credentials instead |
 
 Before turning the switch on, an admin checks a route in two places. The save
 itself refuses every route the resolver would reject (the codes above), with
