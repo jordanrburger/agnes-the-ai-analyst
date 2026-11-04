@@ -16451,7 +16451,7 @@
                 "type": "null"
               }
             ],
-            "description": "Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired)."
+            "description": "Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
           "mode": {
             "title": "Mode",
@@ -55186,11 +55186,6 @@
           },
           "artifacts": {
             "title": "Artifacts",
-            "type": "boolean"
-          },
-          "credential_connection_link": {
-            "default": false,
-            "title": "Credential Connection Link",
             "type": "boolean"
           }
         },

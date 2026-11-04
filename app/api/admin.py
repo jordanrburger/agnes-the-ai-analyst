@@ -8457,15 +8457,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admins can also pin the instance-wide ones. Needs Home on."
             ),
         },
-        "home_credential_connection_link": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_credential_connection_link", False),
-            "hint": (
-                "When a number on Home fails because the person's own account is not connected "
-                "to its data source, Connect your account opens that one connection instead of "
-                "the whole Connections list. Needs Home on."
-            ),
-        },
         "library_knowledge_map": {
             "kind": "bool",
             "default": _flag_default("features", "library_knowledge_map", False),
