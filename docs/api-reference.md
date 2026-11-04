@@ -3765,6 +3765,24 @@ stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
 
 - /api/admin/ai/key
 
+### `/api/admin/ai/providers/{name}/key` — a named AI provider's key
+
+The key of one AI provider under `ai.providers` (see
+[`llm-routing.md`](llm-routing.md#named-providers)): admin-only, write-only vault
+secret `ai/providers/<name>/api_key` (writes need a super admin while super admin
+mode is on). `name` is a provider name (`422 bad_provider_name` otherwise).
+`GET` → `{set, configured}` (presence only; `configured` says whether
+`ai.providers` names it), `PUT {value}` → `204` (`422` empty, `409
+vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. A key may
+be set before its provider is saved. Calls routed to the provider read the row
+on every build and use nothing else: never `ai/api_key`, `ai.api_key` or the
+environment. The value is never returned or audited (`ai.key.update`,
+`ai.key.read`, with `params.provider`). CLI: `agnes admin ai-key
+status|set|clear --provider NAME`; no MCP tool (vault writes are never
+MCP-exposed).
+
+- /api/admin/ai/providers/{name}/key
+
 ### `/api/admin/slack-secrets` — Slack secret management
 
 Writes need a super admin while super admin mode is on.

@@ -143,6 +143,28 @@ class TestDataAppFilesSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestAiProviderKeySmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/ai/providers/gw/key"
+            assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
+            r = c.get(path, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json() == {"set": True, "configured": False}
+            assert "sk-gw-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get(path, headers=h).json()["set"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestDataAppSecretsSmoke:
     def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet

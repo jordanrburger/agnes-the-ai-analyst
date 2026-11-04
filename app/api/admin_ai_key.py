@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyInvalidError, VaultKeyNotConfiguredError
+from connectors.llm.providers import PROVIDER_NAME, provider_key_secret
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
 
@@ -22,6 +23,13 @@ class AiKeyStatus(BaseModel):
     """Whether an AI key is saved from the admin page. Never the key itself."""
 
     set: bool
+
+
+class ProviderKeyStatus(BaseModel):
+    """Whether a named AI provider's key is saved, and whether `ai.providers` names it. Never the key itself."""
+
+    set: bool
+    configured: bool
 
 
 def _vault_unavailable(exc: Exception) -> HTTPException:
@@ -63,3 +71,65 @@ def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
     takes over."""
     system_secrets_repo().delete(AI_KEY_SECRET)
     log_safe(user_id=admin.get("id"), action="ai.key.update", resource="ai", params={"removed": ["api_key"]})
+
+
+def _provider_name(name: str) -> str:
+    if not PROVIDER_NAME.fullmatch(name):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "bad_provider_name",
+                "message": "An AI provider name starts with a lowercase letter and has at most 32 lowercase "
+                "letters, digits, dashes and underscores.",
+            },
+        )
+    return name
+
+
+def _provider_configured(name: str) -> bool:
+    from app.instance_config import get_value
+
+    providers = get_value("ai", "providers", default=None)
+    return isinstance(providers, dict) and name in providers
+
+
+@router.get("/providers/{name}/key", response_model=ProviderKeyStatus)
+def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> ProviderKeyStatus:
+    """Whether a named AI provider has its own key saved, and whether `ai.providers` names it."""
+    name = _provider_name(name)
+    present = system_secrets_repo().has(provider_key_secret(name))
+    log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai", params={"provider": name})
+    return ProviderKeyStatus(set=present, configured=_provider_configured(name))
+
+
+@router.put("/providers/{name}/key", status_code=204)
+def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_super_admin)) -> None:
+    """Store a named AI provider's key in the secrets vault. Calls routed to that provider use it on their next
+    call; no other provider ever does, and the provider never uses the instance's own AI key."""
+    name = _provider_name(name)
+    value = body.value.strip()
+    if not value:
+        raise HTTPException(status_code=422, detail="no key provided")
+    try:
+        system_secrets_repo().upsert(provider_key_secret(name), value)
+    except (VaultKeyInvalidError, VaultKeyNotConfiguredError) as exc:
+        raise _vault_unavailable(exc) from exc
+    log_safe(
+        user_id=admin.get("id"),
+        action="ai.key.update",
+        resource="ai",
+        params={"provider": name, "changed": ["api_key"]},
+    )
+
+
+@router.delete("/providers/{name}/key", status_code=204)
+def remove_provider_key(name: str, admin: dict = Depends(require_super_admin)) -> None:
+    """Remove a named AI provider's key. Calls routed to that provider fail until a key is set again."""
+    name = _provider_name(name)
+    system_secrets_repo().delete(provider_key_secret(name))
+    log_safe(
+        user_id=admin.get("id"),
+        action="ai.key.update",
+        resource="ai",
+        params={"provider": name, "removed": ["api_key"]},
+    )
