@@ -366,6 +366,22 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 The second host an instance serves Artifacts from (`artifacts.<domain>`), where every reader link opens. It has its own sign-in and its own, stricter security rules, and none of the app's navigation; the app's own pages live on the main host.
 _Avoid_: Hub, artifacts domain, share host
 
+**Visit**:
+One load of an Artifact's document or Page on its public link by someone with no sign-in on the Reader host, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit, and a Visit names nobody. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
+_Avoid_: Session, pageview, read (for this record)
+
+**Active time**:
+The seconds of a Visit while the tab was visible and the reader's last input was recent. An estimate reported by the reader's browser, so a signal rather than proof.
+_Avoid_: Reading time, time on page, dwell time
+
+**Scroll depth**:
+The furthest position a Visit reached in a document, as a percentage of its height. A position, not proof that everything before it was read; a presentation or a document with several scrolling blocks is not measurable.
+_Avoid_: Read percentage, completion
+
+**UTM label**:
+The standard `utm_*` parameters on a public Artifact link, naming the channel it was sent through. Anyone can edit one and a forwarded link carries the same label, so it never identifies a person.
+_Avoid_: Tracking link, personal link, recipient
+
 **Current version**:
 The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version.
 _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI keep `head_version`)

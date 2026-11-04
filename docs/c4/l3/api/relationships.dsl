@@ -322,7 +322,7 @@ apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bou
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents and, by byte range, stored assets" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed and preview codes" "Redis"
-apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions and the asset references of each revision" "SQL"
+apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision and a public-link reader's visit reports" "SQL"
 apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"

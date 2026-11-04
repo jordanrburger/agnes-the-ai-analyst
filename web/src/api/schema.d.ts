@@ -6602,7 +6602,7 @@ export interface paths {
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
          *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-         *     ``web_journeys``, ``session_transcripts`` (the transcript files of
+         *     ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
          *     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -13671,7 +13671,9 @@ export interface paths {
          *     paging covers at most 200 results and ``reranked`` says whether the
          *     re-ranking model reordered them), ``degraded`` when it fell back to
          *     word matching, and ``partial`` is true when the search deadline cut or
-         *     skipped a stage (re-ranking, snippets, or the meaning ranking itself);
+         *     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
+         *     and an admin's response carries a ``Server-Timing`` header with the time
+         *     each stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;
          *     ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
          *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
@@ -15712,6 +15714,29 @@ export interface paths {
         get?: never;
         /** Set Visibility */
         put: operations["set_visibility_api_artifacts__artifact_id__visibility_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Visits
+         * @description Manage-only: measured public-link visits, newest first.
+         *
+         *     Visits with no trusted input (a link scanner, an unattended tab) are left
+         *     out unless ``include_uninteracted`` is true; ``total`` counts the same set.
+         */
+        get: operations["get_visits_api_artifacts__artifact_id__visits_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -42265,6 +42290,54 @@ export interface components {
             group: string;
             /** Group Id */
             group_id?: string | null;
+        };
+        /**
+         * ArtifactVisit
+         * @description One measured document load on a public link. ``utm`` holds the short
+         *     names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
+         *     the link carried; ``scroll_mode`` ``none`` means scroll was not measurable.
+         */
+        ArtifactVisit: {
+            /** Active Seconds */
+            active_seconds: number;
+            /** Closed At */
+            closed_at?: string | null;
+            /** Id */
+            id: string;
+            /** Interacted */
+            interacted: boolean;
+            /** Last Report At */
+            last_report_at: string;
+            /** Page Id */
+            page_id?: string | null;
+            /** Page Title */
+            page_title?: string | null;
+            /** Scroll Max Pct */
+            scroll_max_pct?: number | null;
+            /**
+             * Scroll Mode
+             * @enum {string}
+             */
+            scroll_mode: "document" | "element" | "none";
+            /** Started At */
+            started_at: string;
+            /** Utm */
+            utm: {
+                [key: string]: string;
+            };
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactVisitsResponse */
+        ArtifactVisitsResponse: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+            /** Visits */
+            visits: components["schemas"]["ArtifactVisit"][];
         };
         /**
          * ArtifactWatch
@@ -112523,6 +112596,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_visits_api_artifacts__artifact_id__visits_get: {
+        parameters: {
+            query?: {
+                include_uninteracted?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVisitsResponse"];
                 };
             };
             /** @description Not authenticated */

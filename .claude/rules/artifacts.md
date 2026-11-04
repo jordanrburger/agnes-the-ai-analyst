@@ -33,8 +33,12 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
    `tests/test_artifacts_headers.py`, `tests/test_artifacts_embed_codes.py`.
 5. Give author code no write path: a comment or form response is saved by a
    reader-host page under the reader's own session and CSRF token, never by the
-   document. Keep the reader host out of `CORS_ORIGINS` and
+   document. The one exception is `POST /p/{share}/engagement`, where a document
+   reports the numbers of its own load on a purpose-only token; it carries no
+   content, reaches no other row, reads no cookie and does not touch
+   `origin_allowed`. Keep the reader host out of `CORS_ORIGINS` and
    `AGNES_CSRF_ORIGIN_ENFORCE` on, since either reopens the main origin. Check:
-   `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`.
+   `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`,
+   `tests/test_artifacts_engagement.py`.
 
 Full detail: `docs/artifacts.md` → *Invariants* and *Security model*.

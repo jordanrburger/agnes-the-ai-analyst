@@ -77,6 +77,7 @@ from app.api.artifacts_models import (
     ArtifactVersion,
     ArtifactVersionPublished,
     ArtifactVersionsResponse,
+    ArtifactVisitsResponse,
     ArtifactWebhook,
     ArtifactWebhooksResponse,
     DeliveryTestResult,
@@ -1712,6 +1713,26 @@ def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service))
     _user, pub, _level = ctx
     try:
         return svc.reads_summary(pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/visits", response_model=ArtifactVisitsResponse, response_model_exclude_unset=True)
+def get_visits(
+    include_uninteracted: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Manage-only: measured public-link visits, newest first.
+
+    Visits with no trusted input (a link scanner, an unattended tab) are left
+    out unless ``include_uninteracted`` is true; ``total`` counts the same set.
+    """
+    _user, pub, _level = ctx
+    try:
+        return svc.list_visits(pub["id"], include_uninteracted=include_uninteracted, limit=limit, offset=offset)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

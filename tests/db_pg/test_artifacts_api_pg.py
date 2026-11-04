@@ -688,6 +688,9 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
     assert body["summary"]["total"] == 1 and body["summary"]["by_version"] == {"1": 1}
     assert body["recent"][0]["user_id"] == "analyst1" and body["recent"][0]["source"] == "page"
     assert body["readers"][0]["kind"] == "user" and body["readers"][0]["opens"] == 1
+    visits = c.get(f"{base}/visits", headers=tok)
+    assert visits.status_code == 200, visits.text
+    assert visits.json() == {"visits": [], "total": 0, "limit": 50, "offset": 0}
 
     ds = c.post("/api/design-systems", json={"slug": "typed", "name": "Typed"}, headers=tok).json()
     renamed = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Renamed"}, headers=tok)

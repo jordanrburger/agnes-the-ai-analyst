@@ -309,6 +309,7 @@ __all__ = [
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
     "artifact_data_repo",
     "artifact_reads_repo",
+    "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
@@ -1227,6 +1228,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_reads": {
         PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_visits": {
+        PG: ("src.repositories.artifact_visits_pg", "ArtifactVisitsPgRepository"),
     },
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
@@ -2337,6 +2341,11 @@ def artifact_data_repo() -> Any:
 def artifact_reads_repo() -> Any:
     """Opt-in artifact readership rows (PG-only)."""
     return _build("artifact_reads")
+
+
+def artifact_visits_repo() -> Any:
+    """Measured public-link document loads (PG-only)."""
+    return _build("artifact_visits")
 
 
 def artifact_webhooks_repo() -> Any:

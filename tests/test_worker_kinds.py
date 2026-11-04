@@ -110,6 +110,7 @@ class TestRegisterAllKinds:
         "artifacts-import-finalize",
         "artifacts-index",
         "artifact-event-sequence",
+        "artifact-visits-close",
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
         "personal-agent-provision",

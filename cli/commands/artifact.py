@@ -2829,6 +2829,79 @@ def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, 
         typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
 
 
+@artifact_app.command("visits", rich_help_panel=_SECTION_SHARING)
+def visits(
+    artifact_id: str = _ARTIFACT_REF,
+    include_uninteracted: bool = typer.Option(
+        False, "--include-uninteracted", help="Also list visits with no trusted input, such as a link scanner."
+    ),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to return."),
+    offset: int = typer.Option(0, "--offset", min=0, help="Rows to skip."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show measured public-link visits with time and scroll (managers only)."""
+    resp = api_get(
+        f"{_BASE}/{artifact_id}/visits",
+        params={"include_uninteracted": include_uninteracted, "limit": limit, "offset": offset},
+    )
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"total={body.get('total', 0)}")
+    for row in body.get("visits") or []:
+        label = ",".join(f"{key}={value}" for key, value in (row.get("utm") or {}).items()) or "-"
+        scroll = row.get("scroll_max_pct")
+        depth = "not measurable" if scroll is None else f"{scroll}%"
+        where = row.get("page_title") or "home"
+        typer.echo(f"  {row.get('started_at')} {label} {where} {row.get('active_seconds')}s {depth}")
+
+
+@artifact_app.command("utm-link", rich_help_panel=_SECTION_SHARING)
+def utm_link(
+    artifact_id: str = _ARTIFACT_REF,
+    source: str | None = typer.Option(None, "--source", help="utm_source."),
+    medium: str | None = typer.Option(None, "--medium", help="utm_medium."),
+    campaign: str | None = typer.Option(None, "--campaign", help="utm_campaign."),
+    term: str | None = typer.Option(None, "--term", help="utm_term."),
+    content: str | None = typer.Option(None, "--content", help="utm_content."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Print a labelled public link. Stores nothing on the server.
+
+    A label names a channel, not a person; a forwarded link carries it too.
+    """
+    from src.artifacts.utm import build_utm_link
+
+    resp = api_get(f"{_BASE}/{artifact_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    artifact = resp.json()
+    if artifact.get("visibility") != "public" or not artifact.get("url"):
+        typer.echo("This artifact has no public link; set its visibility to public first.", err=True)
+        raise typer.Exit(1)
+    try:
+        link = build_utm_link(
+            artifact["url"],
+            {
+                "utm_source": source,
+                "utm_medium": medium,
+                "utm_campaign": campaign,
+                "utm_term": term,
+                "utm_content": content,
+            },
+        )
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if as_json:
+        typer.echo(json.dumps({"artifact_id": artifact.get("id"), "url": link}, indent=2))
+        return
+    typer.echo(link)
+
+
 # ---------------------------------------------------------------------------
 # change webhooks (wave 2 Task 7, spec §3)
 # ---------------------------------------------------------------------------
@@ -2863,7 +2936,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,expiry,final (final: opt-in creation-phase completion, when enabled)",
+        help="Comma-separated subset of read,version,comment,expiry,final,engagement (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed)",
     ),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
