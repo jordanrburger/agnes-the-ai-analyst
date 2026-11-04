@@ -6046,7 +6046,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def query(sql: str, limit: int = 1000, dry_run: bool = False) -> dict:
-        """Execute a SQL query against Agnes data. Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
+        """Execute a SQL query against Agnes data. Statements run on DuckDB, so write DuckDB SQL (``CASE WHEN``, not ``IIF``); a statement that reads only remote BigQuery or Databricks tables uses that engine's dialect instead (``sql_flavor`` in the catalog). Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
 
         For local and materialized tables the query runs against the server-side
         DuckDB view.  For remote (BigQuery) tables it passes through to BigQuery.
