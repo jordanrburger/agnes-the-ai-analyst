@@ -967,6 +967,154 @@ def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_b
     assert [r["id"] for r in body["data"]] == [shared]
 
 
+def _sections_of_a_gone_page(artifact_id: str, count: int) -> None:
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, version_number, "
+                "heading_path, text, embedding, model_fingerprint, index_stamp, generation) "
+                "SELECT artifact_id, 'gone-page', 1, n, version_number, 'Gone', 'Gone text.', "
+                "CAST(ARRAY[1, 0, 0, 0] AS real[]), model_fingerprint, index_stamp, generation "
+                "FROM artifact_search_sections CROSS JOIN generate_series(1, :count) AS n "
+                "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+            ),
+            {"id": artifact_id, "count": count},
+        )
+
+
+def test_memory_search_keeps_an_artifact_whose_best_sections_are_invalid(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+
+    sections, config = array_sections
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    budget = _create(c, me, "Budget", "Quarterly numbers.")["id"]
+    assert run_index_job({"artifact_id": budget}) == {"status": "indexed"}
+    _sections_of_a_gone_page(budget, 6)
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
+
+    body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).json()
+
+    assert body["search_mode"] == "semantic"
+    assert [r["id"] for r in body["data"]] == [budget]
+    assert body["data"][0]["best_section"]["page_id"] is None
+
+
+def test_an_unreadable_artifact_does_not_force_the_full_candidate_query(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+
+    sections, config = array_sections
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    secret = _create(c, me, "Private", "The capybara salary list.")["id"]
+    shared = _create(c, me, "Shared", "The capybara roadmap.", instance_audience="everyone")["id"]
+    assert run_index_job({"artifact_id": secret}) == {"status": "indexed"}
+    assert run_index_job({"artifact_id": shared}) == {"status": "indexed"}
+    _sections_of_a_gone_page(secret, 6)
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
+    fulls: list[bool] = []
+    select = section_vectors.Scorer._select
+
+    def spy(self, pool, extra, home_only=False, full=False):
+        fulls.append(full)
+        return select(self, pool, extra, home_only, full)
+
+    monkeypatch.setattr(section_vectors.Scorer, "_select", spy)
+
+    body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=other).json()
+
+    assert [r["id"] for r in body["data"]] == [shared]
+    assert fulls == [False]
+
+
+def test_a_section_cut_keeps_ties_and_names_the_truncated_artifacts():
+    import numpy as np
+
+    from src.artifacts.section_vectors import Snapshot
+
+    sims = [0.9, 0.8, 0.7, 0.6, 0.6, 0.1, 0.5]
+    matrix = np.array([[x, (1 - x * x) ** 0.5] for x in sims], dtype=np.float32)
+    ids = np.array(["a"] * 6 + ["b"], dtype=object)
+    snapshot = Snapshot(
+        key=("test",),
+        ids=ids,
+        pages=np.array(["", "", "p", "p", "p", "p", ""], dtype=object),
+        ordinals=np.arange(7),
+        versions=np.ones(7, dtype=np.int64),
+        section_generations=np.ones(7, dtype=np.int64),
+        names=np.array(["a", "b"], dtype=object),
+        codes=np.array([0] * 6 + [1], dtype=np.int64),
+        matrix=matrix,
+    )
+    scorer = snapshot.scorer([1.0, 0.0])
+
+    cut = scorer.sections_for([])(10)
+    assert cut["v_artifact"].count("a") == 5 and cut["v_artifact"].count("b") == 1
+    assert cut["v_truncated"] == ["a"]
+    assert sorted(cut["v_ordinal"]) == [0, 1, 2, 3, 4, 6]
+
+    whole = scorer.sections_for([])(10, True)
+    assert len(whole["v_artifact"]) == 7 and whole["v_truncated"] == []
+
+    home = scorer.sections_for([], home_only=True)(10)
+    assert sorted(home["v_ordinal"]) == [0, 1, 6] and home["v_truncated"] == []
+
+
+def test_the_stale_index_check_runs_after_the_response_and_at_most_once_a_minute(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, semantic_search
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    checks: list[str] = []
+    enqueued: list[str | None] = []
+    monkeypatch.setattr(semantic_search, "_next_index_check", 0.0)
+    monkeypatch.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
+    monkeypatch.setattr(
+        ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: checks.append("checked") or ["stale"]
+    )
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    for _ in range(3):
+        assert c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).status_code == 200
+
+    assert checks == ["checked"] and enqueued == [None]
+
+
+def test_a_failed_stale_index_check_is_retried_by_the_next_search(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import semantic_search
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    calls: list[int] = []
+
+    def fail(self):
+        calls.append(1)
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(semantic_search, "_next_index_check", 0.0)
+    monkeypatch.setattr(ArtifactsPgRepository, "has_stale_index", fail)
+
+    assert semantic_search._index_check_due() is True
+    semantic_search.refresh_stale_index(ArtifactsPgRepository(None))
+
+    assert calls == [1] and semantic_search._index_check_due() is True
+
+
 def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
     from src.artifacts import section_vectors
@@ -1046,7 +1194,7 @@ def test_a_stale_generation_never_gets_a_similarity(state_backend, seeded_app_bo
     owner = artifacts_repo().get(aid)["owner_user_id"]
     assert [e["id"] for e in _memory_hits(owner, sections, config)] == [aid]
 
-    def stale(pool):
+    def stale(pool, full=False):
         out = _memory_scorer_sections(sections, config, pool)
         out["v_generation"] = [g - 1 for g in out["v_generation"]]
         return out

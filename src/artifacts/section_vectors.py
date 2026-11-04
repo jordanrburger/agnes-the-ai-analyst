@@ -18,7 +18,8 @@ LOAD_CHUNK = 200
 STATEMENT_TIMEOUT_MS = 60000
 WARM_INTERVAL_SECONDS = 1.0
 WARM_BACKOFF_SECONDS = 30.0
-SIM_KEYS = ("v_artifact", "v_page", "v_ordinal", "v_version", "v_generation", "v_sim", "v_near")
+SIM_KEYS = ("v_artifact", "v_page", "v_ordinal", "v_version", "v_generation", "v_sim", "v_near", "v_truncated")
+SECTIONS_PER_ARTIFACT = 4
 
 
 class Unavailable(Exception):
@@ -72,18 +73,34 @@ class Scorer:
         np.maximum.at(self.best, snapshot.codes, self.sims)
         self.order = np.argsort(-self.best, kind="stable")
 
-    def sections_for(self, include_ids: Collection[str]) -> Callable[[int], dict[str, Any]]:
+    def sections_for(
+        self, include_ids: Collection[str], *, home_only: bool = False
+    ) -> Callable[[int, bool], dict[str, Any]]:
         extra = np.empty(0, dtype=np.int64)
         if self.usable:
             lookup = {name: i for i, name in enumerate(self.snapshot.names.tolist())}
             extra = np.asarray([lookup[a] for a in include_ids if a in lookup], dtype=np.int64)
 
-        def pooled(pool: int) -> dict[str, Any]:
-            return self._select(pool, extra)
+        def pooled(pool: int, full: bool = False) -> dict[str, Any]:
+            return self._select(pool, extra, home_only, full)
 
         return pooled
 
-    def _select(self, pool: int, extra: np.ndarray) -> dict[str, Any]:
+    def _best_sections(self, chosen: np.ndarray) -> tuple[np.ndarray, list[str]]:
+        if not len(chosen):
+            return chosen, []
+        codes = self.snapshot.codes[chosen]
+        order = np.lexsort((-self.sims[chosen], codes))
+        ranked_codes = codes[order]
+        ranked_sims = self.sims[chosen[order]]
+        starts = np.flatnonzero(np.r_[True, ranked_codes[1:] != ranked_codes[:-1]])
+        sizes = np.diff(np.r_[starts, len(order)])
+        cutoffs = ranked_sims[starts + np.minimum(sizes, SECTIONS_PER_ARTIFACT) - 1]
+        kept = ranked_sims >= np.repeat(cutoffs, sizes)
+        cut = np.add.reduceat(kept.astype(np.int64), starts) < sizes
+        return chosen[order[kept]], self.snapshot.names[ranked_codes[starts[cut]]].tolist()
+
+    def _select(self, pool: int, extra: np.ndarray, home_only: bool = False, full: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {key: [] for key in SIM_KEYS}
         out["exhausted"] = True
         out["next_best"] = float("-inf")
@@ -95,6 +112,10 @@ class Scorer:
         if not out["exhausted"]:
             out["next_best"] = float(self.best[self.order[len(top)]])
         chosen = np.flatnonzero(np.isin(snap.codes, np.concatenate([top, extra])))
+        if home_only:
+            chosen = chosen[snap.pages[chosen] == ""]
+        if not full:
+            chosen, out["v_truncated"] = self._best_sections(chosen)
         out["v_artifact"] = snap.ids[chosen].tolist()
         out["v_page"] = snap.pages[chosen].tolist()
         out["v_ordinal"] = snap.ordinals[chosen].tolist()
