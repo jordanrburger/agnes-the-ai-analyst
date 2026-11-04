@@ -417,6 +417,15 @@ def retry_empty(
     )
 
 
+def _reread_conflict_detail(resp: Any) -> Dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
 @admin_sharepoint_app.command("facts-extract", rich_help_panel=_SECTION_CRAWLS)
 def facts_extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -469,8 +478,8 @@ def facts_extract(
         payload["reread"] = True
     resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/facts-extract", json=payload or None)
     if reread and resp.status_code == 409:
-        detail = resp.json().get("detail")
-        if isinstance(detail, dict) and detail.get("error") == "facts_reread_confirmation_required":
+        detail = _reread_conflict_detail(resp)
+        if detail.get("error") == "facts_reread_confirmation_required":
             documents = int(detail.get("documents") or 0)
             typer.echo(detail.get("message"))
             if not documents:
