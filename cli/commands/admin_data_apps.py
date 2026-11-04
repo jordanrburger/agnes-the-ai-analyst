@@ -22,10 +22,13 @@ def _fail(resp) -> None:
 @admin_data_apps_app.command("usage")
 def usage(
     limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
+    days: int | None = typer.Option(
+        None, "--days", min=1, max=365, help="Count opens in the last N days (default: all time)"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every app with its owner, state and how long it has gone unused."""
-    resp = api_get(_API + "/usage")
+    """List every app with its owner, state, how long it has gone unused and its opens."""
+    resp = api_get(_API + "/usage", params={"days": days} if days else None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -36,11 +39,12 @@ def usage(
     if not apps:
         typer.echo("No apps on this instance.")
         return
-    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s}")
+    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s} {'PEOPLE':>6s}")
     for a in apps:
         opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
+        people = "-" if a.get("opens_unique") is None else str(a["opens_unique"])
         idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
-        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>7s} {opens:>6s}")
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>7s} {opens:>6s} {people:>6s}")
     typer.echo(f"{len(apps)} of {body['total']} apps.")
 
 
