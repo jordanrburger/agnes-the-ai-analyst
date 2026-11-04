@@ -165,7 +165,8 @@ or against the graph; this company can't measure it.
 
 Limits: one run per case and one judge, with no graph-on arm and no `lookup` or `absence` cases. A strict text match
 would give 39 of 47, but the harness grades by whether a judge finds the claim stated, as it does for every Test B
-answer. The check used a script outside the repo.
+answer. The check used a script outside the repo that calls the harness's own `ArmRun` and judge, and its answers aren't
+committed, so this records what ran and isn't something the repo can reproduce.
 
 Test B is no longer a condition for giving a customer the company graph's record route (#6500). A later attempt would
 need questions search alone can't answer or a messier company, which is a redesign.
