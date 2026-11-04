@@ -67,6 +67,7 @@ export function rowFacets(
   now = new Date(),
   readable = false,
 ): RowFacet[] {
+  const spaceTitles = new Map<string, string>()
   const facets: RowFacet[] = [
     {
       key: 'kind',
@@ -79,7 +80,12 @@ export function rowFacets(
     {
       key: 'space',
       label: 'In space',
-      values: (row) => (row.spaces ?? []).map((space) => space.title),
+      values: (row) =>
+        (row.spaces ?? []).map((space) => {
+          spaceTitles.set(space.id, space.title)
+          return space.id
+        }),
+      display: (id) => spaceTitles.get(id) ?? id,
       multi: true,
     },
     {

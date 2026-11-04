@@ -5,7 +5,7 @@ import { useLookNext } from '../../patterns/look'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
-import type { FiltersApi } from './api'
+import { KEYS, type FiltersApi } from './api'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
@@ -107,7 +107,7 @@ function SpaceCover({
   ratio?: string
 }) {
   const members = useQuery({
-    queryKey: ['artifacts', 'space-stack', row.id],
+    queryKey: [...KEYS.all, 'space-stack', row.id],
     queryFn: () => api.spaceMembers(row.id),
     enabled: (row.space_member_count ?? 0) > 0,
     staleTime: 60_000,

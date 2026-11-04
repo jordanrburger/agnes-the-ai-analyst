@@ -406,6 +406,18 @@ view says when more items remain. Ordinary links between loaded Artifacts can
 be shown separately and start hidden. This view uses the existing Artifact
 reference index; it does not claim to include links written inside Pages.
 
+### Spaces in the Artifacts list
+
+Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
+space's cover shows a small stack of the first artifacts in it, and its row
+says how many of its artifacts you can open. An artifact's row names the
+spaces it sits in.
+
+Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
+what one space holds. To add an artifact, choose **Add to space…** from its
+row's menu, or tick several rows and add them all at once. You can only add
+to spaces you can edit, and adding never shares anything.
+
 ### Publishing a space homepage
 
 Where the Space reader is enabled, choose an authored homepage
@@ -1057,8 +1069,9 @@ document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **My labels** (your own, private),
-**Kind** (page, report or app; report only when your instance has metric
-governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Kind** (artifact, space, report or app; space only when your instance has
+Spaces on, report only when it has metric governance on), **In space** (the
+spaces an artifact sits in), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
 your labels; where the web editor is on, clicking a tag on an artifact's page
 or in the list filters the list by it, and clicking it in the list again

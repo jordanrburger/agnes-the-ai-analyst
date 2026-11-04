@@ -287,7 +287,6 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
   )
 }
 
-/** What a row's place among spaces says: a space's size, or the spaces it sits in. */
 export function spaceFacts(row: ArtifactRowData): string | null {
   if (row.is_space) {
     const n = row.space_member_count ?? 0

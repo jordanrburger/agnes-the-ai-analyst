@@ -8,7 +8,6 @@ export const PAGE = 'Artifact'
 export const SPACE = 'Space'
 export const APP = 'App'
 export const KINDS = [PAGE, SPACE, APP] as const
-/** Kind words older links and saved views still carry. */
 export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
 export const HOSTED = 'Hosted'
