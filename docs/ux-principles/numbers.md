@@ -19,4 +19,5 @@
 
 - A number interpolated as is (`${count}`) is not caught; it shows without grouping.
 - `web/src/patterns` is not scanned, because the helpers and the drawing code (sparklines, avatars, motion) live there.
+- Home number tiles format an amount as money only for the currency codes `features/dashboard/tileView.ts` recognises; another ISO code shows as a plain number.
 - Durations ("1.5 s", "3 h") are built from `formatNumber` plus a unit; there is no shared duration formatter yet.

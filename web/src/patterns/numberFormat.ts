@@ -37,12 +37,16 @@ export function formatMoney(
   currency: string,
   options: { digits?: number; minDigits?: number; compact?: boolean } = {},
 ): string {
-  const digits = options.digits ?? 2
+  const digits = options.digits
   return format({
     style: 'currency',
     currency: currency.toUpperCase(),
-    minimumFractionDigits: Math.min(options.minDigits ?? 2, digits),
-    maximumFractionDigits: digits,
+    ...(digits === undefined
+      ? {}
+      : {
+          minimumFractionDigits: Math.min(options.minDigits ?? 2, digits),
+          maximumFractionDigits: digits,
+        }),
     ...(options.compact ? { notation: 'compact' } : {}),
   }).format(amount)
 }

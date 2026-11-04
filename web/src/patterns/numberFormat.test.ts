@@ -25,5 +25,6 @@ describe('numberFormat', () => {
     expect(formatUsd(3)).toContain('3.00')
     expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toMatch(/4\.82\s?M/)
     expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toContain('€')
+    expect(formatMoney(100, 'JPY')).not.toMatch(/\.00/)
   })
 })
