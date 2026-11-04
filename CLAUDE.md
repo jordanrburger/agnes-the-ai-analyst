@@ -194,6 +194,16 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 
 ## Landing a PR
 
+Before creating any PR, including a draft, resolve its ticket. Use the ticket
+already established in the task; if it is missing or ambiguous, explicitly ask
+the user which ticket the PR belongs to and wait for their answer. If no ticket
+exists, require one to be created before opening the PR unless there is a
+concrete reason to proceed without it, such as an urgent production hotfix.
+Every PR body has a `## Ticket` section containing the Linear ticket link or,
+in that same section, `No ticket — <specific reason for the exception>`.
+An empty section, `N/A`, or merely saying no ticket exists is insufficient.
+Full rule: [`CONTRIBUTING.md`](CONTRIBUTING.md#pr-ticket-requirement).
+
 1. Open it ready, not draft, once the change, its changelog fragment and your
    lane are done and the person you work for wants it shipped (unsure: leave
    it in draft and ask); ready is what starts the automated review.
@@ -204,7 +214,7 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
    member's PR, and an outside collaborator's needs a human approval.
 4. The merge queue tests `main` + the PR and merges it; never merge `main`
    into a PR because `main` moved.
-5. A PR answering a client report names its tracker ID (`Fixes TEAG-…`).
+5. A PR answering a client report also names its tracker ID (`Fixes TEAG-…`).
 6. After merge, watch the `release.yml` run: success is `smoke-test` green and
    `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
    tracking issue before any further push.
