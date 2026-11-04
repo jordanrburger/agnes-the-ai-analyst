@@ -563,6 +563,7 @@ def my_tags(
         return
     if not rows:
         typer.echo("No labels yet. Add one with: agnes app tag <slug> --add <label>")
+        typer.echo("source: server")
         return
     for r in rows:
         typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
