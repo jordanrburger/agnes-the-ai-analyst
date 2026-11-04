@@ -988,15 +988,16 @@ def profile_table(
 
                 # Histogram (per-column — each has different width_bucket ranges)
                 histogram: dict[str, Any] = {"bins": [], "counts": []}
-                if min_val is not None and max_val is not None and min_val != max_val:
+                if raw["min"] is not None and raw["max"] is not None and raw["min"] != raw["max"]:
                     try:
-                        bin_width = (float(max_val) - float(min_val)) / HISTOGRAM_BINS
+                        low = float(raw["min"])
+                        bin_width = (float(raw["max"]) - low) / HISTOGRAM_BINS
                         bucket_rows = con.execute(
                             f"""
                             SELECT
                                 GREATEST(1, LEAST(
                                     {HISTOGRAM_BINS},
-                                    CAST(FLOOR((CAST({safe_col} AS DOUBLE) - {float(min_val)!r}) / {bin_width!r}) AS BIGINT) + 1
+                                    CAST(FLOOR((CAST({safe_col} AS DOUBLE) - {low!r}) / {bin_width!r}) AS BIGINT) + 1
                                 )) AS bucket,
                                 COUNT(*) AS cnt
                             FROM {view_name}
@@ -1010,8 +1011,8 @@ def profile_table(
                         bin_counts: list[int] = []
                         bucket_dict = {int(r[0]): int(r[1]) for r in bucket_rows if r[0] is not None}
                         for i in range(1, HISTOGRAM_BINS + 1):
-                            lo = float(min_val) + (i - 1) * bin_width
-                            hi = float(min_val) + i * bin_width
+                            lo = low + (i - 1) * bin_width
+                            hi = low + i * bin_width
                             bin_labels.append(f"{_format_number(lo)}-{_format_number(hi)}")
                             bin_counts.append(bucket_dict.get(i, 0))
                         histogram = {"bins": bin_labels, "counts": bin_counts}

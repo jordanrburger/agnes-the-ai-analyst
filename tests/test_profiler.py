@@ -154,6 +154,18 @@ class TestBatchBooleanStats:
 # Integration test: profile_table output format
 # ---------------------------------------------------------------------------
 class TestProfileTable:
+    def test_histogram_uses_unrounded_range(self, tmp_path):
+        path = tmp_path / "narrow.parquet"
+        con = duckdb.connect()
+        con.execute(f"COPY (SELECT * FROM (VALUES (1, 0.001), (2, 0.002), (3, 0.0015)) AS t(id, v)) TO '{path}' (FORMAT PARQUET)")
+        con.close()
+        table = TableInfo(table_id="t.narrow", name="narrow", description="", primary_key="id", sync_strategy="full")
+        profile = profile_table(table=table, parquet_path=path, all_tables=[table], sync_state={}, metrics_map={})
+        column = next(c for c in profile["columns"] if c["name"] == "v")
+        counts = column["numeric_stats"]["histogram"]["counts"]
+        assert sum(counts) == 3
+        assert counts[0] >= 1 and counts[-1] >= 1
+
     def test_histogram_ignores_non_finite_values(self, tmp_path):
         path = tmp_path / "wide.parquet"
         con = duckdb.connect()
