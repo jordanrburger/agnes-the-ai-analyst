@@ -625,6 +625,7 @@ resolution order, the cascade and the refusals.
 | Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
 
 ### Session analysis (conversation facet extraction)
 
@@ -753,6 +754,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default) | `get_memory_config()` |
+| Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |

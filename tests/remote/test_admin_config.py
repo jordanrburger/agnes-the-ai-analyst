@@ -345,7 +345,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
-    "home_credential_connection_link": SweptFlag(("features", "home_credential_connection_link")),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),
         (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
@@ -395,6 +394,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_group_scoped_knowledge": SweptFlag(
+        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -425,6 +427,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
@@ -479,6 +482,7 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
+    "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
 }
 
 

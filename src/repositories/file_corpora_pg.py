@@ -14,6 +14,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.source_anchors import not_anchor_sql
+
+_NOT_ANCHOR = not_anchor_sql("id")
+
 
 class FileCorporaPgRepository:
     """Postgres twin of ``FileCorporaRepository``."""
@@ -66,7 +70,7 @@ class FileCorporaPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(f"SELECT * FROM file_corpora WHERE id = :id{guard}"),
+                    sa.text(f"SELECT * FROM file_corpora WHERE id = :id AND {_NOT_ANCHOR}{guard}"),
                     {"id": corpus_id},
                 )
                 .mappings()
@@ -79,7 +83,7 @@ class FileCorporaPgRepository:
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text(f"SELECT id FROM file_corpora WHERE slug = :slug{guard}"),
+                sa.text(f"SELECT id FROM file_corpora WHERE slug = :slug AND {_NOT_ANCHOR}{guard}"),
                 {"slug": slug},
             ).first()
         return self.get(row[0], include_deleted=include_deleted) if row else None
@@ -91,7 +95,7 @@ class FileCorporaPgRepository:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT id, slug FROM file_corpora WHERE id = ANY(:ids) AND deleted_at IS NULL"),
+                sa.text(f"SELECT id, slug FROM file_corpora WHERE id = ANY(:ids) AND {_NOT_ANCHOR} AND deleted_at IS NULL"),
                 {"ids": list(corpus_ids)},
             ).all()
         return {r[0]: r[1] for r in rows}
@@ -109,7 +113,7 @@ class FileCorporaPgRepository:
         sibling for why the agent-scope intersection needs the predicate
         rather than a full read.
         """
-        query = "SELECT * FROM file_corpora WHERE deleted_at IS NULL"
+        query = f"SELECT * FROM file_corpora WHERE {_NOT_ANCHOR} AND deleted_at IS NULL"
         params: dict[str, Any] = {}
         if search:
             query += " AND name ILIKE :search"
@@ -132,7 +136,7 @@ class FileCorporaPgRepository:
         """
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(sa.text("SELECT * FROM file_corpora WHERE deleted_at IS NULL ORDER BY name"))
+                conn.execute(sa.text(f"SELECT * FROM file_corpora WHERE {_NOT_ANCHOR} AND deleted_at IS NULL ORDER BY name"))
                 .mappings()
                 .all()
             )

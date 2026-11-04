@@ -600,6 +600,7 @@ class ImprovementProposalsPgRepository:
         *,
         target_kind: str = TARGET_KIND_MEMORY,
         target_id: str | None = None,
+        scopes: Collection[str] | None = None,
         reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
@@ -619,6 +620,8 @@ class ImprovementProposalsPgRepository:
         )
         if target_id is not None:
             stmt = stmt.where(proposals.c.target_id == target_id)
+        if scopes is not None:
+            stmt = stmt.where(sa.func.coalesce(proposals.c.payload["scope"].astext, ALL).in_(list(scopes)))
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 

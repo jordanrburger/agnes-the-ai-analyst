@@ -1863,6 +1863,16 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "graph.source_anchors": {
+        "label": "Use artifacts and tables as graph evidence",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets a graph claim cite an artifact or a table instead of a document. Each read checks whether the "
+        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
+        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
@@ -2234,15 +2244,6 @@ FIELDS: dict[str, _Field] = {
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
-    "features.home_credential_connection_link": {
-        "label": "Open the exact connection from Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "When a number on Home fails because someone's own account is not connected to its "
-        "data source, Connect your account opens that connection instead of the whole list.",
-        "control": "toggle",
-    },
     "features.new_look": {
         "label": "New look",
         "area": "look",
@@ -2485,7 +2486,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
-        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -2904,6 +2905,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
         "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
+    "features.telemetry_off_notice": {
+        "label": "Say when someone's activity counts only uploaded sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People without a telemetry token see on My activity that only sessions uploaded from their "
+        "workspace count, Adoption marks them Uploads only, and Claude Code shows a one-line notice at session "
+        "start where telemetry is off and not required.",
         "control": "toggle",
     },
     "features.telemetry_health": {
@@ -3381,6 +3392,24 @@ FIELDS: dict[str, _Field] = {
         "and is offered to the metric's owner as a suggested change. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_scoped_knowledge": {
+        "label": "Let groups keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.knowledge_groups": {
+        "label": "Groups that keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide, and admins are told.",
+        "control": "chips",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",
@@ -3396,7 +3425,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. Off by default: the seven tabs.",
+        "page. On by default. Off: the seven tabs.",
         "control": "toggle",
     },
     "features.improvement_review_counts": {
@@ -3990,6 +4019,16 @@ FIELDS: dict[str, _Field] = {
         "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
         "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
         "caching prompts.",
+    },
+    "ai.providers": {
+        "label": "Named providers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
+        "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Set each "
+        "one's key with agnes admin ai-key set --provider NAME. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5309,7 +5348,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. Off by default.",
+        "as Approve without checks, and retired items say who retired them and why. On by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -5396,7 +5435,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

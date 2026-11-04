@@ -300,7 +300,14 @@ def _gate_company_decisions() -> bool:
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
+def _gate_graph_source_anchors() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_source_anchors"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "graph_source_anchors": _gate_graph_source_anchors,
     "artifacts": _gate_artifacts,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,

@@ -793,7 +793,11 @@ export interface paths {
          *     cards use, rather than a second pricing
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
-         *     as zero.
+         *     as zero. ``upload_only`` is true for a person who holds no telemetry token
+         *     and none of whose sessions received telemetry in the window,
+         *     whose numbers count only sessions uploaded from their Agnes workspace
+         *     (``null`` while the telemetry off notice switch is off, and for a row with
+         *     no account).
          */
         get: operations["adoption_top_users_api_admin_adoption_top_users_get"];
         put?: never;
@@ -829,7 +833,10 @@ export interface paths {
          *     difference, measured with the SAME query and predicate (a second call with
          *     an unmatchable username isolates the id-only population), and is ``0`` for
          *     everyone whose sessions all carry an id. A non-zero value means
-         *     ``cost_usd`` understates the tokens next to it.
+         *     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+         *     when the person holds no telemetry token and none of their sessions
+         *     received telemetry in the window (``null`` while the telemetry off
+         *     notice switch is off).
          */
         get: operations["adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get"];
         put?: never;
@@ -1153,6 +1160,38 @@ export interface paths {
          *     takes over.
          */
         delete: operations["remove_ai_key_api_admin_ai_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ai/providers/{name}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Provider Key Status
+         * @description Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
+         *     llm_model_routing switch is on.
+         */
+        get: operations["provider_key_status_api_admin_ai_providers__name__key_get"];
+        /**
+         * Set Provider Key
+         * @description Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
+         *     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
+         *     llm_model_routing switch is on.
+         */
+        put: operations["set_provider_key_api_admin_ai_providers__name__key_put"];
+        post?: never;
+        /**
+         * Remove Provider Key
+         * @description Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
+         *     llm_model_routing switch is on.
+         */
+        delete: operations["remove_provider_key_api_admin_ai_providers__name__key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -24359,9 +24398,12 @@ export interface paths {
          * @description The Activity center's header for the caller: the "Your activity" strip
          *     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
          *     the switch-gated community leaderboard (``null`` when the switch is off),
-         *     and the time of the caller's last ``agnes push`` session upload. A
-         *     leaderboard that names other people is audited as
-         *     ``usage.leaderboard_view``.
+         *     the time of the caller's last ``agnes push`` session upload, and
+         *     ``upload_only``: true when the caller holds no telemetry token and none
+         *     of their sessions received telemetry in the period, so only
+         *     sessions uploaded from their Agnes workspace are counted (``null`` while
+         *     the telemetry off notice switch is off). A leaderboard that names other
+         *     people is audited as ``usage.leaderboard_view``.
          */
         get: operations["get_activity_summary_api_me_stats_summary_get"];
         put?: never;
@@ -37137,6 +37179,8 @@ export interface components {
             period_days_choices: number[];
             skills?: components["schemas"]["ActivitySkills"] | null;
             strip: components["schemas"]["ActivityStrip"];
+            /** Upload Only */
+            upload_only?: boolean | null;
         };
         /** ActivitySyncResponse */
         ActivitySyncResponse: {
@@ -37892,6 +37936,8 @@ export interface components {
             sessions: number;
             /** Tokens */
             tokens: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string | null;
             /** Username */
@@ -37964,6 +38010,8 @@ export interface components {
             tool_calls: number;
             /** Tool Errors */
             tool_errors: number;
+            /** Upload Only */
+            upload_only?: boolean | null;
             /** User Id */
             user_id: string;
             /** Username */
@@ -38684,6 +38732,7 @@ export interface components {
             prompt?: string | null;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -38826,6 +38875,7 @@ export interface components {
             needs_attention: boolean;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -38870,6 +38920,41 @@ export interface components {
             data: components["schemas"]["AgentRunOut"][];
             /** Since */
             since: string;
+        };
+        /**
+         * AgentRunReviewOut
+         * @description The run review of the run's answer (`agents.run_review`), shown while the
+         *     `llm_model_routing` switch is on. Never the reviewer's reasons.
+         */
+        AgentRunReviewOut: {
+            /**
+             * Cost Usd
+             * @description What the reviewer's calls cost; part of the run's `cost_usd`.
+             */
+            cost_usd: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Reviewer
+             * @description The model that reviewed the answer.
+             */
+            reviewer?: string | null;
+            /**
+             * Revised
+             * @description The delivered answer is the revision the first review asked for.
+             */
+            revised: boolean;
+            /**
+             * Status
+             * @description `reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed.
+             * @enum {string}
+             */
+            status: "reviewed" | "failed" | "skipped";
+            /**
+             * Verdicts
+             * @description Each review's verdict in order: the first on the proposed answer, a second on the revised one.
+             */
+            verdicts: ("approve" | "revise")[];
         };
         /**
          * AgentRunTranscriptOut
@@ -41439,7 +41524,7 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
-            /** @description Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            /** @description Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired). */
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;
@@ -54553,11 +54638,6 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
-            /**
-             * Credential Connection Link
-             * @default false
-             */
-            credential_connection_link: boolean;
         };
         /** HomePin */
         HomePin: {
@@ -57521,6 +57601,19 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** LlmProviderStatus */
+        LlmProviderStatus: {
+            /** Host Allowed */
+            host_allowed: boolean | null;
+            /** Key Set */
+            key_set: boolean | null;
+            /** Models */
+            models: string[];
+            /** Provider */
+            provider: string;
+            /** Subprocessor */
+            subprocessor: string;
+        };
         /** LlmRoutePreviewResponse */
         LlmRoutePreviewResponse: {
             /** Cached Input Share */
@@ -57564,6 +57657,8 @@ export interface components {
             cascade_model: string | null;
             /** Cascade Only Cost Per Call Usd */
             cascade_only_cost_per_call_usd: number | null;
+            /** Cascade Provider */
+            cascade_provider?: string | null;
             /** Cost Per Call Usd */
             cost_per_call_usd: number | null;
             /** Cost Usd */
@@ -57582,6 +57677,8 @@ export interface components {
             observed_models: string[];
             /** Ok Calls */
             ok_calls: number;
+            /** Provider */
+            provider?: string | null;
             /** Purpose */
             purpose: string | null;
             /** Source */
@@ -57595,6 +57692,13 @@ export interface components {
         LlmRoutesResponse: {
             /** Enabled */
             enabled: boolean;
+            /**
+             * Providers
+             * @default {}
+             */
+            providers: {
+                [key: string]: components["schemas"]["LlmProviderStatus"];
+            };
             /** Routes */
             routes: components["schemas"]["LlmRouteRow"][];
             /** Tiers */
@@ -63488,6 +63592,12 @@ export interface components {
         };
         /** PipelineOut */
         PipelineOut: {
+            /**
+             * Authors Outside Listed Groups
+             * @description Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.
+             * @default 0
+             */
+            authors_outside_listed_groups: number;
             captures: components["schemas"]["CaptureHealthOut"];
             /**
              * Check Budget Resets At
@@ -64661,6 +64771,16 @@ export interface components {
             schedule_id?: string | null;
             /** Timezone */
             timezone?: string | null;
+        };
+        /**
+         * ProviderKeyStatus
+         * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
+         */
+        ProviderKeyStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Set */
+            set: boolean;
         };
         /** PublishFileBody */
         PublishFileBody: {
@@ -67175,6 +67295,7 @@ export interface components {
             } | null;
             /** Report Kind */
             report_kind?: ("none" | "findings" | "question" | "problem") | null;
+            review?: components["schemas"]["AgentRunReviewOut"] | null;
             /** Session Id */
             session_id?: string | null;
             /** Started At */
@@ -69092,6 +69213,12 @@ export interface components {
          *     be true to repoint a data source that already has registrations.
          */
         ServerConfigUpdateRequest: {
+            /**
+             * Acknowledge Subprocessor
+             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @default false
+             */
+            acknowledge_subprocessor: boolean;
             /**
              * Confirm Connection Change
              * @description Must be true to repoint a data_source connection that registered tables already resolve against (see 409 connection_change_affects_registrations)
@@ -80340,6 +80467,147 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_key_status_api_admin_ai_providers__name__key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_key_api_admin_ai_providers__name__key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_key_api_admin_ai_providers__name__key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -786,6 +786,17 @@ unreviewed. The same setting is `agnes agent update <slug> --run-review
 background` (`off`, `background` or `always`), and `run_review` in the
 agent API.
 
+The agent's run history marks the runs whose review changed something or
+did not run: revised after review, revised but flagged again, sent back by
+review (the revision could not finish, so the first answer was delivered),
+or the review failed or was skipped. A run whose answer the reviewer
+approved carries no mark. Open a run to see the review's outcome, the
+reviewer model, what the review cost (it is part of the run's cost) and how
+long it took. `agnes agent runs <slug>` marks every reviewed run
+(`[review: approved]`, `[review: revised]` and so on), and `agnes agent run
+show <slug> <run-id>` prints the review on its `review:` line. The
+reviewer's reasons are not shown there.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see

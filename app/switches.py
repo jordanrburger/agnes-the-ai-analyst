@@ -522,10 +522,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5708,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "memory_decision_effects"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -664,27 +665,6 @@ SWITCHES: tuple[Switch, ...] = (
             "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
             "active people. Off: the dialog shows artifact numbers only and a usage tile already "
             "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
-        ),
-    ),
-    Switch(
-        name="home_credential_connection_link",
-        purpose="rollout",
-        introduced="2026-11-04",
-        issue=5313,
-        config_keys=("features", "home_credential_connection_link"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When a number someone reads with their own account fails because that account is not "
-            "connected to the data source, or its connection expired, Home's Connect your account "
-            "opens that one connection, and the artifact's data read (API, CLI and MCP) names it. "
-            "A pinned number that fails this way, or whose technical account is not connected, "
-            "offers the fix instead of Retry. Off: Connect your account opens the whole Connections "
-            "list, the data read does not name the connection and a pinned number offers Retry."
         ),
     ),
     Switch(
@@ -1343,10 +1323,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5706,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "review_status_column"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1450,6 +1431,27 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_group_scoped_knowledge",
+        purpose="rollout",
+        issue=6527,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_group_scoped_knowledge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
+            "someone in exactly one of them is scoped to that group and matched only against what that group can "
+            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
+            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
+            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts."
         ),
     ),
     Switch(
@@ -3497,6 +3499,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_off_notice",
+        purpose="rollout",
+        issue=6512,
+        introduced="2026-11-04",
+        config_keys=("features", "telemetry_off_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Telemetry off notice: a person who holds no telemetry token and none of whose sessions received "
+            "telemetry in the period shown sees on My activity that only sessions "
+            "uploaded from their Agnes workspace are counted, with `agnes telemetry enable`; Adoption marks "
+            "such people in its top users table and on their page; and `agnes update` records it so the "
+            "session-start hook tells the person once per session when telemetry is off on the machine and "
+            "the server does not require it. Off: the API fields are null, nothing is shown on the web, and "
+            "the session notice stops after the next `agnes update`. Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_source_instructions",
         purpose="rollout",
         issue=5623,
@@ -3656,10 +3680,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5717,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "improvement_review_counts"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3680,10 +3705,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5714,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "improvement_five_tabs"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3738,7 +3764,9 @@ SWITCHES: tuple[Switch, ...] = (
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
             "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
             "built-in price table does not know, and an admin can preview what a route change would cost on the "
-            "work's recorded tokens. On, an agent run on the tools runtime "
+            "work's recorded tokens. On, `ai.providers` adds named AI providers next to the `ai:` one, each with "
+            "the models it serves and its own key in the vault, and a routed model one of them lists runs there; "
+            "saving one the instance does not use yet needs an acknowledgement. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
@@ -4030,6 +4058,25 @@ SWITCHES: tuple[Switch, ...] = (
             "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
             "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
             "before. Read on every upload."
+        ),
+    ),
+    Switch(
+        name="graph_source_anchors",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-04",
+        config_keys=("graph", "source_anchors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Graph claims evidenced by a Source Record (an artifact or a table) instead of a Document: on every "
+            "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
+            "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
+            "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
         ),
     ),
 )

@@ -313,6 +313,11 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "src/source_anchors.py::_table_reader": (
+        "turns the caller's accessible table ids into the table anchors whose graph claims they may use; it returns "
+        "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
+        "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
+    ),
     "app/api/cant_answer.py::_readable_tables": (
         "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
         "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"

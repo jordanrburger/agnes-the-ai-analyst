@@ -147,6 +147,7 @@ flowchart TB
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
     e_stateApplier["DB backend state applier<br/>[Container: bash, systemd]"]
+    e_hostCollector["Host telemetry collector<br/>[Container: OpenTelemetry Collector, systemd]"]
     e_dbBackupJobs["Database backup jobs<br/>[Container: Bash, systemd]"]
     e_dataMigrate["DuckDB-to-Postgres copy<br/>[Container: Python]"]
     e_oneShotExtract["One-shot extract<br/>[Container: Python]"]
@@ -243,6 +244,9 @@ flowchart TB
   e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
   e_dbBackupJobs -->|"Dumps the database and restores it into scratch databases [Docker socket]"| e_appState
+  e_hostCollector -->|"Scrapes /metrics and probes readyz and /api/health [HTTP]"| e_api
+  e_hostCollector -->|"Reads database-level statistics as the monitoring role [SQL]"| e_appState
+  e_hostCollector -->|"Reads the heartbeat and backup marker ages [File]"| e_stateDisk
   e_dbBackupJobs -->|"Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]"| e_stateDisk
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -252,7 +256,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -458,6 +462,7 @@ flowchart TB
   e_wkFacts -->|"Builds its LLM client and retry classification through the anonymization…"| e_wkAnonymize
   e_wkLlmClient -->|"Structured extraction [HTTPS]"| e_anthropic
   e_wkLlmClient -->|"Claude on Vertex with application default credentials [HTTPS]"| e_vertex
+  e_wkLlmClient -->|"Reads the AI key and each named provider's key from system_secrets [SQL]"| e_appState
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
@@ -3058,6 +3063,8 @@ flowchart LR
   e_entra["Microsoft Entra ID<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_geminiApi["Google Gemini API<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiAudit["Audit log<br/>[Component in role: api: Python]"]
@@ -3158,6 +3165,9 @@ flowchart LR
   e_wkLlmClient -->|"Structured extraction [HTTPS]"| e_anthropic
   e_wkLlmClient -->|"Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkLlmClient -->|"Structured output with progressive fallback [HTTPS]"| e_openaiCompat
+  e_wkLlmClient -->|"Gemini models on the in-process runtime, with the AI key or a named provider's…"| e_geminiApi
+  e_wkLlmClient -->|"OpenAI models on the in-process runtime, with the AI key or a named provider's…"| e_openaiApi
+  e_wkLlmClient -->|"Reads the AI key and each named provider's key from system_secrets [SQL]"| e_appState
   e_wkLlmClient -->|"Base-URL host allowlist [in-process]"| e_apiEgressSafety
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
@@ -3175,7 +3185,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
-  class e_sharepoint,e_entra,e_anthropic,e_vertex,e_openaiCompat external
+  class e_sharepoint,e_entra,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat external
   class e_coordination infra
 ```
 

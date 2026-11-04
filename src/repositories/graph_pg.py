@@ -62,7 +62,7 @@ from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.sharepoint_access import acl_facets
-from src.sharepoint_access.scope import ReadScope, Sql, merge_params
+from src.sharepoint_access.scope import ReadScope, Sql, merge_params, prepares_source_anchors
 
 logger = logging.getLogger(__name__)
 
@@ -793,6 +793,7 @@ def _duplicate_candidate_reason(slug_a: str, slug_b: str) -> Optional[str]:
     return None
 
 
+@prepares_source_anchors
 class GraphPgRepository:
     #: Cap on how many existing aliases may match ONE newly created fact
     #: via `_duplicate_candidate_reason` before `_propose_duplicate_
@@ -2893,12 +2894,11 @@ class GraphPgRepository:
         inline path (:meth:`_inline_claims`) so the two can never drift. A
         `revealed` correction reveals the FACT, not the geography of its
         evidence (spec §4, review tightening 2026-08-28): for a claim whose
-        collection the caller cannot read, the document's human identity
-        (name/path/URL) is withheld — opaque ids only — and every quote is
-        suppressed. ``quote_max`` (inline path only) caps the quote's length
-        and marks the cut with ``quote_truncated``."""
-        claim_readable = scope.can_read_corpus(r["corpus_id"]) and (
-            not scope.sp_active or r["sp_origin"] == "non_sharepoint"
+        collection the caller cannot read, the name/path/URL is withheld and
+        every quote suppressed. ``quote_max`` (inline path only) caps the
+        quote's length and marks the cut with ``quote_truncated``."""
+        claim_readable = scope.anchor_evidence_readable(r["corpus_id"], r["corpus_file_id"]) or (
+            scope.can_read_corpus(r["corpus_id"]) and (not scope.sp_active or r["sp_origin"] == "non_sharepoint")
         )
         document: Optional[Dict[str, Any]]
         if claim_readable or not is_revealed:
@@ -4335,12 +4335,12 @@ class GraphPgRepository:
                     budget.arm(conn)
                     for a in conn.execute(
                         sa.text(
-                            """
+                            f"""
                             SELECT fact_id, MIN(natural_key) AS natural_key
                             FROM node_aliases
                             WHERE fact_id = ANY(:ids)
                             GROUP BY fact_id
-                            HAVING COUNT(*) = 1
+                            HAVING COUNT(*) = 1{scope.single_alias_fallback_filter("node_aliases")}
                             """
                         ),
                         {"ids": unnamed},
@@ -4730,17 +4730,13 @@ class GraphPgRepository:
                 for r in alias_rows:
                     display_name.setdefault(r["fact_id"], r["natural_key"])
 
-                # GLOBAL readable claims for the page's subjects — same rule
-                # search()'s counted_claims applies: a revealed subject counts
-                # every claim regardless of grants (quotes suppressed instead,
-                # not the count), everyone else counts only grant-visible ones.
                 claim_vis = scope.claim_visible("c")
                 claim_best_variant = scope.best_variant("c")
                 claim_revealed = scope.revealed_or("c.fact_id = ANY(:revealed_ids)", "c")
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
-                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename
+                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename{", c.corpus_file_id" if revealed_ids else ""}
                     FROM claims c
                     JOIN corpus_files cf ON cf.id = c.corpus_file_id
                     WHERE c.fact_id = ANY(:ids) AND ({claim_revealed} OR (({claim_vis}) AND {claim_best_variant}))
@@ -4753,6 +4749,7 @@ class GraphPgRepository:
                 }
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
+                readable_files = scope.readable_evidence_files(conn, revealed_ids)
 
                 claim_count: Dict[str, int] = {}
                 # subject_id -> attr key -> value's json key -> {"value", "docs": {(name, date), ...}}
@@ -4766,7 +4763,8 @@ class GraphPgRepository:
                         value_key = json.dumps(value, sort_keys=True)
                         bucket = attr_values.setdefault(fid, {}).setdefault(key, {})
                         entry = bucket.setdefault(value_key, {"value": value, "docs": set()})
-                        entry["docs"].add((r["filename"], doc_date))
+                        named = fid not in revealed_ids or (fid, r["corpus_file_id"]) in readable_files
+                        entry["docs"].add((r["filename"] if named else "", doc_date))
 
                 for fid in page_ids:
                     is_revealed = revealed_by_id.get(fid, False)

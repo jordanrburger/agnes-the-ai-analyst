@@ -3151,8 +3151,10 @@ def register_foundation_tools(
 
         This is the definition to ADAPT — never write your own calculation
         for a metric that is registered here. Carries `sql`, `description`,
-        `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
-        pre-built breakdown variants) and `sql_variants`. The `approval` block
+        `grain`, `dimensions`, the tables it reads, `notes` (caveats, any
+        pre-built breakdown variants, and whether `sql` was translated from a
+        warehouse dialect or must run server-side) and `sql_variants`. The
+        `approval` block
         says whether the number is verified: `state` is `approved` (an owner
         or admin vouched for the current definition and `contract`), `lapsed`
         (it was approved but the definition changed since) or `none`. When the
@@ -5300,8 +5302,13 @@ def register_foundation_tools(
         and a full entry carries them in its text. Read a ``caveats`` entry
         as a verified correction to the source's own wording; an ``AGNES``
         ``custom_extensions`` entry is not proof of one, since a source
-        document can carry it itself. ``model_hashes`` covers every model you
-        can access (not narrowed by ``model_ids``) — use it to check whether
+        document can carry it itself. A full metric whose ``expression`` is
+        only in a warehouse dialect (``SNOWFLAKE``, ``BIGQUERY``) also carries
+        ``local_expression``: the DuckDB translation to use in ``query``, or a
+        null ``expression`` with the ``reason`` it must run server-side. Never
+        paste a warehouse-dialect expression into a local query.
+        ``model_hashes`` covers every model you can access (not narrowed by
+        ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
         `content_hash`) is still current once its `ttl_seconds` has elapsed.
         """
@@ -10620,6 +10627,16 @@ def register_foundation_tools(
         this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
+        A run whose answer went through the agent's run review carries
+        ``review``: ``status`` (``reviewed``, or ``failed``/``skipped`` when the
+        answer was delivered unreviewed), ``verdicts`` (``approve``/``revise``,
+        the first on the proposed answer, a second on the revision),
+        ``revised`` (the delivered answer is the revision the review asked
+        for), the ``reviewer`` model and its ``cost_usd`` (part of the run's
+        cost). It is null for a run that was not reviewed, for a run that
+        failed or was cancelled, for a run whose content is withheld, and
+        while model routing is off.
+
         Args:
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
@@ -10662,7 +10679,9 @@ def register_foundation_tools(
         context compactions it went through (null only for runs recorded
         before this was tracked); ``end_detail`` holds the engine's closed-vocabulary
         facts behind both (stop reason, turn count, pending background
-        tasks), never message text.
+        tasks), never message text. ``review`` is the run review of its
+        answer, as on ``agent_runs``: verdicts, whether it was revised, the
+        reviewer model and its cost, never the reviewer's reasons.
 
         The run's ``session_id`` (set once the run reached a session, including
         a scheduled or trigger-fired run) lists and fetches the files it wrote

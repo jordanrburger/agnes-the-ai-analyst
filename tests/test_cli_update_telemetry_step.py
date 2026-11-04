@@ -208,8 +208,17 @@ def test_a_disabled_telemetry_stays_off_when_the_server_does_not_require_it(env,
     import httpx
 
     required_server["routes"][("GET", "/api/me")] = httpx.Response(200, json={"telemetry": {"required": False}})
-    assert _run()["status"] == "skipped"
+    row = _run()
+    assert row["status"] == "skipped"
+    assert "off_notice" not in row
     assert ("POST", "/auth/tokens/telemetry") not in required_server["seen"]
+
+    policy = {"telemetry": {"required": False, "off_notice": True}}
+    required_server["routes"][("GET", "/api/me")] = httpx.Response(200, json=policy)
+    assert _run()["off_notice"] is True
+
+    required_server["routes"][("GET", "/api/me")] = httpx.Response(500, json={})
+    assert "off_notice" not in _run()
 
 
 def test_a_required_member_gets_a_deleted_token_and_an_edited_setting_back(env, required_server):
