@@ -729,7 +729,10 @@ def test_final_a_candidate_not_ready_names_only_s0_and_shows_no_counts(tmp_path,
             "fields"
         ]
 
-    assert len(fields(out)) < len(fields(green))
+    def counts(directory: Path) -> list[str]:
+        return [field["text"] for field in fields(directory) if field["text"].split("\n")[-1].isdigit()]
+
+    assert counts(green) and not counts(out)
 
 
 def test_final_without_the_upgrade_check_a_missing_s2_record_is_not_unfinished(tmp_path):
