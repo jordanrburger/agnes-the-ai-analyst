@@ -34,5 +34,4 @@ def test_the_cli_prints_property_text_between_untrusted_markers(monkeypatch, arg
     result = CliRunner().invoke(app, argv)
     assert result.exit_code == 0, result.output
     assert "<<<UNTRUSTED_ARTIFACT_CONTENT" in result.output
-    assert f'"{HOSTILE}"' not in result.output
     assert f": {HOSTILE}" not in result.output

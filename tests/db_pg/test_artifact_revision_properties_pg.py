@@ -383,7 +383,11 @@ def test_a_map_the_database_or_the_limits_cannot_hold_is_refused_as_invalid_cont
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid, page = _create(c, tok, "page")
-    refused = _publish(c, tok, aid, page, 1, properties=BAD_MAPS[name])
+    refused = c.post(
+        f"/api/artifacts/{aid}/pages/{page}/versions",
+        content=json.dumps({"markdown": "# Two", "base_version": 1, "properties": BAD_MAPS[name]}),
+        headers={**tok, "Content-Type": "application/json"},
+    )
     assert refused.status_code == 400, refused.text
     assert refused.json()["detail"]["error"] == "invalid_content"
     assert _stored(aid, page) == [{}]
