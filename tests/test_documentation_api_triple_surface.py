@@ -555,6 +555,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),

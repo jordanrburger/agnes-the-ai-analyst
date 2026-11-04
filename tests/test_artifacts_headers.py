@@ -277,7 +277,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
     asset = reader_client.get("/_static/read-notice.js")
     assert asset.status_code == 200
     assert asset.headers["content-type"].startswith("application/javascript")
-    assert b"Reads are recorded" in asset.content
+    assert b"Reads, time and scroll depth are recorded" in asset.content
 
 
 def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):
