@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, refuse_agent_surface_credential
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -1229,7 +1229,7 @@ async def update_group(
     return _single_group_response(repo.get(group_id), user)
 
 
-@router.delete("/groups/{group_id}", status_code=204)
+@router.delete("/groups/{group_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
 async def delete_group(
     group_id: str,
     user: dict = Depends(require_admin),
@@ -1391,7 +1391,12 @@ async def list_members(
     return members
 
 
-@router.post("/groups/{group_id}/members", response_model=MemberResponse, status_code=201)
+@router.post(
+    "/groups/{group_id}/members",
+    response_model=MemberResponse,
+    status_code=201,
+    dependencies=[Depends(refuse_agent_surface_credential)],
+)
 async def add_member(
     group_id: str,
     payload: AddMemberRequest,
@@ -1427,7 +1432,9 @@ async def add_member(
     )
 
 
-@router.delete("/groups/{group_id}/members/{user_id}", status_code=204)
+@router.delete(
+    "/groups/{group_id}/members/{user_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)]
+)
 async def remove_member(
     group_id: str,
     user_id: str,
@@ -1574,7 +1581,7 @@ async def list_grants(
     return [_grant_to_response(r) for r in rows]
 
 
-@router.post("/grants/reconcile-everyone-scope")
+@router.post("/grants/reconcile-everyone-scope", dependencies=[Depends(refuse_agent_surface_credential)])
 async def reconcile_everyone_scope(
     dry_run: bool = False,
     user: dict = Depends(require_admin),
@@ -1892,7 +1899,9 @@ def _tell_new_curators(domain_id: str, group_id: str) -> bool:
     return bool(DomainSharing.load().describe("all", [domain_id]).unshared_domains)
 
 
-@router.post("/grants", response_model=GrantResponse, status_code=201)
+@router.post(
+    "/grants", response_model=GrantResponse, status_code=201, dependencies=[Depends(refuse_agent_surface_credential)]
+)
 def create_grant(
     payload: CreateGrantRequest,
     background_tasks: BackgroundTasks,
@@ -1980,7 +1989,7 @@ class UpdateGrantRequirementRequest(BaseModel):
     )
 
 
-@router.put("/grants/{grant_id}", response_model=GrantResponse)
+@router.put("/grants/{grant_id}", response_model=GrantResponse, dependencies=[Depends(refuse_agent_surface_credential)])
 async def update_grant_requirement(
     grant_id: str,
     payload: UpdateGrantRequirementRequest,
@@ -2203,7 +2212,7 @@ def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb
         )
 
 
-@router.delete("/grants/{grant_id}", status_code=204)
+@router.delete("/grants/{grant_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
 def delete_grant(
     grant_id: str,
     user: dict = Depends(require_admin),
@@ -2445,7 +2454,9 @@ def _write_batch_compensating(
     return created_ids
 
 
-@router.post("/grants:batch", response_model=GrantBatchResponse)
+@router.post(
+    "/grants:batch", response_model=GrantBatchResponse, dependencies=[Depends(refuse_agent_surface_credential)]
+)
 def batch_grants(
     payload: GrantBatchRequest,
     background_tasks: BackgroundTasks,
@@ -2637,6 +2648,7 @@ async def list_user_memberships(
     "/users/{user_id}/memberships",
     response_model=UserMembershipResponse,
     status_code=201,
+    dependencies=[Depends(refuse_agent_surface_credential)],
 )
 async def add_user_to_group(
     user_id: str,
@@ -2687,6 +2699,7 @@ async def add_user_to_group(
 @router.delete(
     "/users/{user_id}/memberships/{group_id}",
     status_code=204,
+    dependencies=[Depends(refuse_agent_surface_credential)],
 )
 async def remove_user_from_group(
     user_id: str,
@@ -2772,7 +2785,12 @@ def list_super_admins(user: dict = Depends(require_super_admin)):
     return SuperAdminsResponse(mode=super_admin_status(), super_admins=[rows[key] for key in sorted(rows)])
 
 
-@router.post("/super-admins", response_model=SuperAdminResponse, status_code=201)
+@router.post(
+    "/super-admins",
+    response_model=SuperAdminResponse,
+    status_code=201,
+    dependencies=[Depends(refuse_agent_surface_credential)],
+)
 def add_super_admin(
     payload: AddSuperAdminRequest,
     user: dict = Depends(require_super_admin),
@@ -2799,7 +2817,7 @@ def add_super_admin(
     )
 
 
-@router.delete("/super-admins/{user_id}", status_code=204)
+@router.delete("/super-admins/{user_id}", status_code=204, dependencies=[Depends(refuse_agent_surface_credential)])
 def remove_super_admin(
     user_id: str,
     user: dict = Depends(require_super_admin),

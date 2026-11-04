@@ -27,6 +27,7 @@ from app.api.artifacts_models import (
     SummariesSettingsResponse,
 )
 from app.artifacts.access import human_id
+from app.auth.dependencies import refuse_agent_surface_credential
 from app.auth.access import require_admin
 from app.auth.super_admin import guard_protected_account, require_super_admin
 from src.audit_helpers import log_safe
@@ -128,7 +129,12 @@ def transfer_ownership_locked(
             return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
 
 
-@router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
+@router.post(
+    "/{artifact_id}/transfer-ownership",
+    response_model=ArtifactOut,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(refuse_agent_surface_credential)],
+)
 def transfer_ownership(
     artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin), repo: Any = Depends(_repo)
 ) -> dict:

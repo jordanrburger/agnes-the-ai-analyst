@@ -650,6 +650,20 @@ and tools from reaching private content on an admin's behalf, it does not contai
 the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
 Admin level.
 
+Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
+every shareable type): on a stack credential an admin shares only what they own,
+or what no person owns, such as a linked data app or a service account's item.
+Owners keep sharing their own items from any credential.
+
+Writing access with admin authority is for a person. A chat or agent sandbox token
+and an MCP connector token (`scope=chat` or `mcp-oauth`) get `403
+sandbox_credential_not_allowed` on the routes that write a grant or a group
+membership, delete a group, change super admins, decide a share request or
+transfer ownership (`refuse_agent_surface_credential`). A stack PAT keeps them
+for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MCP
+tools therefore work only over a person's own token, not from a chat agent or a
+connector. The other `require_admin` routes are not covered by this refusal.
+
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants

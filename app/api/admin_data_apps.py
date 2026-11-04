@@ -20,7 +20,7 @@ from app.api.data_apps import (
     require_op_lease,
 )
 from app.auth.access import can_access, require_admin
-from app.auth.dependencies import reject_keboola_header_credential
+from app.auth.dependencies import refuse_agent_surface_credential, reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin
 from app.switches import switch_value
 from src.audit_helpers import log_safe
@@ -245,7 +245,11 @@ def admin_data_apps_usage(
     return AdminUsageResponse(apps=apps, total=len(apps), days=days)
 
 
-@router.post("/{slug}/transfer-ownership", response_model=TransferResponse)
+@router.post(
+    "/{slug}/transfer-ownership",
+    response_model=TransferResponse,
+    dependencies=[Depends(refuse_agent_surface_credential)],
+)
 def transfer_data_app_ownership(
     slug: str,
     payload: TransferRequest,

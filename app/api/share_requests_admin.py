@@ -34,6 +34,7 @@ from typing import Annotated, Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.auth.dependencies import refuse_agent_surface_credential
 from app.auth.access import require_admin
 from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
@@ -319,7 +320,7 @@ def _decide(
     return _serialize(row)
 
 
-@router.patch("/{request_id}", response_model=ShareRequestItem)
+@router.patch("/{request_id}", response_model=ShareRequestItem, dependencies=[Depends(refuse_agent_surface_credential)])
 @refreshes_admin_queue
 async def decide_share_request(
     request_id: str,

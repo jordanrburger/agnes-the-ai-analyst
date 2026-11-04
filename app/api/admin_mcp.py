@@ -46,7 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db
+from app.auth.dependencies import _get_db, refuse_agent_surface_credential
 from app.auth.super_admin import require_super_admin
 from app.cursor import MAX_INT4, MIN_INT4
 from app.resource_types import ResourceType
@@ -3085,7 +3085,7 @@ async def delete_mcp_tool(
 @router.post(
     "/mcp-sources/{source_id}/grants",
     response_model=MCPSourceGrantResult,
-    dependencies=[Depends(_mutable_source)],
+    dependencies=[Depends(refuse_agent_surface_credential), Depends(_mutable_source)],
 )
 async def add_mcp_source_grant(
     source_id: str,
@@ -3204,7 +3204,11 @@ async def add_mcp_source_grant(
     }
 
 
-@router.delete("/mcp-sources/{source_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_source)])
+@router.delete(
+    "/mcp-sources/{source_id}/grants/{group_id}",
+    status_code=204,
+    dependencies=[Depends(refuse_agent_surface_credential), Depends(_mutable_source)],
+)
 async def remove_mcp_source_grant(
     source_id: str,
     group_id: str,
@@ -3257,7 +3261,11 @@ class MCPToolGrantResult(BaseModel):
     allow_mutating: bool
 
 
-@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult, dependencies=[Depends(_mutable_tool)])
+@router.post(
+    "/mcp-tools/{tool_id}/grants",
+    response_model=MCPToolGrantResult,
+    dependencies=[Depends(refuse_agent_surface_credential), Depends(_mutable_tool)],
+)
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
@@ -3306,7 +3314,11 @@ async def add_mcp_tool_grant(
     }
 
 
-@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
+@router.delete(
+    "/mcp-tools/{tool_id}/grants/{group_id}",
+    status_code=204,
+    dependencies=[Depends(refuse_agent_surface_credential), Depends(_mutable_tool)],
+)
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,
