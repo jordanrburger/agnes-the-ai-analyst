@@ -173,7 +173,12 @@ const SessionsDialog = ({ client, onDone }: { client: CollabClient; onDone: () =
       return (
         <StateView
           state="failed"
-          message={collabErrorText(list.error, 'Your sessions could not be loaded. Try again.')}
+          message={collabErrorText(list.error, 'Your sessions could not be loaded.')}
+          action={
+            <Button variant="secondary" onClick={() => void list.refetch()}>
+              Try again
+            </Button>
+          }
         />
       )
     }

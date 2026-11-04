@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
@@ -66,7 +67,12 @@ export const HarnessUsesPanel = ({
       {uses.isError ? (
         <StateView
           state="failed"
-          message={collabErrorText(uses.error, 'The uses could not be loaded. Try again.')}
+          message={collabErrorText(uses.error, 'The uses could not be loaded.')}
+          action={
+            <Button variant="secondary" onClick={() => void uses.refetch()}>
+              Try again
+            </Button>
+          }
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-4">

@@ -115,6 +115,11 @@ export const GuardRailsDialog = ({
         <StateView
           state="failed"
           message={collabErrorText(current.error, 'Your guard rails could not be loaded.')}
+          action={
+            <Button variant="secondary" onClick={() => void current.refetch()}>
+              Try again
+            </Button>
+          }
         />
       ) : (
         <StateView state="loading" message="Loading your guard rails" />
