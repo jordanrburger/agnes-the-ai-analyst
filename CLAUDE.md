@@ -105,9 +105,7 @@ structure (a type, a guard in CI) before it becomes another rule —
 19. **New features ship behind a rollout switch.** A change a user, admin or agent can newly
     see or use, or that changes an existing capability, is gated by a `Switch` with
     `purpose="rollout"`, `default=False`, an `issue` and an `introduced` date, decided before
-    the first line is written, so it reaches every instance only once it has proven itself; an
-    additive low-risk improvement its PR author exempts with a reason needs none, and a switch
-    still off 60 days after `introduced` fails the weekly lifecycle check —
+    the first line is written, so it reaches every instance only once it has proven itself —
     `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
     is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
