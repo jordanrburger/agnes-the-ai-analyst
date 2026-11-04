@@ -1721,7 +1721,7 @@ def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service))
 def get_visits(
     include_uninteracted: bool = Query(False),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     ctx: Any = Depends(_require_manage),
     svc: Any = Depends(_service),
 ) -> dict:
