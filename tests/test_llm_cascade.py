@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from connectors.llm import cascade as cascade_module
@@ -213,3 +215,46 @@ def test_only_a_permanent_failure_sends_later_calls_straight_to_the_fallback(err
     call(extractor)
     call(extractor)
     assert (len(chain.calls), len(spare.calls)) == (chain_calls, 2)
+
+
+def test_a_failed_cascade_model_does_not_retire_the_route_model():
+    route = FakeExtractor("small", error=LLMFormatError("bad"))
+    stronger = FakeExtractor("big", error=LLMModelNotFoundError("404"))
+    spare = FakeExtractor("spare", answer={"a": 2}, usage={"input_tokens": 30})
+    extractor = FallbackExtractor(CascadeExtractor(route, stronger), [("spare", lambda: spare)])
+    call(extractor)
+    route.error, route.answer = None, {"a": 1}
+    assert call(extractor) == {"a": 1}
+    assert (len(route.calls), extractor.model) == (2, "small")
+
+
+def test_concurrent_calls_keep_their_own_answering_model_and_usage():
+    answered, other_done = threading.Event(), threading.Event()
+
+    class Chain(FakeExtractor):
+        def extract_json(self, prompt, *args, **kwargs):
+            self.error = LLMUpstreamError("500") if prompt == "a" else None
+            self.usage = {"input_tokens": 10}
+            return super().extract_json(prompt, *args, **kwargs)
+
+    spare = FakeExtractor("spare", answer={"a": 2}, usage={"input_tokens": 30})
+    extractor = FallbackExtractor(Chain("small", answer={"a": 1}), [("spare", lambda: spare)])
+    seen = {}
+
+    def first():
+        extractor.extract_json("a", 100, {"type": "object"}, "S")
+        answered.set()
+        other_done.wait(5)
+        seen["a"] = (extractor.model, extractor.last_usage_by_model)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    answered.wait(5)
+    extractor.extract_json("b", 100, {"type": "object"}, "S")
+    seen["b"] = (extractor.model, extractor.last_usage_by_model)
+    other_done.set()
+    thread.join(5)
+    assert seen == {
+        "a": ("spare", {"small": {"input_tokens": 10}, "spare": {"input_tokens": 30}}),
+        "b": ("small", {"small": {"input_tokens": 10}}),
+    }

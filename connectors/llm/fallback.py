@@ -1,10 +1,11 @@
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
-from connectors.llm.cascade import sum_usage, usage_snapshot
+from connectors.llm.cascade import merge_usage_by_model, sum_usage, usage_by_model, usage_snapshot
 from connectors.llm.exceptions import (
     LLMModelNotFoundError,
     LLMQuotaExhaustedError,
@@ -27,8 +28,6 @@ PERMANENT_ERRORS: tuple[type[Exception], ...] = (LLMModelNotFoundError, LLMQuota
 
 
 class FallbackExtractor:
-    last_usage: dict[str, int] | None = None
-
     def __init__(
         self,
         chain: StructuredExtractor,
@@ -38,21 +37,28 @@ class FallbackExtractor:
         self._fallbacks = list(fallbacks)
         self._built: dict[int, StructuredExtractor | None] = {}
         self._chain_failure: Exception | None = None
-        self._answered = chain
-        self.last_usage = None
+        self._call = threading.local()
 
     def __getattr__(self, name: str) -> Any:
-        if name in ("_chain", "_fallbacks", "_built", "_chain_failure", "_answered"):
+        if name in ("_chain", "_fallbacks", "_built", "_chain_failure", "_call"):
             raise AttributeError(name)
         return getattr(self._chain, name)
 
     @property
+    def last_usage(self) -> dict[str, int] | None:
+        return getattr(self._call, "usage", None)
+
+    @property
+    def last_usage_by_model(self) -> dict[str, dict[str, int]]:
+        return getattr(self._call, "usage_by_model", {})
+
+    @property
     def model(self) -> str:
-        return extractor_model(self._answered)
+        return extractor_model(getattr(self._call, "answered", self._chain))
 
     @property
     def _model(self) -> str:
-        return extractor_model(self._answered)
+        return self.model
 
     def _fallback(self, index: int) -> StructuredExtractor | None:
         if index not in self._built:
@@ -70,11 +76,13 @@ class FallbackExtractor:
         call: Callable[[StructuredExtractor, float | None], dict],
         timeout_s: float | None,
     ) -> dict:
+        state = self._call
         try:
             result = call(extractor, timeout_s)
         finally:
-            self.last_usage = sum_usage(self.last_usage, usage_snapshot(extractor))
-        self._answered = extractor
+            state.usage = sum_usage(state.usage, usage_snapshot(extractor))
+            state.usage_by_model = merge_usage_by_model(state.usage_by_model, usage_by_model(extractor))
+        state.answered = extractor
         return result
 
     def extract_json(
@@ -89,8 +97,8 @@ class FallbackExtractor:
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
     ) -> dict:
-        self.last_usage = None
-        self._answered = self._chain
+        state = self._call
+        state.usage, state.usage_by_model, state.answered = None, {}, self._chain
         started = time.monotonic()
 
         def call(extractor: StructuredExtractor, remaining: float | None) -> dict:
@@ -105,8 +113,8 @@ class FallbackExtractor:
                 before_attempt=before_attempt,
             )
 
-        chain_gone = self._chain_failure is not None
         failure: Exception
+        route_model_gone: Exception | None = None
         if self._chain_failure is not None:
             failure = self._chain_failure
         else:
@@ -114,7 +122,8 @@ class FallbackExtractor:
                 return self._attempt(self._chain, call, timeout_s)
             except FALLBACK_ERRORS as exc:
                 failure = exc
-        first_failure = failure
+                if isinstance(exc, PERMANENT_ERRORS) and not getattr(self._chain, "escalated", False):
+                    route_model_gone = exc
         for index in range(len(self._fallbacks)):
             extractor = self._fallback(index)
             if extractor is None:
@@ -130,7 +139,7 @@ class FallbackExtractor:
             except FALLBACK_ERRORS as exc:
                 failure = exc
                 continue
-            if not chain_gone and isinstance(first_failure, PERMANENT_ERRORS):
-                self._chain_failure = first_failure
+            if route_model_gone is not None:
+                self._chain_failure = route_model_gone
             return result
         raise failure

@@ -610,9 +610,12 @@ A fallback answers the failed call only. The next call, whether the next
 builder turn or the next item of a batch, starts on the route's model again,
 so a model never changes in the middle of a conversation for any other reason.
 The one exception is a model that is gone rather than busy: when the route's
-model fails with `LLMModelNotFoundError` or `LLMQuotaExhaustedError` and a
+own model fails with `LLMModelNotFoundError` or `LLMQuotaExhaustedError` and a
 fallback answers, the rest of that unit of work (one turn, one batch, one run)
-goes straight to the fallbacks. A quota error usually covers the whole provider
+goes straight to the fallbacks. The same error from the cascade's model does not
+retire the route's model. Calls running in parallel on one unit of work (the
+session analysis worker runs several at once) each see their own answering model
+and usage, so a stored record names the model that answered it. A quota error usually covers the whole provider
 account, so a fallback on the same provider tends to fail the same way. A
 workload whose own budget is spent does not switch models: the one such budget,
 the memory checks' daily cap, exists to stop spending.
@@ -707,8 +710,10 @@ the log, and the model prices as before. With the switch off, or with no
   `connectors/llm/routing.py` lists them.
 - **Workflow approvals.** The approver agent's own model is a pin, and no
   route overrides it. An approver with no model of its own follows the default
-  chain. The cost it reserves before it runs covers every model its route may
-  call, cascade and fallbacks included, each at the most expensive one's price.
+  chain. The cost it reserves before it runs covers one call on each model its
+  route may bill (its own model, its cascade and the most expensive fallback),
+  each at the most expensive one's price. Once it has answered, each model's
+  tokens are charged at that model's own price.
 - **Guardrails second opinion.** The store guardrails first review is routed
   as `store_guardrails` (purpose `llm_review`). The second opinion overrides
   the first verdict, so it may never be weaker. With the switch on it runs on
