@@ -147,6 +147,7 @@ def test_metric_detail_403_when_co_session_lacks_table_grant(metrics_solo_app):
     r = client.get(f"/api/metrics/{metric_id}", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code != 500, f"Got 500 (crash): {r.text}"
     assert r.status_code == 403, r.text
+    assert metric_id in r.json()["detail"] and "not in your stack" not in r.json()["detail"]
 
 
 def test_metric_detail_200_when_co_session_has_shared_table_grant(metrics_shared_app):
