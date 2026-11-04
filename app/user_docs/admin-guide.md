@@ -436,7 +436,7 @@ hosted app when **Count opens of artifacts and apps** is on, otherwise only when
 its owner switched on usage tracking) and whose data it reads. When **Show app
 usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
-(24 hours, 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
 or by opened and not opened, and order it from **Display**; it shows counts, not
 the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,

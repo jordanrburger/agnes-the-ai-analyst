@@ -245,7 +245,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/app-usage` — the Apps tab of the Activity center: how often each app was
   opened, by how many different people, and when it was last opened, for a window
-  of 24 hours to 365 days, with search, an owner and an opened filter and ordering.
+  of today (since midnight UTC) to 365 days, with search, an owner and an opened filter and ordering.
   Counts only, no names. Hidden until the app opens switch is on; answers 404 while
   it is off.
 - `/admin/adoption` — adoption overview per user.

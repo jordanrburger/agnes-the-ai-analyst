@@ -11,7 +11,7 @@ import { formatCount } from '../admin-adoption/sections'
 import { APP_USAGE_WINDOWS, type AppUsageRow, type AppUsageWindow } from './api'
 
 const WINDOW_LABELS: Record<AppUsageWindow, { label: string; title: string }> = {
-  '1': { label: '24h', title: 'Last 24 hours' },
+  '1': { label: 'Today', title: 'Today, since midnight UTC' },
   '7': { label: '7d', title: 'Last 7 days' },
   '30': { label: '30d', title: 'Last 30 days' },
   '90': { label: '90d', title: 'Last 90 days' },
