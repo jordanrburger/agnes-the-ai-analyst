@@ -3950,6 +3950,24 @@ SWITCHES: tuple[Switch, ...] = (
             "before. Read on every upload."
         ),
     ),
+    Switch(
+        name="chat_user_message_echo",
+        purpose="rollout",
+        issue=6485,
+        introduced="2026-11-04",
+        config_keys=("features", "chat_user_message_echo"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Show a question typed in one browser tab of a web chat to every other tab attached to the same "
+            "conversation, beside the answer it gets. Off: only the tab that sent the question shows it until "
+            "the conversation is reloaded, as before. Read on every message."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
