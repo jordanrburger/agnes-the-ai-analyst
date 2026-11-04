@@ -485,7 +485,8 @@ def adoption_top_users(
     cards use, rather than a second pricing
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
-    as zero. ``upload_only`` is true for a person who holds no telemetry token,
+    as zero. ``upload_only`` is true for a person who holds no telemetry token
+    and none of whose sessions received telemetry in the last 30 days,
     whose numbers count only sessions uploaded from their Agnes workspace
     (``null`` while the telemetry off notice switch is off, and for a row with
     no account)."""
@@ -581,7 +582,8 @@ def adoption_user_kpis(
     an unmatchable username isolates the id-only population), and is ``0`` for
     everyone whose sessions all carry an id. A non-zero value means
     ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
-    when the person holds no telemetry token (``null`` while the telemetry off
+    when the person holds no telemetry token and none of their sessions
+    received telemetry in the last 30 days (``null`` while the telemetry off
     notice switch is off).
     """
     window = _norm_window(window)

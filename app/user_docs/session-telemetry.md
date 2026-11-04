@@ -83,7 +83,8 @@ count less than your local counters show.
 
 When your administrator has turned on the telemetry off notice, {{ brand }}
 says so. Your Activity center shows "Only sessions uploaded from your workspace
-are counted" while you hold no telemetry token, and Claude Code shows
+are counted" while you hold no telemetry token and none of your sessions
+received telemetry in the last 30 days, and Claude Code shows
 a one-line notice with `agnes telemetry enable` when a new session starts on a
 machine where telemetry is off and your administrator does not require it. The
 notice comes from what the last `agnes update` found, so it stops after you run

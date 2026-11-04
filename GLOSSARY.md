@@ -893,7 +893,7 @@ A person who holds a telemetry token and had a Claude Code or Codex session uplo
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
 **Uploads Only**:
-A person who holds no telemetry token, so their activity counts only the Claude Code sessions `agnes push` uploaded from their Agnes workspace; their Codex sessions and sessions in other folders never arrive. Marked "Uploads only" on Adoption and told on their own Activity center.
+A person who holds no telemetry token and none of whose sessions received telemetry in the last 30 days, so their activity counts only the Claude Code sessions `agnes push` uploaded from their Agnes workspace; their Codex sessions and sessions in other folders never arrive. Marked "Uploads only" on Adoption and told on their own Activity center.
 _Avoid_: partial usage, incomplete data, no telemetry (that is a machine setting, not the person's totals)
 
 **Telemetry Health**:

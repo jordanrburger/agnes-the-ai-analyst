@@ -446,7 +446,8 @@ def get_activity_summary(
     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
     the switch-gated community leaderboard (``null`` when the switch is off),
     the time of the caller's last ``agnes push`` session upload, and
-    ``upload_only``: true when the caller holds no telemetry token, so only
+    ``upload_only``: true when the caller holds no telemetry token and none
+    of their sessions received telemetry in the last 30 days, so only
     sessions uploaded from their Agnes workspace are counted (``null`` while
     the telemetry off notice switch is off). A leaderboard that names other
     people is audited as ``usage.leaderboard_view``."""

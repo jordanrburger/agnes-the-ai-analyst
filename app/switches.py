@@ -3489,7 +3489,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Telemetry off notice: a person who holds no telemetry token sees on My activity that only sessions "
+            "Telemetry off notice: a person who holds no telemetry token and none of whose sessions received "
+            "telemetry in the last 30 days sees on My activity that only sessions "
             "uploaded from their Agnes workspace are counted, with `agnes telemetry enable`; Adoption marks "
             "such people in its top users table and on their page; and `agnes update` records it so the "
             "session-start hook tells the person once per session when telemetry is off on the machine and "
