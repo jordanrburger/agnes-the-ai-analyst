@@ -235,7 +235,8 @@ def enable_telemetry(
             }
         )
     claude_ready = "claude-code" in targets and _claude_installed()
-    codex_ready = "codex" in targets and is_default()
+    codex_default = "codex" in targets and is_default()
+    codex_ready = codex_default and telemetry_setup.codex_installed()
     has_target = claude_ready or codex_ready
     if stored_here:
         probe = _probe_token(server, record["token"], as_json=as_json)
@@ -293,6 +294,8 @@ def enable_telemetry(
                     server, record["token"], force=force, previous=grants.get("codex"), previous_token=previous_token
                 )
             )
+        elif codex_default:
+            rows.append(telemetry_setup.state_codex(None))
         else:
             rows.append(_codex_skipped_row())
     for row in rows:

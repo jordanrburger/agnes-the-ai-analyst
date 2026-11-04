@@ -164,9 +164,13 @@ def test_codex_not_installed_is_a_row_and_exit_zero(env, monkeypatch):
     assert set(config(env)["telemetry_grant"]) == {"claude-code"}
 
 
-def test_enable_mints_nothing_when_no_client_can_be_enabled(env, monkeypatch):
+@pytest.mark.parametrize("client", ["claude-code", "codex"])
+def test_enable_mints_nothing_when_no_client_can_be_enabled(env, monkeypatch, client):
+    from cli.clients import codex
+
     monkeypatch.setattr("cli.commands.telemetry._claude_installed", lambda: False)
-    r = run("enable", "--client", "claude-code")
+    monkeypatch.setattr(codex, "_codex_cmd", lambda: None)
+    r = run("enable", "--client", client)
     assert r.exit_code == 1
     assert env.posts == []
     from cli.lib import telemetry_token
