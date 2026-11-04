@@ -85,10 +85,9 @@ def _read_pending(check_every: float) -> None:
     try:
         if time.monotonic() - _pending_checked_at < check_every:
             return
-        started = time.monotonic()
         with bounded_statements(_PENDING_READ_TIMEOUT_MS):
             _pending = otlp_inbox_repo().pending_bytes()
-        _pending_checked_at = started
+        _pending_checked_at = time.monotonic()
     finally:
         _pending_read.release()
 
