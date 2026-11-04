@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Note } from '../../patterns'
 
 interface PluginRef {
@@ -42,7 +43,7 @@ export function UngrantedNote({ count }: { count: number }) {
       — synced and listed below, but the served marketplace is filtered by group, so{' '}
       {one ? 'it reaches' : 'they reach'} nobody. Grant {one ? 'it' : 'them'} to a group and{' '}
       {one ? 'it appears' : 'they appear'} in those people&rsquo;s Library.{' '}
-      <a href="/admin/users">Preview someone&rsquo;s Library</a>
+      <AppLink href="/admin/users">Preview someone&rsquo;s Library</AppLink>
     </Note>
   )
 }

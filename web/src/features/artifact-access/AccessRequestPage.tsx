@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { setSubmitError, useAppForm } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -146,7 +147,7 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
         title="You need access to this artifact."
         subtitle={
           <>
-            Signed in as {email}. <a href="/auth/logout">Switch account</a>
+            Signed in as {email}. <AppLink href="/auth/logout">Switch account</AppLink>
           </>
         }
       />

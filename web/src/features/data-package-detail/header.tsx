@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { DetailHeader, StripFact } from '../../patterns'
 import { ageAgo, editHref } from './format'
@@ -57,12 +58,12 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
     facts: headerFacts(overview),
     primaryAction: (
       <Button asChild>
-        <a href={editHref(pkg.id)}>Edit package</a>
+        <AppLink href={editHref(pkg.id)}>Edit package</AppLink>
       </Button>
     ),
     secondaryAction: pkg.slug ? (
       <Button asChild variant="secondary">
-        <a href={`/catalog/p/${pkg.slug}?from=admin`}>Open analyst page</a>
+        <AppLink href={`/catalog/p/${pkg.slug}?from=admin`}>Open analyst page</AppLink>
       </Button>
     ) : undefined,
   }

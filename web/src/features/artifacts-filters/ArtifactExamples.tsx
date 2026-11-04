@@ -299,7 +299,7 @@ function Hero({
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
           <Button asChild variant="secondary" size="small">
-            <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
+            <AppLink href={LIBRARY_PATH}>Get the Artifacts skills</AppLink>
           </Button>
         </div>
         <p
@@ -312,13 +312,13 @@ function Hero({
             <>
               {' '}
               Other agents can read the same know-how at{' '}
-              <a
+              <AppLink
                 href={`${origin}/skill`}
                 rel="noopener"
                 style={{ color: T.link, overflowWrap: 'anywhere' }}
               >
                 {displayOrigin(origin)}/skill
-              </a>
+              </AppLink>
               .
             </>
           )}
@@ -382,19 +382,19 @@ function TryDialog({
               {example.prompt}
             </pre>
             <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-              <a href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+              <AppLink href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
                 Guide: {example.docsLabel}
-              </a>
+              </AppLink>
               {walkthrough && (
                 <>
                   {' '}
                   <span aria-hidden>·</span>{' '}
-                  <a
+                  <AppLink
                     href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
                     style={{ color: T.link }}
                   >
                     Walkthrough: {walkthrough.title}
-                  </a>
+                  </AppLink>
                 </>
               )}
             </p>
@@ -548,9 +548,9 @@ function NextArtifactExamplesButton({
         <div className="make-ask__row">
           <span className="make-ask__hint">
             {walkthrough ? (
-              <a href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
+              <AppLink href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
                 Walkthrough: {walkthrough.title}
-              </a>
+              </AppLink>
             ) : copyState === 'failed' ? (
               'Select the prompt to copy it'
             ) : (
@@ -628,9 +628,9 @@ function NextArtifactExamplesButton({
                   }))}
                 />
                 <p className="make-guide__how">
-                  <a href={picked.docs} target="_blank" rel="noopener">
+                  <AppLink href={picked.docs} target="_blank" rel="noopener">
                     How it works: {picked.docsLabel} ↗
-                  </a>
+                  </AppLink>
                 </p>
               </div>
               {!narrow && stage}

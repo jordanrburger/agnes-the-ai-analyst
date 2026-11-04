@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { CopyButton } from './CopyButton'
 
 const EXPLORERS: Record<string, string> = {
@@ -29,9 +30,9 @@ export function Address({ value, network }: AddressProps) {
       <code title={value}>{shortAddress(value)}</code>
       <CopyButton value={value} label="Copy address" text="Copy" />
       {href && (
-        <a href={href} target="_blank" rel="noopener noreferrer">
+        <AppLink href={href} target="_blank" rel="noopener noreferrer">
           View on explorer
-        </a>
+        </AppLink>
       )}
     </span>
   )

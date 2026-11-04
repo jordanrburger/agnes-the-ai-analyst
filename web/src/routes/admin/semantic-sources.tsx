@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -19,7 +20,7 @@ const SUBTITLE = (
     Where semantic-layer documents come from — a git repo, an upload, or a data-source
     connection&rsquo;s own native models (Keboola Metastore, Snowflake semantic views, Databricks
     Unity Catalog metric views). Each source can be synced independently; see the imported result at{' '}
-    <a href="/semantic-layer">Semantic models</a>.
+    <AppLink href="/semantic-layer">Semantic models</AppLink>.
   </>
 )
 

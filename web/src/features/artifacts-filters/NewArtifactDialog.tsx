@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import {
   Alert,
   Button,
@@ -398,7 +399,7 @@ function NewArtifactForm({
               </Note>
             ) : null}
             <FormGroup.Help>
-              Manage them under <a href="/artifacts?view=systems">Systems</a>.
+              Manage them under <AppLink href="/artifacts?view=systems">Systems</AppLink>.
             </FormGroup.Help>
           </FormGroup>
         </div>

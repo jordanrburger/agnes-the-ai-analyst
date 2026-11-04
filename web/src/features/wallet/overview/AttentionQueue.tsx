@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Badge, Button, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
@@ -103,9 +104,9 @@ function MerchantReview({ notice, actions }: { notice: NoticeItem; actions: Noti
         </Button>
       )}
       {actions.canControl && blockHref && (
-        <a href={blockHref} className="tw:text-sm">
+        <AppLink href={blockHref} className="tw:text-sm">
           Block future purchases
-        </a>
+        </AppLink>
       )}
     </>
   )
@@ -139,9 +140,9 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         {related && isWalletHref(related.href) && (
-          <a href={related.href} className="tw:text-sm">
+          <AppLink href={related.href} className="tw:text-sm">
             {`${RELATED_TEXT[related.type] ?? 'Related record'} ${related.id}`}
-          </a>
+          </AppLink>
         )}
         {notice.kind === 'merchant.new' && <MerchantReview notice={notice} actions={actions} />}
         {actions.canManage && !isActivity(notice) && notice.status === 'open' && (
@@ -202,9 +203,9 @@ function LiveRow({
       <span className="tw:text-sm">{condition.detail}</span>
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         {isWalletHref(condition.action_href) && (
-          <a href={condition.action_href} className="tw:text-sm">
+          <AppLink href={condition.action_href} className="tw:text-sm">
             {condition.action_label}
-          </a>
+          </AppLink>
         )}
         <AskAgentLink
           prompt={explainAttentionPrompt(condition)}
@@ -364,9 +365,9 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
             label="View unresolved notices"
           />
         )}
-        <a href="/wallet/notices" className="tw:text-sm">
+        <AppLink href="/wallet/notices" className="tw:text-sm">
           All notices
-        </a>
+        </AppLink>
         {resolving && (
           <ResolveDialog
             notice={resolving}

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { ButtonInline, Popover, TextInput } from '@keboola/design'
 import { ExternalLink, Search } from '@keboola/design/icons'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -178,10 +179,15 @@ export function ItemRow({ item, owner }: { item: SharePreviewItem; owner: string
       <div className="tw:min-w-0">
         <div className="rd-nm">
           {item.href ? (
-            <a href={item.href} className="rd-nm__link" target="_blank" rel="noopener noreferrer">
+            <AppLink
+              href={item.href}
+              className="rd-nm__link"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {breakable(item.name)}
               <ExternalLink className="rd-nm__ext" aria-hidden />
-            </a>
+            </AppLink>
           ) : (
             breakable(item.name)
           )}

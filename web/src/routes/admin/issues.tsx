@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -76,7 +77,7 @@ function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
         Each is read from this server&rsquo;s environment first.{' '}
         <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can instead
         be set in the <em>Support mirror</em> section of{' '}
-        <a href="/admin/server-config">Instance settings</a>, and the secret in its{' '}
+        <AppLink href="/admin/server-config">Instance settings</AppLink>, and the secret in its{' '}
         <em>Support mirror secrets</em> card (stored in the vault, never shown again). A save there
         takes effect without a restart.
       </p>

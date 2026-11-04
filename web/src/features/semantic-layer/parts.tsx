@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, Select, type SelectItem } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../../patterns'
@@ -186,8 +187,8 @@ export function MetricDetail({ metric }: { metric: LayerMetric }) {
         metric.description_text && <p>{metric.description_text}</p>
       )}
       <FactList facts={facts} />
-      {metric.model_href && <a href={metric.model_href}>Open in the model →</a>}
-      {metric.catalog_href && <a href={metric.catalog_href}>Review approval</a>}
+      {metric.model_href && <AppLink href={metric.model_href}>Open in the model →</AppLink>}
+      {metric.catalog_href && <AppLink href={metric.catalog_href}>Review approval</AppLink>}
     </>
   )
 }
@@ -211,12 +212,12 @@ export function TermDetail({ term, onTerm }: { term: LayerTerm; onTerm: (label: 
                 {ref.label}
               </Button>
             ) : ref.kind === 'metric' ? (
-              <a
+              <AppLink
                 key={ref.label}
                 href={`/semantic-layer?tab=all_metrics&q=${encodeURIComponent(ref.label)}`}
               >
                 {ref.label}
-              </a>
+              </AppLink>
             ) : (
               <span key={ref.label} title="No definition with this name">
                 {ref.label}
@@ -237,11 +238,11 @@ export function TermDetail({ term, onTerm }: { term: LayerTerm; onTerm: (label: 
 export function ModelsEmpty({ isAdmin, canAuthor }: { isAdmin: boolean; canAuthor: boolean }) {
   const action = isAdmin ? (
     <Button asChild variant="primary">
-      <a href="/admin/semantic-sources">Add a semantic source</a>
+      <AppLink href="/admin/semantic-sources">Add a semantic source</AppLink>
     </Button>
   ) : canAuthor ? (
     <Button asChild variant="primary">
-      <a href="/semantic-layer/new">Author a model</a>
+      <AppLink href="/semantic-layer/new">Author a model</AppLink>
     </Button>
   ) : undefined
   const body = isAdmin
@@ -260,11 +261,11 @@ export function ModelsEmpty({ isAdmin, canAuthor }: { isAdmin: boolean; canAutho
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {isAdmin && (
             <>
-              Or <a href="/semantic-layer/new">author a model by hand</a>.{' '}
+              Or <AppLink href="/semantic-layer/new">author a model by hand</AppLink>.{' '}
             </>
           )}
-          The <a href="/semantic-layer?tab=all_metrics">Metrics</a> tab lists every metric
-          registered here.
+          The <AppLink href="/semantic-layer?tab=all_metrics">Metrics</AppLink> tab lists every
+          metric registered here.
         </p>
       }
     />
@@ -279,8 +280,8 @@ export function MetricsEmpty({ hasModels }: { hasModels: boolean }) {
         hasModels ? (
           <>
             No metrics registered yet — but this instance has a semantic model.{' '}
-            <a href="/semantic-layer">Models — its datasets and relationships →</a> Metrics are a
-            separate projection; import a starter pack with{' '}
+            <AppLink href="/semantic-layer">Models — its datasets and relationships →</AppLink>{' '}
+            Metrics are a separate projection; import a starter pack with{' '}
             <code>agnes admin metrics import docs/metrics/</code>
           </>
         ) : (

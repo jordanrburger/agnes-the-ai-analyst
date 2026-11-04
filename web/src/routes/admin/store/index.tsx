@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -33,7 +34,7 @@ interface HubLink {
 }
 
 const HUB_COLUMNS: Column<HubLink>[] = [
-  { id: 'title', header: 'Area', cell: (link) => <a href={link.href}>{link.title}</a> },
+  { id: 'title', header: 'Area', cell: (link) => <AppLink href={link.href}>{link.title}</AppLink> },
   { id: 'description', header: 'Description', cell: (link) => link.description },
 ]
 

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, ButtonInline } from '@keboola/design'
 import {
   TitleCell,
@@ -190,9 +191,9 @@ function OutcomeCell({ row }: { row: SessionRow }) {
   const text = o.succeeded ? 'Succeeded' : o.failure_type ? `Failed · ${o.failure_type}` : 'Failed'
   const href = `/admin/session-analysis?thread=${encodeURIComponent(row.session_id ?? '')}&source=${encodeURIComponent(o.source ?? '')}`
   return (
-    <a href={href} title={outcomeTitle(o)}>
+    <AppLink href={href} title={outcomeTitle(o)}>
       <StatusMark tone={o.succeeded ? 'found' : 'failed'} label={text} />
-    </a>
+    </AppLink>
   )
 }
 

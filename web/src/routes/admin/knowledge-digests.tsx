@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -184,7 +185,7 @@ function KnowledgeDigestsRoute() {
       intro={
         <p className="kd-pointer">
           Access to a digest's content is granted like any other resource — grants are managed on
-          the <a href="/admin/access">Access workspace</a> (Maintained digests block).
+          the <AppLink href="/admin/access">Access workspace</AppLink> (Maintained digests block).
         </p>
       }
       query={{

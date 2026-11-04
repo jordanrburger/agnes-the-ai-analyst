@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
@@ -218,7 +219,7 @@ function ManagedSourceConnection({
       note={
         <p>
           Change the {spec.where.label.toLowerCase()} or key, or add another {spec.title}{' '}
-          connection, on the <a href="/admin/data-sources">Data sources page</a>.
+          connection, on the <AppLink href="/admin/data-sources">Data sources page</AppLink>.
         </p>
       }
       test={{
@@ -284,7 +285,7 @@ function DataSourceConnections({
       })}
       <p className="settings__hint connection">
         Keys for Snowflake, Databricks and Google Workspace are on the{' '}
-        <a href="/admin/datasource-credentials">data source credentials page</a>.
+        <AppLink href="/admin/datasource-credentials">data source credentials page</AppLink>.
       </p>
     </div>
   )

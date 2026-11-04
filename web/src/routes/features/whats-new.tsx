@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -217,7 +218,7 @@ function WhatsNewTimelineRoute() {
               <ul>
                 {actions.map((entry) => (
                   <li key={entry.id}>
-                    <a href={entry.href}>{entry.title}</a>: {entry.action}
+                    <AppLink href={entry.href}>{entry.title}</AppLink>: {entry.action}
                   </li>
                 ))}
               </ul>
@@ -264,7 +265,7 @@ function WhatsNewTimelineRoute() {
               id={`theme-${group.theme.id}`}
               title={group.theme.title}
               meta={pluralChanges(group.major.length + group.normal.length)}
-              actions={<a href={`/features/${group.theme.slug}`}>Read about it</a>}
+              actions={<AppLink href={`/features/${group.theme.slug}`}>Read about it</AppLink>}
             >
               {group.major.length > 0 && (
                 <ul className="tw:mb-4 tw:flex tw:flex-col tw:gap-4">
@@ -292,7 +293,7 @@ function WhatsNewTimelineRoute() {
               )}
             </SectionCard>
           )),
-        emptyAction: <a href={`${PATH}?range=all`}>Show every period</a>,
+        emptyAction: <AppLink href={`${PATH}?range=all`}>Show every period</AppLink>,
         messages: {
           loading: 'Loading what is new…',
           empty:
