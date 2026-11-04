@@ -13,10 +13,10 @@
   margin-top: 18px;
 }
 
-.knav-subjects-title {
+.knav-group {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .knav-item .knav-ico {
@@ -29,148 +29,15 @@
   color: inherit;
 }
 
-.knav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.knav-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  margin: 0 0 6px;
-  padding: 0 10px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-surface);
-  color: var(--ds-text-muted);
-}
-
-.knav-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  font-size: var(--fs-13, 13px);
+.knav-subject[data-within] {
   color: var(--ds-text-primary);
-}
-
-.knav-search:focus-within {
-  border-color: var(--ds-text-muted);
+  font-weight: var(--fw-500, 500);
 }
 
 .knav-count {
   font-size: var(--fs-12, 12px);
   font-variant-numeric: tabular-nums;
   color: var(--ds-text-muted);
-}
-
-.knav-tree {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.knav-branch {
-  display: flex;
-  align-items: center;
-  border-radius: var(--ds-radius-btn);
-}
-
-.knav-branch:hover {
-  background: var(--ds-state-hover);
-}
-
-.knav-branch[data-on] {
-  background: var(--ds-state-selected-bg);
-}
-
-.knav-caret {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 28px;
-  flex: none;
-  border: 0;
-  background: none;
-  color: var(--ds-text-muted);
-  cursor: pointer;
-}
-
-.knav-caret span {
-  display: inline-block;
-  font-size: 14px;
-  transition: transform 0.15s ease;
-}
-
-.knav-caret span[data-open] {
-  transform: rotate(90deg);
-}
-
-.knav-branch > span.knav-caret {
-  cursor: default;
-}
-
-.knav-branch__link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  padding: 6px 10px 6px 0;
-  font-size: var(--fs-13-5, 13.5px);
-  color: var(--ds-text-secondary);
-  text-decoration: none;
-}
-
-.knav-branch[data-on] .knav-branch__link {
-  color: var(--ds-state-selected-ink);
-  font-weight: var(--fw-600, 600);
-}
-
-.knav-branch__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.knav-leaves {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 1px 0 4px;
-}
-
-.knav-leaf {
-  display: block;
-  overflow: hidden;
-  padding: 5px 10px 5px 32px;
-  border-radius: var(--ds-radius-btn);
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-secondary);
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.knav-leaf:hover {
-  background: var(--ds-state-hover);
-  color: var(--ds-text-primary);
-}
-
-.knav-leaf[aria-current='page'] {
-  background: var(--ds-state-selected-bg);
-  color: var(--ds-state-selected-ink);
-  font-weight: var(--fw-600, 600);
-}
-
-.knav-leaf--more {
-  color: var(--ds-text-link, var(--ds-primary));
 }
 
 .knav-calm {
@@ -222,5 +89,18 @@
 
   .knav-body {
     padding-top: 10px;
+  }
+}
+
+@media (min-width: 861px) {
+  :root .sidenav-page:has(.knav) > .sidenav-page__main {
+    padding-right: 32px;
+  }
+
+  :root .sidenav-page:has(.knav) > .sidenav-page__main > .detail-page,
+  :root .sidenav-page:has(.knav) > .sidenav-page__main > .index-page,
+  :root .sidenav-page:has(.knav) > .sidenav-page__main > .index-page-frame:not(.is-docked) {
+    max-width: 1120px;
+    margin-inline: auto;
   }
 }

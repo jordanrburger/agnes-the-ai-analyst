@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useLocation, useRouter } from '@tanstack/react-router'
+import { useLocation } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { unwrap } from '../../api/errors'
 import type { ApiClient } from '../../api/client'
@@ -11,11 +11,8 @@ import { AgnesIcon, type AgnesIconName } from '../../patterns/icons/AgnesIcon'
 import { useReviewItems } from './reviewItems'
 import { decisionsAvailable } from './tabs'
 import { topicHref, type TopicShape } from './topics'
-import { TOPICS_KEY, useTopics } from './useTopics'
+import { TOPICS_KEY } from './useTopics'
 import './KnowledgeNav.css'
-
-const OPEN_KEY = 'knowledge-nav-open'
-const TREE_LEAVES = 4
 
 export const subjectSlug = (name: string) =>
   foldText(name)
@@ -58,23 +55,6 @@ export function useTopicShapes(api: ApiClient, bootstrap: Pick<Bootstrap, 'switc
   })
 }
 
-function readOpen(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as unknown
-    return new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [])
-  } catch {
-    return new Set()
-  }
-}
-
-function writeOpen(open: ReadonlySet<string>) {
-  try {
-    localStorage.setItem(OPEN_KEY, JSON.stringify([...open]))
-  } catch {
-    return
-  }
-}
-
 type PlaceIcon = { agnes: AgnesIconName } | { ui: string }
 
 interface Place {
@@ -101,16 +81,8 @@ export function KnowledgeNav({
   bootstrap: Pick<Bootstrap, 'switches' | 'user'>
 }) {
   const { pathname, searchStr } = useLocation()
-  const router = useRouter()
   const shapes = useTopicShapes(api, bootstrap)
   const review = useReviewItems()
-  const full = useTopics(api, bootstrap, true)
-  const aliases = useMemo(
-    () => new Map(full.topics.map((t) => [t.id, t.aliases.map(foldText)])),
-    [full.topics],
-  )
-  const [open, setOpen] = useState<Set<string>>(readOpen)
-  const [q, setQ] = useState('')
   const [narrowOpen, setNarrowOpen] = useState(false)
   const navRef = useRef<HTMLElement>(null)
   const subjects = useMemo(() => subjectsOf(shapes.data ?? []), [shapes.data])
@@ -142,20 +114,13 @@ export function KnowledgeNav({
       match: (p) => p.startsWith('/knowledge/map'),
     },
   ]
-  const types: Place[] = [
+  const browse: Place[] = [
     {
       id: 'topics',
       label: 'Topics',
       icon: { agnes: 'collection' },
       href: '/knowledge/topics',
-      match: (p) => p === '/knowledge/topics',
-    },
-    {
-      id: 'all',
-      label: 'All knowledge',
-      icon: { agnes: 'library' },
-      href: '/knowledge/all',
-      match: (p) => p.startsWith('/knowledge/all'),
+      match: (p) => p === '/knowledge/topics' || p.startsWith('/knowledge/all'),
     },
     {
       id: 'definitions',
@@ -200,14 +165,12 @@ export function KnowledgeNav({
         (p.startsWith('/knowledge/definitions') && kindIs('Model')) ||
         p.startsWith('/semantic-layer'),
     },
-  ]
-  const sources: Place[] = [
     {
       id: 'data',
       label: 'Data packages',
       icon: { agnes: 'data' },
       href: '/library?view=data',
-      match: (p, s) => p === '/library' && !s.includes('view=files') && !s.includes('map=open'),
+      match: (p, s) => p === '/library' && !s.includes('view=files'),
     },
     {
       id: 'documents',
@@ -216,41 +179,13 @@ export function KnowledgeNav({
       href: '/library?view=files',
       match: (p, s) => p.startsWith('/library') && s.includes('view=files'),
     },
-    {
-      id: 'people',
-      label: 'People and projects',
-      icon: { agnes: 'group' },
-      href: '/library?map=open',
-      match: (p, s) => p === '/library' && s.includes('map=open'),
-    },
   ]
 
-  const term = foldText(q.trim())
-  const currentTopic = subjects
-    .flatMap((s) => s.topics.map((t) => ({ subject: s.name, topic: t })))
-    .find((x) => pathname === topicHref(x.topic.id))
-  const currentSubject =
-    subjects.find((s) => pathname === subjectHref(s.name))?.name ?? currentTopic?.subject
-  const shown = term
-    ? subjects
-        .map((s) => ({
-          ...s,
-          hits: s.topics.filter(
-            (t) =>
-              foldText(t.name).includes(term) ||
-              (aliases.get(t.id) ?? []).some((a) => a.includes(term)),
-          ),
-          self: foldText(s.name).includes(term),
-        }))
-        .filter((s) => s.self || s.hits.length > 0)
-    : subjects.map((s) => ({ ...s, hits: s.topics, self: false }))
-  const toggle = (name: string) => {
-    const next = new Set<string>(open.has(name) ? [] : [name])
-    setOpen(next)
-    writeOpen(next)
-  }
+  const currentSubject = subjects.find(
+    (s) => pathname === subjectHref(s.name) || s.topics.some((t) => pathname === topicHref(t.id)),
+  )?.name
   const here =
-    [...places, ...types, ...sources].find((p) => p.match(pathname, search))?.label ??
+    [...places, ...browse].find((p) => p.match(pathname, search))?.label ??
     currentSubject ??
     'Knowledge'
 
@@ -260,7 +195,7 @@ export function KnowledgeNav({
 
   useEffect(() => {
     const scroller = navRef.current?.closest('.sidenav-page__nav')
-    const on = navRef.current?.querySelector<HTMLElement>('[aria-current="page"], [data-on]')
+    const on = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!scroller || !on) return
     const box = scroller.getBoundingClientRect()
     const at = on.getBoundingClientRect()
@@ -286,84 +221,6 @@ export function KnowledgeNav({
     </AppLink>
   )
 
-  const tree: ReactNode = (
-    <div className="knav-tree">
-      {shapes.isPending ? (
-        <p className="knav-calm">Loading subjects</p>
-      ) : shown.length === 0 ? (
-        <p className="knav-calm">{term ? 'Nothing matches.' : 'No subjects yet.'}</p>
-      ) : (
-        shown.map((s) => {
-          const expanded = term ? true : open.has(s.name) || currentSubject === s.name
-          const leaves = term ? s.hits.slice(0, 5) : s.topics.slice(0, TREE_LEAVES)
-          const href = subjectHref(s.name)
-          const total = term ? s.hits.length : s.topics.length
-          return (
-            <div key={s.slug}>
-              <div className="knav-branch" data-on={pathname === href ? '' : undefined}>
-                {term ? (
-                  <span className="knav-caret" aria-hidden="true">
-                    <span data-open="">›</span>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="knav-caret"
-                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${s.name}`}
-                    aria-expanded={expanded}
-                    onClick={() => toggle(s.name)}
-                  >
-                    <span aria-hidden="true" data-open={expanded ? '' : undefined}>
-                      ›
-                    </span>
-                  </button>
-                )}
-                <AppLink
-                  className="knav-branch__link"
-                  href={href}
-                  aria-current={pathname === href ? 'page' : undefined}
-                >
-                  <span className="knav-branch__name">{s.name}</span>
-                  <span className="knav-count">{total}</span>
-                </AppLink>
-              </div>
-              {expanded ? (
-                <div className="knav-leaves">
-                  {leaves.map((t) => (
-                    <AppLink
-                      key={t.id}
-                      className="knav-leaf"
-                      href={topicHref(t.id)}
-                      aria-current={pathname === topicHref(t.id) ? 'page' : undefined}
-                    >
-                      {t.name}
-                    </AppLink>
-                  ))}
-                  {currentTopic &&
-                  currentSubject === s.name &&
-                  !term &&
-                  !leaves.some((t) => t.id === currentTopic.topic.id) ? (
-                    <AppLink className="knav-leaf" href={pathname} aria-current="page">
-                      {currentTopic.topic.name}
-                    </AppLink>
-                  ) : null}
-                  {total > leaves.length ? (
-                    <AppLink
-                      className="knav-leaf knav-leaf--more"
-                      href={term ? `${href}?q=${encodeURIComponent(q.trim())}` : href}
-                    >
-                      {term ? `All ${total} matches` : `All ${total} topics`}
-                    </AppLink>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          )
-        })
-      )}
-    </div>
-  )
-
   return (
     <nav className="knav" aria-label="Knowledge" ref={navRef}>
       <button
@@ -387,39 +244,32 @@ export function KnowledgeNav({
       <div className="knav-body" data-open={narrowOpen ? '' : undefined}>
         <div className="knav-group">{places.map(item)}</div>
         <p className="sidenav__title">Browse</p>
-        <div className="knav-group">{types.map(item)}</div>
-        <p className="sidenav__title knav-subjects-title">
-          Subjects
-          {term ? (
-            <span className="knav-count">
-              {shown.reduce((n, x) => n + x.hits.length, 0)} topics match
-            </span>
-          ) : subjects.length ? (
-            <span className="knav-count">{subjects.length}</span>
-          ) : null}
-        </p>
-        {subjects.length > 6 || term ? (
-          <label className="knav-search">
-            <span className="tw:sr-only">Filter subjects and topics</span>
-            <input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setQ('')
-                if (e.key !== 'Enter') return
-                const first = shown[0]
-                const hit = first?.hits[0]
-                if (hit) void router.navigate({ href: topicHref(hit.id) })
-                else if (first) void router.navigate({ href: subjectHref(first.name) })
-              }}
-              placeholder="Filter subjects and topics"
-            />
-          </label>
-        ) : null}
-        {tree}
-        <p className="sidenav__title">Sources</p>
-        <div className="knav-group">{sources.map(item)}</div>
+        <div className="knav-group">{browse.map(item)}</div>
+        <p className="sidenav__title">Subjects</p>
+        <div className="knav-group">
+          {shapes.isPending ? (
+            <p className="knav-calm">Loading subjects</p>
+          ) : subjects.length === 0 ? (
+            <p className="knav-calm">No subjects yet.</p>
+          ) : (
+            subjects.map((s) => {
+              const href = subjectHref(s.name)
+              const on = currentSubject === s.name
+              return (
+                <AppLink
+                  key={s.slug}
+                  className="sidenav__item knav-subject"
+                  href={href}
+                  aria-current={pathname === href ? 'page' : undefined}
+                  data-within={on && pathname !== href ? '' : undefined}
+                >
+                  <span>{s.name}</span>
+                  <span className="knav-count">{s.topics.length}</span>
+                </AppLink>
+              )
+            })
+          )}
+        </div>
       </div>
     </nav>
   )

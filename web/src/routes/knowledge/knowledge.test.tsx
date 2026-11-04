@@ -149,6 +149,18 @@ describe('Knowledge', () => {
     expect(screen.getAllByText('Model').length).toBeGreaterThan(0)
   })
 
+  it('lists data and documents with the other types and subjects as plain links', async () => {
+    mount('/knowledge/definitions')
+    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Documents' })).toHaveAttribute(
+      'href',
+      '/library?view=files',
+    )
+    expect(within(nav).queryByRole('link', { name: 'All knowledge' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: /Expand/ })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('searchbox')).not.toBeInTheDocument()
+  })
+
   it('hides Decisions in the sidebar where company decisions are unavailable', async () => {
     mount('/knowledge/definitions', { company_decisions: false })
     const nav = await screen.findByRole('navigation', { name: 'Knowledge' })

@@ -1,11 +1,10 @@
 ### Added
 - **Knowledge, one place for what Agnes knows, behind a new switch (off by default).** With
   `features.knowledge_enabled` on, the menu gets a single Knowledge row that replaces Library and Decisions.
-  Every Knowledge page shares one sidebar: Home, Needs review (with a count of what waits on you) and Map;
-  Browse (Topics, All knowledge, Definitions, Decisions, Learned, Ready answers, Semantic models); a Subjects tree
-  (Finance, Sales…) with a filter that also matches what topics are also called, one subject open at a time; and
-  Sources (Data packages, Documents, People and projects). The sidebar keeps where you are in view. On a phone it
-  folds behind a button that names where you are. Home has a search that pins the
+  Every Knowledge page shares one sidebar next to the main menu, with the page centred beside it: Home, Needs
+  review (with a count of what waits on you) and Map; Browse (Topics, Definitions, Decisions, Learned, Ready
+  answers, Semantic models, Data packages, Documents); and Subjects (Finance, Sales…), each opening its topics. The
+  sidebar keeps where you are in view. On a phone it folds behind a button that names where you are. Home has a search that pins the
   matching topic and asks Agnes when nothing matches, the topics to start with, what changed recently and, for
   curators, the health of agreed knowledge. Needs review lists conflicts, decisions to confirm, open questions you can
   answer, definitions you own that need a look and learned items to review. A topic gathers

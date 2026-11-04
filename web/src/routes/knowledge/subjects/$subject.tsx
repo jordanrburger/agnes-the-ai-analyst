@@ -120,7 +120,6 @@ function SubjectRoute() {
         subtitle: pending
           ? 'Gathering topics'
           : `${inSubject.length === 1 ? '1 topic' : `${inSubject.length} topics`} · ${inSubject.length ? Math.round((agreed / inSubject.length) * 100) : 0}% agreed`,
-        back: { href: '/knowledge', label: 'Knowledge' },
         help: <KnowledgeHelp />,
       }}
       nav={knowledgeNav(api, bootstrap)}
