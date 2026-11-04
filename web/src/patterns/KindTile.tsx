@@ -50,7 +50,16 @@ export function KindTile({
       }
       dimmed={dimmed}
     >
-      <span style={{ display: 'inline-flex', width: '58%', height: '58%' }}>
+      <span
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '58%',
+          height: '58%',
+          lineHeight: 0,
+        }}
+      >
         {children ?? <KindGlyph kind={kind} />}
       </span>
       {badge ? (

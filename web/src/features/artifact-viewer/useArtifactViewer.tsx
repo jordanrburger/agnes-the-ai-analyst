@@ -573,13 +573,6 @@ export function useArtifactViewer(
       title: a.title || 'Untitled artifact',
       marks: (
         <>
-          <Marks
-            artifact={a}
-            sharing={!at(a.viewer?.level, 'owner') || trashed}
-            reader={!at(a.viewer?.level, 'manage')}
-            publicLinks={bootstrap.artifacts?.public_links !== false}
-            instanceName={bootstrap.instance.name}
-          />
           <VersionChip
             versions={versions.data ?? []}
             head={head}
@@ -592,6 +585,13 @@ export function useArtifactViewer(
             }}
             onCompare={(from, to) => setComparing({ from, to })}
             onAll={() => setSettings('pd-versions')}
+          />
+          <Marks
+            artifact={a}
+            sharing={!at(a.viewer?.level, 'owner') || trashed}
+            reader={!at(a.viewer?.level, 'manage')}
+            publicLinks={bootstrap.artifacts?.public_links !== false}
+            instanceName={bootstrap.instance.name}
           />
         </>
       ),
@@ -663,6 +663,7 @@ export function useArtifactViewer(
         copy,
         watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),
+        versions: () => setSettings('pd-versions'),
         rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
         setPassword: () => setDialog({ kind: 'password' }),
         clearPassword: () => setDialog({ kind: 'confirm', action: 'clear-password' }),

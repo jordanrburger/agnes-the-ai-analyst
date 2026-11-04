@@ -385,7 +385,6 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
           !(ctx.manage && open && lead !== null) &&
           !(open && ctx.extraActions)) ? undefined : (
           <>
-            {open && ctx.extraActions?.(t)}
             {mayReply && (
               <Button variant="invisible" size="small" onClick={() => setReplying(true)}>
                 Reply
@@ -407,6 +406,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
                 Resolve
               </Button>
             )}
+            {open && ctx.extraActions?.(t)}
           </>
         )
       }

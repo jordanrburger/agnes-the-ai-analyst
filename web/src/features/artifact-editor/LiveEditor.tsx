@@ -768,7 +768,7 @@ export function LiveEditor({
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '6px 16px',
+            padding: '6px 16px 6px 8px',
             borderBottom: '1px solid var(--ds-border)',
           }}
         >

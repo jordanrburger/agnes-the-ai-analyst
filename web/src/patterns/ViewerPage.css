@@ -83,12 +83,6 @@ body:has(.view-as-banner) .viewer-page {
   border-bottom: 0;
 }
 
-.viewer-page__lead .side-panel__lead-title {
-  font-size: var(--ds-fs-body, 14px);
-  font-weight: var(--ds-fw-semibold, 600);
-  letter-spacing: 0;
-}
-
 .viewer-page__lead .side-panel--docked__body {
   padding-top: var(--space-2);
 }

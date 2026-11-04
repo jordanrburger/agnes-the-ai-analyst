@@ -188,7 +188,8 @@ export function DataSection({
             <RadioGroup<DataMode>
               id={controlId}
               aria-describedby={descriptionId}
-              variant="radio-block"
+              variant="radio"
+              orientation="vertical"
               value={draft.data_mode}
               disabled={saving}
               onValueChange={(data_mode) =>

@@ -144,7 +144,7 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
         !editing && !a.head_summary && !(a.head_keywords?.length ?? 0)
           ? 'No summary yet. One or two sentences help the list and search describe it.'
           : ctx.head
-            ? `v${ctx.head}`
+            ? `For version ${ctx.head}`
             : undefined
       }
       end={

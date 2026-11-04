@@ -60,7 +60,7 @@ export const InASpace: Story = {
 export const SeveralSpaces: Story = {
   args: {
     choices: {
-      heading: 'Explore it in a space',
+      heading: 'In spaces',
       items: [
         { id: 'a', label: 'Finance handbook', href: '#' },
         { id: 'b', label: 'Team policies', href: '#' },

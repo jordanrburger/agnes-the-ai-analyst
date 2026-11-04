@@ -201,8 +201,9 @@ describe('artifact viewer', () => {
     await user.click(await screen.findByRole('button', { name: /^Version 2/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'All versions…' }))
     expect(await screen.findByText(/Added EMEA/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Actions for version 1' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'Compare with current version' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Compare version 1 with the current version' }),
+    )
     expect(await screen.findByRole('region', { name: 'Compare versions' })).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Source' }))
     expect(await screen.findByText(/new line/)).toBeInTheDocument()

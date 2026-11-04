@@ -689,23 +689,24 @@ function DecisionForm({
           ) : shown.length === 0 ? (
             <StateView state="empty" message="No comments yet." />
           ) : (
-            shown.map((t) => (
-              <Checkbox
-                key={t.id}
-                variant="boxed"
-                checked={v.source_thread_ids.includes(t.id)}
-                onCheckedChange={(on) =>
-                  set({
-                    source_thread_ids:
-                      on === true
-                        ? [...v.source_thread_ids, t.id]
-                        : v.source_thread_ids.filter((x) => x !== t.id),
-                  })
-                }
-              >
-                {t.label}
-              </Checkbox>
-            ))
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              {shown.map((t) => (
+                <Checkbox
+                  key={t.id}
+                  checked={v.source_thread_ids.includes(t.id)}
+                  onCheckedChange={(on) =>
+                    set({
+                      source_thread_ids:
+                        on === true
+                          ? [...v.source_thread_ids, t.id]
+                          : v.source_thread_ids.filter((x) => x !== t.id),
+                    })
+                  }
+                >
+                  {t.label}
+                </Checkbox>
+              ))}
+            </div>
           )}
         </SettingGroup>
       </div>

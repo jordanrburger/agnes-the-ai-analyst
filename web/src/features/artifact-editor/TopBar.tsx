@@ -87,7 +87,7 @@ export function TopBar({
           },
         ]
       : []),
-    { label: 'Download as Markdown', onSelect: onDownload, separator: true },
+    { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
     ...(narrow && canDiscard
       ? [
           {

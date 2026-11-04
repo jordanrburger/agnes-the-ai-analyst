@@ -55,7 +55,7 @@ export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps)
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <p className="tw:m-0 tw:font-semibold">Add a webhook</p>
+      <p className="tw:m-0 tw:text-sm tw:font-semibold">Add a webhook</p>
       <FormGroup>
         <Label htmlFor={ids.url}>Receiver URL</Label>
         <div className="tw:grid tw:gap-2" style={{ gridTemplateColumns: '1fr auto' }}>
@@ -93,7 +93,7 @@ export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps)
           />
         </FormGroup>
       </div>
-      <p className="tw:m-0 tw:text-muted-foreground">{AUTH_HEADER_HELP}</p>
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{AUTH_HEADER_HELP}</p>
       {result && (
         <span
           role="status"
@@ -103,13 +103,12 @@ export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps)
         </span>
       )}
       <div className="tw:flex tw:flex-col tw:gap-2" role="group" aria-labelledby={ids.events}>
-        <p id={ids.events} className="tw:m-0 tw:font-semibold">
+        <p id={ids.events} className="tw:m-0 tw:text-sm tw:font-medium">
           When
         </p>
         {WEBHOOK_EVENTS.map((e) => (
           <Checkbox
             key={e.value}
-            variant="boxed"
             description={e.description}
             checked={form.events[e.value]}
             onCheckedChange={(checked: boolean) =>

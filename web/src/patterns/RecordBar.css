@@ -81,7 +81,13 @@
 .record-bar__name--menu {
   display: flex;
   overflow: visible;
-  margin-left: calc(-1 * var(--space-2));
+}
+
+.record-bar__title-lead {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  line-height: 0;
 }
 
 .record-bar__title-button {
@@ -159,6 +165,7 @@
   .record-bar__wide,
   .record-bar__crumbs,
   .record-bar__lead,
+  .record-bar__title-lead,
   .record-bar__label {
     display: none;
   }

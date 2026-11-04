@@ -17,7 +17,7 @@ const C = {
   sunken: 'var(--ds-surface-sunken)',
 } as const
 
-const HEADING = 'tw:m-0 tw:mb-1.5 tw:text-xs tw:font-semibold'
+const HEADING = 'tw:m-0 tw:mb-1.5 tw:text-sm tw:font-medium'
 
 export function usePeopleSearch(api: ApiClient, people: Person[], query: string) {
   const [debounced, setDebounced] = useState('')

@@ -126,7 +126,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       >
         <Redo2Icon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" />
+      <Separator orientation="vertical" style={{ marginInline: 6 }} />
       <Tool
         label="Heading 1"
         active={on.h1}
@@ -151,7 +151,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       >
         <Heading3Icon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" />
+      <Separator orientation="vertical" style={{ marginInline: 6 }} />
       <Tool
         label="Bold"
         active={on.bold}
@@ -187,7 +187,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       <Tool label="Link" active={on.link} disabledReason={lockedReason} onClick={onLink}>
         <LinkIcon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" />
+      <Separator orientation="vertical" style={{ marginInline: 6 }} />
       <Tool
         label="Bulleted list"
         active={on.bullet}
@@ -212,7 +212,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       >
         <ListChecksIcon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" />
+      <Separator orientation="vertical" style={{ marginInline: 6 }} />
       <Tool
         label="Quote"
         active={on.quote}
@@ -238,7 +238,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       </Tool>
       {on.table && (
         <>
-          <Separator orientation="vertical" />
+          <Separator orientation="vertical" style={{ marginInline: 6 }} />
           <Tool
             label="Add row below"
             disabledReason={lockedReason}
@@ -276,12 +276,12 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
           </Tool>
         </>
       )}
-      <Separator orientation="vertical" />
+      <Separator orientation="vertical" style={{ marginInline: 6 }} />
       <DropdownMenu>
         <DropdownMenu.Trigger asChild>
           <IconButton
             label="Insert"
-            variant="secondary"
+            variant="invisible"
             size="icon-sm"
             disabledReason={lockedReason}
           >

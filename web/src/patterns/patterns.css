@@ -1976,7 +1976,7 @@ tr.is-expired,
 
 .side-panel__lead-title {
   margin: 0;
-  font-size: var(--fs-17, 17px);
+  font-size: var(--fs-16, 16px);
   font-weight: var(--fw-600, 600);
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -2980,7 +2980,7 @@ button.sidenav__item {
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: var(--fs-13-5, 13.5px);
+  font-size: var(--fs-13, 13px);
   text-align: left;
   cursor: pointer;
 }
@@ -3016,9 +3016,11 @@ button.sidenav__item {
   gap: var(--space-5, 24px);
   min-width: 0;
 }
-.settings-sheet__pane .side-panel-section__title {
-  font-size: var(--fs-17, 17px);
-  font-weight: var(--fw-700, 700);
+.settings-sheet__pane .side-panel-section__title,
+.settings-sheet__pane .pattern-section :is(h2, h3) {
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: -0.005em;
 }
 .settings-sheet__pane .setting-group__rows {
   padding: 0 var(--space-3);
@@ -3026,7 +3028,7 @@ button.sidenav__item {
   background: var(--ds-surface-sunken);
 }
 .settings-sheet__pane .setting-row__label {
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--ds-fw-medium, 500);
 }
 @media (max-width: 767px) {
   .settings-sheet {
@@ -7446,7 +7448,9 @@ button.resource-chip:active {
 }
 
 .side-panel--docked .side-panel__lead {
-  padding: 0 0 var(--space-4);
+  align-items: center;
+  padding: 0 0 var(--space-3);
+  border-bottom: 0;
 }
 
 .side-panel__bar + .side-panel__lead {
@@ -7534,7 +7538,7 @@ button.resource-chip:active {
 
 .side-panel-section__description {
   margin: 0;
-  font-size: var(--fs-14, 14px);
+  font-size: var(--fs-13, 13px);
   color: var(--ds-text-muted);
 }
 
@@ -7860,6 +7864,15 @@ button.resource-chip:active {
   .resource-name__expand svg {
     transition: none;
   }
+}
+
+.dialog-shell label,
+.dialog-shell .setting-group__title,
+.settings-sheet__pane label,
+.viewer-page__panel label {
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
 }
 
 [role='dialog'] > .modal-actions {
@@ -10902,4 +10915,39 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .tag-chip--active {
   flex-shrink: 1;
+}
+
+/* D74: inside a side panel or the settings sheet an empty state is a quiet
+   centred line, not a dashed box beside cards that already frame the content. */
+:where(#agnes-spa)
+  :is(.side-panel--docked, .viewer-page__panel, .settings-sheet__pane)
+  .state-panel--neutral {
+  justify-content: center;
+  padding: var(--space-5, 24px) var(--space-3, 12px);
+  border: 0;
+  background: transparent;
+  text-align: center;
+}
+:where(#agnes-spa)
+  :is(.side-panel--docked, .viewer-page__panel, .settings-sheet__pane)
+  .state-panel--neutral
+  .state-panel__text {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-muted);
+}
+.settings-sheet__pane .apg-sechead__title {
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: -0.005em;
+}
+.settings-sheet__pane td {
+  font-size: var(--fs-13, 13px);
+  vertical-align: middle;
+}
+.settings-sheet__pane .title-cell__link {
+  font-weight: var(--fw-500, 500);
+}
+.viewer-page__panel textarea,
+.side-panel--docked textarea {
+  font-size: var(--fs-14, 14px);
 }

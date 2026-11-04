@@ -179,10 +179,10 @@ export function DialogShell({
           size={size === 'wide' ? 'large' : size}
           className={
             size === 'wide'
-              ? 'dialog-shell--large dialog-shell--wide'
+              ? 'dialog-shell dialog-shell--large dialog-shell--wide'
               : size === 'large'
-                ? 'dialog-shell--large'
-                : undefined
+                ? 'dialog-shell dialog-shell--large'
+                : 'dialog-shell'
           }
           ref={content}
           onInputCapture={guard.touch}

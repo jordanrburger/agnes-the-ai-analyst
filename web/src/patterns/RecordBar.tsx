@@ -60,6 +60,7 @@ export function RecordBar({
   assistant,
   titleMenu = false,
 }: RecordBarProps) {
+  const menuTitle = titleMenu && !titleField && !!menu && menu.length > 0
   const toggles = Array.isArray(panel) ? panel : panel ? [panel] : []
   const iconPanel = !Array.isArray(panel) && panel && !panel.text ? panel : null
   const panelLabel = iconPanel?.label ?? 'Side panel'
@@ -102,13 +103,13 @@ export function RecordBar({
             ))}
           </nav>
         )}
-        {lead && <span className="record-bar__lead">{lead}</span>}
+        {lead && !menuTitle && <span className="record-bar__lead">{lead}</span>}
         {titleField ? (
           <>
             <h1 className="tw:sr-only">{title}</h1>
             <div className="record-bar__field">{titleField}</div>
           </>
-        ) : titleMenu && menu && menu.length > 0 ? (
+        ) : menuTitle && menu ? (
           <div className="record-bar__name record-bar__name--menu">
             <h1 className="tw:sr-only">{title}</h1>
             <OverflowMenu
@@ -124,6 +125,7 @@ export function RecordBar({
                   aria-label={`${title}, ${menuLabel.toLowerCase()}`}
                   title={title}
                 >
+                  {lead && <span className="record-bar__title-lead">{lead}</span>}
                   <span className="record-bar__title-text">{title}</span>
                   <ChevronDownIcon aria-hidden size={14} />
                 </Button>
@@ -200,7 +202,7 @@ export function RecordBar({
         )}
         {assistant}
         {primaryAction}
-        {menu && menu.length > 0 && !(titleMenu && !titleField) && (
+        {menu && menu.length > 0 && !menuTitle && (
           <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
         )}
       </div>

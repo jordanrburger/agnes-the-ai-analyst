@@ -24,7 +24,10 @@ export interface ContentsItem {
 export interface ContentsTreeProps {
   label: string
   items: ContentsItem[]
-  choices?: { heading: string; items: { id: string; label: string; href: string }[] }
+  choices?: {
+    heading: string
+    items: { id: string; label: string; href: string; icon?: ReactNode }[]
+  }
   notice?: string
   link?: { label: string; href: string; external?: boolean }
 }
@@ -155,21 +158,17 @@ function List({ items, depth }: { items: ContentsItem[]; depth: number }) {
 export function ContentsTree({ label, items, choices, notice, link }: ContentsTreeProps) {
   return (
     <nav className="contents-tree" aria-label={label}>
+      {items.length > 0 && <List items={items} depth={0} />}
       {choices && choices.items.length > 0 && (
-        <section className="contents-tree__choices">
-          <h3 className="contents-tree__heading">{choices.heading}</h3>
+        <section className="contents-tree__group contents-tree__choices">
+          <h3 className="contents-tree__group-label">{choices.heading}</h3>
           <ul className="contents-tree__list">
             {choices.items.map((choice) => (
-              <li key={choice.id}>
-                <AppLink className="contents-tree__choice" href={choice.href}>
-                  {choice.label}
-                </AppLink>
-              </li>
+              <Row key={choice.id} item={choice} depth={0} />
             ))}
           </ul>
         </section>
       )}
-      {items.length > 0 && <List items={items} depth={0} />}
       {notice && <p className="contents-tree__notice">{notice}</p>}
       {link && (
         <AppLink

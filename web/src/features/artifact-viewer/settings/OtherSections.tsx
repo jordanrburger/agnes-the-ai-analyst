@@ -382,7 +382,11 @@ export function NotificationsSection({
           </div>
         </SettingGroup>
       )}
-      {!trashed && <AppLink href="/me/artifact-watches">All my watches</AppLink>}
+      {!trashed && (
+        <AppLink href="/me/artifact-watches" className="tw:text-sm">
+          All my watches
+        </AppLink>
+      )}
       <WebhookGuideDialog
         secret={guide?.secret ?? null}
         title={guide?.title ?? ''}

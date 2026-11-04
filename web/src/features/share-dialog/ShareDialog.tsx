@@ -535,7 +535,7 @@ export function ShareDialog({
                   <>
                     <label
                       htmlFor="share-dialog-search"
-                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
+                      className="tw:mb-1.5 tw:block tw:text-sm tw:font-medium"
                       style={{ color: C.textSecondary }}
                     >
                       Add a group
@@ -589,7 +589,7 @@ export function ShareDialog({
 
                 <div className="tw:mt-5 tw:mb-1 tw:flex tw:items-baseline tw:justify-between tw:gap-3">
                   <h3
-                    className="tw:m-0 tw:text-xs tw:font-semibold"
+                    className="tw:m-0 tw:text-sm tw:font-medium"
                     style={{ color: C.textSecondary }}
                   >
                     {artifactMode ? 'Who has access' : `Who can ${verb} it`}

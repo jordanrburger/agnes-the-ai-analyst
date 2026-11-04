@@ -1016,21 +1016,35 @@ export function AssistantPanel({
           background: 'var(--ds-surface)',
         }}
       >
-        <span
-          data-testid="assistant-context"
-          title={contextLine}
-          style={{
-            fontSize: 12,
-            lineHeight: '16px',
-            minHeight: 16,
-            color: 'var(--ds-text-muted)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {contextLine}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+          <span
+            data-testid="assistant-context"
+            title={contextLine}
+            style={{
+              fontSize: 12,
+              lineHeight: '16px',
+              minHeight: 16,
+              color: 'var(--ds-text-muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {contextLine}
+          </span>
+          <InfoTip label="What is sent to Agnes">
+            <span style={{ ...stack, gap: 6, maxWidth: 300, textAlign: 'left' }}>
+              <span>
+                Agnes reads the document as text with your selection. Embedded drawings and images
+                are not sent.
+              </span>
+              <span>
+                Split into slides only picks where slides start. Your text stays the same.
+              </span>
+              <span>You accept every change before it’s added.</span>
+            </span>
+          </InfoTip>
+        </div>
         <div style={row}>
           {selectionChips &&
             QUICK_ACTIONS.map((item) => (
@@ -1089,18 +1103,6 @@ export function AssistantPanel({
           >
             Diagram
           </Button>
-          <InfoTip label="What is sent to Agnes">
-            <span style={{ ...stack, gap: 6, maxWidth: 300, textAlign: 'left' }}>
-              <span>
-                Agnes reads the document as text with your selection. Embedded drawings and images
-                are not sent.
-              </span>
-              <span>
-                Split into slides only picks where slides start. Your text stays the same.
-              </span>
-              <span>You accept every change before it’s added.</span>
-            </span>
-          </InfoTip>
         </div>
         {!canSummarize && (
           <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
@@ -1130,7 +1132,7 @@ export function AssistantPanel({
           })
         }}
       />
-      <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
+      <div style={{ flex: 'none', padding: '0 0 var(--space-5)' }}>
         <Composer
           ref={composer}
           label={label}

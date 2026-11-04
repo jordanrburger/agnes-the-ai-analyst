@@ -107,3 +107,9 @@
   links, versions, trash), Agnes is a labelled pill in the AI colours, Share in the viewer is a quiet
   button, and the status beside the title is small muted text. In the editor the title is plain text and
   turns into a field from Rename (or at once on a document without a title).
+  Contents lists the document's own pages first and the spaces it is in as rows under "In spaces"; the
+  title menu has Version history, and older versions show a Compare button. Panels, the settings sheet and
+  dialogs share one type scale (panel titles 16px, field labels 14px medium, help text 13px muted), choices
+  on grey groups are plain checkboxes and radios instead of bordered cards, empty states inside panels are
+  a quiet line, the version picker comes before Draft in the bar, and the editor's toolbar, Page settings and
+  Agnes panel line up. Nothing works differently.

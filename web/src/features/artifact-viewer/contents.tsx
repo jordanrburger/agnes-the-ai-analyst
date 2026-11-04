@@ -231,10 +231,11 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId 
       choices={
         spaces.length > 0
           ? {
-              heading: 'Explore it in a space',
+              heading: 'In spaces',
               items: spaces.map((space) => ({
                 id: space.id,
                 label: space.title,
+                icon: iconFor('space'),
                 href: spaceManageHref(id, space.share_id, [space.share_id!]),
               })),
             }

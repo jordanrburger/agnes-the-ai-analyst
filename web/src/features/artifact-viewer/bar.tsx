@@ -280,6 +280,7 @@ export interface MenuHandlers {
   settings: () => void
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
+  versions?: () => void
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -331,6 +332,8 @@ export function viewerMenu(
   }
   const take: OverflowMenuItem[] = []
   if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
+  if (on.versions && !hides.has('versions'))
+    take.push({ label: 'Version history', onSelect: on.versions })
   if (live && !hides.has('markdown'))
     take.push({
       label: 'Download Markdown',

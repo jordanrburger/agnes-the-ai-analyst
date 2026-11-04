@@ -79,16 +79,11 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       <div className="tw:flex tw:flex-col tw:gap-1">
         {sorted.map((v) => {
           const isHead = v.number === ctx.head
+          const compare =
+            ctx.head !== null && !isHead
+              ? () => ctx.onCompare(Math.min(v.number, ctx.head!), Math.max(v.number, ctx.head!))
+              : null
           const menu = [
-            ...(ctx.head !== null && !isHead
-              ? [
-                  {
-                    label: 'Compare with current version',
-                    onSelect: () =>
-                      ctx.onCompare(Math.min(v.number, ctx.head!), Math.max(v.number, ctx.head!)),
-                  },
-                ]
-              : []),
             ...(ctx.manage && !ctx.trashed && !isHead
               ? [
                   {
@@ -124,18 +119,41 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
               onClick={() => ctx.onView(v.number)}
               aria-label={`Show version ${v.number}`}
               action={
-                menu.length > 0 ? (
-                  <OverflowMenu
-                    label={`Actions for version ${v.number}`}
-                    items={menu}
-                    variant="invisible"
-                  />
+                compare || menu.length > 0 ? (
+                  <span className="tw:inline-flex tw:items-center tw:gap-1">
+                    {compare && (
+                      <Button
+                        type="button"
+                        variant="invisible"
+                        size="small"
+                        aria-label={`Compare version ${v.number} with the current version`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          compare()
+                        }}
+                      >
+                        Compare
+                      </Button>
+                    )}
+                    {menu.length > 0 && (
+                      <OverflowMenu
+                        label={`Actions for version ${v.number}`}
+                        items={menu}
+                        variant="invisible"
+                      />
+                    )}
+                  </span>
                 ) : undefined
               }
             />
           )
         })}
       </div>
+      {sorted.length === 1 && (
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--ds-text-muted)' }}>
+          This is the only version. Once a newer one is published, Compare shows what changed.
+        </p>
+      )}
       {pending && (
         <ConfirmAction
           open

@@ -123,5 +123,5 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  margin-left: calc(var(--space-2) * -1);
+  margin-left: calc(var(--space-3) * -1);
 }
