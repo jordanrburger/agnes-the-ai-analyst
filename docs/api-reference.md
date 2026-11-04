@@ -5823,6 +5823,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
 - Mentions: `POST …/comments` and `…/replies` accept `mentions` — user ids or emails, at most 20, each an active person who can read the thread, else `422 mention_not_allowed` naming them and nothing is written. The sender is skipped. Threads and replies return `mentions: [{user_id, name}]`. Each mention queues one `artifact-mention-deliver` job (email + live hint, access re-checked at delivery, deduplicated).
+- /api/artifacts/{artifact_id}/visits — manage-only: measured public-link visits, newest first, as `{visits, total, limit, offset}`. Each visit has `id`, `page_id`, `page_title`, `version_number`, `utm` (short names), `active_seconds`, `scroll_max_pct`, `scroll_mode` (`document`, `element`, `none` = not measurable), `interacted`, `started_at`, `last_report_at`, `closed_at`. Takes `limit` (1 to 200, default 50), `offset`, and `include_uninteracted` (default false hides visits with no trusted input).
 - /api/artifacts/{artifact_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
 - /api/artifacts/{artifact_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once. `POST` takes an optional `auth_header: {name, value}` (`Authorization` or `X-<Name>`; added to every delivery and test send, stored encrypted, never returned): rows carry `auth_header_name` and `auth_header_set`; `422 invalid_auth_header`, `409 vault_key_not_configured` / `vault_key_invalid`.
 - /api/artifacts/{artifact_id}/webhooks/{webhook_id} — `DELETE` (manage).
@@ -6078,7 +6079,7 @@ how to author `queries.json` and read it back in the document.
 **Readership and change webhooks** (wave 2 Task 5, spec §3) — off by
 default. `readership_enabled` is a settings field (`PATCH /api/artifacts/
 {id}`, manage), disclosed to readers via the reader menu's About row
-("Reads are recorded") when on. Once on, the reader host records at most
+("Reads, time and scroll depth are recorded") when on. Once on, the reader host records at most
 one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
 `/raw`, `/v/{number}`, `/review` and `/review/frame` — a signed-in reader by
 `user_id`, a guest by `guest_id`, a public-link visitor with neither as
@@ -6092,6 +6093,9 @@ ones, the read webhook fires only for named ones, and `GET /api/artifacts` retur
 of any switch, a signed-in reader's open writes the audit row `artifact.view` (who,
 when, client IP, version and route), at most once per person and artifact per 15
 minutes per server process; anonymous and view-as opens write none.
+With readership on, public-link loads are also measured as visits (`GET …/visits`,
+`docs/artifacts.md` → *Visits: time and scroll on public links*), and the opt-in webhook
+event `engagement` sends a visit's numbers when it closes, with `event_id` `evt_<visit>`.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
 artifact) fires on a subset of `read`/`version`/`comment`/`expiry`

@@ -2118,7 +2118,7 @@ cards of existing artifacts and treats the cover keys as referenced.
 Shown as **Access analytics** on the artifact's detail page (the API
 keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
 `PATCH /api/artifacts/{id}`, manage) — disclosed to readers in the reader
-menu's status block ("Reads are recorded") whenever it is on, and by a small
+menu's status block ("Reads, time and scroll depth are recorded") whenever it is on, and by a small
 standalone notice when the owner turned the menu off. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
@@ -2137,6 +2137,86 @@ open. The detail page renders these as four tiles (total opens, unique
 readers, anonymous opens, last opened) over the per-reader table. Not
 separately audited beyond the route's own read posture, since it exposes
 nothing an owner/manager could not already infer from the artifact itself.
+
+### Visits: time and scroll on public links
+
+With `readership_enabled` on, a public-link reader who has no reader-host
+session is measured as well (TEAG-1394). It has no rollout switch by a
+deliberate product decision (exception to the repository's rollout rule, to be
+re-confirmed before this leaves `rnd`), so `readership_enabled` is the only
+gate, and deploying turns measuring on for artifacts that already have it on.
+
+**A visit is one document load** on `/p/{s}`, `/p/{s}/v/{n}` or a Page
+(`/p/{s}/pages/{id}`, `/v/{n}`), written to `artifact_visits`. `/raw`,
+`/review`, embeds and Space indexes are not measured. Each route calls
+`_engagement_tail` by name, so no shared helper can start measuring elsewhere.
+A reader with a reader-host session is never measured, nor is view-as or a
+preview; someone signed in only on the main app is anonymous to this host and
+is measured. A row has no name, IP or browser, only the labels below, the Page,
+the version and the numbers. A reload is a new visit; several Pages are several
+visits. An expired but readable artifact is still measured.
+
+- **Token.** `pages.engagement_script_tag` puts a purpose-only JWT
+  (`typ=artengage`, 24 hours) on the script tag, binding the artifact, share
+  id, `share_generation`, `password_epoch`, a server-generated visit id, Page,
+  version and labels. No other verifier accepts it. The document is served
+  `private, no-store`, so the token is not cached. Author code can read it: the
+  numbers are **untrusted document telemetry**, and it can send them only for
+  its own load.
+- **Report.** `POST /p/{s}/engagement` with `text/plain` JSON
+  `{token, seq, active_seconds, scroll_pct, scroll_mode, interacted}` through
+  `navigator.sendBeacon`. No preflight is involved, so `data_cors.py` and
+  `CORS_ORIGINS` are unchanged. The route reads no cookie, never consults
+  `origin_allowed`, reads at most 4 KB of a streamed body and always answers
+  `204` with no body. At each write it re-checks that the artifact exists and is
+  not in the bin, the share id, generation and password epoch are unchanged, the
+  link is still public and readership is on.
+- **Bounds.** Only a higher `seq` is accepted, at least 2 s after the last
+  accepted report, so a stale report never moves `last_report_at`. Active time
+  is capped at the server's elapsed time since `started_at` plus one report
+  interval; scroll is 0 to 100 and never falls; `interacted` is sticky. The row
+  is inserted by the first report, under `max_new_visits_per_hour` per artifact;
+  above that, or above the per-IP limit, measuring is skipped silently. The
+  labels are frozen from the token.
+- **Script.** `app/web/static/artifacts/engagement.js` adds up intervals on the
+  monotonic clock against the idle deadline, starting at load and again after
+  the tab returns or a bfcache restore. Only `isTrusted` input counts, so
+  `present.js`'s synthetic events do not; a scroll event refreshes the idle
+  deadline but does not set `interacted`, because a script can cause one. It
+  scrolls the document unless the document does not scroll; then it measures
+  `[data-agnes-scroll-root]` or exactly one scrollable element covering at least
+  half the window, chosen once per load. Several candidates, or presentation
+  mode, report `scroll_mode: none`. It uses no storage.
+- **Closing.** The job `artifact-visits-close` runs every minute. One statement
+  closes a batch of visits silent for `close_minutes` (`FOR UPDATE SKIP LOCKED`),
+  freezes the numbers and sets `webhook_pending` when `active_seconds` reaches
+  `min_active_seconds` and `interacted` is true. After `closed_at` nothing
+  changes and no row is recreated.
+- **Webhook.** The opt-in event `engagement` sends `artifact.changed` with
+  `kinds: ["engagement"]`, a stable `event_id` of `evt_<visit>` and an
+  `engagement` object: `visit_id`, `utm`, `page_id`, `version_number`,
+  `started_at`, `closed_at`, `active_seconds`, `scroll_max_pct`, `scroll_mode`.
+  A second step of the job queues one `artifact-webhook-deliver` per active
+  subscribed webhook, then clears `webhook_pending`. A crash between the two
+  repeats the delivery with the same `event_id`; it never loses one, so
+  receivers de-duplicate. With readership off or the artifact in the bin, the
+  pending flag is cleared without sending, and a queued delivery is dropped.
+- **Labels.** The five standard `utm_*` parameters. The first occurrence wins; a
+  value over 100 characters or with control characters is dropped. A label names
+  a channel, not a person. The script carries labels only to the same artifact's
+  Pages; the password return and the home-Page redirect keep them.
+  `agnes artifact utm-link` and `artifact_utm_link` compute a link and store
+  nothing.
+- **Reading.** `GET /api/artifacts/{id}/visits` (manage, same gate as `/reads`)
+  takes `limit`, `offset` and `include_uninteracted`, and by default hides
+  visits with no trusted input, such as a link scanner. CLI: `agnes artifact
+  visits`. MCP: `artifact_visits`.
+- **Settings.** `artifacts.engagement.idle_seconds` (60), `report_seconds` (15),
+  `close_minutes` (15), `min_active_seconds` (10), `max_new_visits_per_hour`
+  (500), read per call. `retention.artifact_visits_days` (365) prunes closed
+  visits in the daily `retention-prune` sweep; `artifact_reads` is not pruned.
+  Purging an artifact removes its visits by foreign key. ZIP transfer does not
+  carry them.
 
 ### Open counts for every artifact
 
@@ -2209,8 +2289,8 @@ only).
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`expiry`; omitted, it is
-`read`/`version`/`comment` — `expiry` is opt-in only, in the API, the CLI
+non-empty subset of `read`/`version`/`comment`/`expiry`/`engagement`; omitted, it is
+`read`/`version`/`comment` — `expiry` and `engagement` are opt-in only, in the API, the CLI
 and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
@@ -3491,7 +3571,7 @@ calls no API and never names the reader. Top to bottom:
 
 | Part | Content | Author can hide |
 |---|---|---|
-| Status | "Version {n} · Draft/Final", "Available until {date}", "Reads are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
+| Status | "Version {n} · Draft/Final", "Available until {date}", "Reads, time and scroll depth are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
 | Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
 | Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`) | yes |
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
@@ -3513,7 +3593,7 @@ when both allow it — `comment` also needs the reader to be allowed to comment,
 `present` needs `presentation` other than `off`, and the chat row needs chat
 for the reader (and `chat_enabled` for "Ask Agnes"); hiding the shortcut
 never flips the switch. The status block is not the author's to remove: with
-the menu off, "Reads are recorded" is still disclosed by `read-notice.js`.
+the menu off, "Reads, time and scroll depth are recorded" is still disclosed by `read-notice.js`.
 There is no sign-out entry: a reader-host session ends on its own (a view-as
 session with its ticket), and `/_signout` stays available by URL.
 
@@ -4398,7 +4478,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
-| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
+| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
@@ -6094,6 +6174,8 @@ agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-
     [--cadence N] [--remote/--no-remote]
 agnes artifact code-review <id> [--version N] [--rerun]   # viewer data: the per-version security check
 agnes artifact reads <id>
+agnes artifact visits <id> [--include-uninteracted] [--limit N] [--offset N]
+agnes artifact utm-link <id> --content acme-jana
 agnes artifact webhook list <id>
 agnes artifact webhook add <id> --url https://example.com/hook --events version,comment
 agnes artifact webhook remove <id> <webhook_id>
@@ -6209,7 +6291,8 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
-  own reader host, for its `/data` routes. The one framable document,
+  own reader host, for its `/data` routes and, on a measured load, its
+  `/engagement` route. The one framable document,
   `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
   carries no data token and gets `connect-src 'none'`; the docked pane's
   ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
@@ -6218,6 +6301,14 @@ in `src/artifacts/viewer_authors.py`.
   names exactly the main Agnes origin. No other origin is reachable from
   author code in any mode. *Check:* `tests/test_artifacts_headers.py`,
   `tests/test_artifacts_embed_codes.py`.
+- **ART-6 — Author code has no write path, with one narrow exception.** A
+  comment or form response is saved by a reader-host page under the reader's own
+  session and CSRF token, never by the document. The exception is
+  `POST /p/{s}/engagement`: a document can send the numbers of its own load and
+  nothing else, no content and no other row, on a purpose-only token with no
+  reader identity. The exception was accepted for the `rnd` build and has to be
+  re-confirmed before `main`. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
+  `tests/test_artifacts_engagement.py`.
 - **ART-5 — Every artifact owns exactly one home page row, derived from its id.**
   `artifact_pages` holds the home page of each artifact as a `kind = 'home'` row
   whose id is `'ap_' || md5('home:' || artifact_id)`; `artifacts.home_page_id`
@@ -6488,7 +6579,9 @@ reader host answers the CORS preflight and the response with
 `Access-Control-Allow-Origin: null` (`Allow-Headers: authorization,
 content-type`, `Allow-Methods: GET, POST`, never `Allow-Credentials`) —
 `app/artifacts/data_cors.py`, ahead of the app-wide CORS middleware, which
-stays unchanged for the main origin and every other route.
+stays unchanged for the main origin and every other route. The other exception
+is `POST /p/{s}/engagement`: it reads no cookie, takes its purpose-only token in
+a `text/plain` body and needs no preflight, so it adds nothing to CORS.
 
 **Admin view-as.** A handoff made while the main-origin session is in admin
 view-as answers as the viewed-as person, so an admin can see what they see.

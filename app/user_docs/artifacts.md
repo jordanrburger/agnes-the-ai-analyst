@@ -1404,14 +1404,42 @@ and `agnes artifact channel update`, with `--header-stdin` so the value stays
 out of your shell history) or ask your agent.
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
-URL of yours when a version is published, someone comments or reads, or the
-artifact is about to expire. Enter the receiver URL, pick the events and select
+URL of yours when a version is published, someone comments or reads, the
+artifact is about to expire, or a measured visit ends. Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+
+### Time and scroll on a public link
+
+With **Access analytics** on, Agnes also measures people who open the public
+link with no sign-in on the reader host. For each load of the document you see
+when it started, its label, the Page, the **active time** and the **scroll
+depth**. Readers see the notice "Reads, time and scroll depth are recorded".
+
+- **Active time** counts seconds while the tab is visible and the last input is
+  under a minute old. **Scroll depth** is the furthest position reached, not
+  proof of reading; "not measurable" means the document has several scrolling
+  blocks or ran as a presentation.
+- A **UTM label** names a channel, such as `utm_content=acme-jana`. Anyone can
+  change it and a forwarded link carries the same label, so two people can share
+  one label. Do not put an email address in it. Build a link with
+  `agnes artifact utm-link <id> --content acme-jana`, or ask your agent.
+- A visit is one load: a reload or another Page is another visit, and the label
+  follows links to the same artifact's Pages.
+- A visit ends 15 minutes after the last report. A load with no input, such as a
+  mail scanner, is hidden from the list unless you ask for it
+  (`agnes artifact visits <id> --include-uninteracted`).
+- Subscribe a webhook to **engagement** to receive the label and numbers when a
+  visit ends. It carries no document content and no name.
+- These numbers come from the reader's browser, so they are a signal, not proof.
+  To try your own artifact, use a private window: someone signed in on the reader
+  host is not measured.
+
+Visits are kept for a year by default, and a ZIP transfer does not carry them.
 
 ### An artifact's details page
 

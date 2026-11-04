@@ -4,17 +4,29 @@ Three ways to learn what happens to an artifact:
 
 | | Who sets it up | Tells you about |
 |---|---|---|
-| Readership | the owner or an Editor | who opened it and when |
-| Change webhook | the owner or an Editor | new versions, comments, reads, expiry reminders — POSTed to a URL |
+| Readership | the owner or an Editor | who opened it and when, plus time and scroll on public links |
+| Change webhook | the owner or an Editor | new versions, comments, reads, expiry reminders, closed visits — POSTed to a URL |
 | Watch | any reader, for themselves | new versions (and optionally comments) of an artifact they can read, delivered to them or to one of their agents |
 
 ## Readership
 
 `artifact_settings(id, readership_enabled=True)` starts recording opens;
-readers see a one-line "Reads are recorded" notice.
+readers see a one-line "Reads, time and scroll depth are recorded" notice.
 `artifact_reads(id)` / `agnes artifact reads ID` returns a summary
 (`total`, `unique_readers`, …) and recent reads. Public-link readers
 without an identity are counted, never identified.
+
+With readership on, each load of a public link by someone with no reader-host
+session is also a **visit**: `artifact_visits(id)` / `agnes artifact visits ID`
+lists its UTM label, Page, `active_seconds` and `scroll_max_pct` (null when not
+measurable). Loads with no trusted input stay hidden unless you pass
+`include_uninteracted=True`. Treat the numbers as a signal: they come from the
+reader's browser, and author code can influence them.
+
+`artifact_utm_link(id, content="acme-jana")` / `agnes artifact utm-link ID
+--content acme-jana` builds a labelled link and stores nothing. A label names a
+channel, not a person: a forwarded link carries it too, so never put an email in
+it.
 
 ## Change webhooks (owner and Editors)
 
@@ -26,11 +38,14 @@ artifact_webhook_add(id, "https://hooks.example.com/agnes", events=["version", "
 CLI: `agnes artifact webhook add ID --url URL --events version,comment`.
 
 - Up to 5 per artifact. `events`: `read`, `version`, `comment` (the
-  default is all three) and the opt-in `expiry` reminder.
+  default is all three), the opt-in `expiry` reminder and the opt-in
+  `engagement`, sent when a measured visit with real input closes.
 - Each delivery is one `artifact.changed` POST:
   `{"event", "artifact_id", "url", "kinds", "ts", "event_id"}` — never the
   content; read the details back through the API. `event_id` is stable
-  across retries, so de-duplicate on it.
+  across retries, so de-duplicate on it. `engagement` also carries an
+  `engagement` object with the visit's label and numbers, and may be delivered
+  twice with the same `event_id`.
 - The response's `secret` is shown once. The receiver verifies the
   `x-agnes-signature` header (`sha256=<hex>`), an HMAC-SHA256 of the raw
   body keyed with that secret.
