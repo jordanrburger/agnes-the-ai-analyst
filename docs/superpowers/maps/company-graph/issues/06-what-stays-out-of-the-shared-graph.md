@@ -1,7 +1,7 @@
 # 06 — What stays out of the shared graph?
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: 01
 
 ## Question
@@ -19,3 +19,7 @@ the graph escapes any row filter or column mask.
   columns.
 - Sensitive categories stay out by default, using the corrections and exclusions already built
   for documents.
+
+## Ruling (Jordan, 4 Nov)
+
+Accepted as recommended, as one of the defaults that came with the ticket 03 ruling.
