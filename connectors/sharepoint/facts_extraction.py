@@ -6151,7 +6151,8 @@ def enqueue_facts_extraction_passes(
         else pending
     )
     limit = resolve_document_limit(extras.get("max_documents"))
-    count = 1 if named else plan_facts_partition_count(min(resolved_pending, limit) if limit else resolved_pending)
+    one_job = named or extras.get("reread")
+    count = 1 if one_job else plan_facts_partition_count(min(resolved_pending, limit) if limit else resolved_pending)
 
     from app.worker.registry import job_max_attempts
 

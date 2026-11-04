@@ -3368,8 +3368,6 @@ CATALOG: dict[str, AuditEvent] = {
         "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
         "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
-    # Standalone fact-graph trigger — build the graph over an already-indexed
-    # corpus, no crawl required.
     "sharepoint_facts.extraction_triggered": AuditEvent(
         "sharepoint_facts.extraction_triggered",
         "mutation",

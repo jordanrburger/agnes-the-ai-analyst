@@ -3417,7 +3417,10 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 )
         spend_cap = facts.get("daily_spend_cap_usd")
         if spend_cap is not None and (
-            isinstance(spend_cap, bool) or not isinstance(spend_cap, (int, float)) or spend_cap < 0
+            isinstance(spend_cap, bool)
+            or not isinstance(spend_cap, (int, float))
+            or not math.isfinite(spend_cap)
+            or spend_cap < 0
         ):
             raise HTTPException(status_code=422, detail="extraction.facts.daily_spend_cap_usd must be 0 or more")
         for key, allowed in (

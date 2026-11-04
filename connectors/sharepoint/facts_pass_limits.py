@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -52,8 +53,20 @@ def facts_spend_cap_state() -> Dict[str, Any]:
     try:
         cap = float(raw) if raw is not None and raw != "" else 0.0
     except (TypeError, ValueError):
-        cap = 0.0
-    if cap <= 0:
+        cap = math.nan
+    if not math.isfinite(cap) or cap < 0:
+        return {
+            "status": "unreadable",
+            "cap_usd": None,
+            "spent_usd": None,
+            "resets_at": None,
+            "blocks_extraction": True,
+            "message": (
+                "The daily spend cap is on, but extraction.facts.daily_spend_cap_usd is not a usable amount, "
+                "so extraction is stopped until an admin sets one."
+            ),
+        }
+    if cap == 0:
         return {
             "status": "no_cap_set",
             "cap_usd": None,

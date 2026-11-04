@@ -1014,7 +1014,9 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   document_limit` and `documents_left`, and does not continue. A pass that timed
   out continues with what is left of its limit; a fan-out splits the limit
   across its partitions and does not continue while a limit is set. A confirmed
-  re-read uses its confirmed count instead.
+  re-read uses its confirmed count instead and runs as one job, which continues
+  after a timeout until that count is used up, so every confirmed document gets
+  read. It reads more slowly than a fan-out.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes
@@ -1022,7 +1024,7 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   seconds. At the cap in-flight calls finish, the pass completes with
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
-  itself. If the ledger cannot be read the pass stops with
+  itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
   `spend_cap_unreadable`. On with no amount caps nothing, and
   `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
   flight, and batch results count only once collected, so the document limit is
