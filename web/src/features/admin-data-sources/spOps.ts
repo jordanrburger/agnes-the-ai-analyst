@@ -27,6 +27,7 @@ export interface SpStatus {
   facts_pending_documents: number | null
   facts_older_version_documents: number | null
   facts_stop: { reason?: string; limit?: number | null; documents_left?: number } | null
+  facts_pass_skipped: { by?: string } | null
   facts_spend_cap: { status?: string; message?: string } | null
   facts_pass_running: boolean
   facts_passes_running: number | null
@@ -67,6 +68,7 @@ export function spStatusFrom(raw: unknown): SpStatus {
     facts_pending_documents: num(r.facts_pending_documents),
     facts_older_version_documents: num(r.facts_older_version_documents),
     facts_stop: obj(r.facts_stop),
+    facts_pass_skipped: obj(r.facts_pass_skipped),
     facts_spend_cap: obj(r.facts_spend_cap),
     facts_pass_running: r.facts_pass_running === true,
     facts_passes_running: num(r.facts_passes_running),
@@ -444,6 +446,12 @@ export function factsLines(
     return lines
   }
   const n = status.facts_pending_documents
+  if (status.facts_pass_skipped && n !== null && n > 0) {
+    lines.push({
+      text: `A claim extraction pass was skipped because a ${status.facts_pass_skipped.by ?? 'pass'} was in flight. ${formatNumber(n)} ${pluralWord(n, 'document')} waiting for the next pass, or run one now.`,
+      warn: true,
+    })
+  }
   if (status.facts_stop && n !== null && n > 0) {
     const perPass = status.facts_stop.limit
     lines.push({

@@ -15,6 +15,7 @@ DEFAULT_MAX_DOCUMENTS_PER_PASS = 1000
 FACTS_SPEND_PURPOSES = ("facts_extraction", "facts_retry", "facts_batch")
 FACTS_COST_HISTORY_DAYS = 30
 _SPEND_CHECK_INTERVAL_S = 5.0
+FACTS_PASS_SKIPPED_KEY = "facts_pass_skipped"
 STOP_DOCUMENT_LIMIT = "document_limit"
 STOP_SPEND_CAP = "spend_cap"
 STOP_SPEND_UNREADABLE = "spend_cap_unreadable"
@@ -169,6 +170,28 @@ def unpartitioned_pass_in_flight(connection_id: str) -> bool:
     return any(not (job.get("payload_json") or {}).get("partition") for job in facts_jobs_in_flight(connection_id))
 
 
+def note_pass_skipped(connection_id: str) -> None:
+    from src.repositories import source_connections_repo
+
+    try:
+        for job in facts_jobs_in_flight(connection_id):
+            payload = job.get("payload_json") or {}
+            by = "trial" if payload.get("doc_ids") else "re-read" if payload.get("reread") else None
+            if by:
+                record = {"at": _now_iso(), "by": by, "job_id": job["id"]}
+                source_connections_repo().merge_extraction(connection_id, {FACTS_PASS_SKIPPED_KEY: record})
+                return
+    except Exception:
+        logger.warning("facts extraction: could not record a skipped pass", exc_info=True)
+
+
+def clear_pass_skipped(connection: Dict[str, Any]) -> None:
+    from src.repositories import source_connections_repo
+
+    if ((connection.get("config") or {}).get("extraction") or {}).get(FACTS_PASS_SKIPPED_KEY):
+        source_connections_repo().merge_extraction(str(connection["id"]), {FACTS_PASS_SKIPPED_KEY: None})
+
+
 def batch_results_in_flight(connection_id: str) -> bool:
     from connectors.sharepoint.facts_extraction import load_state
 
@@ -256,3 +279,22 @@ def facts_extraction_readiness(*, named_documents: bool = False) -> Tuple[bool, 
             "message": spend["message"],
         }
     return True, None
+
+
+def reset_facts_continuation_chain(connection_id: str) -> None:
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+
+    state = load_state(connection_id)
+    if state.get("facts_continuation_chain"):
+        state["facts_continuation_chain"] = 0
+        save_state(connection_id, state)
+
+
+def bump_facts_continuation_chain(connection_id: str) -> int:
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+
+    state = load_state(connection_id)
+    chain = int(state.get("facts_continuation_chain") or 0) + 1
+    state["facts_continuation_chain"] = chain
+    save_state(connection_id, state)
+    return chain

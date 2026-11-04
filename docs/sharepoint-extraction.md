@@ -1020,7 +1020,9 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   `409 facts_extraction_already_running` while any pass for the connection is
   queued or running, because a whole-ledger save would overwrite a partition's
   progress. A batch pass that used up its limit and timed out continues only to
-  collect what it submitted.
+  collect what it submitted. A corpus trigger that arrives during a trial or
+  re-read dedupes onto it and reads nothing new, and status says so
+  (`facts_pass_skipped`) until the next corpus pass starts.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes

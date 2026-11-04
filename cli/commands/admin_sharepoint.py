@@ -1796,6 +1796,9 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
         return ""
     if facts.get("facts_stop"):
         return f" · [bold yellow]{n} left, limit reached[/bold yellow]"
+    skipped = facts.get("facts_pass_skipped")
+    if skipped:
+        return f" · [bold yellow]{n} waiting, pass skipped during a {skipped.get('by')}[/bold yellow]"
     state = "continuing" if facts.get("facts_pass_running") else "not running"
     return f" · {n} backlog, {state}"
 

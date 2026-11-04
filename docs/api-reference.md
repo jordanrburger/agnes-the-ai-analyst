@@ -2917,12 +2917,14 @@ card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off, and
 **Re-read documents**. No MCP tool starts extraction.
 
-`GET …/extraction/status` adds `facts_older_version_documents`, `facts_stop`
+`GET …/extraction/status` adds `facts_older_version_documents`, `facts_pass_skipped`
+(`{at, by, job_id}`, `by` being `trial` or `re-read`, while documents wait after a
+corpus pass was skipped for one in flight, else `null`), `facts_stop`
 (`{reason, limit, at, documents_left}` while a pass stopped at its document limit
 with documents left, else `null`) and `facts_spend_cap` (`{status, cap_usd,
 spent_usd, resets_at, blocks_extraction, message}`, `status` one of `off`,
 `no_cap_set`, `under_cap`, `reached`, `unreadable`). The fleet route adds the first
-two per connection and `facts_spend_cap` at the top level. A pass report adds
+three per connection and `facts_spend_cap` at the top level. A pass report adds
 `docs_submitted`, `document_limit` and `documents_left`, and `interrupted_reason`
 can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
 (`{documents, new_types, estimated_cost_usd, cost_basis, message}`, or absent or
