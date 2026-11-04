@@ -55,7 +55,7 @@ def code_challenge_for(verifier: str) -> str:
 def issuer_mismatch_message(expected: str, got: str | None) -> str:
     if not got:
         return (
-            f"the server did not identify itself in the sign-in callback, so the sign-in was refused; "
+            "the server did not identify itself in the sign-in callback, so the sign-in was refused; "
             f"expected {expected}. The server is older than this CLI or is not an Agnes server: "
             "ask its administrator to update it, or use the manual token fallback"
         )
@@ -90,7 +90,7 @@ def capture_code_via_browser(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):  # noqa: N802 (stdlib casing)
+        def do_GET(self):
             parsed = urlparse(self.path)
             if parsed.path != "/callback":
                 self._respond(204, b"")
