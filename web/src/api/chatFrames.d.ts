@@ -629,6 +629,11 @@ export interface components {
             /** Content */
             content: string;
             /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
              * Message Id
              * @default null
              */
@@ -638,6 +643,11 @@ export interface components {
              * @default null
              */
             sender_email?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

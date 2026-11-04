@@ -1444,6 +1444,18 @@
             "title": "Content",
             "type": "string"
           },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
           "message_id": {
             "anyOf": [
               {
@@ -1467,6 +1479,18 @@
             ],
             "default": null,
             "title": "Sender Email"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
           },
           "type": {
             "const": "user_msg",

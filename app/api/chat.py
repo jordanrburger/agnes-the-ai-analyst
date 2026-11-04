@@ -4641,7 +4641,7 @@ async def _deliver_user_msg(
                     message_id=message_id,
                     client_msg_id=client_msg_id,
                 )
-            except Exception:  # noqa: BLE001 — a display echo must never fail the submit
+            except Exception:
                 logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.

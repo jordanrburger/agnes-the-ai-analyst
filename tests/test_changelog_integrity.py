@@ -69,8 +69,9 @@ from pathlib import Path
 
 import pytest
 
+from app.documentation import ANCHOR_RE
 from app.markdown_render import render_safe
-from app.whats_new import _ANCHOR_RE, _routable
+from app.whats_new import _routable
 from scripts.release_cut import (
     FRAGMENTS_DIR,
     DuplicateHeadingError,
@@ -400,9 +401,7 @@ def test_live_unreleased_bullets_are_parsed_where_they_exist(changelog_text: str
     there is not. Line numbers must land inside the section.
     """
     start, end = _unreleased_bounds(changelog_text)
-    raw_bullet_lines = [
-        line for line in changelog_text.splitlines()[start:end] if line.startswith(("- ", "* "))
-    ]
+    raw_bullet_lines = [line for line in changelog_text.splitlines()[start:end] if line.startswith(("- ", "* "))]
     blocks = _unreleased_bullet_blocks(changelog_text)
     if raw_bullet_lines:
         assert blocks, (
@@ -804,7 +803,7 @@ def test_fragments_link_only_to_urls_or_in_app_paths() -> None:
     dead = [
         f"{name}: {m['href']}"
         for name, text in _live_fragments().items()
-        for m in _ANCHOR_RE.finditer(render_safe(text))
+        for m in ANCHOR_RE.finditer(render_safe(text))
         if not _routable(m["href"])
     ]
     assert not dead, (
