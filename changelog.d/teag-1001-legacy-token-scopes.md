@@ -12,8 +12,8 @@
   30-minute preview grant, or a person's `telemetry` claim with an expiry, is
   refused the same way, and any other claim on such a token keeps working as
   before, as its owner. A token, data-app viewer token, artifact reader
-  credential or agent file link minted from a token whose stored scope is
-  refused is refused too. Service-account
+  credential or agent file link minted from a token whose stored scope is not
+  `general`, `bootstrap-analyst` or `telemetry` is refused too. Service-account
   `telemetry` tokens keep working with or without an expiry, as do tokens from
   `POST /auth/tokens/telemetry` (`agnes telemetry enable`). The rows are not
   revoked or deleted: they stay on the tokens pages and in the audit log, and
