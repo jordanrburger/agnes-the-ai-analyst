@@ -3377,7 +3377,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "A lesson naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. Off by default.",
         "control": "toggle",
     },
