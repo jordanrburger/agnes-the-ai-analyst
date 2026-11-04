@@ -427,13 +427,14 @@ def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
 
 
 def _outside_code_spans(markdown: str, fn: Callable[[str], str]) -> str:
-    out: list[str] = []
-    pos = 0
-    for m in _CODE_SPAN_RE.finditer(markdown):
-        out += [fn(markdown[pos : m.start()]), m.group(0)]
-        pos = m.end()
-    out.append(fn(markdown[pos:]))
-    return "".join(out)
+    spans: list[str] = []
+
+    def _mask(m: re.Match[str]) -> str:
+        spans.append(m.group(0))
+        return f"\x00{len(spans) - 1}\x00"
+
+    masked = _CODE_SPAN_RE.sub(_mask, markdown.replace("\x00", "�"))
+    return re.sub("\x00([0-9]+)\x00", lambda m: spans[int(m.group(1))], fn(masked))
 
 
 def live_slugs() -> set[str]:
