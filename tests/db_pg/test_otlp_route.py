@@ -519,6 +519,16 @@ def test_a_full_inbox_reads_the_pending_total_once_per_interval_and_again_after_
     assert len(reads) == 2
 
 
+def test_a_process_without_a_recent_total_refuses_while_another_thread_reads(monkeypatch, otlp_client):
+    from src.session_telemetry import inbox
+
+    monkeypatch.setattr(inbox, "_pending", 0)
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+    with inbox._pending_read:
+        assert inbox.inbox_is_full(1) is True
+    assert inbox.inbox_is_full(1) is False
+
+
 def test_a_shared_token_batch_resolves_its_owner_on_one_connection(otlp_client, pg_engine):
     from src.repositories import client_sessions_repo, users_repo
     from src.session_telemetry.ingest import ingest

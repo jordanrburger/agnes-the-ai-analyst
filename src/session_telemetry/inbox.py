@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from src.db_pg import bounded_statements
 from src.db_transient import is_transient_db_error
 from src.repositories import otlp_inbox_repo, users_repo
 from src.repositories.otlp_inbox_pg import InboxRow
@@ -23,6 +24,8 @@ TRANSIENT_ERRORS = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 _FULL_CHECK_SECONDS = 2.0
 _NEAR_CAP_CHECK_SECONDS = 0.25
+_PENDING_READ_TIMEOUT_MS = 2000
+_PENDING_TRUSTED_SECONDS = 5.0
 _NEAR_CAP_BYTES = 64 * 1024 * 1024
 _pending_checked_at = float("-inf")
 _pending = 0
@@ -77,7 +80,8 @@ def _read_pending() -> None:
     if not _pending_read.acquire(blocking=False):
         return
     try:
-        _pending = otlp_inbox_repo().pending_bytes()
+        with bounded_statements(_PENDING_READ_TIMEOUT_MS):
+            _pending = otlp_inbox_repo().pending_bytes()
         _pending_checked_at = time.monotonic()
     finally:
         _pending_read.release()
@@ -88,6 +92,8 @@ def inbox_is_full(incoming: int = 0) -> bool:
     check_every = min(_FULL_CHECK_SECONDS, _NEAR_CAP_CHECK_SECONDS) if near_cap else _FULL_CHECK_SECONDS
     if time.monotonic() - _pending_checked_at >= check_every:
         _read_pending()
+    if time.monotonic() - _pending_checked_at >= _PENDING_TRUSTED_SECONDS:
+        return True
     return _pending + incoming > MAX_PENDING_BYTES
 
 
