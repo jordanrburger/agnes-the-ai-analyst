@@ -110,7 +110,7 @@ export function useReviewItems() {
           sub: d.review === 'out_of_date' ? 'Out of date' : 'Not reviewed',
           href:
             d.kind === 'metric'
-              ? d.href.replace('/knowledge/definitions/metric/', '/metric-catalog/')
+              ? d.href
               : `/knowledge/definitions?sel=${encodeURIComponent(d.key)}`,
           action: 'Review',
           mark: 'you',
