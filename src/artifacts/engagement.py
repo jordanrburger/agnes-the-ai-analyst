@@ -41,11 +41,17 @@ def settings() -> dict[str, int]:
     """``artifacts.engagement.*``, read on every call."""
     from app.instance_config import get_value
 
-    values: dict[str, int] = {}
-    for key, default in _DEFAULTS.items():
-        raw = get_value("artifacts", "engagement", key, default=default)
-        values[key] = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else default
-    return values
+    configured = {
+        "idle_seconds": get_value("artifacts", "engagement", "idle_seconds", default=None),
+        "report_seconds": get_value("artifacts", "engagement", "report_seconds", default=None),
+        "close_minutes": get_value("artifacts", "engagement", "close_minutes", default=None),
+        "min_active_seconds": get_value("artifacts", "engagement", "min_active_seconds", default=None),
+        "max_new_visits_per_hour": get_value("artifacts", "engagement", "max_new_visits_per_hour", default=None),
+    }
+    return {
+        key: raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else _DEFAULTS[key]
+        for key, raw in configured.items()
+    }
 
 
 def link_open(artifact: dict) -> bool:
