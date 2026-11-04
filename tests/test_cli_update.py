@@ -130,6 +130,27 @@ def test_marketplace_bootstraps_when_clone_missing(monkeypatch, tmp_path):
     assert report[0]["status"] == "bootstrapped"
 
 
+def test_marketplace_bootstrap_failure_keeps_the_closing_line_of_a_long_git_error(monkeypatch, tmp_path):
+    import cli.commands.refresh_marketplace as rm
+
+    use_clone(monkeypatch, tmp_path / "nope" / "marketplace")
+    git_error = (
+        f"Cloning into '/home/user/{'deep/' * 40}marketplace'...\n"
+        "remote: blocked by edge allowlist\n"
+        "fatal: unable to access 'https://agnes.test/marketplace.git/': The requested URL returned error: 403"
+    )
+
+    def fake_refresh(*, check, bootstrap):
+        typer.echo(git_error, err=True)
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
+    report: list[dict] = []
+    upd._step_marketplace(report=report, quiet=True)
+    assert report[0]["status"] == "error"
+    assert report[0]["detail"].endswith("marketplace.git/': The requested URL returned error: 403")
+
+
 def test_step_marketplace_quiet_swallows_refresh_stdout(monkeypatch, tmp_path, capsys):
     """Under quiet (the --json / SessionStart-hook path), refresh_marketplace's
     progress output must NOT reach stdout — otherwise it corrupts the --json
