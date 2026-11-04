@@ -119,7 +119,7 @@ class ArtifactAssetsPgRepository:
                     self._lease(conn, artifact_id, sha256, holder, now + timedelta(seconds=lease_ttl_s))
                     if existing["unused_since"] is not None:
                         conn.execute(
-                            text(
+                            sa.text(
                                 "UPDATE artifact_assets SET unused_since = :now "
                                 "WHERE artifact_id = :artifact AND sha256 = :sha"
                             ),
