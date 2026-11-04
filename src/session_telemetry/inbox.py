@@ -35,6 +35,10 @@ class InboxFull(Exception):
     pass
 
 
+class PendingReadTimeout(OSError):
+    pass
+
+
 class BatchTooLarge(UndecodableBatch):
     pass
 
@@ -77,13 +81,14 @@ def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
 def _read_pending(check_every: float) -> None:
     global _pending, _pending_checked_at
     if not _pending_read.acquire(timeout=_PENDING_READ_TIMEOUT_MS / 1000):
-        raise TimeoutError("another thread is still reading the pending total")
+        raise PendingReadTimeout("another thread is still reading the pending total")
     try:
         if time.monotonic() - _pending_checked_at < check_every:
             return
+        started = time.monotonic()
         with bounded_statements(_PENDING_READ_TIMEOUT_MS):
             _pending = otlp_inbox_repo().pending_bytes()
-        _pending_checked_at = time.monotonic()
+        _pending_checked_at = started
     finally:
         _pending_read.release()
 
