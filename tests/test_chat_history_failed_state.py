@@ -82,6 +82,7 @@ def _enable_chat(web_client, monkeypatch):
 
 
 class TestRailMarkup:
+    @pytest.mark.usefixtures("server_rail")
     def test_rail_renders_a_hidden_failed_state_beside_the_empty_state(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         html = web_client.get("/library", cookies=admin_cookie).text
@@ -95,6 +96,7 @@ class TestRailMarkup:
         assert "state-panel--danger" in failed_tag
         assert "state-panel--neutral" not in failed_tag
 
+    @pytest.mark.usefixtures("server_rail")
     def test_failed_state_offers_a_retry_action(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         html = web_client.get("/library", cookies=admin_cookie).text

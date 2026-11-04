@@ -143,6 +143,17 @@ def test_agent_create_list_patch_delete_roundtrip(seeded_app):
     assert c.get(f"/api/v1/agents/{a['id']}", headers=_auth(tok)).status_code == 404
 
 
+def test_direct_user_grants_are_refused_for_a_non_artifact_type(seeded_app):
+    agent = _create_agent(seeded_app, seeded_app["admin_token"], name="No People Grants")
+    r = seeded_app["client"].put(
+        f"/api/sharing/agent/{agent['id']}",
+        json={"group_ids": [], "users": [{"email": "analyst1@example.com", "level": "read"}]},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "users_not_supported_for_resource_type"
+
+
 def test_agent_slug_collision_gets_suffix_not_conflict(seeded_app):
     """Two agents may share a name — duplicates are ordinary for user-named
     things, so the second gets `-2` rather than a 409."""

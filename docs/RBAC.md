@@ -495,9 +495,9 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one) and `GET /api/v2/schema/{table_id}`
-with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line.
+unregistered one), and `GET /api/v2/schema/{table_id}` and
+`GET /api/v2/sample/{table_id}` with the MCP `schema` and `describe` tools and
+`agnes schema` (403 "not in your stack", 404 not found) draw the same line.
 
 Collections do not. A collection's slug is built from its name, and a folder
 is often named after a client, so confirming that a slug exists can disclose
@@ -511,6 +511,16 @@ open a collection but is neither its owner nor an admin keeps `PATCH` and
 `DELETE`'s 403 `collection_not_owned`. A non-admin who opens
 `/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
 when they can read the package.
+
+A metric draws the same line without naming its tables:
+`GET /api/metrics/{metric_id}` and `GET /api/chat/citation` with `kind=metric`
+answer 403 "Metric '<id>' reads data that is not shared with you" when the
+caller cannot read one of the metric's tables, and 404 (or `status: missing`)
+for an unknown metric. The metric approval routes refuse anyone but the
+metric's owner or an admin with 403 `approval_forbidden` first; an owner or
+admin who cannot read one of the tables gets the same metric sentence. The
+detail names only the metric id the caller sent, never the backing table,
+which the caller did not ask about and the metric list hides from them.
 
 `POST /api/query`, `/api/data/{table_id}/check-access`,
 `/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the

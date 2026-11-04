@@ -25,6 +25,7 @@ import {
   wakeStateText,
 } from './format'
 import { pluralize } from '../../patterns/pluralize'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export function agentHeader(
   status: AgentStatus,
@@ -67,7 +68,7 @@ export function agentNotes(status: AgentStatus) {
 }
 
 function usd(amount: number): string {
-  return amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`
+  return amount > 0 && amount < 0.01 ? 'under $0.01' : formatUsd(amount)
 }
 
 function statusFacts(status: AgentStatus): Fact[] {

@@ -965,6 +965,14 @@ def import_token(
         typer.echo("No token given.", err=True)
         raise typer.Exit(1)
 
+    resolved_email = email
+    try:
+        payload = pyjwt.decode(token, options={"verify_signature": False})
+        resolved_email = resolved_email or payload.get("email")
+    except Exception as e:
+        typer.echo(f"Could not decode token as JWT: {e}", err=True)
+        raise typer.Exit(1)
+
     # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
         save_config({"server": server})
@@ -978,15 +986,6 @@ def import_token(
                 err=True,
             )
             raise typer.Exit(1)
-
-    # 2) Decode JWT without signature verification — we only need the claims.
-    resolved_email = email
-    try:
-        payload = pyjwt.decode(token, options={"verify_signature": False})
-        resolved_email = resolved_email or payload.get("email")
-    except Exception as e:
-        typer.echo(f"Could not decode token as JWT: {e}", err=True)
-        raise typer.Exit(1)
 
     # 3) Server-side verification. The server has no dedicated /auth/me — we
     #    use /api/catalog/tables which is the lightest endpoint that every

@@ -87,7 +87,7 @@ from app.auth.dependencies import (
     request_credential_lineage_claims,
 )
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
+from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, DATA_APP_PREVIEW_TOKEN_TTL_S, PARENT_TOKEN_ID_CLAIM
 from app.auth.public_url import cookie_secure
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.resource_types import ResourceType
@@ -1695,7 +1695,7 @@ class SlugNotCookieSafeError(ValueError):
 # Q4 (spec §7/§11): 30-minute default TTL, renewed on every
 # `agnes_data_app_preview` call, hard-capped by SessionEnd's best-effort
 # revoke (`revoke_preview_tokens_for_user`, called from `app/chat/manager.py`).
-_PREVIEW_TOKEN_TTL_S = 1800
+_PREVIEW_TOKEN_TTL_S = DATA_APP_PREVIEW_TOKEN_TTL_S
 
 
 def _preview_claims(

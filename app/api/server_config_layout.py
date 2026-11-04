@@ -2208,6 +2208,15 @@ FIELDS: dict[str, _Field] = {
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
+    "features.home_credential_connection_link": {
+        "label": "Open the exact connection from Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "When a number on Home fails because someone's own account is not connected to its "
+        "data source, Connect your account opens that connection instead of the whole list.",
+        "control": "toggle",
+    },
     "features.new_look": {
         "label": "New look",
         "area": "look",
@@ -2707,7 +2716,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Navigation & home",
         "tier": "advanced",
         "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. Off by default, which keeps the menu as it is today.",
+        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",

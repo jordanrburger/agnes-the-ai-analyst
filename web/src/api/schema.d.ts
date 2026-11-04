@@ -17905,9 +17905,12 @@ export interface paths {
         post?: never;
         /**
          * Delete Collection
-         * @description Soft-delete a collection (owner or admin).
+         * @description Soft-delete a collection (owner, or an admin on a full-surface credential).
          *
-         *     The creator can delete their own upload; admins can delete any. Sets
+         *     The creator can delete their own upload. An admin needs a full-surface
+         *     credential (browser session, regular personal access token or
+         *     ``agnes init --as-admin``); on a narrowed credential (``surface='stack'``)
+         *     another person's collection is refused with 403 ``collection_not_owned``. Sets
          *     ``deleted_at``; the collection becomes invisible on GET list and
          *     returns 404 on entity-scoped reads. Derived table_registry rows, parquets,
          *     and extract.duckdb views are purged synchronously (they are regenerable from
@@ -17919,7 +17922,8 @@ export interface paths {
         head?: never;
         /**
          * Update Collection
-         * @description Rename a collection or change its description/slug (owner or admin).
+         * @description Rename a collection or change its description/slug (owner, or an admin
+         *     on a full-surface credential).
          *
          *     The gate is deliberately OWNER-OR-ADMIN rather than
          *     ``require_collection_access``: a group grant conveys READ access, and a
@@ -25622,9 +25626,9 @@ export interface paths {
          * Get Metric
          * @description Get a single metric definition by ID.
          *
-         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the
-         *     standard ``table_not_in_stack_message``) if it exists but the caller
-         *     lacks access to (any of) its table(s).
+         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403
+         *     (``metric_not_shared_message``, naming only the metric id) if it exists
+         *     but the caller lacks access to (any of) its table(s).
          */
         get: operations["get_metric_api_metrics__metric_id__get"];
         put?: never;
@@ -26429,8 +26433,8 @@ export interface paths {
          *     Stateless like ``entity_builder`` — a model has no row until *Save*
          *     (``POST /api/semantic-models/apply``), so the draft travels in the
          *     request and nothing here reads or writes ``semantic_models``. Open to
-         *     anyone signed in: an admin's eventual Save publishes, anyone else's
-         *     queues for review, but drafting is not itself gated on that.
+         *     an admin, and to anyone else signed in only while the Studio is on
+         *     (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
          */
         post: operations["semantic_model_builder_turn_api_semantic_models_builder_turn_post"];
         delete?: never;
@@ -38558,6 +38562,35 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** AgentResponseFailureDetail */
+        AgentResponseFailureDetail: {
+            /** Cap */
+            cap?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Sessions */
+            sessions?: string[] | null;
+        };
+        /** AgentResponseFailureOut */
+        AgentResponseFailureOut: {
+            /** Code */
+            code?: string | null;
+            detail?: components["schemas"]["AgentResponseFailureDetail"] | null;
+            /** Message */
+            message?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** AgentResponseRequest */
         AgentResponseRequest: {
             /**
@@ -40450,6 +40483,19 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /** ArtifactErrorConnection */
+        ArtifactErrorConnection: {
+            /**
+             * Key
+             * @description The source connection to connect, as Settings → Connections names it.
+             */
+            key: string;
+            /**
+             * Label
+             * @description The connection's display name.
+             */
+            label: string;
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -41413,6 +41459,8 @@ export interface components {
             description?: string | null;
             /** Error */
             error?: string | null;
+            /** @description Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired). */
+            error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             /** Mode */
             mode: string;
             /** Name */
@@ -42690,6 +42738,8 @@ export interface components {
              * @default false
              */
             lint_only: boolean;
+            /** Name */
+            name?: string | null;
             /** Type */
             type: string;
         };
@@ -54544,6 +54594,11 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
+            /**
+             * Credential Connection Link
+             * @default false
+             */
+            credential_connection_link: boolean;
         };
         /** HomePin */
         HomePin: {
@@ -69873,7 +69928,7 @@ export interface components {
             remove_group_ids?: string[] | null;
             /**
              * Users
-             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
@@ -143244,6 +143299,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
+                };
+            };
+            /** @description The turn failed with nothing answered, such as an engine error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResponseFailureOut"];
                 };
             };
         };

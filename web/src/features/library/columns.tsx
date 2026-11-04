@@ -427,6 +427,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
 
 const AGENTS_COLUMN_WIDTH = '160px'
 
+const shownOnly = (covered: ReadonlySet<string>, shown: ReadonlySet<string>) =>
+  new Set([...covered].filter((key) => shown.has(key)))
+
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
     const field = FIELD_COLUMNS[key as FieldId]
@@ -438,7 +441,9 @@ export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
       id: 'name',
       header: 'Name',
       className: 'tw:w-full',
-      cell: (entry) => <NameCell entry={entry} ctx={ctx} covered={covered} />,
+      cell: (entry, shown) => (
+        <NameCell entry={entry} ctx={ctx} covered={shownOnly(covered, shown)} />
+      ),
     },
   ]
   for (const key of FIELD_ORDER) {

@@ -2,13 +2,10 @@ import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 
 export function fmtSize(bytes: number | null | undefined): string {
-  if (bytes == null || bytes === 0) return '—'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB'
-  return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB'
+  return bytes == null || bytes === 0 ? '—' : formatBytes(bytes)
 }
 
 const REFRESH_MODE_LABEL: Record<string, string> = {
@@ -96,7 +93,7 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'rows',
     header: 'Rows',
-    cell: (row) => (row.rows != null ? Number(row.rows).toLocaleString() : '—'),
+    cell: (row) => (row.rows != null ? formatNumber(Number(row.rows)) : '—'),
   },
   {
     id: 'size',

@@ -62,6 +62,7 @@ from src.marketplace_filter import (
     curated_prefixed_name,
     everyone_required_plugin_keys,
     granted_plugin_keys,
+    granted_store_entity_keys,
     is_unserved_path,
     plugin_hidden_on_this_instance,
     required_plugin_keys,
@@ -77,6 +78,12 @@ from src.marketplace_urls import internal_asset_url, mirrored_url
 from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
+
+
+def _listed_store_installs(conn: duckdb.DuckDBPyConnection, user_id: str) -> list[dict]:
+    return user_store_installs_repo().list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+
+
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
 OWNER_TODO_PLACEHOLDER = "owner_todo"
@@ -1007,7 +1014,7 @@ async def _browse_items(
         verification_state=verification_states,
     )
     flea_stats = reports_repo().invocation_stats("flea")
-    installed_set = {row["id"] for row in user_store_installs_repo().list_for_user(user["id"])}
+    installed_set = {row["id"] for row in _listed_store_installs(conn, user["id"])}
     flea_users_display = _load_users_display((r["owner_user_id"] for r in flea_rows))
     flea_items = [
         _flea_to_item(
@@ -1149,7 +1156,7 @@ async def list_items(
         )
 
     if tab == "flea":
-        installed_set = {row["id"] for row in user_store_installs_repo().list_for_user(user["id"])}
+        installed_set = {row["id"] for row in _listed_store_installs(conn, user["id"])}
         # Visibility filter: non-admin sees approved + their own
         # non-approved (so submitters spot what's still under review
         # in their own grid). Admin sees everything except soft-deleted
@@ -1274,7 +1281,7 @@ async def list_items(
             )
         )
 
-    flea_installs = user_store_installs_repo().list_for_user(user["id"])
+    flea_installs = _listed_store_installs(conn, user["id"])
     flea_installed_set = {row["id"] for row in flea_installs}
     flea_users_display = _load_users_display(
         (row["owner_user_id"] for row in flea_installs),
@@ -1395,7 +1402,7 @@ async def list_categories(
                         continue
                     cat = (p["raw"].get("category") or "").strip() or "Other"
                     counts[cat] = counts.get(cat, 0) + 1
-            for row in user_store_installs_repo().list_for_user(user["id"]):
+            for row in _listed_store_installs(conn, user["id"]):
                 if type and row.get("type") != type:
                     continue
                 cat = (row.get("category") or "").strip() or "Other"

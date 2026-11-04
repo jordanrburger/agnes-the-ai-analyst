@@ -540,17 +540,21 @@ describe('personalSuggestions', () => {
   })
 
   it('words a number question the way a person would ask it', () => {
-    expect(numberQuestion('Revenue this month', '8.0% vs previous', 'up')).toBe(
+    expect(numberQuestion('Revenue this month', { size: { amount: 8, unit: '%' } }, 'up')).toBe(
       'Why did revenue this month go up 8%?',
     )
-    expect(numberQuestion('Gross margin', '0.7 pt vs previous period', 'up')).toBe(
+    expect(numberQuestion('Gross margin', { size: { amount: 0.7, unit: 'pt' } }, 'up')).toBe(
       'Why did gross margin go up 0.7 pt?',
     )
-    expect(numberQuestion('Invoices sent vs target', '14% under target', 'down')).toBe(
-      'Why did invoices sent come in 14% under target?',
-    )
-    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why did MRR go down?')
-    expect(numberQuestion('Your questions', '210% vs previous', 'up')).toBe(
+    expect(
+      numberQuestion(
+        'Invoices sent vs target',
+        { against: 'target', size: { amount: 14, unit: '%' } },
+        'down',
+      ),
+    ).toBe('Why did invoices sent come in 14% under target?')
+    expect(numberQuestion('MRR', {}, 'down')).toBe('Why did MRR go down?')
+    expect(numberQuestion('Your questions', { size: { amount: 210, unit: '%' } }, 'up')).toBe(
       'Why did your questions go up 210%?',
     )
   })
@@ -620,7 +624,13 @@ describe('figureChange', () => {
         fig('4 invoices became overdue (31,200 EUR).'),
         fig('3 invoices became overdue (22,800 EUR).'),
       ),
-    ).toEqual({ movement: 'up', tone: 'neutral', text: '37% vs last report', short: '+37%' })
+    ).toMatchObject({
+      movement: 'up',
+      tone: 'neutral',
+      text: '37% vs last report',
+      short: '+37%',
+      size: { unit: '%' },
+    })
     expect(figureChange(fig('Margin is 31,200 EUR.'), fig('Churn is 4%.'))).toBeUndefined()
     expect(figureChange(fig('14 open tickets.'), { headline: null, figure: null })).toBeUndefined()
   })

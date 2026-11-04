@@ -51,6 +51,7 @@ import {
   type KnowledgeOverview,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -61,8 +62,6 @@ const FACET_OF_TYPE: Record<string, FacetParam> = {
 
 const COLLAPSED_KEY = 'library-knowledge-map-collapsed'
 const STALE_MS = 5 * 60_000
-
-const fmt = new Intl.NumberFormat()
 
 export interface KnowledgeFolder {
   name: string
@@ -112,7 +111,7 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 type Knowledge = ReturnType<typeof useKnowledge>
 
 const summary = (overview: KnowledgeOverview) =>
-  `${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read.`
+  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the documents you can read.`
 
 const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview

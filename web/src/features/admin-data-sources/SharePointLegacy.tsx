@@ -29,6 +29,7 @@ import {
   type SplitPlanView,
 } from './spLegacy'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -263,7 +264,7 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
               site, or use Consolidate or Merge back for a site already split.
             </Note>
           )}
-          <p>{`Total documents across all folders: ${plan.total.toLocaleString()}`}</p>
+          <p>{`Total documents across all folders: ${formatNumber(plan.total)}`}</p>
           {plan.collection && <p>{plan.collection}</p>}
           {loose && <Note tone="warn">{loose}</Note>}
           {plan.parts.length > 0 && (

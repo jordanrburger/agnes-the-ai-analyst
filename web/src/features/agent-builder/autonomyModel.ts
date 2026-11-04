@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import type { StatusTone } from '../../patterns/statusWords'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 
 export type Trigger = components['schemas']['TriggerOut']
 export type TriggerWithSecret = components['schemas']['TriggerWithSecretOut']
@@ -136,7 +137,7 @@ export function formatCost(value: number | string | null | undefined): string {
   if (value == null) return ''
   const n = Number(value)
   if (!Number.isFinite(n)) return ''
-  return `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`
+  return formatUsd(n, n < 0.01 && n > 0 ? 4 : 2)
 }
 
 export function addChips(list: readonly string[], draft: string): string[] {
@@ -644,8 +645,8 @@ export function parseAgentFacts(raw: unknown): AgentFacts {
   }
 }
 
-const usd = (n: number): string => `$${n.toFixed(2)}`
-const tokens = (n: number): string => n.toLocaleString('en-US')
+const usd = (n: number): string => formatUsd(n)
+const tokens = (n: number): string => formatNumber(n)
 
 export const dailyCap = (limits: DailyLimit | null | undefined): number => {
   const cap = Number(limits?.daily_cap_usd)

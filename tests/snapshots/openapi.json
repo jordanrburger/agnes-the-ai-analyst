@@ -6431,6 +6431,142 @@
         "title": "AgentRef",
         "type": "object"
       },
+      "AgentResponseFailureDetail": {
+        "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          }
+        },
+        "title": "AgentResponseFailureDetail",
+        "type": "object"
+      },
+      "AgentResponseFailureOut": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentResponseFailureDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "title": "AgentResponseFailureOut",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -12556,6 +12692,26 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactErrorConnection": {
+        "properties": {
+          "key": {
+            "description": "The source connection to connect, as Settings \u2192 Connections names it.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "The connection's display name.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ArtifactErrorConnection",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -16254,6 +16410,17 @@
               }
             ],
             "title": "Error"
+          },
+          "error_connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactErrorConnection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
           "mode": {
             "title": "Mode",
@@ -20595,6 +20762,17 @@
             "default": false,
             "title": "Lint Only",
             "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "type": {
             "title": "Type",
@@ -34144,6 +34322,8 @@
             "title": "Description"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           }
@@ -35087,10 +35267,14 @@
       "CreateUserRequest": {
         "properties": {
           "email": {
+            "maxLength": 320,
+            "minLength": 1,
             "title": "Email",
             "type": "string"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -55072,6 +55256,11 @@
           },
           "artifacts": {
             "title": "Artifacts",
+            "type": "boolean"
+          },
+          "credential_connection_link": {
+            "default": false,
+            "title": "Credential Connection Link",
             "type": "boolean"
           }
         },
@@ -98273,7 +98462,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.",
+            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.",
             "title": "Users"
           }
         },
@@ -179260,7 +179449,7 @@
     },
     "/api/collections/{collection_id}": {
       "delete": {
-        "description": "Soft-delete a collection (owner or admin).\n\nThe creator can delete their own upload; admins can delete any. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
+        "description": "Soft-delete a collection (owner, or an admin on a full-surface credential).\n\nThe creator can delete their own upload. An admin needs a full-surface\ncredential (browser session, regular personal access token or\n``agnes init --as-admin``); on a narrowed credential (``surface='stack'``)\nanother person's collection is refused with 403 ``collection_not_owned``. Sets\n``deleted_at``; the collection becomes invisible on GET list and\nreturns 404 on entity-scoped reads. Derived table_registry rows, parquets,\nand extract.duckdb views are purged synchronously (they are regenerable from\nthe uploaded files; soft-delete of the collection is treated as hard-delete\nfor the derived rows).",
         "operationId": "delete_collection_api_collections__collection_id__delete",
         "parameters": [
           {
@@ -179377,7 +179566,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a collection or change its description/slug (owner or admin).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
+        "description": "Rename a collection or change its description/slug (owner, or an admin\non a full-surface credential).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
         "operationId": "update_collection_api_collections__collection_id__patch",
         "parameters": [
           {
@@ -203627,7 +203816,7 @@
     },
     "/api/metrics/{metric_id}": {
       "get": {
-        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the\nstandard ``table_not_in_stack_message``) if it exists but the caller\nlacks access to (any of) its table(s).",
+        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403\n(``metric_not_shared_message``, naming only the metric id) if it exists\nbut the caller lacks access to (any of) its table(s).",
         "operationId": "get_metric_api_metrics__metric_id__get",
         "parameters": [
           {
@@ -205872,7 +206061,7 @@
     },
     "/api/semantic-models/builder/turn": {
       "post": {
-        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nanyone signed in: an admin's eventual Save publishes, anyone else's\nqueues for review, but drafting is not itself gated on that.",
+        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nan admin, and to anyone else signed in only while the Studio is on\n(``403 studio_disabled`` otherwise), the same gate as queueing a Save.",
         "operationId": "semantic_model_builder_turn_api_semantic_models_builder_turn_post",
         "parameters": [
           {
@@ -219510,6 +219699,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The turn failed with nothing answered, such as an engine error"
           }
         },
         "summary": "Create Agent Response",

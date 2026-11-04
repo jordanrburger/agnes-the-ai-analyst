@@ -145,6 +145,20 @@ class TestAGrantIsAccess:
         # what proves the set is what did it.
         assert user_store_installs_repo().list_for_user(mid) == []
 
+    def test_adding_it_from_the_library_reads_back_as_added(self, client):
+        aid, admin = _user(client, "root8@x.com", admin=True)
+        mid, member = _user(client, "member8@x.com")
+        eid = _private_entity(client, admin)
+        gid = _group_with(client, admin, f"{mid}@x.com")
+        _grant(client, admin, gid, eid)
+
+        r = client.post(f"/api/library/skill/{eid}/membership", cookies=member)
+        assert r.status_code == 201, r.text
+        assert r.json()["row"]["access"]["member"] is True, r.text
+
+        mine = client.get("/api/marketplace/items", params={"tab": "my"}, cookies=member).json()
+        assert f"flea-{eid}" in [i["id"] for i in mine["items"]], mine
+
 
 class TestAGrantIsNotAnOverride:
     def test_a_blocked_bundle_stays_unreachable(self, client):

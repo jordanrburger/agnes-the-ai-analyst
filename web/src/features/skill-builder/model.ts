@@ -1,6 +1,7 @@
 import { sharingLabel } from '../../patterns/sharing'
 import { TYPES, type BuilderType } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { formatBytes } from '../../patterns/numberFormat'
 
 export const NAME_RE = /^[a-z][a-z0-9-]{0,63}$/
 export const MAX_BUNDLE_BYTES = 10 * 1024 * 1024
@@ -169,20 +170,13 @@ export function publishBlocker(subject: Subject): string {
   return listWords(want)
 }
 
-export function fmtSize(bytes: number): string {
-  const n = (value: number) => value.toFixed(1).replace(/\.0$/, '')
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${n(bytes / 1024)} KB`
-  return `${n(bytes / (1024 * 1024))} MB`
-}
-
 export function bodyStats({ type, draft, bundle }: Omit<Subject, 'floors'>): string {
   if (TYPES[type].source === 'bundle') {
     if (draft.plugin_source === 'library') {
       const count = draft.components.length
       return count ? pluralize(count, 'item') : 'none yet'
     }
-    return bundle ? fmtSize(bundle.size) : 'no bundle yet'
+    return bundle ? formatBytes(bundle.size) : 'no bundle yet'
   }
   const text = trimmed(draft.body)
   if (!text) return '—'

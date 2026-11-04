@@ -8420,6 +8420,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admins can also pin the instance-wide ones. Needs Home on."
             ),
         },
+        "home_credential_connection_link": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_credential_connection_link", False),
+            "hint": (
+                "When a number on Home fails because the person's own account is not connected "
+                "to its data source, Connect your account opens that one connection instead of "
+                "the whole Connections list. Needs Home on."
+            ),
+        },
         "library_knowledge_map": {
             "kind": "bool",
             "default": _flag_default("features", "library_knowledge_map", False),
@@ -8834,8 +8843,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("instance", "client_navigation", False),
             "hint": (
-                "Off by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Rollout switch for client-side navigation."
+                "On by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Off: the server draws them, as before. Rollout switch for "
+                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and

@@ -48,6 +48,7 @@ import { SuccessCell } from './overview'
 import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -150,7 +151,7 @@ function signalsPerConversation(node: TaxonomyNode): string {
   const health = node.health
   if (!health?.conversations) return '—'
   const total = Object.values(health.signals).reduce((sum, count) => sum + count, 0)
-  return (total / health.conversations).toFixed(1)
+  return formatNumber(total / health.conversations, { digits: 1, fixed: true })
 }
 
 export function trendText(node: TaxonomyNode): string {
@@ -418,6 +419,9 @@ export function TaxonomyActions({
       label: 'Refit Topics from scratch…',
       onSelect: () => setConfirming('refit'),
       disabled: !topics?.refit_available,
+      disabledReason: !topics
+        ? 'Loading topics…'
+        : (topics.refit_reason ?? 'Refit is not available.'),
     },
   ]
   return (
