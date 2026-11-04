@@ -166,6 +166,7 @@ class _Call:
         self._lock = threading.Lock()
         self._worker: _Worker | None = None
         self.closed = False
+        self.finished_at: float | None = None
 
     def attach(self, worker: _Worker) -> None:
         with self._lock:
@@ -344,6 +345,7 @@ def _receive(url: str, body: dict[str, Any], headers: dict[str, str], deadline: 
     try:
         return _read(url, body, headers, deadline, call)
     finally:
+        call.finished_at = time.monotonic()
         call.close()
         _SLOTS.release()
 
@@ -386,6 +388,12 @@ class PendingCall:
         self._future = future
         self._call = call
         self._cancelled = False
+        self._started = time.monotonic()
+
+    @property
+    def elapsed_ms(self) -> float | None:
+        finished = self._call.finished_at
+        return None if finished is None else (finished - self._started) * 1000
 
     def result(self, deadline: float) -> Any:
         try:
@@ -468,6 +476,10 @@ class PendingEmbedding:
 
     def cancel(self) -> None:
         self._call.cancel()
+
+    @property
+    def elapsed_ms(self) -> float | None:
+        return self._call.elapsed_ms
 
 
 def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) -> PendingEmbedding:
