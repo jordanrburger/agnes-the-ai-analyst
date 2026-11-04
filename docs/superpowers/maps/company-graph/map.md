@@ -48,8 +48,8 @@ each artifact publishes its entities and connections as part of publishing.
     ontology moved out of its plan on 3 Nov, so they are decided here (tickets 03,
     05). Ask it directly for evidence. Its state file holds customer names and
     figures that must not reach this repository.
-  - That coordinator also owns the question and the measure for exact answers from the graph, while this map owns
-    the tool build (ticket 14). Ownership was relayed from Jordan's ruling through the Company brain coordinator.
+  - Jordan ruled that the same coordinator owns exact answers from the graph, so it holds the question and the
+    measure. The tool's build ticket lives on this map (ticket 14), as the Company brain coordinator recommended.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
