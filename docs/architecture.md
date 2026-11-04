@@ -886,8 +886,14 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
   to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
   routes do not see them, including for admins.
 - Names follow the file through `node_alias_file_sources`, never the collection.
-- An admin keeps `unrestricted` and the fast paths only while every anchor collection
-  that exists answers "all".
+- An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
+  (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
+  only while every anchor collection that exists answers "all". A credential that is
+  narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- A `revealed` correction shows attributes but never the name of a source the reader
+  cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
+  document name in a conflict entry when the caller cannot read that document. Document
+  aliases on a revealed subject stay visible, as spec §4 and its S9 test pin.
 - Over `MAX_READABLE_ANCHORS` (10,000, the size the array form was timed at) a caller's
   anchored Claims are hidden and a warning is logged.
 

@@ -333,6 +333,32 @@ def test_a_failed_table_query_is_a_gap_not_a_refusal(anchored_matrix, monkeypatc
     assert [f.severity for f in parity] == [GAP], [f.line() for f in parity]
 
 
+def test_table_source_parity_over_the_real_query_route(anchored_matrix):
+    from leak_matrix import sweep_persona
+    from src.repositories import graph_repo, source_anchors_repo, table_registry_repo
+
+    am = anchored_matrix
+    table_registry_repo().register(id="parity_table", name="parity_table")
+    anchors = source_anchors_repo()
+    anchor = anchors.ensure_source_anchor(kind="table", source_id="parity_table", name="parity_table", source_hash="t1")
+    subject = anchors.ensure_source_node(
+        kind="table", source_id="parity_table", name="parity_table", corpus_file_id=anchor["corpus_file_id"]
+    )
+    graph_repo().add_claim(
+        fact_id=subject,
+        corpus_file_id=anchor["corpus_file_id"],
+        corpus_id=anchor["corpus_id"],
+        file_sha256="t1",
+        quote="table quote",
+    )
+    assert am["http"].get(f"/api/graph/{subject}/claims", headers=_bearer(am["analyst_token"])).status_code == 404
+    findings: list = []
+    entry = {"id": subject, "visible_to": [], "source": {"kind": "table", "id": "parity_table"}}
+    sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+    assert [f for f in findings if "source parity" in f.surface] == []
+    assert am["http"].get(f"/api/graph/{subject}/claims", headers=_bearer(am["admin_token"])).status_code == 200
+
+
 def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
     am = anchored_matrix
     corpus_id = am["anchor"]["corpus_id"]

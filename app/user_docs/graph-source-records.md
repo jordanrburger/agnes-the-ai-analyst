@@ -29,8 +29,13 @@ the artifact or the table the claim cites.
   Row-level policies do not apply to the graph.
 
 An admin's *revealed* correction on an entity still shows that entity to everyone,
-without the source's name or the quote. That holds only while the setting is
-on: with it off, these claims stay hidden even on a revealed entity.
+with its attributes. It never shows the name of a source the reader cannot open,
+or the quote: the entity appears under a name only if the reader can open a source
+that gave it one. That holds only while the setting is on: with it off, these
+claims stay hidden even on a revealed entity.
+
+An admin can correct an entity only if they can read its evidence. With super
+admin mode on, an admin who cannot open the artifact gets "not found".
 
 ## When it stays off
 

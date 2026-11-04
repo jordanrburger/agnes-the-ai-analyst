@@ -4730,10 +4730,8 @@ class GraphPgRepository:
                 for r in alias_rows:
                     display_name.setdefault(r["fact_id"], r["natural_key"])
 
-                # GLOBAL readable claims for the page's subjects — same rule
-                # search()'s counted_claims applies: a revealed subject counts
-                # every claim regardless of grants (quotes suppressed instead,
-                # not the count), everyone else counts only grant-visible ones.
+                # GLOBAL readable claims for the page's subjects, as in search():
+                # a revealed subject counts every claim, everyone else only readable ones.
                 claim_vis = scope.claim_visible("c")
                 claim_best_variant = scope.best_variant("c")
                 claim_revealed = scope.revealed_or("c.fact_id = ANY(:revealed_ids)", "c")
@@ -4753,6 +4751,7 @@ class GraphPgRepository:
                 }
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
+                readable_names = scope.readable_document_names(conn, revealed_ids)
 
                 claim_count: Dict[str, int] = {}
                 # subject_id -> attr key -> value's json key -> {"value", "docs": {(name, date), ...}}
@@ -4766,7 +4765,8 @@ class GraphPgRepository:
                         value_key = json.dumps(value, sort_keys=True)
                         bucket = attr_values.setdefault(fid, {}).setdefault(key, {})
                         entry = bucket.setdefault(value_key, {"value": value, "docs": set()})
-                        entry["docs"].add((r["filename"], doc_date))
+                        named = fid not in revealed_ids or (fid, r["filename"]) in readable_names
+                        entry["docs"].add((r["filename"] if named else "", doc_date))
 
                 for fid in page_ids:
                     is_revealed = revealed_by_id.get(fid, False)

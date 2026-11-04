@@ -253,6 +253,7 @@ class ResourceGrantsRepository:
         Raises ``duckdb.ConstraintException`` on duplicate
         (group_id, resource_type, resource_id) — caller surfaces as 409.
         """
+        refuse_anchor_grant(resource_type, resource_id)
         _refuse_caller_conn(conn)
         del scope  # accepted and dropped — see docstring
         _refuse_edit_level(resource_type, access_level)
@@ -361,6 +362,7 @@ class ResourceGrantsRepository:
         one, so here it is refused rather than silently ignored — dropping it
         would quietly lose the atomicity the caller asked for.
         """
+        refuse_anchor_grant(resource_type, resource_id)
         _refuse_caller_conn(conn)
         del scope  # accepted and dropped — see docstring
         grant_id = str(uuid4())

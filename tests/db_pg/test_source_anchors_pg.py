@@ -573,6 +573,158 @@ def test_switch_off_also_hides_anchored_claims_on_a_revealed_subject(repo):
     assert "Document name" in aliases
 
 
+def test_admin_without_reach_cannot_correct_or_read_a_private_artifacts_subject(repo, super_admin_on):
+    from fastapi import HTTPException
+
+    from app.api.graph import GraphCorrectionRequest, list_corrections, upsert_correction
+    from src.sharepoint_access.admin_surface import redact_ingest_runs
+
+    private = _artifact(OWNER, title="Acquisition of Northwind")
+    evidence = _evidence(repo, "artifact", private, name="Acquisition of Northwind", quote="secret")
+    super_admin_on(["someone-else@test.com"])
+    admin = _user(ADMIN, is_admin=True)
+
+    with pytest.raises(HTTPException) as refused:
+        upsert_correction(
+            "fact",
+            evidence["node"],
+            GraphCorrectionRequest(verdict="revealed", reason="x"),
+            user=admin,
+            scope=read_scope_for_user(admin),
+        )
+    assert refused.value.status_code == 404
+    assert not _visible(repo, read_scope_for_user(_user(READER)), evidence["node"])
+
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=evidence["node"],
+        natural_keys={"aliases": ["Acquisition of Northwind"]},
+        verdict="wrong",
+        reason="an earlier decision",
+        decided_by=OWNER,
+    )
+    exported = list_corrections(user=admin, scope=read_scope_for_user(admin))["corrections"]
+    assert "Acquisition of Northwind" not in str(exported)
+
+    run = {"corpus_ids": [evidence["corpus_id"]], "review_items": ["Acquisition of Northwind"]}
+    redacted = redact_ingest_runs(read_scope_for_user(admin), [run])
+    assert "Acquisition of Northwind" not in str(redacted)
+
+
+def test_correction_response_omits_names_a_partial_admin_cannot_read(repo, super_admin_on):
+    from app.api.graph import GraphCorrectionRequest, upsert_correction
+
+    corpus_id, file_id = _document_collection(ADMIN)
+    evidence = _evidence(repo, "artifact", _artifact(OWNER, title="Private title"), name="Private title", quote="q")
+    repo.add_claim(fact_id=evidence["node"], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="d")
+    super_admin_on(["someone-else@test.com"])
+    admin = _user(ADMIN, is_admin=True)
+    out = upsert_correction(
+        "fact",
+        evidence["node"],
+        GraphCorrectionRequest(verdict="wrong", reason="x"),
+        user=admin,
+        scope=read_scope_for_user(admin),
+    )
+    assert out["natural_keys"] is None
+
+
+def test_revealed_never_shows_the_name_of_a_source_the_reader_cannot_open(repo):
+    private = _artifact(OWNER, title="Acquisition of Northwind")
+    evidence = _evidence(repo, "artifact", private, name="Acquisition of Northwind", quote="secret")
+    corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
+    repo.add_claim(
+        fact_id=evidence["node"],
+        corpus_file_id=file_id,
+        corpus_id=corpus_id,
+        file_sha256="doc-sha",
+        quote="doc quote",
+        attrs={"price": "10M"},
+    )
+    repo.add_claim(
+        fact_id=evidence["node"],
+        corpus_file_id=evidence["corpus_file_id"],
+        corpus_id=evidence["corpus_id"],
+        file_sha256=evidence["sha256"],
+        quote="private quote",
+        attrs={"price": "99M"},
+    )
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=evidence["node"],
+        natural_keys=None,
+        verdict="revealed",
+        reason="t",
+        decided_by=ADMIN,
+    )
+    scope = read_scope_for_user(_user(READER))
+
+    summary = repo.collection_graph_summary(scope, corpus_id)
+    row = next(f for f in summary["facts"] if f["id"] == evidence["node"])
+    assert row["display_name"] == evidence["node"]
+    entries = [entry for conflict in row["conflicts"] for entry in conflict["entries"]]
+    assert {entry["value"] for entry in entries} == {"10M", "99M"}
+    assert {entry["document_name"] for entry in entries} == {"doc.md", ""}
+
+    assert _names(repo, scope) == set()
+    assert repo.search(scope, q="Northwind")["subjects"] == []
+    assert evidence["node"] in {subject["id"] for subject in repo.search(scope, type="artifact")["subjects"]}
+
+    claims = repo.claims(scope, evidence["node"])["claims"]
+    assert "Acquisition of Northwind" not in str(claims)
+
+    _share(private, READER)
+    assert "Acquisition of Northwind" in _names(repo, read_scope_for_user(_user(READER)))
+
+
+def test_revealed_document_subject_withholds_unreadable_document_names_in_conflicts(repo):
+    corpus_id, file_id = _document_collection()
+    node = repo.create_node(type="client", natural_key="client:x", corpus_id=corpus_id)
+    repo.add_claim(
+        fact_id=node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="q1", attrs={"a": "1"}
+    )
+    second = _document_collection()
+    repo.add_claim(
+        fact_id=node, corpus_file_id=second[1], corpus_id=second[0], file_sha256="doc-sha", quote="q2", attrs={"a": "2"}
+    )
+    repo.upsert_correction(
+        subject_kind="fact", subject_id=node, natural_keys=None, verdict="revealed", reason="t", decided_by=ADMIN
+    )
+    summary = repo.collection_graph_summary(read_scope_for_user(_user(READER)), corpus_id)
+    entries = [entry for conflict in summary["facts"][0]["conflicts"] for entry in conflict["entries"]]
+    assert {entry["value"] for entry in entries} == {"1", "2"}
+    assert {entry["document_name"] for entry in entries} == {""}
+
+
+@pytest.mark.parametrize("surface", ["stack", "unknown-value"])
+def test_narrowed_admin_credential_gets_no_all_answer_from_the_artifact_reader(repo, surface):
+    from src.source_anchors import read_kind
+
+    private = _evidence(repo, "artifact", _artifact(OWNER, title="Private"), name="Private", quote="p")
+    mine_id = _artifact(ADMIN, title="Mine")
+    mine = _evidence(repo, "artifact", mine_id, name="Mine")
+    narrowed = {**_user(ADMIN, is_admin=True), "credential_surface": surface}
+    readable = read_kind("artifact", narrowed)
+    assert readable is not None
+    assert mine_id in readable
+    scope = read_scope_for_user(narrowed)
+    assert scope.unrestricted is False
+    assert not _visible(repo, scope, private["node"])
+    assert _visible(repo, scope, mine["node"])
+
+    full = {**_user(ADMIN, is_admin=True), "credential_surface": "all"}
+    assert read_kind("artifact", full) is None
+    assert _visible(repo, read_scope_for_user(full), private["node"])
+
+
+def test_paused_admin_gets_no_all_answer_from_the_artifact_reader(repo, monkeypatch):
+    from src.source_anchors import read_kind
+
+    monkeypatch.setattr("app.auth.elevation.admin_bypass_paused", lambda _user_id: True)
+    assert read_kind("artifact", _user(ADMIN, is_admin=True)) is not None
+
+
 def test_grants_on_anchor_collections_are_refused_and_ignored(repo):
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
     from src.source_anchors import SourceAnchorGrantRefused
@@ -584,6 +736,14 @@ def test_grants_on_anchor_collections_are_refused_and_ignored(repo):
         resource_grants_repo().create(group["id"], "collection", evidence["corpus_id"], "t", "required")
     with pytest.raises(SourceAnchorGrantRefused):
         resource_grants_repo().ensure_grant(group["id"], "collection", evidence["corpus_id"], "t", scope="everyone")
+
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    duckdb_side = ResourceGrantsRepository(None)
+    with pytest.raises(SourceAnchorGrantRefused):
+        duckdb_side.create(group["id"], "collection", evidence["corpus_id"], "t", "required")
+    with pytest.raises(SourceAnchorGrantRefused):
+        duckdb_side.ensure_grant(group["id"], "collection", evidence["corpus_id"], "t")
 
     with _engine().begin() as conn:
         conn.execute(
