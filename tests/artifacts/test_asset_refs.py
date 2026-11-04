@@ -186,7 +186,7 @@ def test_an_unclosed_comment_or_attribute_never_makes_delivery_buffer_the_docume
 
     def source():
         yield b"<!-- <img alt='"
-        for _ in range(480):
+        for _ in range(481):
             produced[0] += len(chunk)
             yield chunk
         yield f"agnes-asset:{A}".encode()
