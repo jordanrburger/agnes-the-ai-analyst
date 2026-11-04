@@ -166,6 +166,7 @@ class _Call:
         self._lock = threading.Lock()
         self._worker: _Worker | None = None
         self.closed = False
+        self.started_at = time.monotonic()
         self.finished_at: float | None = None
 
     def attach(self, worker: _Worker) -> None:
@@ -388,12 +389,11 @@ class PendingCall:
         self._future = future
         self._call = call
         self._cancelled = False
-        self._started = time.monotonic()
 
     @property
     def elapsed_ms(self) -> float | None:
         finished = self._call.finished_at
-        return None if finished is None else (finished - self._started) * 1000
+        return None if finished is None else (finished - self._call.started_at) * 1000
 
     def result(self, deadline: float) -> Any:
         try:

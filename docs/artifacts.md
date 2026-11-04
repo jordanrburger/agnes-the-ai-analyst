@@ -1776,7 +1776,7 @@ again. An index for an earlier dimension stays until an operator drops it.
 An admin's response to a semantic search carries a `Server-Timing` header with each stage in
 ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup`, `stale`,
 `lexical`, `embed_wait`, `embed_call`, `snapshot`, `score`, `candidates`, `rerank`, `hydrate`,
-`snippets`, `search` and `route`.
+`snippets`, `search`, `fallback` when it fell back to word matching, and `route`.
 
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word

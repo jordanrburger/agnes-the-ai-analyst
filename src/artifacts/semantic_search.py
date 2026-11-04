@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from time import perf_counter, thread_time
 from typing import Any
 
 import sqlalchemy as sa
@@ -67,13 +68,13 @@ class SearchOutcome:
 
 @contextmanager
 def _timed(outcome: SearchOutcome, name: str) -> Iterator[None]:
-    wall = time.perf_counter()
-    cpu = time.thread_time()
+    wall = perf_counter()
+    cpu = thread_time()
     try:
         yield
     finally:
-        outcome.stages[name] = (time.perf_counter() - wall) * 1000
-        outcome.stages[f"{name}_cpu"] = (time.thread_time() - cpu) * 1000
+        outcome.stages[name] = (perf_counter() - wall) * 1000
+        outcome.stages[f"{name}_cpu"] = (thread_time() - cpu) * 1000
 
 
 def server_timing(stages: dict[str, float]) -> str:
@@ -320,7 +321,7 @@ def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs:
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
-        with bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
+        with _timed(outcome, "fallback"), bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
             rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
     except sa.exc.TimeoutError:
         log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
