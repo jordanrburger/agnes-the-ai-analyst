@@ -56,6 +56,7 @@ EXCLUDED_FROM_SWEEP = {
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
@@ -391,6 +392,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
+    "memory_group_scoped_knowledge": SweptFlag(
+        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),

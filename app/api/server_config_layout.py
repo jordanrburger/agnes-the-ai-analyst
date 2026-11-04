@@ -2480,6 +2480,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_labels_enabled": {
+        "label": "My labels on apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
+        "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
@@ -3382,6 +3391,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Each SharePoint connection can list folders whose documents never reach fact extraction, "
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
+    },
+    "features.memory_group_scoped_knowledge": {
+        "label": "Let groups keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.knowledge_groups": {
+        "label": "Groups that keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide, and admins are told.",
+        "control": "chips",
     },
     "features.memory_curator_tools": {
         "label": "Curator review tools",

@@ -18655,6 +18655,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My App Labels */
+        get: operations["list_my_app_labels_api_data_apps_labels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/reap-idle": {
         parameters: {
             query?: never;
@@ -19124,6 +19141,23 @@ export interface paths {
          *     not the gate that grants it.
          */
         post: operations["mint_git_credential_api_data_apps__slug__git_credential_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set My App Labels */
+        put: operations["set_my_app_labels_api_data_apps__slug__labels_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -48189,6 +48223,8 @@ export interface components {
             managed: boolean;
             /** Mem Limit */
             mem_limit?: string | null;
+            /** My Labels */
+            my_labels?: string[] | null;
             /**
              * My Role
              * @enum {string}
@@ -48354,6 +48390,34 @@ export interface components {
             /** Secrets */
             secrets: components["schemas"]["DataAppFilesSecretStatus"][];
         };
+        /** DataAppLabelCount */
+        DataAppLabelCount: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+        };
+        /** DataAppLabelsOut */
+        DataAppLabelsOut: {
+            /** Data */
+            data: components["schemas"]["DataAppLabelCount"][];
+        };
+        /** DataAppLabelsUpdate */
+        DataAppLabelsUpdate: {
+            /** Add */
+            add?: string[];
+            /** Labels */
+            labels?: string[] | null;
+            /** Remove */
+            remove?: string[];
+        };
+        /** DataAppLabelsUpdateOut */
+        DataAppLabelsUpdateOut: {
+            /** Labels */
+            labels: string[];
+            /** Slug */
+            slug: string;
+        };
         /** DataAppLastDeploymentOut */
         DataAppLastDeploymentOut: {
             /** Finished At */
@@ -48433,6 +48497,8 @@ export interface components {
             managed: boolean;
             /** Mem Limit */
             mem_limit?: string | null;
+            /** My Labels */
+            my_labels?: string[] | null;
             /**
              * My Role
              * @enum {string}
@@ -63598,6 +63664,12 @@ export interface components {
         };
         /** PipelineOut */
         PipelineOut: {
+            /**
+             * Authors Outside Listed Groups
+             * @description Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.
+             * @default 0
+             */
+            authors_outside_listed_groups: number;
             captures: components["schemas"]["CaptureHealthOut"];
             /**
              * Check Budget Resets At
@@ -117000,6 +117072,7 @@ export interface operations {
                 source?: string | null;
                 q?: string | null;
                 view?: string | null;
+                label?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -117110,6 +117183,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_app_labels_api_data_apps_labels_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppLabelsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -118137,6 +118255,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_my_app_labels_api_data_apps__slug__labels_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppLabelsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppLabelsUpdateOut"];
                 };
             };
             /** @description Not authenticated */

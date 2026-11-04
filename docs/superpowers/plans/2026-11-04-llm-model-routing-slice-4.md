@@ -29,7 +29,7 @@ Out of scope: named providers (being planned in parallel; fallbacks build each m
 
 ### 2. Ledger label (F6)
 - `src/observability/llm_context.py` (`route_hop`), `src/observability/llm_record.py` (record field, copied from the context).
-- `src/models/llm_observability.py`, migration `0468_llm_calls_route_hop` per `.claude/rules/migrations.md` (exact `downgrade()`, `migrations/HEAD`, shipped marker).
+- `src/models/llm_observability.py`, migration `0469_llm_calls_route_hop` per `.claude/rules/migrations.md` (exact `downgrade()`, `migrations/HEAD`, shipped marker).
 - `src/repositories/llm_calls_pg.py`: `_COLUMNS`; `route_stats` adds `fallbacks` (successful calls labelled `fallback`) per row and `ok_fallback_calls` per model.
 
 ### 3. Save checks and the editor (F8)
