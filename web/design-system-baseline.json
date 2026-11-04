@@ -78,34 +78,17 @@
     }
   },
   "stylesheets": {
-    "/admin/knowledge-digests": [
-      "css/icon_btn.css",
-      "css/knowledge_digests.css"
-    ],
-    "/admin/data-packages/{package_id}": [
-      "css/section_card.css",
-      "css/admin_package_detail.css"
-    ],
+    "/admin/knowledge-digests": ["css/icon_btn.css", "css/knowledge_digests.css"],
+    "/admin/data-packages/{package_id}": ["css/section_card.css", "css/admin_package_detail.css"],
     "/admin/data-packages": [
       "css/filter_toolbar.css",
       "css/catalog_card.css",
       "css/admin_data_packages.css"
     ],
-    "/admin/mcp-sources": [
-      "css/icon_btn.css",
-      "css/admin_mcp_sources.css"
-    ],
-    "/admin/studio/suggestions": [
-      "css/icon_btn.css"
-    ],
-    "/admin/issues": [
-      "css/filter_toolbar.css"
-    ],
-    "/admin/store/lint": [
-      "css/admin_store_lint.css"
-    ],
-    "/admin/store/submissions": [
-      "css/admin_store_submissions.css"
-    ]
+    "/admin/mcp-sources": ["css/icon_btn.css", "css/admin_mcp_sources.css"],
+    "/admin/studio/suggestions": ["css/icon_btn.css"],
+    "/admin/issues": ["css/filter_toolbar.css"],
+    "/admin/store/lint": ["css/admin_store_lint.css"],
+    "/admin/store/submissions": ["css/admin_store_submissions.css"]
   }
 }
