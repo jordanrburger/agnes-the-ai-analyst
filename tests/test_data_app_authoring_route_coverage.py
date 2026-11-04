@@ -31,7 +31,7 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 #: Write routes that deliberately do NOT require the authoring capability.
 #: Each reason has to say why the route cannot put new code into a container.
 NOT_AUTHORING: dict[str, str] = {
-    "PUT /api/data-apps/{slug}/tags": (
+    "PUT /api/data-apps/{slug}/labels": (
         "Sets the caller's own private labels in the person-to-app label table; nothing "
         "reaches the app's code, repo or container, and anyone who can view the app may label it."
     ),

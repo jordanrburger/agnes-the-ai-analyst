@@ -15,7 +15,9 @@ const COUNTS_KEY = ['data-app-labels', 'counts'] as const
 
 async function labelCounts(api: ApiClient): Promise<TagCount[]> {
   const [apps, pages] = await Promise.all([
-    unwrap(api.GET('/api/data-apps/tags')).then((r) => r.data),
+    unwrap(api.GET('/api/data-apps/labels')).then((r) =>
+      r.data.map(({ label, count }) => ({ tag: label, count })),
+    ),
     unwrap(api.GET('/api/artifacts/tags'))
       .then((r) => r.data)
       .catch(() => [] as TagCount[]),
@@ -30,7 +32,7 @@ async function labelCounts(api: ApiClient): Promise<TagCount[]> {
 export function LabelsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const queryClient = useQueryClient()
   const counts = useQuery({ queryKey: COUNTS_KEY, queryFn: () => labelCounts(api) })
-  const labels = app.my_tags
+  const labels = app.my_labels
   if (!labels)
     return (
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -49,7 +51,7 @@ export function LabelsSection({ api, app }: { api: ApiClient; app: DataAppDetail
         noun="label"
         onChange={async (change) => {
           const saved = await unwrap(
-            api.PUT('/api/data-apps/{slug}/tags', {
+            api.PUT('/api/data-apps/{slug}/labels', {
               params: { path: { slug: app.slug } },
               body: change,
             }),

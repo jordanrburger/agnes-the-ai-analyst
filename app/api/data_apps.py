@@ -2185,27 +2185,27 @@ class DataAppOut(DataAppSerialized):
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
     can_edit: bool
-    my_tags: list[str] | None = None
+    my_labels: list[str] | None = None
 
 
-class DataAppTagsUpdate(BaseModel):
-    tags: list[str] | None = Field(default=None, max_length=100)
+class DataAppLabelsUpdate(BaseModel):
+    labels: list[str] | None = Field(default=None, max_length=100)
     add: list[str] = Field(default_factory=list, max_length=100)
     remove: list[str] = Field(default_factory=list, max_length=100)
 
 
-class DataAppTagCount(BaseModel):
-    tag: str
+class DataAppLabelCount(BaseModel):
+    label: str
     count: int
 
 
-class DataAppTagsOut(BaseModel):
-    data: list[DataAppTagCount]
+class DataAppLabelsOut(BaseModel):
+    data: list[DataAppLabelCount]
 
 
-class DataAppTagsUpdateOut(BaseModel):
+class DataAppLabelsUpdateOut(BaseModel):
     slug: str
-    tags: list[str]
+    labels: list[str]
 
 
 class DataAppDraftOut(BaseModel):
@@ -2327,14 +2327,14 @@ def _labels_gate() -> None:
         raise HTTPException(status_code=404, detail="data_app_labels_disabled")
 
 
-def _app_ids_with_tag(person_id: str, tag: str) -> list[str] | None:
+def _app_ids_with_label(person_id: str, tag: str) -> list[str] | None:
     try:
         return data_app_user_tags_repo().app_ids_for_tag(person_id, tag)
     except RequiresPostgresBackend:
         return None
 
 
-def _my_tags_for(person_id: str, app_ids: list[str]) -> dict[str, list[str]] | None:
+def _my_labels_for(person_id: str, app_ids: list[str]) -> dict[str, list[str]] | None:
     try:
         return data_app_user_tags_repo().tags_for(person_id, app_ids)
     except RequiresPostgresBackend:
@@ -2355,15 +2355,15 @@ async def list_data_apps(
     source: str | None = None,
     q: str | None = None,
     view: str | None = None,
-    tag: str | None = None,
+    label: str | None = None,
 ):
     _feature_gate()
-    wanted_tag: str | None = None
-    if tag:
+    wanted_label: str | None = None
+    if label:
         _labels_gate()
         require_person(user)
         try:
-            wanted_tag = normalize_tag(tag)
+            wanted_label = normalize_tag(label)
         except InvalidTag as exc:
             raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
     if kind is not None and kind not in ("hosted", "linked"):
@@ -2397,8 +2397,8 @@ async def list_data_apps(
         # excludes linked_hidden and scopes by connection prefix; source_ref
         # is "<connection_id>:<external_app_id>".
         rows = repo.list_linked(source_ref_prefix=f"{source}:" if source is not None else None)
-    elif wanted_tag:
-        tagged_ids = _app_ids_with_tag(_person_id(user) or "", wanted_tag)
+    elif wanted_label:
+        tagged_ids = _app_ids_with_label(_person_id(user) or "", wanted_label)
         if tagged_ids is None:
             raise HTTPException(status_code=501, detail="postgres_backend_required")
         rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
@@ -2453,13 +2453,13 @@ async def list_data_apps(
     person_id = _person_id(user) if _labels_enabled() else None
     if person_id:
         app_ids = [a["id"] for a in result]
-        mine_tags = await run_in_threadpool(_my_tags_for, person_id, app_ids)
-        if mine_tags is not None:
+        mine_labels = await run_in_threadpool(_my_labels_for, person_id, app_ids)
+        if mine_labels is not None:
             for app in result:
-                app["my_tags"] = mine_tags.get(app["id"], [])
-            if wanted_tag:
-                result = [app for app in result if wanted_tag in app["my_tags"]]
-        elif wanted_tag:
+                app["my_labels"] = mine_labels.get(app["id"], [])
+            if wanted_label:
+                result = [app for app in result if wanted_label in app["my_labels"]]
+        elif wanted_label:
             raise HTTPException(status_code=501, detail="postgres_backend_required")
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
     for app in result:
@@ -2468,12 +2468,13 @@ async def list_data_apps(
     return result
 
 
-@router.get("/tags", response_model=DataAppTagsOut)
-async def list_my_app_tags(user: dict = Depends(get_current_user)):
+@router.get("/labels", response_model=DataAppLabelsOut)
+async def list_my_app_labels(user: dict = Depends(get_current_user)):
     _feature_gate()
     _labels_gate()
     person_id = require_person(user)
-    return {"data": await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))}
+    rows = await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))
+    return {"data": [{"label": row["tag"], "count": row["count"]} for row in rows]}
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -3103,8 +3104,8 @@ def _feature_enabled_for_library() -> bool:
     return True
 
 
-@router.put("/{slug}/tags", response_model=DataAppTagsUpdateOut)
-async def set_my_app_tags(slug: str, body: DataAppTagsUpdate, user: dict = Depends(get_current_user)):
+@router.put("/{slug}/labels", response_model=DataAppLabelsUpdateOut)
+async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = Depends(get_current_user)):
     _feature_gate()
     _labels_gate()
     person_id = require_person(user)
@@ -3112,14 +3113,14 @@ async def set_my_app_tags(slug: str, body: DataAppTagsUpdate, user: dict = Depen
     if not _can_view(user, row):
         raise HTTPException(status_code=404, detail="data_app_not_found")
     try:
-        tags = await run_in_threadpool(
+        labels = await run_in_threadpool(
             lambda: data_app_user_tags_repo().update_tags(
-                person_id, row["id"], replace=body.tags, add=body.add, remove=body.remove
+                person_id, row["id"], replace=body.labels, add=body.add, remove=body.remove
             )
         )
     except InvalidTag as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
-    return {"slug": slug, "tags": tags}
+    return {"slug": slug, "labels": labels}
 
 
 @router.get("/{slug}", response_model=DataAppDetailOut, response_model_exclude_unset=True)
@@ -3138,9 +3139,9 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user) if _labels_enabled() else None
     if person_id:
-        mine_tags = await run_in_threadpool(_my_tags_for, person_id, [row["id"]])
-        if mine_tags is not None:
-            out["my_tags"] = mine_tags.get(row["id"], [])
+        mine_labels = await run_in_threadpool(_my_labels_for, person_id, [row["id"]])
+        if mine_labels is not None:
+            out["my_labels"] = mine_labels.get(row["id"], [])
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])

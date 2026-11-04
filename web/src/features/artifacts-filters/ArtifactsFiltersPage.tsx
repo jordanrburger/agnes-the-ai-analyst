@@ -972,7 +972,7 @@ export function ArtifactsFiltersPage({
         if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
         if (action === 'tag' && row.app)
-          return appsClient.setTags(row.app.slug, { add: [tag ?? ''] })
+          return appsClient.setLabels(row.app.slug, { add: [tag ?? ''] })
         if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
         if (action === 'restore') return api.restore(row.id)
         return api.trash(row.id)

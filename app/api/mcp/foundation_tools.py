@@ -1317,7 +1317,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborators",
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
-    "data_app_tag",
+    "data_app_label",
     # Which identity a data app's own server-side data calls run as (owner or
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
@@ -1558,7 +1558,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborators",
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
-    "data_app_tag",
+    "data_app_label",
     "data_app_set_data_identity",
     "data_app_set_data_package_ids",
     "data_app_tables_list",
@@ -10913,7 +10913,7 @@ def register_foundation_tools(
         kind: Literal["", "hosted", "linked"] = "",
         query: str = "",
         view: Literal["mine", "shared", "all", "instance"] = "all",
-        tag: str = "",
+        label: str = "",
     ) -> dict:
         """List data apps you can see (RBAC-filtered).
 
@@ -10938,9 +10938,9 @@ def register_foundation_tools(
                   an admin sees), ``"mine"`` (you own or collaborate on),
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
-            tag: Optional one of YOUR private labels (see ``data_app_tag``); only apps carrying it.
+            label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
 
-        Mirrors ``GET /api/data-apps[?kind=&q=&view=&tag=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--tag]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
@@ -10950,7 +10950,7 @@ def register_foundation_tools(
             **({"kind": kind} if kind else {}),
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
-            **({"tag": tag} if tag else {}),
+            **({"label": label} if label else {}),
         } or None
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
@@ -11405,11 +11405,11 @@ def register_foundation_tools(
         return _share_state_dict(state, available)
 
     @tool(read_only=False, title="Update My Data App Labels")
-    async def data_app_tag(
+    async def data_app_label(
         slug: str,
         add: list[str] | None = None,
         remove: list[str] | None = None,
-        tags: list[str] | None = None,
+        labels: list[str] | None = None,
     ) -> dict:
         """Set YOUR private labels (My labels) on a data app you can view — only you see them.
 
@@ -11421,19 +11421,19 @@ def register_foundation_tools(
             slug: The app's slug (from ``data_apps_list``).
             add:    Labels to add to your current set.
             remove: Labels to remove from your current set.
-            tags:   Replace your whole set with exactly these (``add``/``remove`` then apply on top). Pass
+            labels: Replace your whole set with exactly these (``add``/``remove`` then apply on top). Pass
                     ``[]`` to clear.
 
-        Returns ``{"slug", "tags": [...]}`` — your resulting label set. Filter by one with
-        ``data_apps_list(tag=...)``. Mirrors ``PUT /api/data-apps/{slug}/tags`` and ``agnes app tag``.
+        Returns ``{"slug", "labels": [...]}`` — your resulting label set. Filter by one with
+        ``data_apps_list(label=...)``. Mirrors ``PUT /api/data-apps/{slug}/labels`` and ``agnes app label``.
         Answers ``data_app_labels_disabled`` while the ``data_app_labels`` rollout switch is off.
         """
         payload: dict[str, Any] = {"add": add or [], "remove": remove or []}
-        if tags is not None:
-            payload["tags"] = tags
+        if labels is not None:
+            payload["labels"] = labels
         async with _self_call_client() as c:
             r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tags",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/labels",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,

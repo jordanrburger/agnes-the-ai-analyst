@@ -85,7 +85,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
     access_label: app.visibility ? ACCESS[app.visibility] : null,
-    my_tags: app.my_tags ?? null,
+    my_tags: app.my_labels ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
@@ -145,16 +145,16 @@ export function mergeRows(
 
 export function mergeTagCounts(
   pageTags: readonly TagCount[],
-  apps: readonly Pick<DataAppRow, 'my_tags'>[],
+  apps: readonly Pick<DataAppRow, 'my_labels'>[],
 ): TagCount[] {
   const counts = new Map<string, number>(pageTags.map((t) => [t.tag, t.count]))
   for (const app of apps)
-    for (const tag of app.my_tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    for (const tag of app.my_labels ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   return [...counts]
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => a.tag.localeCompare(b.tag))
 }
 
-export function appLabelsOn(apps: readonly Pick<DataAppRow, 'my_tags'>[]): boolean {
-  return apps.some((app) => app.my_tags != null)
+export function appLabelsOn(apps: readonly Pick<DataAppRow, 'my_labels'>[]): boolean {
+  return apps.some((app) => app.my_labels != null)
 }

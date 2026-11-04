@@ -36320,17 +36320,7 @@
             ],
             "title": "Mem Limit"
           },
-          "my_role": {
-            "enum": [
-              "owner",
-              "admin",
-              "collaborator",
-              "viewer"
-            ],
-            "title": "My Role",
-            "type": "string"
-          },
-          "my_tags": {
+          "my_labels": {
             "anyOf": [
               {
                 "items": {
@@ -36342,7 +36332,17 @@
                 "type": "null"
               }
             ],
-            "title": "My Tags"
+            "title": "My Labels"
+          },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
           },
           "name": {
             "title": "Name",
@@ -36839,6 +36839,98 @@
         "title": "DataAppFilesSecretsStatus",
         "type": "object"
       },
+      "DataAppLabelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "count"
+        ],
+        "title": "DataAppLabelCount",
+        "type": "object"
+      },
+      "DataAppLabelsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppLabelCount"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataAppLabelsOut",
+        "type": "object"
+      },
+      "DataAppLabelsUpdate": {
+        "properties": {
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Add",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Remove",
+            "type": "array"
+          }
+        },
+        "title": "DataAppLabelsUpdate",
+        "type": "object"
+      },
+      "DataAppLabelsUpdateOut": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "labels"
+        ],
+        "title": "DataAppLabelsUpdateOut",
+        "type": "object"
+      },
       "DataAppLastDeploymentOut": {
         "properties": {
           "finished_at": {
@@ -37104,17 +37196,7 @@
             ],
             "title": "Mem Limit"
           },
-          "my_role": {
-            "enum": [
-              "owner",
-              "admin",
-              "collaborator",
-              "viewer"
-            ],
-            "title": "My Role",
-            "type": "string"
-          },
-          "my_tags": {
+          "my_labels": {
             "anyOf": [
               {
                 "items": {
@@ -37126,7 +37208,17 @@
                 "type": "null"
               }
             ],
-            "title": "My Tags"
+            "title": "My Labels"
+          },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
           },
           "name": {
             "title": "Name",
@@ -38102,98 +38194,6 @@
           "state"
         ],
         "title": "DataAppStopOut",
-        "type": "object"
-      },
-      "DataAppTagCount": {
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "tag": {
-            "title": "Tag",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tag",
-          "count"
-        ],
-        "title": "DataAppTagCount",
-        "type": "object"
-      },
-      "DataAppTagsOut": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/DataAppTagCount"
-            },
-            "title": "Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "DataAppTagsOut",
-        "type": "object"
-      },
-      "DataAppTagsUpdate": {
-        "properties": {
-          "add": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 100,
-            "title": "Add",
-            "type": "array"
-          },
-          "remove": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 100,
-            "title": "Remove",
-            "type": "array"
-          },
-          "tags": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tags"
-          }
-        },
-        "title": "DataAppTagsUpdate",
-        "type": "object"
-      },
-      "DataAppTagsUpdateOut": {
-        "properties": {
-          "slug": {
-            "title": "Slug",
-            "type": "string"
-          },
-          "tags": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
-          }
-        },
-        "required": [
-          "slug",
-          "tags"
-        ],
-        "title": "DataAppTagsUpdateOut",
         "type": "object"
       },
       "DataAppUsageDay": {
@@ -180843,7 +180843,7 @@
           },
           {
             "in": "query",
-            "name": "tag",
+            "name": "label",
             "required": false,
             "schema": {
               "anyOf": [
@@ -180854,7 +180854,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Tag"
+              "title": "Label"
             }
           },
           {
@@ -181028,6 +181028,61 @@
         ]
       }
     },
+    "/api/data-apps/labels": {
+      "get": {
+        "operationId": "list_my_app_labels_api_data_apps_labels_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My App Labels",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",
@@ -181196,61 +181251,6 @@
           }
         },
         "summary": "Record Runner Event",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/tags": {
-      "get": {
-        "operationId": "list_my_app_tags_api_data_apps_tags_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataAppTagsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List My App Tags",
         "tags": [
           "data-apps"
         ]
@@ -182586,6 +182586,80 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/labels": {
+      "put": {
+        "operationId": "set_my_app_labels_api_data_apps__slug__labels_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppLabelsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My App Labels",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/logs": {
       "get": {
         "operationId": "get_data_app_logs_api_data_apps__slug__logs_get",
@@ -183559,80 +183633,6 @@
           }
         },
         "summary": "Append Data App Table Rows",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/tags": {
-      "put": {
-        "operationId": "set_my_app_tags_api_data_apps__slug__tags_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DataAppTagsUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataAppTagsUpdateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set My App Tags",
         "tags": [
           "data-apps"
         ]

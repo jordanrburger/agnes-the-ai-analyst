@@ -154,7 +154,7 @@ app takes at most 20 of yours.
 In the Artifacts list, tick apps and use **Add my label** on the bar, just as
 for pages. A label on an app and the same label on a page are the same label: the
 **My labels** filter and its counts include both. From a terminal use
-`agnes app tag`, and from an agent the `data_app_tag` tool.
+`agnes app label`, and from an agent the `data_app_label` tool.
 
 While your administrator has this switched off, apps cannot be labelled and
 the filter lists only pages.

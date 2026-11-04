@@ -500,7 +500,7 @@ def list_apps(
     view: str = typer.Option(
         "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
-    tag: str = typer.Option("", "--tag", help="Only apps carrying this one of your private labels"),
+    label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the apps you can see; an admin sees every app, marked as such.
@@ -514,7 +514,7 @@ def list_apps(
         **({"kind": "linked"} if linked else {}),
         **({"q": search} if search else {}),
         **({"view": view} if view != "all" else {}),
-        **({"tag": tag} if tag else {}),
+        **({"label": label} if label else {}),
     } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
@@ -544,8 +544,8 @@ def list_apps(
         )
 
 
-@data_apps_app.command("tags", rich_help_panel=_SECTION_APPS)
-def my_tags(
+@data_apps_app.command("labels", rich_help_panel=_SECTION_APPS)
+def my_labels(
     limit: int = typer.Option(50, "--limit", min=1, help="Max labels"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -554,7 +554,7 @@ def my_tags(
     Server-only: your labels live on the server and are never pulled to this
     machine, so there is no --scope.
     """
-    resp = api_get("/api/data-apps/tags")
+    resp = api_get("/api/data-apps/labels")
     if resp.status_code != 200:
         _fail(resp)
     rows = (resp.json().get("data") or [])[:limit]
@@ -562,16 +562,16 @@ def my_tags(
         typer.echo(json_lib.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        typer.echo("No labels yet. Add one with: agnes app tag <slug> --add <label>")
+        typer.echo("No labels yet. Add one with: agnes app label <slug> --add <label>")
         typer.echo("source: server")
         return
     for r in rows:
-        typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
+        typer.echo(f"{r.get('count', 0):>4}  {r.get('label')}")
     typer.echo("source: server")
 
 
-@data_apps_app.command("tag", rich_help_panel=_SECTION_APPS)
-def tag_app(
+@data_apps_app.command("label", rich_help_panel=_SECTION_APPS)
+def label_app(
     slug: str = typer.Argument(..., help="The app's slug"),
     add: list[str] = typer.Option([], "--add", help="Label to add (repeatable)"),
     remove: list[str] = typer.Option([], "--remove", help="Label to remove (repeatable)"),
@@ -588,16 +588,16 @@ def tag_app(
         raise typer.Exit(2)
     payload: dict = {"add": list(add), "remove": list(remove)}
     if clear:
-        payload["tags"] = []
-    resp = api_put(f"/api/data-apps/{quote(slug, safe='')}/tags", json=payload)
+        payload["labels"] = []
+    resp = api_put(f"/api/data-apps/{quote(slug, safe='')}/labels", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    tags = body.get("tags") or []
-    typer.echo(f"labels: {', '.join(tags)}" if tags else "labels: (none)")
+    labels = body.get("labels") or []
+    typer.echo(f"labels: {', '.join(labels)}" if labels else "labels: (none)")
 
 
 @data_apps_app.command("set-description", rich_help_panel=_SECTION_APPS)

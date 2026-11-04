@@ -1211,7 +1211,7 @@ def data_apps_list(
     kind: Literal["", "hosted", "linked"] = "",
     query: str = "",
     view: Literal["mine", "shared", "all", "instance"] = "all",
-    tag: str = "",
+    label: str = "",
 ) -> dict:
     """List data apps you can see (RBAC-filtered).
 
@@ -1233,9 +1233,9 @@ def data_apps_list(
               an admin sees), ``"mine"`` (you own or collaborate on),
               ``"shared"`` (reachable through a grant only) or
               ``"instance"`` (every app, admins only; same as ``all`` for an admin).
-        tag: Optional one of YOUR private labels (see ``data_app_tag``); only apps carrying it.
+        label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
 
-    Mirrors ``GET /api/data-apps[?kind=&q=&view=&tag=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--tag]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
@@ -1245,7 +1245,7 @@ def data_apps_list(
             **({"kind": kind} if kind else {}),
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
-            **({"tag": tag} if tag else {}),
+            **({"label": label} if label else {}),
         )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
@@ -1711,11 +1711,11 @@ def data_app_collaborator_remove(slug: str, users: list[str] | None = None, grou
 
 
 @tool(read_only=False, title="Update My Data App Labels")
-def data_app_tag(
+def data_app_label(
     slug: str,
     add: list[str] | None = None,
     remove: list[str] | None = None,
-    tags: list[str] | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
     """Set YOUR private labels (My labels) on a data app you can view — only you see them.
 
@@ -1727,20 +1727,20 @@ def data_app_tag(
         slug: The app's slug (from ``data_apps_list``).
         add:    Labels to add to your current set.
         remove: Labels to remove from your current set.
-        tags:   Replace your whole set with exactly these (``add``/``remove`` then apply on top). Pass
+        labels: Replace your whole set with exactly these (``add``/``remove`` then apply on top). Pass
                 ``[]`` to clear.
 
-    Returns ``{"slug", "tags": [...]}`` — your resulting label set. Filter by one with
-    ``data_apps_list(tag=...)``. Mirrors ``PUT /api/data-apps/{slug}/tags`` and ``agnes app tag``.
+    Returns ``{"slug", "labels": [...]}`` — your resulting label set. Filter by one with
+    ``data_apps_list(label=...)``. Mirrors ``PUT /api/data-apps/{slug}/labels`` and ``agnes app label``.
     Answers ``data_app_labels_disabled`` while the ``data_app_labels`` rollout switch is off.
     """
     payload: dict = {"add": add or [], "remove": remove or []}
-    if tags is not None:
-        payload["tags"] = tags
+    if labels is not None:
+        payload["labels"] = labels
     try:
-        return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/tags", payload)
+        return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/labels", payload)
     except V2ClientError as exc:
-        raise ValueError(_mcp_error(f"data_app_tag({slug})", exc)) from exc
+        raise ValueError(_mcp_error(f"data_app_label({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)

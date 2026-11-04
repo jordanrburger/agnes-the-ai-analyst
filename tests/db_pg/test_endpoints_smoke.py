@@ -185,24 +185,24 @@ class TestDataAppLabelsSmoke:
             data_apps_repo().create(slug="labelled", name="Labelled", owner_user_id="admin1")
             data_apps_repo().create(slug="plain", name="Plain", owner_user_id="admin1")
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            put = c.put("/api/data-apps/labelled/tags", json={"add": [" Q3 ", "ops"]}, headers=h)
+            put = c.put("/api/data-apps/labelled/labels", json={"add": [" Q3 ", "ops"]}, headers=h)
             assert put.status_code == 200, put.text
-            assert put.json() == {"slug": "labelled", "tags": ["ops", "q3"]}
-            assert c.put("/api/data-apps/labelled/tags", json={"add": ["x" * 41]}, headers=h).status_code == 400
-            assert c.put("/api/data-apps/missing/tags", json={"add": ["a"]}, headers=h).status_code == 404
-            assert c.get("/api/data-apps/tags", headers=h).json()["data"] == [
-                {"tag": "ops", "count": 1},
-                {"tag": "q3", "count": 1},
+            assert put.json() == {"slug": "labelled", "labels": ["ops", "q3"]}
+            assert c.put("/api/data-apps/labelled/labels", json={"add": ["x" * 41]}, headers=h).status_code == 400
+            assert c.put("/api/data-apps/missing/labels", json={"add": ["a"]}, headers=h).status_code == 404
+            assert c.get("/api/data-apps/labels", headers=h).json()["data"] == [
+                {"label": "ops", "count": 1},
+                {"label": "q3", "count": 1},
             ]
             listed = {a["slug"]: a for a in c.get("/api/data-apps", headers=h).json()}
-            assert listed["labelled"]["my_tags"] == ["ops", "q3"]
-            assert listed["plain"]["my_tags"] == []
-            only = c.get("/api/data-apps", params={"tag": "OPS"}, headers=h).json()
+            assert listed["labelled"]["my_labels"] == ["ops", "q3"]
+            assert listed["plain"]["my_labels"] == []
+            only = c.get("/api/data-apps", params={"label": "OPS"}, headers=h).json()
             assert [a["slug"] for a in only] == ["labelled"]
             monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: False)
-            off = c.put("/api/data-apps/labelled/tags", json={"add": ["a"]}, headers=h)
+            off = c.put("/api/data-apps/labelled/labels", json={"add": ["a"]}, headers=h)
             assert off.status_code == 404 and off.json()["detail"] == "data_app_labels_disabled"
-            assert all(a.get("my_tags") is None for a in c.get("/api/data-apps", headers=h).json())
+            assert all(a.get("my_labels") is None for a in c.get("/api/data-apps", headers=h).json())
         finally:
             instance_config._instance_config = None
 

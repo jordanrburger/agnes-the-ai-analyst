@@ -1243,11 +1243,11 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
-  if (app.my_tags != null) {
+  if (app.my_labels != null) {
     sections.push({
       id: 'labels',
       title: 'My labels',
-      meta: pluralize(app.my_tags.length, 'label'),
+      meta: pluralize(app.my_labels.length, 'label'),
       collapsible: 'open',
       body: <LabelsSection api={ctx.api} app={app} />,
     })
