@@ -20,7 +20,7 @@ def test_every_supported_position_and_spelling_is_found_in_order():
         f'[data](agnes-asset:{B} "title")\n\n'
         f"<agnes-asset:{C}>\n\n"
         f"<img src='agnes-asset:{D}'>\n\n"
-        f'<video poster=agnes-asset:{E} controls><source src="agnes-asset&#58;{F}"></video>\n'
+        f'<video poster=agnes-asset:{E} controls><source src="agnes-asset:{F}"></video>\n'
     )
     assert asset_refs.extract(_compiled(markdown)) == [A, B, C, D, E, F]
 
@@ -52,21 +52,6 @@ def test_a_value_with_the_scheme_that_is_not_a_hash_is_refused(value):
     with pytest.raises(UnknownAsset):
         asset_refs.extract(f'<img src="{value}">')
     assert asset_refs.extract(f'<img src="{value}">', strict=False) == []
-
-
-def test_rewriting_changes_only_the_tags_it_knows_and_keeps_every_other_byte():
-    html = (
-        f'<p>a &amp; b</p>\n<img alt="x" src="agnes-asset:{A}" /><IMG src=\'agnes-asset:{B}\'>\n'
-        f'<a href="agnes-asset:{A}">go</a> <script>"<img src=agnes-asset:{A}>"</script>\n<!-- <img src="agnes-asset:{A}"> -->'
-    )
-    known = {A: f"/p/s/assets/{A}?t=1&u=2"}
-    out = asset_refs.rewrite(html, known.get)
-    assert out.count(f"/p/s/assets/{A}?t=1&amp;u=2") == 2
-    assert f"agnes-asset:{B}" in out
-    assert out.startswith("<p>a &amp; b</p>\n<img")
-    assert out.endswith(f'</script>\n<!-- <img src="agnes-asset:{A}"> -->')
-    assert f'<script>"<img src=agnes-asset:{A}>"</script>' in out
-    assert asset_refs.rewrite("<p>no markers</p>", known.get) == "<p>no markers</p>"
 
 
 def test_the_marker_scan_for_agents_finds_only_exact_markers():
@@ -169,24 +154,57 @@ def test_a_draft_with_more_markers_than_a_publish_allows_keeps_every_reference(m
         asset_refs.extract("".join(f'<img src="agnes-asset:{h}">' for h in hashes))
 
 
-def test_streaming_rewrite_handles_a_marker_past_the_old_limit_and_a_tag_split_anywhere():
+def _stream(pieces, known):
+    return b"".join(asset_refs.rewrite_stream(iter(pieces), known.get))
+
+
+def test_delivery_substitutes_only_known_literal_markers_and_every_other_byte_passes_through():
     url = {A: "/p/s/assets/A?t=1"}
-    filler = "<p>" + "x" * (3 * 1024 * 1024) + "</p>"
-    document = f'{filler}<img alt="n" src="agnes-asset:{A}"><a href=\'agnes-asset:{A}\'>f</a><p>\u00e9</p>'
-    out = b"".join(asset_refs.rewrite_stream(iter([document.encode()]), url.get)).decode()
-    assert out.count("/p/s/assets/A?t=1") == 2 and "agnes-asset:" not in out
-    small = f'<p>\u00e9</p><img alt="n" src="agnes-asset:{A}" /><video poster=agnes-asset:{A} controls></video>'
-    whole = asset_refs.rewrite(small, url.get)
-    raw = small.encode()
-    for size in (1, 2, 3, 7, 11):
-        pieces = iter([raw[n : n + size] for n in range(0, len(raw), size)])
-        assert b"".join(asset_refs.rewrite_stream(pieces, url.get)).decode() == whole
+    document = (
+        f'<p>\u00e9</p><IMG ALT=&#65; src=agnes-asset:{A}><script/>agnes-asset:{B}</script>'
+        f"<a href='agnes-asset:{A}'>x</a> agnes-asset:{'A' * 64} agnes-asset:{A[:-1]}"
+    ).encode()
+    expected = document.replace(f"agnes-asset:{A}".encode(), b"/p/s/assets/A?t=1")
+    assert _stream([document], url) == expected
+    assert _stream([document], {}) == document
+    for size in (1, 2, 5, 13, 75, 76, 77):
+        pieces = [document[n : n + size] for n in range(0, len(document), size)]
+        assert _stream(pieces, url) == expected, size
 
 
-def test_an_entity_encoded_marker_is_found_and_rewritten_like_a_plain_one():
-    html = f'<img src="agnes-&#97;sset&#58;{A}">'
-    assert asset_refs.extract(html) == [A]
-    assert A in asset_refs.rewrite(html, lambda h: f"/x/{h}")
+def test_a_marker_split_at_every_chunk_boundary_is_still_substituted():
+    url = {A: "/u"}
+    document = b"head " + f"agnes-asset:{A}".encode() + b" tail"
+    for cut in range(1, len(document)):
+        assert _stream([document[:cut], document[cut:]], url) == b"head /u tail", cut
+
+
+def test_an_unclosed_comment_or_attribute_never_makes_delivery_buffer_the_document():
+    url = {A: "/u"}
+    chunk = b"x" * 65536
+    produced = [0]
+
+    def source():
+        yield b"<!-- <img alt='"
+        for _ in range(480):
+            produced[0] += len(chunk)
+            yield chunk
+        yield f"agnes-asset:{A}".encode()
+
+    delivered = 0
+    peak = 0
+    for piece in asset_refs.rewrite_stream(source(), url.get):
+        delivered += len(piece)
+        peak = max(peak, produced[0] - delivered)
+    assert produced[0] > 30 * 1024 * 1024
+    assert peak <= len(chunk) + 76
+
+
+def test_a_marker_spelled_with_character_references_is_refused_at_publish():
+    for spelling in (f"agnes-&#97;sset:{A}", f"agnes-asset&#58;{A}", f"agnes-asset:{A[:-1]}&#97;"):
+        with pytest.raises(UnknownAsset):
+            asset_refs.extract(f'<img src="{spelling}">')
+    assert asset_refs.extract(f'<img alt="&#65;" src="agnes-asset:{A}">') == [A]
 
 
 @pytest.mark.parametrize(

@@ -27,7 +27,6 @@ from src.artifacts.secrets import (
 log = logging.getLogger(__name__)
 
 ASSET_TOKEN_TTL_SECONDS = 12 * 60 * 60
-SLOT_WAIT_SECONDS = 15.0
 INLINE_TYPES = {
     "image": frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"}),
     "video": frozenset({"video/mp4", "video/webm"}),
@@ -399,12 +398,11 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
     from app.api.artifacts_reader import _service, _stream_semaphore
 
     semaphore = _stream_semaphore()
-    try:
-        await asyncio.wait_for(semaphore.acquire(), timeout=SLOT_WAIT_SECONDS)
-    except TimeoutError:
+    if semaphore.locked():
         busy = Response(status_code=503, headers={"retry-after": "2"})
         apply_asset_headers(busy)
         return busy
+    await semaphore.acquire()
     slot = _Slot(semaphore)
     try:
         stream = _SlotStream(_service().store.iter_range(row["object_key"], start, end), None, slot)

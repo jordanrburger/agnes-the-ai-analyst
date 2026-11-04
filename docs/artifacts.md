@@ -5600,8 +5600,11 @@ agent read lists the markers it finds with how to look each one up (`assets` and
 
 `GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
 revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
-`/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs is rewritten as it streams (the HTML tokenizer is
-fed chunk by chunk and only the tag being read is held back), so size is bounded by `max_html_bytes` alone. The token (`typ=artasset`) names the artifact, hash, page, revision, share
+`/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs gets a literal byte substitution as it streams: each
+`agnes-asset:<64 hex>` whose hash is one of that revision's refs becomes the signed URL, everything else passes through
+byte for byte, and memory is one chunk plus 75 bytes. Delivery parses no HTML, so a known marker that appears as text or
+in a script of that same document is replaced too (its author sees their own tokens anyway). A marker must be spelled
+literally: publishing refuses one written with character references (`agnes-&#97;sset:`) with `unknown_asset`. The token (`typ=artasset`) names the artifact, hash, page, revision, share
 generation, password epoch, host and, for a signed-in reader, the credential binding of the session, PAT or embed code
 that opened the page; it lives 12 hours (shorter when the session ends sooner) and is a bearer capability: whoever holds
 the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
@@ -5617,7 +5620,8 @@ decided before `HEAD`, ranges or `416`. A single range (`a-b`, `a-`, `-n`) answe
 header or an `If-Range` that is not the strong `ETag` (`"<sha256>"`) answer the whole file; an unsatisfiable one
 answers `416 Content-Range: bytes */size`. `HEAD` ignores `Range` and `If-Range` and returns the full metadata; a
 missing backend object answers `HEAD` and `416` with the same `404` as `GET`; range digits are bounded and ASCII. The body streams through `ObjectStore.iter_range` under the per-process
-stream limit, which is taken before the object opens and given back when the client goes away. Headers on `200`,
+stream limit, which is taken before the object opens (a full limit answers `503` with `Retry-After` at once, no queue)
+and given back when the client goes away. Headers on `200`,
 `206`, `HEAD` and `416`: the stored type for the allowlisted image, video and audio types and
 `application/octet-stream` with `Content-Disposition: attachment` (filename escaped) for every other file, `nosniff`,
 `no-referrer`, `private, no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. There is no presigned

@@ -734,3 +734,14 @@ def test_an_editor_by_content_grant_reads_unreferenced_ready_assets(world, clien
     assert client.get(path, headers=reader).status_code == 404
     monkeypatch.setattr(ArtifactContentAccess, "may_edit", lambda self, actor, art: actor["id"] == READER)
     assert client.get(path, headers=reader).content == PNG
+
+
+def test_a_saturated_stream_limit_answers_503_at_once_and_never_queues(world, client, monkeypatch):
+    import asyncio
+
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    monkeypatch.setattr("app.api.artifacts_reader._stream_semaphore", lambda: asyncio.Semaphore(0))
+    busy = client.get(url)
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "2"
+    assert client.head(url).status_code == 200
