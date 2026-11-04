@@ -23,8 +23,8 @@
   be told apart from one minted on `POST /auth/tokens` by its row alone and
   keeps working; it reaches only the OTLP ingest as its owner. To find those
   minted on `POST /auth/tokens`, look in the audit log for `token.create`
-  entries with `scope` `telemetry` that carry `surface` but neither `replaced`
-  nor `for_user_id`, and revoke the matching tokens. On a Postgres app-state
+  entries with `scope` `telemetry` that carry neither `replaced` nor
+  `for_user_id`, and revoke the matching tokens. On a Postgres app-state
   database, this read-only query lists the tokens with a stored scope that
   the change now refuses (ids and prefixes only; not the tokens minted from
   them): `SELECT p.id, p.prefix, p.user_id, p.name, p.scopes,
@@ -34,8 +34,8 @@
   'bootstrap-analyst', 'telemetry') OR (p.scopes = 'telemetry' AND
   p.expires_at IS NOT NULL AND u.kind <> 'service'))`, and this one the
   ambiguous telemetry entries: `SELECT resource, params FROM audit_log WHERE
-  action = 'token.create' AND params->>'scope' = 'telemetry' AND params ?
-  'surface' AND NOT params ? 'replaced' AND NOT params ? 'for_user_id'`.
+  action = 'token.create' AND params->>'scope' = 'telemetry' AND NOT
+  params ? 'replaced' AND NOT params ? 'for_user_id'`.
   Tokens without a stored scope that are now refused show in the audit log as
   `token.create` entries with `scope` starting `data-app-preview:` or equal to
   `telemetry`; entries written since 2026-09-04 also carry `surface`.
