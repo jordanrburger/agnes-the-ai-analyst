@@ -20,8 +20,8 @@ each artifact publishes its entities and connections as part of publishing.
   graph earns its place at all. Tickets 01, 02, 04, 05, 09, 11, 12 and 13 are about
   how to build this safely and hold whatever Test B says. Tickets 03, 07, 08 and
   10 commit real scope, and they are the ones to revisit if Test B comes back
-  negative. Ticket 07 proposes a free check on the internal instance that does
-  not wait for it.
+  negative. Ticket 07 ran a free check on the internal instance that did not
+  wait for it.
 - **Starting view.** Three routes in, cheapest first: read off records (no LLM);
   declared at publish (no extra LLM call); extraction (only for prose nobody
   authored for the graph). Two ontology layers: a generic core the product ships
@@ -37,9 +37,9 @@ each artifact publishes its entities and connections as part of publishing.
   - Tables and metrics are already reachable through the catalog and semantic
     tools. Copying them into the graph only pays if questions cross them with
     other sources (ticket 07).
-- **Ticket 07 has results and stays open.** Run on the internal instance on 3 Nov: of 10 answers, 6 partly
-  answered and 4 failed. They favour the record route first and partly argue for a plain lookup over a graph.
-  Jordan decides from there.
+- **Ticket 07 is ruled.** Run on the internal instance on 3 Nov: of 10 answers, 6 partly answered and 4
+  failed. On 4 Nov Jordan ruled that Agnes must answer questions about real-world things across sources, so
+  the build is a graph on anchored claims, not a plain lookup. Tickets 03 and 05 are now on the critical path.
 - **Who holds what.**
   - The Knowledge Graph Coordinator session keeps the prune, the baseline, the
     merge tool, Test B and KG-16. Cross-document entity resolution and the shared
@@ -64,6 +64,7 @@ each artifact publishes its entities and connections as part of publishing.
 
 - [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read.
 - [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Scope is Jordan's call. Graph tool results need untrusted marking first, whichever way that goes.
+- [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 

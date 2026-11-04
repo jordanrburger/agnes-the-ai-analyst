@@ -1,7 +1,7 @@
 # 07 — Which questions must the graph answer first on the internal instance, and how do we measure that?
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: —
 
 ## Question
@@ -22,7 +22,7 @@ building first.
 
 Five questions, run on the internal instance with today's tools. **Of 10 answers, none was fully answered
 and verified. 6 were partly answered and 4 failed.** Failures are mostly links that exist in pieces no tool
-reads together, and one source (data apps) with no link anywhere. Status stays open: Jordan decides.
+reads together, and one source (data apps) with no link anywhere. Jordan's ruling is at the end.
 
 ### The questions
 
@@ -127,6 +127,24 @@ resolution matters or if multi-hop questions turn up. Multi-hop did not appear h
 these questions. Choose between a plain lookup and anchored claims based on whether customer questions matter enough for
 the entity work. If they do, use anchored claims from the start so it isn't built twice. Hold declared claims and
 extraction until then.
+
+## Ruling (Jordan, 4 Nov)
+
+**Agnes must answer questions about real-world things, such as customers, vendors and projects, across
+sources.** So the plain lookup is not enough on its own, and the build uses anchored claims from the start
+(ticket 01).
+
+What follows from that:
+
+- **Order stays record route first.** It is scoped to dependents of a table or metric, and built on anchored
+  claims rather than a separate lookup table.
+- **Entity resolution and the shared ontology are now on the critical path.** They are tickets 05 and 03. Question
+  4 cannot pass without them, so their rulings come next.
+- **Declared claims and extraction stay held** until the record route has run.
+- **The measure is these five questions, rerun.** Questions 1 to 3 should pass on the record route alone. Question 4
+  should pass once entities resolve, including telling apart a customer that shares a vendor's name. Question 5 stays
+  an adoption gap, so it is not used as the measure.
+- **Document mode still waits on ticket 13**, so the internal instance goes first (ticket 10).
 
 ### Small fixes noticed, whichever way this goes
 
