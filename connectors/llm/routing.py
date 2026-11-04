@@ -21,6 +21,7 @@ TIER_ALIASES: dict[str, str] = {"haiku": "light", "sonnet": "standard", "opus": 
 CLAUDE_ONLY_WORKLOADS: frozenset[str] = frozenset(
     {"auto_title", "readiness", "extraction", "ocr", "vision", "anonymization", "store_guardrails", "admin_ask"}
 )
+MODEL_ONLY_WORKLOADS: frozenset[str] = CLAUDE_ONLY_WORKLOADS | {"agent_review"}
 _TIER_FALLBACK_KEYS = {"light": "haiku", "standard": "sonnet", "heavy": "opus"}
 CONTEXT_WINDOWS: dict[str, int] = {
     "claude-haiku-4-5": 200000,
@@ -86,6 +87,7 @@ class RouteDecision:
     source: str
     provider: str | None = None
     cascade_provider: str | None = None
+    fallback_models: tuple[str, ...] = ()
 
 
 class LabelledExtractor:
@@ -239,6 +241,18 @@ def resolve_target(target: str, ai_config: dict | None) -> str:
     return resolve_tier(target, ai_config) or target.strip()
 
 
+def fallback_targets(value: object) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _fallback_models(key: str, model: str, ai_config: dict | None) -> tuple[str, ...]:
+    targets = fallback_targets(_section(ai_config, "fallbacks").get(key))
+    resolved = dict.fromkeys(resolve_target(target, ai_config) for target in targets)
+    return tuple(candidate for candidate in resolved if candidate != model)
+
+
 def _matched_route(workload: str, purpose: str | None, ai_config: dict | None) -> tuple[str, str] | None:
     routes = _section(ai_config, "routes")
     keys = [route_key(workload, purpose)] if purpose else []
@@ -258,7 +272,7 @@ def followed_route_key(workload: str, purpose: str | None, ai_config: dict | Non
 
 
 def uses_named_providers(workload: str, source: str, *, enabled: bool) -> bool:
-    return enabled and workload not in CLAUDE_ONLY_WORKLOADS and source.startswith(("route:", "default_tier:"))
+    return enabled and workload not in MODEL_ONLY_WORKLOADS and source.startswith(("route:", "default_tier:"))
 
 
 def _named_provider(model: str | None, ai_config: dict | None) -> str | None:
@@ -354,11 +368,13 @@ def _resolve_route(
         matched = _matched_route(workload, purpose, ai_config)
         if matched:
             key, value = matched
+            routed = resolve_target(value, ai_config)
             cascade = _clean(_section(ai_config, "cascades").get(key))
             return RouteDecision(
-                resolve_target(value, ai_config),
+                routed,
                 resolve_target(cascade, ai_config) if cascade else None,
                 f"route:{key}",
+                fallback_models=_fallback_models(key, routed, ai_config),
             )
     if legacy:
         return RouteDecision(legacy, None, "legacy")

@@ -57733,6 +57733,12 @@ export interface components {
             escalation_rate: number | null;
             /** Escalations */
             escalations: number;
+            /** Fallback Models */
+            fallback_models: string[];
+            /** Fallback Rate */
+            fallback_rate: number | null;
+            /** Fallbacks */
+            fallbacks: number;
             /** Format Failures */
             format_failures: number;
             /** Max Input Tokens */

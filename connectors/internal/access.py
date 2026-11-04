@@ -661,6 +661,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "stop_reason": "Model's own stop/finish reason, when reported.",
             "stream_complete": "Whether a streamed completion reached its terminal event, when known.",
             "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
+            "route_hop": "How a model route reached this call: cascade (a malformed answer rerun on the route's stronger model) or fallback (the call moved to a fallback model after the route's model failed). NULL for a call on the route's own model, an unrouted call, and calls recorded before this column existed.",
         },
     ),
     InternalTable(

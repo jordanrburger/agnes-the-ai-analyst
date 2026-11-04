@@ -723,6 +723,15 @@ ignored:
   model's answer comes back malformed, cut off or refused, the call runs once
   more on the stronger one. A cascade needs a route under the same key, and a
   model with no built-in price needs one in Admin-set prices.
+- **Model fallbacks** lists, for the same keys, the tiers or models a call moves
+  to when its own model is unreachable, rate-limited, out of quota or failing at
+  the provider, comma-separated and tried in order, for example
+  `standard, gemini-2.5-flash`. It shows while **Route AI calls by task** is on.
+  A fallback answers only the call that failed; the next call starts on the
+  route's model again, unless that model is missing or out of quota, in which
+  case the rest of that batch or run stays on the fallback. Fallbacks need a
+  route under the same key, and a model with no built-in price needs one in
+  Admin-set prices.
 - **Admin-set prices** gives a price to a model {{ brand }} has no built-in price
   for, such as a Gemini model, so its calls are not costed at Claude Opus rates.
   It shows while **Route AI calls by task** is on. The key is the model id and
@@ -742,8 +751,9 @@ ignored:
   whoever runs the server; until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, a cascade onto a model with no price (while
-the switch is on, and in the save that turns it on), a price it cannot read, or a non-Claude model for a workload that only works with
+exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
+with no price (while the switch is on, and in the save that turns it on), a price
+it cannot read, or a non-Claude model for a workload that only works with
 Claude, and the refusal names the field. Chat and agents running in a sandbox
 are not routed; an agent's own model setting always wins.
 
@@ -761,8 +771,10 @@ facts extraction (these calls ignore the route). The store guardrails second
 opinion shows the model it would run now, derived from the first review's
 model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
 
-For a route with a cascade, the view also shows how often the stronger model
-had to step in (the escalation rate), what one completed call cost, and what it
+For a route with fallbacks, the view shows how often a fallback model answered
+because the route's own model failed (the fallback rate). For a route with a
+cascade, it also shows how often the stronger model had to step in (the
+escalation rate), what one completed call cost, and what it
 would have cost had the cascade model answered every call (the cascade-only
 cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
