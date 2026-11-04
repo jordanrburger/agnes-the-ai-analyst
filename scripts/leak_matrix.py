@@ -346,7 +346,7 @@ def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
         return None
     if status == 200:
         return True
-    return False if status in (400, 401, 403, 404) else None
+    return False if status in (401, 403, 404) else None
 
 
 def _check_source_parity(

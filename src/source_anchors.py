@@ -106,6 +106,7 @@ class AnchorReads:
     file_ids: frozenset[str] = frozenset()
     all_collections: frozenset[str] = frozenset()
     every_kind_all: bool = False
+    disabled: bool = False
 
     @property
     def digest(self) -> str:
@@ -114,7 +115,7 @@ class AnchorReads:
 
 
 NO_ANCHORS = AnchorReads(exist=False, every_kind_all=True)
-HIDE_ANCHORS = AnchorReads()
+HIDE_ANCHORS = AnchorReads(disabled=True)
 
 
 class SourceAnchorGate:

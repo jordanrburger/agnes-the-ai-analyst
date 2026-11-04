@@ -528,6 +528,51 @@ def test_revealed_correction_outranks_the_reader_but_withholds_the_source(repo):
     assert [(c["document"], c["quote"]) for c in claims] == [(None, "")]
 
 
+def test_switch_off_also_hides_anchored_claims_on_a_revealed_subject(repo):
+    corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
+    only_anchor = _evidence(repo, "artifact", _artifact(OWNER, title="Only anchor"), name="Only anchor")
+    mixed = _evidence(repo, "artifact", _artifact(OWNER, title="Mixed"), name="Mixed name", quote="Anchored quote")
+    repo.add_alias(fact_id=mixed["node"], type="artifact", natural_key="Document name", corpus_id=corpus_id)
+    repo.add_claim(
+        fact_id=mixed["node"],
+        corpus_file_id=file_id,
+        corpus_id=corpus_id,
+        file_sha256="doc-sha",
+        quote="Document quote",
+        attrs={"source": "document"},
+    )
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE claims SET attrs = CAST(:attrs AS JSONB) WHERE corpus_file_id = :file"),
+            {"attrs": '{"source": "anchor"}', "file": mixed["corpus_file_id"]},
+        )
+    for evidence in (only_anchor, mixed):
+        repo.upsert_correction(
+            subject_kind="fact",
+            subject_id=evidence["node"],
+            natural_keys=None,
+            verdict="revealed",
+            reason="test",
+            decided_by=ADMIN,
+        )
+    outsider = _user("stranger")
+    assert _visible(repo, read_scope_for_user(outsider), only_anchor["node"])
+
+    _write_config(False)
+    for principal in (outsider, _user(READER), _user(ADMIN, is_admin=True)):
+        scope = read_scope_for_user(principal)
+        assert not _visible(repo, scope, only_anchor["node"])
+        assert only_anchor["node"] not in {s["id"] for s in repo.search(scope, type="artifact")["subjects"]}
+
+    reader = read_scope_for_user(_user(READER))
+    claims = repo.claims(reader, mixed["node"])["claims"]
+    assert [c["attrs"] for c in claims] == [{"source": "document"}]
+    aliases = {a for s in repo.search(reader, type="artifact")["subjects"] for a in s["aliases"]}
+    assert "Mixed name" not in aliases
+    assert "Document name" in aliases
+
+
 def test_grants_on_anchor_collections_are_refused_and_ignored(repo):
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
     from src.source_anchors import SourceAnchorGrantRefused
@@ -689,6 +734,27 @@ def test_rename_keeps_the_node_and_same_titles_stay_apart(repo):
     assert other["node"] != first["node"]
     assert not _visible(repo, read_scope_for_user(_user(READER)), other["node"])
     assert _visible(repo, read_scope_for_user(_user(READER)), first["node"])
+
+
+def test_deleting_an_anchor_leaves_no_phantom_graph_counts(repo):
+    evidence = _evidence(repo, "artifact", _artifact(READER), name="Counted")
+    repo.rebuild_collection_stats()
+    assert repo.collection_stats_consistency_check(evidence["corpus_id"])["consistent"] is True
+    _anchors().delete_source_anchor(kind="artifact", source_id=_source_id(evidence))
+    assert repo.collection_stats_consistency_check(evidence["corpus_id"])["consistent"] is True
+
+
+def test_a_removed_source_url_is_cleared(repo):
+    first = _anchors().ensure_source_anchor(
+        kind="artifact", source_id="art2", name="A", source_hash="h1", source_url="/a/art2"
+    )
+    _anchors().ensure_source_anchor(kind="artifact", source_id="art2", name="A", source_hash="h1")
+    with _engine().connect() as conn:
+        url = conn.execute(
+            sa.text("SELECT source_url FROM corpus_file_sources WHERE corpus_file_id = :id"),
+            {"id": first["corpus_file_id"]},
+        ).scalar()
+    assert url is None
 
 
 def test_deleting_an_anchor_removes_its_claims_and_files(repo):

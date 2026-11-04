@@ -493,7 +493,10 @@ class ReadScope:
         return self._claim_rule(alias)
 
     def revealed_claim_visible(self, alias: str) -> Sql:
-        return self._row_file_rule(f"{alias}.corpus_file_id")
+        rule = self._row_file_rule(f"{alias}.corpus_file_id")
+        if not self._anchor_reads.disabled:
+            return rule
+        return Sql(_and(not_anchor_sql(f"{alias}.corpus_id"), rule.text), rule.params)
 
     def best_variant(self, alias: str) -> Sql:
         if not any(">" in pair for pair in self.audience_pairs):
@@ -538,15 +541,24 @@ class ReadScope:
             params["rs_anchor_all"] = sorted(reads.all_collections)
         return Sql(" OR ".join(clauses), params) if clauses else None
 
-    def _admin_alias_visible(self, alias: str, revealed_expr: str) -> Sql:
+    @staticmethod
+    def _alias_anchor_only(alias: str) -> str:
         match = f"s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
-        anchor_only = (
+        return (
             f"EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND NOT {not_anchor_sql('s.corpus_id')})"
             f" AND NOT EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND {not_anchor_sql('s.corpus_id')})"
         )
+
+    def _alias_revealed(self, alias: str, revealed_expr: str) -> str:
+        if not self._anchor_reads.disabled:
+            return revealed_expr
+        return f"(({revealed_expr}) AND NOT ({self._alias_anchor_only(alias)}))"
+
+    def _admin_alias_visible(self, alias: str, revealed_expr: str) -> Sql:
         arm = self._anchor_alias_arm(alias)
         admitted = f" OR {arm.text}" if arm else ""
-        return Sql(f"({revealed_expr} OR NOT ({anchor_only}){admitted})", arm.params if arm else {})
+        revealed = self._alias_revealed(alias, revealed_expr)
+        return Sql(f"({revealed} OR NOT ({self._alias_anchor_only(alias)}){admitted})", arm.params if arm else {})
 
     def alias_visible(self, alias: str, revealed_expr: str) -> Sql:
         readable = self.accessible_collection_ids
@@ -558,7 +570,7 @@ class ReadScope:
                 return self._admin_alias_visible(alias, revealed_expr)
             admitted = f" OR {arm.text}" if arm else ""
             return Sql(
-                f"({revealed_expr} OR EXISTS ("
+                f"({self._alias_revealed(alias, revealed_expr)} OR EXISTS ("
                 "SELECT 1 FROM node_alias_sources s "
                 f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND s.corpus_id = ANY(:rs_readable)"
                 f"){admitted})",

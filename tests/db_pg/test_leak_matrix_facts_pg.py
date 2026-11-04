@@ -314,6 +314,25 @@ def test_source_parity_reports_a_subject_readable_past_its_source(anchored_matri
     assert [f.severity for f in findings] == [LEAK], [f.line() for f in findings]
 
 
+def test_a_failed_table_query_is_a_gap_not_a_refusal(anchored_matrix, monkeypatch):
+    from leak_matrix import GAP, sweep_persona
+
+    am = anchored_matrix
+    real_call = am["client"].call
+
+    def malformed(method, path, token, body=None):
+        if path == "/api/query" and "probe_table" in str((body or {}).get("sql")):
+            return 400, {"detail": "Malformed SQL"}
+        return real_call(method, path, token, body)
+
+    monkeypatch.setattr(am["client"], "call", malformed)
+    entry = {"id": am["subject_id"], "visible_to": [], "source": {"kind": "table", "id": "probe_table"}}
+    findings: list = []
+    sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+    parity = [f for f in findings if "source parity" in f.surface]
+    assert [f.severity for f in parity] == [GAP], [f.line() for f in parity]
+
+
 def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
     am = anchored_matrix
     corpus_id = am["anchor"]["corpus_id"]

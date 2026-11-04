@@ -55,8 +55,8 @@ class SourceAnchorsPgRepository:
             )
             conn.execute(
                 sa.text(
-                    "UPDATE corpus_file_sources SET source_sha256 = :hash, "
-                    "source_url = COALESCE(:url, source_url) WHERE corpus_file_id = :id"
+                    "UPDATE corpus_file_sources SET source_sha256 = :hash, source_url = :url "
+                    "WHERE corpus_file_id = :id"
                 ),
                 {"id": file_id, "hash": source_hash, "url": source_url},
             )
@@ -66,12 +66,12 @@ class SourceAnchorsPgRepository:
         from src.repositories import graph_repo
 
         corpus_id = anchor_collection_id(kind)
-        with self._engine.connect() as conn:
-            file_id = _anchor_file_id(conn, corpus_id, source_id)
-        if file_id is None:
-            return False
-        graph_repo().delete_claims_for_file(file_id)
         with self._engine.begin() as conn:
+            file_id = _anchor_file_id(conn, corpus_id, source_id)
+            if file_id is None:
+                return False
+            conn.execute(sa.text("SELECT id FROM corpus_files WHERE id = :id FOR UPDATE"), {"id": file_id})
+            graph_repo()._delete_file_evidence(conn, [file_id])
             conn.execute(sa.text("DELETE FROM corpus_files WHERE id = :id"), {"id": file_id})
         return True
 
