@@ -944,6 +944,10 @@ It is absent when the Claim is not readable, including on a `revealed` subject. 
 gives an anchored Claim no collection slug, and the Library evidence panel shows the quote
 and a link instead of a preview.
 
+**Read cost.** While anchored Claims are live, type-only search finds readable candidates with
+a join rather than the correlated evidence test, which degrades to one scan per candidate once
+the planner stops hashing it. Any other state keeps the old SQL.
+
 **Still open.** Skills and memory. How a chat answer words a citation is left to the agent,
 which gets the fields above.
 
