@@ -68,7 +68,7 @@ def _output(response, artifact_id: str, as_json: bool, *, published: bool = Fals
         pinned_head_notice(body, artifact_id, body.get("published_version"))
 
 
-@page_app.command("list")
+@page_app.command("list", rich_help_panel="Read")
 def list_pages(
     artifact_id: str = _ARTIFACT,
     include_trashed: bool = typer.Option(False, "--include-trashed"),
@@ -85,7 +85,7 @@ def list_pages(
     )
 
 
-@page_app.command("show")
+@page_app.command("show", rich_help_panel="Read")
 def show(
     artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
 ):
@@ -99,7 +99,7 @@ def show(
         _print_properties(response.json().get("properties"))
 
 
-@page_app.command("read")
+@page_app.command("read", rich_help_panel="Read")
 def read(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -135,7 +135,7 @@ def read(
         typer.echo("source: server")
 
 
-@page_app.command("create")
+@page_app.command("create", rich_help_panel="Write")
 def create(
     artifact_id: str = _ARTIFACT,
     title: str = typer.Option(...),
@@ -166,7 +166,7 @@ def create(
     )
 
 
-@page_app.command("update")
+@page_app.command("update", rich_help_panel="Write")
 def update(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -209,7 +209,7 @@ def update(
     )
 
 
-@page_app.command("versions")
+@page_app.command("versions", rich_help_panel="Read")
 def versions(
     artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
 ):
@@ -220,7 +220,7 @@ def versions(
     _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/versions"), artifact_id, as_json)
 
 
-@page_app.command("links")
+@page_app.command("links", rich_help_panel="Read")
 def links(
     artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
 ):
@@ -251,7 +251,7 @@ def links(
     typer.echo("source: server")
 
 
-@page_app.command("outline")
+@page_app.command("outline", rich_help_panel="Read")
 def outline(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -278,7 +278,7 @@ def outline(
     typer.echo("source: server")
 
 
-@page_app.command("section")
+@page_app.command("section", rich_help_panel="Read")
 def section(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -312,7 +312,7 @@ def section(
     typer.echo("source: server")
 
 
-@page_app.command("section-update")
+@page_app.command("section-update", rich_help_panel="Write")
 def section_update(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -361,7 +361,7 @@ def section_update(
     pinned_head_notice(result, artifact_id, result.get("published_version"))
 
 
-@page_app.command("convert-media")
+@page_app.command("convert-media", rich_help_panel="Write")
 def convert_media(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
@@ -374,7 +374,7 @@ def convert_media(
     note: str | None = typer.Option(None),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Move the inline base64 images and media of a page into stored assets, as one new revision."""
+    """Turn the inline base64 media of a page into stored assets."""
     import uuid
 
     key = idempotency_key or uuid.uuid4().hex
@@ -401,13 +401,13 @@ def convert_media(
     pinned_head_notice(result, artifact_id, result.get("published_version"))
 
 
-@page_app.command("trash")
+@page_app.command("trash", rich_help_panel="Bin")
 def trash(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
     """Move a subpage to the bin without deleting its history."""
     _output(api_delete(f"/api/artifacts/{artifact_id}/pages/{page_id}"), artifact_id, False)
 
 
-@page_app.command("restore")
+@page_app.command("restore", rich_help_panel="Bin")
 def restore(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
     """Restore a subpage from the bin."""
     _output(api_post(f"/api/artifacts/{artifact_id}/pages/{page_id}/restore"), artifact_id, False)
