@@ -306,6 +306,65 @@ describe('transcript reducer', () => {
     ])
   })
 
+  it('keeps the stopped notice with its answer when the marker ends an older page', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+        ],
+      },
+    ])
+    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.id))).toEqual([
+      'u1',
+      'a2',
+      'stopped-a1',
+      'u2',
+    ])
+  })
+
+  it('keeps the stopped notice of older messages when the newest page refreshes', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'a3', role: 'assistant', content: 'done' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+          { id: 'a2', role: 'assistant', content: 'one two' },
+        ],
+      },
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'a3', role: 'assistant', content: 'done' },
+          { id: 'u3', role: 'user', content: 'more' },
+        ],
+      },
+    ])
+    expect(notices(state).map((n) => n.id)).toEqual(['stopped-a1'])
+  })
+
   it('keeps the text an interrupted answer had already written', () => {
     const state = run([
       {

@@ -214,7 +214,11 @@ const isCancelMarker = (row: HistoryMessage): boolean =>
 const stoppedNotice = (row: HistoryMessage): TranscriptItem =>
   noticeItem({ id: `stopped-${row.id}`, tone: 'info', text: 'This answer was stopped.' })
 
-const historyRowItems = (rows: readonly HistoryMessage[], brand: string): TranscriptItem[] => {
+const splitHistoryRows = (
+  rows: readonly HistoryMessage[],
+  brand: string,
+  holdTrailing: boolean,
+): { items: TranscriptItem[]; held: TranscriptItem | null } => {
   const items: TranscriptItem[] = []
   let pending: TranscriptItem | null = null
   const flush = () => {
@@ -233,8 +237,36 @@ const historyRowItems = (rows: readonly HistoryMessage[], brand: string): Transc
       flush()
     }
   }
-  flush()
-  return items
+  const held = holdTrailing ? pending : null
+  if (!held) flush()
+  return { items, held }
+}
+
+const historyRowItems = (rows: readonly HistoryMessage[], brand: string): TranscriptItem[] =>
+  splitHistoryRows(rows, brand, false).items
+
+const placeHeldNotice = (
+  items: readonly TranscriptItem[],
+  held: TranscriptItem | null,
+): TranscriptItem[] => {
+  if (!held) return [...items]
+  const answer = items.findIndex(
+    (i) =>
+      i.kind === 'message' &&
+      i.message.role === 'assistant' &&
+      i.message.persistedId !== undefined &&
+      i.message.parts.length > 0,
+  )
+  const user = items.findIndex((i) => i.kind === 'message' && i.message.role === 'user')
+  const at =
+    answer === -1
+      ? user === -1
+        ? items.length
+        : user
+      : user !== -1 && user < answer
+        ? user
+        : answer + 1
+  return [...items.slice(0, at), held, ...items.slice(at)]
 }
 
 const openAssistantIndex = (items: readonly TranscriptItem[]): number => {
@@ -917,7 +949,7 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         .filter((i) =>
           i.kind === 'message'
             ? i.message.persistedId !== undefined
-            : i.notice.id.startsWith('interrupted-'),
+            : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
         )
 }
 
@@ -1122,11 +1154,12 @@ export const transcriptReducer = (
       if (action.inFlight) return { ...state, turnInFlight: true }
       return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
-      const rows = historyRowItems(
+      const { items: rows, held } = splitHistoryRows(
         action.messages.filter((row) => !knownMessage(state.items, row.id)),
         action.brand,
+        true,
       )
-      return { ...state, items: [...rows, ...state.items] }
+      return { ...state, items: [...rows, ...placeHeldNotice(state.items, held)] }
     }
     case 'restoreUnsent': {
       const known = new Set(
