@@ -12,5 +12,7 @@
     "access": "memory_reviewer",
     "section_tabs": true
   },
-  "gate": {}
+  "gate": {
+    "skip": "Conflicts is a view of Review since improvement_five_tabs went on by default; this path redirects to /admin/improvement."
+  }
 }

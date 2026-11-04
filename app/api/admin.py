@@ -8241,7 +8241,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "improvement_five_tabs", False),
             "hint": (
                 "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
-                "health and Impact become one Health & impact page. OFF by default: the seven tabs."
+                "health and Impact become one Health & impact page. ON by default. Off: the seven tabs."
             ),
         },
         "agnes_private_everywhere": {
@@ -8416,7 +8416,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "review_status_column", False),
             "hint": (
                 "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. OFF by default: separate Check and Next step columns, newest "
+                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
                 "first. Takes effect on the next page load."
             ),
         },
@@ -8444,7 +8444,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Memory review shows what each decision will do (who it reaches, what it retires, "
                 "whether checks are skipped) and records what happened (who retired an item and why, "
-                "what a proposal produced). OFF by default. Takes effect on the next page load."
+                "what a proposal produced). ON by default. Takes effect on the next page load."
             ),
         },
         "mcp_passthrough_cap": {
@@ -8573,7 +8573,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "improvement_review_counts", False),
             "hint": (
                 "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
-                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "Overview, Inbox and Improvement badge show one waiting count. ON by default. Takes effect on "
                 "the next request."
             ),
         },
