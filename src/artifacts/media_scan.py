@@ -366,6 +366,8 @@ def _inline_state(tokens: list, result: Scan) -> tuple[Counter, Counter, Counter
         open_name: str | None = None
         for child in token.children or ():
             if child.type == "html_inline":
+                if open_name and not _MEDIA_OPEN.match(child.content):
+                    _count_excluded(result, "raw_text", child.content)
                 found = _INLINE_TAG.match(child.content)
                 if found is None:
                     continue
@@ -378,8 +380,6 @@ def _inline_state(tokens: list, result: Scan) -> tuple[Counter, Counter, Counter
                     open_name = None
                 if _MEDIA_OPEN.match(child.content):
                     (excluded_tags if open_name else tags)[child.content] += 1
-                elif open_name:
-                    _count_excluded(result, "raw_text", child.content)
             elif child.type == "text":
                 if open_name:
                     _count_excluded(result, "raw_text", child.content)

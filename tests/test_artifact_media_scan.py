@@ -96,6 +96,8 @@ def test_raw_text_media_tags_link_destinations_and_raw_text_are_excluded_and_cou
     assert link.spans == [] and link.skipped["link_target"] == 1
     anchor = scan_markdown(f'hello <script><a href="{URI}"></a></script>\n')
     assert anchor.spans == [] and anchor.skipped["raw_text"] == 1
+    comment = scan_markdown(f"hello <script><!-- {URI} --></script>\n")
+    assert comment.spans == [] and comment.skipped["raw_text"] == 1
     quoted = scan_markdown(f'hello <script>"{URI}"</script>\n')
     assert quoted.spans == [] and quoted.skipped["raw_text"] == 1
 
