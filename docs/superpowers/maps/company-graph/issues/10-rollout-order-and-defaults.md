@@ -1,7 +1,7 @@
 # 10 — What is the rollout order, and how does a customer get this without configuring everything?
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: 03, 06, 07, 08
 
 ## Question
@@ -16,3 +16,29 @@ per route, default off. Document-mode instances wait for ticket 13.
 Then declared claims. Then a customer. The core ontology works with no configuration; company
 types and entity lists are optional additions. Do not widen until ticket 07's questions pass and
 Test B has reported.
+
+## Ruling (Jordan, 4 Nov)
+
+**Test B must report before any customer gets the record route.** The internal instance does not wait for it. So the
+free work can be built and measured on internal now, and reaching a customer depends on Test B as well as on the checks
+below. If Test B comes back negative, this map's scope gets revisited before any customer sees it.
+
+Accepted with it as defaults:
+
+1. **Order:**
+   1. Record route on the internal instance.
+   2. Organisations from an entity list, on internal.
+   3. A customer running in collection mode.
+   4. Instances in SharePoint document mode, once ticket 13 is done.
+   5. Declared claims and extraction, later and separately.
+2. **What must pass before any customer gets it, along with Test B:**
+   - Questions 1 to 3 of ticket 07 pass on the rerun.
+   - The customer question passes once the entity list is in, including two organisations with the same name staying
+     apart.
+   - The source-parity check (ticket 01, condition 8) passes for a real non-admin. A paused admin does not count, because
+     some paths ignore the pause.
+3. **One rollout switch per route**, off by default, turned on for one instance at a time (rule 19).
+4. **What a customer gets with no configuration:** dependency questions about their tables, metrics, artifacts, skills
+   and memory. Organisations need one setup step, an admin naming the entity list. Extraction stays off.
+5. **The first customer is chosen later**, by Jordan through the Company brain coordinator, once the checks pass. A
+   customer in document mode waits for ticket 13, so that ticket may decide how soon a given customer gets this.
