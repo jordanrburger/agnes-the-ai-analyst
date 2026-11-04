@@ -2703,6 +2703,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/links": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets/{sha256}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/assets/{sha256}/preview": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/outline": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/agent-content-grants": "artifact.read",

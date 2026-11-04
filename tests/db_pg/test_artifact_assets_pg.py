@@ -706,6 +706,44 @@ def test_a_reader_and_a_stranger_get_the_same_answer_for_a_known_and_an_unknown_
     assert _row(aid, _sha(_png(151))) is None and _row(aid, sha)["state"] == "ready"
 
 
+def test_preview_streams_a_ready_asset_to_an_editor_and_answers_404_to_everyone_else(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from app.auth.jwt import create_access_token
+    from src.repositories import artifacts_repo, users_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    data = _png(160)
+    sha = _sha(data)
+    _upload(aid, data, store)
+    users_repo().create(id="reader2", email="reader2@test.com", name="Reader")
+    users_repo().create(id="stranger2", email="stranger2@test.com", name="Stranger")
+    reader = _auth(create_access_token("reader2", "reader2@test.com"))
+    stranger = _auth(create_access_token("stranger2", "stranger2@test.com"))
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"reader2": "read"}, actor_id="analyst1")
+    url = f"/api/artifacts/{aid}/assets/{sha}/preview"
+
+    whole = c.get(url, headers=tok)
+    assert whole.status_code == 200 and whole.content == data
+    assert whole.headers["content-type"] == "image/png"
+    assert whole.headers["cache-control"] == "private, no-store"
+    assert whole.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in whole.headers["content-security-policy"]
+
+    part = c.get(url, headers={**tok, "Range": "bytes=0-3"})
+    assert part.status_code == 206 and part.content == data[:4]
+
+    unknown = c.get(f"/api/artifacts/{aid}/assets/{'f' * 64}/preview", headers=tok)
+    assert unknown.status_code == 404 and unknown.content == b""
+    for who in (reader, stranger):
+        denied = c.get(url, headers=who)
+        assert denied.status_code == 404
+        assert c.get(f"/api/artifacts/{aid}/assets/{'f' * 64}/preview", headers=who).status_code == 404
+
+
 def test_the_cli_uploads_lists_shows_and_deletes_an_asset(
     state_backend, seeded_app_both, cli_client_both, monkeypatch, store, tmp_path
 ):

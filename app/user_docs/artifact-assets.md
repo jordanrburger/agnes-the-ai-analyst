@@ -49,3 +49,14 @@ gives them the file for as long as the address works, so share the document inst
 The text export and the raw view keep the markers, not addresses. A file that a saved draft uses is
 kept until the draft is discarded. Once no revision and no draft uses a file, the grace period above
 starts.
+
+## Paste or drop in the editor
+
+In the web editor, paste or drop an image into a document that is already saved as an artifact and
+{{ brand }} uploads it as an asset and writes `![name](agnes-asset:<hash>)` for you. A progress
+message shows while it uploads. You can drop MP4 and WebM video and MP3 and Ogg audio the same way;
+they are added as a link to the file. If an upload fails, you see why and the document is left as it
+was. The editor shows the image through your own signed-in session, so it appears there before you
+publish, and only editors of the artifact can see it that way; the document keeps the marker, not the
+address. A new document that has no artifact yet keeps the image inside the text, as before, and
+video and audio need the document to be saved first.

@@ -170115,6 +170115,79 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/assets/{sha256}/preview": {
+      "get": {
+        "description": "Stream a ready asset to an editor's own page, so the editor can show it before it is published.\n\nEditor access or an agent content grant, the signed-in session of the main origin. Served with the\nlocked-down asset headers, single `Range` requests and `ETag`, from the stored bytes only; a type that is\nnot an inline image, video or audio clip is sent as an attachment. Anyone else, an unknown hash and an\nasset that is still being uploaded get the same empty `404`. Never recorded as a read, and the link is\nnever part of the stored document: the page keeps `agnes-asset:<sha256>`.",
+        "operationId": "preview_asset_api_artifacts__artifact_id__assets__sha256__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Asset",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/code-review": {
       "get": {
         "description": "The security review ``viewer``-mode data waits for, for one version\n(the head by default): state, findings, reviewer, the admin's note, and\nwhether the version's publisher is an approved live-data author. Editors\nand admins \u2014 the reader page only says whether data is held.",
