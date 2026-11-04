@@ -812,6 +812,8 @@ def facets(
     made_by_agents: bool = typer.Option(False, "--made-by-agents", help="Only your artifacts made by your agents"),
     watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
     reports: bool = typer.Option(False, "--reports", help="Only reports, as on `artifact list`"),
+    space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
+    spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Count artifacts by status, topic, person, agent and label.
@@ -839,6 +841,10 @@ def facets(
         params["watching"] = True
     if reports:
         params["report"] = True
+    if space:
+        params["space"] = space
+    if spaces_only:
+        params["is_space"] = True
     resp = api_get(f"{_BASE}/facets", params=params)
     if resp.status_code != 200:
         _fail(resp)

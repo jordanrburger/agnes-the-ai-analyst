@@ -12876,13 +12876,16 @@ def register_foundation_tools(
         has_live_data: bool | None = None,
         include_trashed: bool = True,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
     ) -> dict:
         """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
 
         Takes the same filters as ``artifact_list`` and counts exactly the
         rows that list would return (the ``status`` counts ignore the
         ``status`` filter so every state shows at once). ``report=True``
-        counts only reports, as on ``artifact_list``.
+        counts only reports, ``space`` only one space's documents and
+        ``is_space`` only spaces (or only non-spaces), as on ``artifact_list``.
 
         Returns ``{"status": {"draft", "final", "trashed"}, "topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
@@ -12909,6 +12912,10 @@ def register_foundation_tools(
             params["include_trashed"] = False
         if report:
             params["report"] = True
+        if space:
+            params["space"] = space
+        if is_space is not None:
+            params["is_space"] = is_space
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

@@ -879,3 +879,9 @@ def test_artifact_knowledge_fences_comment_text_and_passes_the_budget():
     assert all(row[k].startswith(FENCE_BEGIN) for k in ("body", "quote", "author_name"))
     assert "ignore previous instructions" in row["body"]
     assert result["untrusted"] is True and result["notice"] == KNOWLEDGE_UNTRUSTED_NOTICE
+
+
+def test_artifact_facets_forwards_the_space_filters():
+    _result, client = _call("artifact_facets", space="S1", is_space=False)
+    assert client.get.call_args[0][0].endswith("/api/artifacts/facets")
+    assert client.get.call_args[1]["params"] == {"space": "S1", "is_space": False}

@@ -78,3 +78,16 @@ def test_space_curate_unreadable_file_is_a_clean_error(tmp_path):
     result = CliRunner().invoke(app, ["artifact", "space", "curate", "abc123", "--file", str(bad)])
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
+
+
+def test_facets_forwards_the_space_filters(monkeypatch):
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, FACETS)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "facets", "--space", "S1", "--spaces"])
+    assert result.exit_code == 0, result.output
+    assert seen[-1] == {"space": "S1", "is_space": True}

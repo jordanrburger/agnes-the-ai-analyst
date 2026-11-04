@@ -597,6 +597,7 @@ def list_artifacts(
     can read, as ``{id, title}``).
     """
     uid = human_id(user)
+    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     if space and _spaces_on() and not _readable_space(user, svc, space):
         return {"data": [], "total": 0, "limit": limit, "offset": offset, "view": view}
     scope = pub_access.restricted_principal_scope(user)
@@ -604,7 +605,6 @@ def list_artifacts(
     sort = sort or ("relevance" if searching else "updated")
     if searching and svc.repo.has_stale_index():
         enqueue_index()
-    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     governed = get_metric_governance_enabled()
     from app.switches import switch_value
 
@@ -675,8 +675,6 @@ def _spaces_on() -> bool:
 
 
 def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
-    """``is_space``, ``space_member_count`` (documents the caller can open) and the readable
-    ``spaces`` a row sits in, for one page."""
     from app.artifacts.access import effective_levels
     from src.repositories import artifact_spaces_repo
 
@@ -685,7 +683,11 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
     member_ids = {member for ids in summary["counts"].values() for member in ids}
     related = svc.repo.get_many(sorted(parent_ids | member_ids)) if parent_ids or member_ids else {}
     live = {key: row for key, row in related.items() if row.get("status") != "trashed"}
-    levels = effective_levels(user, live, repo=svc.repo) if live else {}
+    keys = sorted(live)
+    levels: dict[str, str | None] = {}
+    for start in range(0, len(keys), 1000):
+        chunk = {key: live[key] for key in keys[start : start + 1000]}
+        levels.update(effective_levels(user, chunk, repo=svc.repo))
 
     def readable(artifact_id: str) -> bool:
         return artifact_id in live and levels.get(artifact_id) is not None
@@ -705,7 +707,6 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
 
 
 def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
-    """Whether ``space`` names a live space the caller can read; the list filter answers nothing otherwise."""
     if not space:
         return True
     from app.artifacts.access import effective_level
@@ -746,10 +747,10 @@ def list_facets(
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
     only reports, as on the list.
     """
-    if space and _spaces_on() and not _readable_space(user, svc, space):
-        space = "-unreadable-"
     uid = human_id(user)
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        space = "-unreadable-"
     return svc.repo.list_view_facets(
         uid,
         report=report and get_metric_governance_enabled(),

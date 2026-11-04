@@ -18,6 +18,7 @@ on this backend.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException, Request
@@ -1395,3 +1396,38 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_instance_view_with_an_unreadable_space_is_still_refused(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts._spaces_on", lambda: True)
+    params = {"view": "instance", "space": "no-such-space"}
+    for path in ("/api/artifacts", "/api/artifacts/facets"):
+        r = client.get(path, params=params, headers=auth_headers)
+        assert r.status_code == 403, (path, r.text)
+        assert r.json()["detail"]["error"] == "admin_required"
+
+
+def test_space_fields_read_member_access_in_batches_of_a_thousand(monkeypatch):
+    from app.api import artifacts as api
+
+    members = [f"m{i:04d}" for i in range(2300)]
+    summary = {"spaces": {"s"}, "counts": {"s": members}, "memberships": {"m0001": ["s"]}}
+    spaces_repo = MagicMock()
+    spaces_repo.list_summaries.return_value = summary
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    batches: list[int] = []
+
+    def levels(user, artifacts, repo=None):
+        batches.append(len(artifacts))
+        assert len(artifacts) <= 1000
+        return {key: "read" for key in artifacts}
+
+    monkeypatch.setattr("app.artifacts.access.effective_levels", levels)
+    svc = MagicMock()
+    svc.repo.get_many.side_effect = lambda ids: {i: {"id": i, "title": i.upper(), "status": "final"} for i in ids}
+    rows = [{"id": "s"}, {"id": "m0001"}]
+    api._add_space_fields(object(), rows, svc)
+    assert batches == [1000, 1000, 301]
+    assert rows[0]["is_space"] is True
+    assert rows[0]["space_member_count"] == 2300
+    assert rows[1]["spaces"] == [{"id": "s", "title": "S"}]
