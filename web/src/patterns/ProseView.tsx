@@ -167,9 +167,7 @@ function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
   if (isValidElement<CodeProps>(node)) {
-    return node.props.children === undefined
-      ? (node.props.alt ?? '')
-      : textOf(node.props.children)
+    return node.props.children === undefined ? (node.props.alt ?? '') : textOf(node.props.children)
   }
   return ''
 }

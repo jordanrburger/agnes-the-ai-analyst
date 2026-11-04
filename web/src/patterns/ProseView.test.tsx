@@ -63,7 +63,9 @@ describe('ProseView — document', () => {
   })
 
   it('gives every heading a stable id and a permalink to it', () => {
-    view('## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n\n## {table_id}\n\n## ![Chart](/images/chart.png)\n')
+    view(
+      '## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n\n## {table_id}\n\n## ![Chart](/images/chart.png)\n',
+    )
     const first = screen.getAllByRole('heading', { level: 2, name: 'Set up' })
     expect(first.map((h) => h.id)).toEqual(['set-up', 'set-up-1'])
     expect(within(first[0]!).getByRole('link', { name: 'Link to Set up' })).toHaveAttribute(
