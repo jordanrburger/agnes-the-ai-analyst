@@ -650,6 +650,25 @@ and tools from reaching private content on an admin's behalf, it does not contai
 the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
 Admin level.
 
+The admin access-management lists narrow the same way, in collection mode and
+in SharePoint document mode alike. On a `surface='stack'` credential
+`GET /api/admin/access/resources/{resource_type}/search` (the grant picker) and
+the `collection` and `corpus_file` blocks of `GET /api/admin/access-overview`
+list only the collections and files the credential reaches;
+`GET /api/graph/corrections` and `GET /api/graph/ingest-runs` withhold
+subjects and run details from collections it cannot read, and
+`PUT /api/graph/corrections/{subject_kind}/{subject_id}` answers
+`404 subject_not_found` for such a subject;
+`GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts`
+answers `graph_counts_kind: "unavailable"`; and
+`GET /api/v1/agents/{agent_id}/reach` and `GET /api/v1/agents/{agent_id}/panel`
+name only the agent's items the credential reaches and count the rest. A
+narrowed admin's lists are therefore partial: the grants themselves
+(`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
+write routes are unchanged, but an item it cannot reach does not appear in the
+picker. Complete grant management needs a full-surface credential: a browser
+session (the `/admin/access` page), a regular PAT or `agnes init --as-admin`.
+
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
 every shareable type): on a stack credential an admin shares only what they own,
 or what no person owns and the credential can read through that type's own read
