@@ -1,5 +1,12 @@
 import { Badge } from '@keboola/design'
-import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
+import {
+  StatusMark,
+  TitleCell,
+  Timestamp,
+  type Column,
+  type IndexOrdering,
+  type StatusMarkProps,
+} from '../../patterns'
 import type { AdminAppRow } from './api'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -29,18 +36,18 @@ export function searchText(row: AdminAppRow): string[] {
   return [row.name, row.slug, row.owner_email]
 }
 
-const BADGE_COLOR = {
-  running: 'green-inverse',
-  deploying: 'blue-inverse',
-  sleeping: 'amber-inverse',
-} as const
+const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
+  running: { tone: 'ready', label: 'Running', quiet: true },
+  deploying: { tone: 'running', label: 'Deploying' },
+  sleeping: { tone: 'paused', label: 'Sleeping' },
+  stopped: { tone: 'stopped' },
+  error: { tone: 'failed' },
+}
 
 function StateCell({ row }: { row: AdminAppRow }) {
-  if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />
-  if (row.kind === 'hosted' && row.state === 'stopped') return <StatusMark tone="stopped" />
-  const color =
-    row.kind === 'hosted' ? BADGE_COLOR[row.state as keyof typeof BADGE_COLOR] : undefined
-  return <Badge color={color ?? 'gray-inverse'}>{stateWord(row)}</Badge>
+  const mark = row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
+  if (mark) return <StatusMark {...mark} />
+  return <Badge color="gray-inverse">{stateWord(row)}</Badge>
 }
 
 function idleText(days: number | null | undefined): string | null {
