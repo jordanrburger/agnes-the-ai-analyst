@@ -67,6 +67,7 @@ from app.artifacts.headers import (
     apply_embed_headers,
     apply_static_headers,
     asset_origin_for,
+    assets_source_for,
     embed_csp,
     embed_gate_csp,
     main_origin,
@@ -880,6 +881,17 @@ def _linked(stream: Iterator[bytes], artifact: dict | None, source_type: str | N
     return page_links.rewrite_stream(stream, page_links.resolver_for(artifact, _service()))
 
 
+def _delivered(
+    stream: Iterator[bytes], ctx: ReaderContext, number: int | None, page_id: str | None = None
+) -> Iterator[bytes]:
+    from app.artifacts import asset_delivery
+    from src.artifacts.pages import home_page_id
+
+    return asset_delivery.delivered(
+        stream, ctx, page_id=page_id or home_page_id(ctx.artifact_id), revision=None if number is None else int(number)
+    )
+
+
 def _version_source(ctx: ReaderContext, number: int) -> str | None:
     row = _service().repo.get_version(ctx.artifact_id, number)
     return (row or {}).get("source_type")
@@ -897,7 +909,9 @@ def _document_response(
         iterator = _with_head_snippet(iterator, head)
     body = _chain(iterator, tail) if tail else iterator
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, frame=frame, asset_origin=asset_origin_for(request))
+    apply_content_headers(
+        response, frame=frame, asset_origin=asset_origin_for(request), assets=assets_source_for(request)
+    )
     return response
 
 
@@ -2395,8 +2409,12 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     index = _space_index_response(request, ctx)
     if index is not None:
         return index
-    stream = _linked(
-        _open_document(ctx, pub["head_version"], source="page"), pub, _version_source(ctx, pub["head_version"])
+    stream = _delivered(
+        _linked(
+            _open_document(ctx, pub["head_version"], source="page"), pub, _version_source(ctx, pub["head_version"])
+        ),
+        ctx,
+        pub["head_version"],
     )
     _follow_on_open(ctx, request)
     return _document_response(
@@ -2579,7 +2597,9 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     stream = _page_stream(ctx, row)
     if raw:
         return _document_response(stream, request=request)
-    stream = _linked(stream, ctx.artifact, row.get("source_type", "markdown"))
+    stream = _delivered(
+        _linked(stream, ctx.artifact, row.get("source_type", "markdown")), ctx, int(row["number"]), ref.canonical_id
+    )
     parent = resolve_space_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
     from src.repositories import artifact_spaces_repo
@@ -2864,6 +2884,13 @@ def cover(request: Request, share_id: str, ext: str) -> Response:
     return response
 
 
+@router.api_route("/p/{share_id}/assets/{sha256}", methods=["GET", "HEAD"], dependencies=[Depends(_require_host_scope)])
+async def artifact_asset(request: Request, share_id: str, sha256: str) -> Response:
+    from app.artifacts import asset_delivery
+
+    return await asset_delivery.serve(request, share_id, sha256)
+
+
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ) -> Response:
@@ -2911,7 +2938,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     if raw:
         return _document_response(stream, request=request)
     return _document_response(
-        _linked(stream, ctx.artifact, _version_source(ctx, number)),
+        _delivered(_linked(stream, ctx.artifact, _version_source(ctx, number)), ctx, number),
         request=request,
         tail=_tail(ctx, request, number),
         head=_ai_snippet(ctx, number),
@@ -2973,7 +3000,11 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
-    stream = _linked(_service().read_html(ctx.artifact_id, number), ctx.artifact, _version_source(ctx, number))
+    stream = _delivered(
+        _linked(_service().read_html(ctx.artifact_id, number), ctx.artifact, _version_source(ctx, number)),
+        ctx,
+        number,
+    )
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -2983,8 +3014,12 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request))
-    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
+    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode, assets=assets_source_for(request)),
+        parent_origin=parent,
+    )
     return response
 
 
@@ -3202,10 +3237,6 @@ def _embed_code_context(
     from app.instance_config import artifact_chat_enabled
 
     ask_mode = bool(ask) and ticket.get("purpose") == "ask" and artifact_chat_enabled()
-    if not ask_mode:
-        return ReaderContext(
-            artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True
-        ), False
     # The code's own binding, re-keyed for the data token: `code_binding_user`
     # has just verified it, and `_binding_holds` re-runs the same rule on
     # every data call.
@@ -3215,6 +3246,14 @@ def _embed_code_context(
         "cadm": str(binding.get("admin") or ""),
         "org": dict(binding["origin"]),
     }
+    if not ask_mode:
+        return ReaderContext(
+            artifact=artifact,
+            actor={"id": human_id(user), "level": level},
+            level=level,
+            read_only=True,
+            asset_binding=code_binding,
+        ), False
     return (
         ReaderContext(
             artifact=artifact,
@@ -3263,7 +3302,11 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _linked(_open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number)))
+    stream = _delivered(
+        _linked(_open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number))),
+        ctx,
+        int(number),
+    )
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     forms_tail = b""
     if ctx.artifact.get("form_responses"):
@@ -3605,7 +3648,12 @@ def reader_page_review_frame(
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _linked(_page_stream(ctx, row), ctx.artifact, row.get("source_type", "markdown"))
+    stream = _delivered(
+        _linked(_page_stream(ctx, row), ctx.artifact, row.get("source_type", "markdown")),
+        ctx,
+        int(row["number"]),
+        page_id,
+    )
     return _document_response(stream, request=request, tail=tag.encode("utf-8"), frame=True)
 
 

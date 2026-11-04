@@ -8,6 +8,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts.errors import UnknownAsset
+
 COLUMNS = (
     "artifact_id, sha256, generation, size, media_type, media_class, state, object_key, filename, created_by, "
     "created_at, unused_since, uploaded_at, upload_expires_at"
@@ -450,4 +452,201 @@ class ArtifactAssetsPgRepository:
                     sa.text("DELETE FROM artifact_asset_leases WHERE expires_at < :now"), {"now": now}
                 ).rowcount
                 or 0
+            )
+
+    def _lock_rows(self, conn: Connection, artifact_id: str, hashes: list[str]) -> dict[str, dict[str, Any]]:
+        if not hashes:
+            return {}
+        rows = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {COLUMNS} FROM artifact_assets WHERE artifact_id = :a AND sha256 = ANY(:l) "
+                    "ORDER BY sha256 FOR UPDATE"
+                ),
+                {"a": artifact_id, "l": sorted(hashes)},
+            )
+            .mappings()
+            .all()
+        )
+        return {str(r["sha256"]): dict(r) for r in rows}
+
+    def _holder_hashes(
+        self, conn: Connection, artifact_id: str, holder_kind: str, holder_id: str, revision: int | None
+    ) -> set[str]:
+        return {
+            str(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT sha256 FROM artifact_asset_refs WHERE artifact_id = :a AND holder_kind = :k "
+                    "AND holder_id = :h AND (CAST(:rev AS integer) IS NULL OR revision = :rev)"
+                ),
+                {"a": artifact_id, "k": holder_kind, "h": holder_id, "rev": revision},
+            ).scalars()
+        }
+
+    def _mark_orphaned(self, conn: Connection, artifact_id: str, hashes: set[str], now: datetime) -> None:
+        if not hashes:
+            return
+        conn.execute(
+            sa.text(
+                f"UPDATE artifact_assets a SET unused_since = :now WHERE a.artifact_id = :a AND a.sha256 = ANY(:l) "
+                f"AND a.state = 'ready' AND NOT {_HAS_REFS}"
+            ),
+            {"a": artifact_id, "l": sorted(hashes), "now": now},
+        )
+
+    def not_ready(self, artifact_id: str, hashes: list[str]) -> list[str]:
+        if not hashes:
+            return []
+        with self.engine.connect() as conn:
+            ready = {
+                str(r)
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT sha256 FROM artifact_assets WHERE artifact_id = :a AND sha256 = ANY(:l) "
+                        "AND state = 'ready'"
+                    ),
+                    {"a": artifact_id, "l": list(hashes)},
+                ).scalars()
+            }
+        return [h for h in hashes if h not in ready]
+
+    def sync_holder(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        holder_kind: str,
+        holder_id: str,
+        revision: int,
+        hashes: list[str],
+        *,
+        strict: bool,
+        now: datetime | None = None,
+    ) -> list[str]:
+        now = _now(now)
+        self._lock_artifact(conn, artifact_id)
+        wanted = sorted(set(hashes))
+        existing = self._holder_hashes(conn, artifact_id, holder_kind, holder_id, revision)
+        rows = self._lock_rows(conn, artifact_id, sorted(set(wanted) | existing))
+        keep: list[str] = []
+        for sha in wanted:
+            row = rows.get(sha)
+            if row is None or row["state"] != "ready":
+                if strict:
+                    raise UnknownAsset(
+                        f"the content references an asset that is not stored or not ready: {sha[:12]}",
+                        hint="upload the file first, then publish again",
+                    )
+                continue
+            keep.append(sha)
+        for sha in keep:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_asset_refs (artifact_id, sha256, holder_kind, holder_id, revision) "
+                    "VALUES (:a, :s, :k, :h, :r) ON CONFLICT DO NOTHING"
+                ),
+                {"a": artifact_id, "s": sha, "k": holder_kind, "h": holder_id, "r": revision},
+            )
+        if keep:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_assets SET unused_since = NULL "
+                    "WHERE artifact_id = :a AND sha256 = ANY(:l) AND unused_since IS NOT NULL"
+                ),
+                {"a": artifact_id, "l": keep},
+            )
+        removed = existing - set(keep)
+        if removed:
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_asset_refs WHERE artifact_id = :a AND holder_kind = :k AND holder_id = :h "
+                    "AND revision = :r AND sha256 = ANY(:l)"
+                ),
+                {"a": artifact_id, "k": holder_kind, "h": holder_id, "r": revision, "l": sorted(removed)},
+            )
+            self._mark_orphaned(conn, artifact_id, removed, now)
+        return keep
+
+    def release_holder(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        holder_kind: str,
+        holder_id: str,
+        revision: int | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        now = _now(now)
+        self._lock_artifact(conn, artifact_id)
+        held = self._holder_hashes(conn, artifact_id, holder_kind, holder_id, revision)
+        if not held:
+            return 0
+        self._lock_rows(conn, artifact_id, sorted(held))
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_asset_refs WHERE artifact_id = :a AND holder_kind = :k AND holder_id = :h "
+                "AND (CAST(:rev AS integer) IS NULL OR revision = :rev)"
+            ),
+            {"a": artifact_id, "k": holder_kind, "h": holder_id, "rev": revision},
+        )
+        self._mark_orphaned(conn, artifact_id, held, now)
+        return len(held)
+
+    def prune_dangling(self, now: datetime, limit: int) -> int:
+        with self.engine.connect() as conn:
+            holders = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT r.artifact_id, r.holder_id FROM artifact_asset_refs r "
+                    "WHERE r.holder_kind = 'working_copy' AND NOT EXISTS "
+                    "(SELECT 1 FROM artifact_working_copies w WHERE w.id = r.holder_id) LIMIT :n"
+                ),
+                {"n": max(1, int(limit))},
+            ).all()
+        released = 0
+        for artifact_id, holder_id in holders:
+            with self.engine.begin() as conn:
+                exists = conn.execute(
+                    sa.text("SELECT 1 FROM artifact_working_copies WHERE id = :h"), {"h": holder_id}
+                ).first()
+                if exists is None:
+                    released += self.release_holder(
+                        conn, str(artifact_id), "working_copy", str(holder_id), None, now=now
+                    )
+        return released
+
+    def ref_hashes(self, artifact_id: str, holder_id: str, revision: int) -> list[str]:
+        with self.engine.connect() as conn:
+            return [
+                str(r)
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT sha256 FROM artifact_asset_refs WHERE artifact_id = :a AND holder_kind = 'revision' "
+                        "AND holder_id = :h AND revision = :r ORDER BY sha256"
+                    ),
+                    {"a": artifact_id, "h": holder_id, "r": revision},
+                ).scalars()
+            ]
+
+    def readable(self, artifact_id: str, sha256: str, *, page_id: str | None = None, revision: int | None = None) -> bool:
+        with self.engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM artifact_asset_refs r WHERE r.artifact_id = :a AND r.sha256 = :s "
+                        "AND r.holder_kind = 'revision' "
+                        "AND (CAST(:page AS text) IS NULL OR r.holder_id = :page) "
+                        "AND (CAST(:rev AS integer) IS NULL OR r.revision = :rev) "
+                        "AND (("
+                        "r.holder_id = 'ap_' || md5('home:' || r.artifact_id) AND EXISTS (SELECT 1 FROM "
+                        "artifact_versions v WHERE v.artifact_id = r.artifact_id AND v.number = r.revision "
+                        "AND v.state = 'live')) OR ("
+                        "r.holder_id <> 'ap_' || md5('home:' || r.artifact_id) AND EXISTS (SELECT 1 FROM "
+                        "artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
+                        "WHERE pv.page_id = r.holder_id AND pv.number = r.revision AND pv.state = 'live' "
+                        "AND p.artifact_id = r.artifact_id AND p.trashed_at IS NULL))) LIMIT 1"
+                    ),
+                    {"a": artifact_id, "s": sha256, "page": page_id, "rev": revision},
+                ).first()
+                is not None
             )

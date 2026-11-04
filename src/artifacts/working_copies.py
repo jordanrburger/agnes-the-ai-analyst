@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
-from src.artifacts import covers, ids
+from src.artifacts import asset_refs, covers, ids
 from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
 from src.artifacts.errors import (
@@ -996,7 +996,7 @@ class WorkingCopies:
                 remaining.append(child)
             else:
                 outcomes[child["id"]] = found
-        problems = self._preflight(remaining)
+        problems = self._preflight(remaining, artifact_id)
         if problems:
             raise ArtifactError(
                 "pages_invalid",
@@ -1021,7 +1021,7 @@ class WorkingCopies:
         complete = all(page["outcome"] in PENDING_OUTCOMES for page in pages)
         return {**home, "status": "complete" if complete else "partial", "pages": pages}
 
-    def _preflight(self, children: list[dict]) -> list[dict]:
+    def _preflight(self, children: list[dict], artifact_id: str | None = None) -> list[dict]:
         if not pages_switch_on():
             return []
         from src.artifacts.pages import ArtifactPagesService
@@ -1031,9 +1031,10 @@ class WorkingCopies:
         for child in children:
             try:
                 self._check_size(child["markdown"])
-                pages.validate_page(
+                built = pages.validate_page(
                     subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE), child["markdown"]
                 )
+                asset_refs.prepare(str(artifact_id or ""), built[0].html)
             except ArtifactError as exc:
                 problems.append(
                     {"working_copy_id": child["id"], "title": child["title"], "code": exc.code, "message": exc.message}

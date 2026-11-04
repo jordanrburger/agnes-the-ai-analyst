@@ -169,6 +169,11 @@ class DesignSystemUnavailable(_Coded):
     STATUS = 409
 
 
+class UnknownAsset(_Coded):
+    CODE = "unknown_asset"
+    STATUS = 422
+
+
 class ContentSystemInvalid(_Coded):
     CODE = "content_system_invalid"
     STATUS = 422
@@ -384,6 +389,7 @@ class MessageTooLong(_Coded):
 CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
+        UnknownAsset,
         NotFound,
         Finalized,
         RetentionFull,

@@ -157,6 +157,7 @@ def gc_assets(
 ) -> dict:
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=max(1, int(grace_days)))
+    dangling = assets.prune_dangling(now, limit)
     expired = assets.expire_pending(now, limit)
     for row in expired:
         try:
@@ -181,6 +182,7 @@ def gc_assets(
     leases = assets.delete_expired_leases(now)
     orphans = sweep_orphan_asset_objects(assets=assets, store=store, limit=limit, now=now)
     return {
+        "asset_refs_pruned": dangling,
         "asset_orphans_deleted": orphans,
         "assets_pending_expired": len(expired),
         "assets_claimed": claimed,

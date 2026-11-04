@@ -2436,6 +2436,12 @@ class ArtifactsPgRepository:
 
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
+        from src.artifacts.asset_refs import assets_repo
+        from src.artifacts.pages import home_page_id
+
+        assets = assets_repo()
+        if assets is not None:
+            assets.release_holder(conn, artifact_id, "revision", home_page_id(artifact_id), number)
         conn.execute(
             sa.text(
                 "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "

@@ -60,8 +60,8 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
+from src.artifacts import asset_refs, covers, ids, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
-from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.builder import (
     BuildError,
@@ -95,6 +95,7 @@ from src.artifacts.errors import (
     RetentionFull,
     StorageFailed,
     TooLarge,
+    UnknownAsset,
     WritingStyleInvalid,
     WritingStyleUnavailable,
 )
@@ -106,6 +107,7 @@ from src.artifacts.links import enqueue_index, enqueue_page_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
 from src.artifacts.pages import home_page_id
+from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
@@ -118,14 +120,13 @@ from src.artifacts.selectors import (
     Selector,
     anchor_present,
     anchorable_text_of_html,
-    visible_text_of_html,
     locate,
     parse_selector,
     squash_text,
     validate_body,
+    visible_text_of_html,
 )
 from src.artifacts.slides import author_slide_count
-from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
@@ -960,6 +961,7 @@ class ArtifactsService:
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
         revision_links = prepare_links(source_bytes)
+        revision_assets = asset_refs.prepare(artifact_id, document.html)
         revision_outline = prepare_outline(
             source_bytes,
             document.source_type,
@@ -1065,6 +1067,7 @@ class ArtifactsService:
                 )
                 record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
                 record_outline(conn, artifact_id, home_page_id(artifact_id), number, base_version, revision_outline)
+                asset_refs.record(conn, artifact_id, home_page_id(artifact_id), number, revision_assets)
             except ReservationLost as exc:
                 # The upload outlived the grace window and the expiry job
                 # claimed the reservation; its blobs are already on the
@@ -1382,7 +1385,15 @@ class ArtifactsService:
     ) -> Iterator[None]:
         try:
             yield
-        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized, PropertiesDisabled):
+        except (
+            DesignSystemUnavailable,
+            InsufficientLevel,
+            NotFound,
+            InvalidState,
+            Finalized,
+            PropertiesDisabled,
+            UnknownAsset,
+        ):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
             raise
         except Exception:

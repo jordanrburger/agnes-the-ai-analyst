@@ -1,6 +1,6 @@
 ---
 title: Images, video, audio and files
-summary: Store images, video, audio clips and files for an artifact and see how much room is left.
+summary: Store images, video, audio clips and files for an artifact, show them on its pages and see how much room is left.
 section: Building with Agnes
 order: 32
 requires: artifact_knowledge_spaces
@@ -31,4 +31,21 @@ and how much of the caps is used. A file no page uses is deleted after a grace p
 default). `agnes artifact asset delete <artifact> <hash>` starts that period right away for a file no
 page uses, and sending the file again before it ends keeps it.
 
-Pages cannot show these files yet; for now this stores them.
+## Show a file on a page
+
+Put the marker where the file belongs. In Markdown, `![A chart](agnes-asset:<hash>)` shows an image
+and `[Download the data](agnes-asset:<hash>)` links to a file. In HTML, the marker goes in the
+`src` of an `img`, `video`, `audio` or `source` tag, in the `poster` of a `video` tag or in the `href`
+of an `a` tag. A marker inside a code block or a code span is only text. Markers in an SVG `<image href>`, in `srcset` or in CSS are not recognized. Publishing is refused when a
+marker names a file that is not stored yet, so upload first and publish second.
+
+Readers see images, video and audio inline and can seek through video and audio. Any other file,
+including SVG, HTML and PDF, downloads instead of opening, whatever it is called. The address a page
+uses for a file works for 12 hours and only for the revision it was shown in; {{ brand }} checks again,
+on every request, that the reader may still see the document, so removing someone's access, setting a
+password or moving the document to the bin stops the files too. Copying such an address to someone else
+gives them the file for as long as the address works, so share the document instead.
+
+The text export and the raw view keep the markers, not addresses. A file that a saved draft uses is
+kept until the draft is discarded. Once no revision and no draft uses a file, the grace period above
+starts.

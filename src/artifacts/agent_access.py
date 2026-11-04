@@ -213,6 +213,47 @@ def page_link_fields(
     return {"links": links} if links else {}
 
 
+ASSETS_NOTE = (
+    "Each agnes-asset:<sha256> marker names a file stored with this artifact. Read its details with "
+    "`agnes artifact asset show <artifact_id> <sha256>` or the artifact_asset_get tool; a signed-in reader "
+    "opens it at the url shown."
+)
+_MAX_ASSET_FIELDS = 50
+
+
+def asset_fields(artifact: dict, text: str) -> dict[str, Any]:
+    from src.artifacts import asset_refs
+
+    if not asset_refs.switch_on():
+        return {}
+    markers = asset_refs.markers_in(text)
+    if not markers:
+        return {}
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        return {}
+    base = artifact_identity(artifact).get("url")
+    assets = []
+    for sha256 in markers[:_MAX_ASSET_FIELDS]:
+        row = repo.get(str(artifact["id"]), sha256)
+        if row is None or row["state"] != "ready":
+            assets.append({"marker": asset_refs.PREFIX + sha256, "sha256": sha256, "available": False})
+            continue
+        assets.append(
+            {
+                "marker": asset_refs.PREFIX + sha256,
+                "sha256": sha256,
+                "available": True,
+                "media_class": row["media_class"],
+                "media_type": row["media_type"],
+                "size": int(row["size"]),
+                "filename": row.get("filename"),
+                "url": f"{base}/assets/{sha256}" if base else None,
+            }
+        )
+    return {"assets": assets, "assets_note": ASSETS_NOTE, "assets_omitted": max(0, len(markers) - len(assets))}
+
+
 def read_content(
     svc: Any,
     artifact: dict,
@@ -285,7 +326,7 @@ def read_content(
     content = text[offset : offset + limit]
     truncated = offset + limit < total_chars
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    extra = page_link_fields(svc, artifact, text, representation_name, level)
+    extra = {**page_link_fields(svc, artifact, text, representation_name, level), **asset_fields(artifact, text)}
     return {
         "artifact_id": artifact_id,
         **artifact_identity(artifact),
