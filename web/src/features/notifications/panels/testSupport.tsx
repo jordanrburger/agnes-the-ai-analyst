@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { vi } from 'vitest'
 import { createApiClient, type ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
@@ -50,6 +56,28 @@ export function Providers({ children }: { children: ReactNode }) {
       <InboxTestProviders>{children}</InboxTestProviders>
     </QueryClientProvider>
   )
+}
+
+export function RoutedProviders({ children }: { children: ReactNode }) {
+  const [router] = useState(() =>
+    createRouter({
+      routeTree: createRootRoute({ component: RoutedContent }),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    }),
+  )
+  return (
+    <Providers>
+      <Content.Provider value={children}>
+        <RouterProvider router={router} />
+      </Content.Provider>
+    </Providers>
+  )
+}
+
+const Content = createContext<ReactNode>(null)
+
+function RoutedContent() {
+  return useContext(Content)
 }
 
 export const NOW = new Date('2026-10-08T12:00:00Z')
