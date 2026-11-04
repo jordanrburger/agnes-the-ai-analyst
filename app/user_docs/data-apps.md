@@ -427,10 +427,10 @@ description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
 
 Deleting a linked app removes it from the Library and removes its
-collaborators, but keeps the groups that can open it: an app linked again
-under the same name, for example when its MCP server lists it again, can be
-opened by the same groups. To stop sharing it, remove those groups before you
-delete it.
+collaborators, but keeps the groups that can open it. Those groups get it
+back only when an MCP server lists the app again under the same name; an app
+you link again by hand under that name starts shared with nobody. To stop
+sharing it, remove those groups before you delete it.
 
 When a connected MCP server lists apps of its own, an admin can catalog all
 of them at once on [Linked apps](/admin/linked-apps): choose the server, read

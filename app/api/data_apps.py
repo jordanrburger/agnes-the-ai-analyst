@@ -3793,9 +3793,10 @@ async def delete_data_app(
 
     A linked app (``repo_mode='linked'``) only loses its registry row and its
     collaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``
-    grants (the groups that can open it) are kept, so an app linked again
-    under the same slug, for example by the next lister sync, is shared with
-    the same groups.
+    grants (the groups that can open it) are kept, so a lister sync that
+    lists it again under the same slug shares it with the same groups; a
+    linked app created again under the slug through ``POST /api/data-apps``
+    drops them and starts shared with nobody.
 
     Cascades to any live drafts: a prod app's drafts share its git repo and
     reference its id as ``parent_app_id``, so deleting the parent without

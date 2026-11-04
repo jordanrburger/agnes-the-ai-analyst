@@ -8045,7 +8045,9 @@ Soft-deleted linked rows (upstream app gone) 404 on every by-slug surface but
 keep their grants for a lossless re-link. `DELETE /api/data-apps/{slug}` on a
 linked row removes the row and its collaborators only and keeps its
 `(data_app, <slug>)` grants for the same reason, unlike a hosted app, whose
-grants it removes.
+grants it removes. Only a lister sync that lists the row again gets them back:
+a linked app created again under the slug through `POST /api/data-apps` drops
+them and starts shared with nobody.
 
 Linked rows come from two places, and which one a row came from is the
 `managed` flag:
