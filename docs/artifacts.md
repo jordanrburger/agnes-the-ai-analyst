@@ -5600,24 +5600,30 @@ agent read lists the markers it finds with how to look each one up (`assets` and
 
 `GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
 revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
-`/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one over
-`max_link_rewrite_bytes` keeps its markers. The token (`typ=artasset`) names the artifact, hash, page, revision, share
+`/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs is rewritten as it streams (the HTML tokenizer is
+fed chunk by chunk and only the tag being read is held back), so size is bounded by `max_html_bytes` alone. The token (`typ=artasset`) names the artifact, hash, page, revision, share
 generation, password epoch, host and, for a signed-in reader, the credential binding of the session, PAT or embed code
 that opened the page; it lives 12 hours (shorter when the session ends sooner) and is a bearer capability: whoever holds
 the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
 re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as), the password
 epoch (editors excepted) and the reference (a live revision of a page that is not in the bin holds the hash). A direct
-open needs a reference too; an Editor also reads a `ready` asset nothing references. `pending` and `deleting` rows are
+open (the cookie session, no token) is honoured only for a document navigation (`Sec-Fetch-Dest: document`, or the
+header absent for a non-browser client), so a hostile page cannot load assets with the reader's ambient cookies; it needs
+a reference too, and an Editor, or an agent with a content grant, also reads a `ready` asset nothing references. The
+password epoch in the token is compared for everyone below Editor whether or not a password is active, so clearing a
+password does not revive an old token. `pending` and `deleting` rows are
 never served. Every refusal, including the switch being off, a bad hash and a missing object, is the same empty `404`
 decided before `HEAD`, ranges or `416`. A single range (`a-b`, `a-`, `-n`) answers `206`; several ranges, an unparsable
 header or an `If-Range` that is not the strong `ETag` (`"<sha256>"`) answer the whole file; an unsatisfiable one
-answers `416 Content-Range: bytes */size`. The body streams through `ObjectStore.iter_range` under the per-process
+answers `416 Content-Range: bytes */size`. `HEAD` ignores `Range` and `If-Range` and returns the full metadata; a
+missing backend object answers `HEAD` and `416` with the same `404` as `GET`; range digits are bounded and ASCII. The body streams through `ObjectStore.iter_range` under the per-process
 stream limit, which is taken before the object opens and given back when the client goes away. Headers on `200`,
 `206`, `HEAD` and `416`: the stored type for the allowlisted image, video and audio types and
 `application/octet-stream` with `Content-Disposition: attachment` (filename escaped) for every other file, `nosniff`,
 `no-referrer`, `private, no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. There is no presigned
-redirect. The access log drops the query of this route. With the switch on the document CSP names the reader origin in
-`img-src` and `media-src`. The editor preview and the ZIP export do not carry assets yet.
+redirect. The access log drops the query of this route. With the switch on the document CSP adds only that document's own
+`{origin}/p/{share}/assets/` path to `img-src` and `media-src`, never the whole reader origin. SVG `<image href>`,
+`xlink:href`, `srcset` and CSS URLs are not asset positions and stay unsupported. The editor preview and the ZIP export do not carry assets yet.
 
 **Page links and backlinks.** Every revision of the home page and of each Page stores
 the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw

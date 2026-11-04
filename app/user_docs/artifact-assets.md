@@ -36,7 +36,7 @@ page uses, and sending the file again before it ends keeps it.
 Put the marker where the file belongs. In Markdown, `![A chart](agnes-asset:<hash>)` shows an image
 and `[Download the data](agnes-asset:<hash>)` links to a file. In HTML, the marker goes in the
 `src` of an `img`, `video`, `audio` or `source` tag, in the `poster` of a `video` tag or in the `href`
-of an `a` tag. A marker inside a code block or a code span is only text. Publishing is refused when a
+of an `a` tag. A marker inside a code block or a code span is only text. Markers in an SVG `<image href>`, in `srcset` or in CSS are not recognized. Publishing is refused when a
 marker names a file that is not stored yet, so upload first and publish second.
 
 Readers see images, video and audio inline and can seek through video and audio. Any other file,

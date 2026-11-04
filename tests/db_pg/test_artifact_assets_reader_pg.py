@@ -273,9 +273,11 @@ def test_every_reading_surface_gets_signed_urls_and_every_source_surface_keeps_m
         assert response.status_code == 200, path
         assert sha in urls_in(response.text), path
         assert "agnes-asset:" not in response.text, path
-    head = client.get(f"/p/{share}")
-    assert f"img-src data: blob: {BASE_URL}" in head.headers["content-security-policy"]
-    assert f"media-src data: blob: {BASE_URL}" in head.headers["content-security-policy"]
+    source = f"{BASE_URL}/p/{share}/assets/"
+    for path in (f"/p/{share}", f"/p/{share}/v/2", f"/p/{share}/review/frame?v=2"):
+        policy = client.get(path).headers["content-security-policy"]
+        assert f"img-src data: blob: {source};" in policy and f"media-src data: blob: {source};" in policy, path
+        assert f"img-src data: blob: {BASE_URL};" not in policy
     for path in (f"/p/{share}/raw", f"/p/{share}/v/2?raw=1", f"/p/{share}/source", f"/p/{share}/export/markdown"):
         response = client.get(path)
         assert response.status_code == 200, path
@@ -325,9 +327,10 @@ def test_range_requests_follow_rfc_9110(world, client):
     fresh = client.get(url, headers={"range": "bytes=0-9", "if-range": f'"{sha}"'})
     assert fresh.status_code == 206 and fresh.content == PNG[:10]
     probe = client.head(url, headers={"range": "bytes=10-19"})
-    assert (
-        probe.status_code == 206 and probe.content == b"" and probe.headers["content-range"] == f"bytes 10-19/{total}"
-    )
+    assert probe.status_code == 200 and probe.content == b"" and "content-range" not in probe.headers
+    assert probe.headers["content-length"] == str(total)
+    ignored = client.head(url, headers={"range": f"bytes={total}-", "if-range": '"x"'})
+    assert ignored.status_code == 200 and ignored.headers["content-length"] == str(total)
 
 
 def test_polyglot_and_html_typed_as_files_never_render_inline(world, client):
@@ -674,3 +677,60 @@ def test_agents_reading_the_text_get_the_markers_and_how_to_look_them_up(world):
     assert result["assets"][0]["sha256"] == sha and result["assets"][0]["filename"] == "chart.png"
     assert result["assets"][0]["url"].endswith(f"/assets/{sha}")
     assert "agnes artifact asset show" in result["assets_note"]
+
+
+def test_a_cookie_session_opens_an_asset_only_as_a_document_never_as_a_subresource(world, client):
+    artifact, sha = published(world)
+    path = f"/p/{artifact['share_id']}/assets/{sha}"
+    owner = {"x-test-user": OWNER}
+    assert client.get(path, headers=owner).status_code == 200
+    assert client.get(path, headers={**owner, "sec-fetch-dest": "document"}).status_code == 200
+    for dest in ("image", "video", "audio", "iframe", "empty", "script"):
+        refused = client.get(path, headers={**owner, "sec-fetch-dest": dest})
+        assert refused.status_code == 404 and refused.content == b"", dest
+    assert client.get(signed(world, client, artifact, sha), headers={"sec-fetch-dest": "image"}).status_code == 200
+
+
+def test_a_page_csp_names_only_its_own_asset_path(world, client):
+    artifact = world["make"]()
+    sha = put(world, artifact["id"], PNG)
+    page = world["pages"].create(
+        actor=OWNER_ACTOR, artifact_id=artifact["id"], title="Appendix", markdown=f"![x](agnes-asset:{sha})\n"
+    )
+    response = client.get(f"/p/{artifact['share_id']}/pages/{page['id']}")
+    source = f"{BASE_URL}/p/{artifact['share_id']}/assets/"
+    assert f"img-src data: blob: {source};" in response.headers["content-security-policy"]
+
+
+def test_a_missing_backend_object_answers_head_and_416_like_get(world, client):
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    for key in [k for k in world["store"].objects if "/assets/" in k]:
+        del world["store"].objects[key]
+    outcomes = [
+        stable(client.get(url)),
+        stable(client.head(url)),
+        stable(client.get(url, headers={"range": "bytes=999999-"})),
+    ]
+    assert len({repr(item) for item in outcomes}) == 1 and outcomes[0][0] == 404
+
+
+def test_clearing_a_password_does_not_revive_a_token_minted_under_another_epoch(world, client):
+    artifact, sha = published(world)
+    url = signed(world, client, artifact, sha)
+    world["svc"].set_password(actor=OWNER_ACTOR, artifact_id=artifact["id"], password="correct horse battery")
+    world["svc"].set_password(actor=OWNER_ACTOR, artifact_id=artifact["id"], password=None)
+    assert client.get(url).status_code == 404
+    assert client.get(signed(world, client, artifact, sha)).status_code == 200
+
+
+def test_an_editor_by_content_grant_reads_unreferenced_ready_assets(world, client, monkeypatch):
+    from src.artifacts.content_access import ArtifactContentAccess
+
+    artifact = world["make"]()
+    sha = put(world, artifact["id"], PNG)
+    path = f"/p/{artifact['share_id']}/assets/{sha}"
+    reader = {"x-test-user": READER}
+    assert client.get(path, headers=reader).status_code == 404
+    monkeypatch.setattr(ArtifactContentAccess, "may_edit", lambda self, actor, art: actor["id"] == READER)
+    assert client.get(path, headers=reader).content == PNG

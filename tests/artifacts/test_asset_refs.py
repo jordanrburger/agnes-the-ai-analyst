@@ -119,31 +119,83 @@ def test_the_signed_address_is_dropped_from_access_log_lines():
     assert redact_secret_path("/p/share1/pages/ap_1?x=1") == "/p/share1/pages/ap_1?x=1"
 
 
-def test_a_cancelled_stream_closes_the_object_and_gives_the_slot_back():
+def test_a_read_in_flight_when_the_client_leaves_keeps_the_slot_until_it_finishes():
     import asyncio
+    import threading
 
     from app.artifacts.asset_delivery import _Slot, _SlotStream
 
-    closed = []
+    started, release, closed = threading.Event(), threading.Event(), []
 
     def chunks():
         try:
             yield b"one"
+            started.set()
+            release.wait(10)
             yield b"two"
         finally:
             closed.append(True)
 
-    async def scenario() -> int:
+    async def scenario():
         semaphore = asyncio.Semaphore(1)
         await semaphore.acquire()
         iterator = chunks()
-        first = next(iterator)
-        stream = _SlotStream(iterator, first, _Slot(semaphore))
+        stream = _SlotStream(iterator, next(iterator), _Slot(semaphore))
         assert await stream.__anext__() == b"one"
-        assert await stream.__anext__() == b"two"
+        reading = asyncio.ensure_future(stream.__anext__())
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        reading.cancel()
+        await asyncio.gather(reading, return_exceptions=True)
         await stream.aclose()
-        await stream.aclose()
-        return semaphore._value
+        during = (semaphore._value, list(closed))
+        release.set()
+        await asyncio.sleep(0.3)
+        return during[0], during[1], semaphore._value, list(closed)
 
-    assert asyncio.run(scenario()) == 1
-    assert closed == [True]
+    held, closed_during, freed, closed_after = asyncio.run(scenario())
+    assert held == 0 and closed_during == []
+    assert freed == 1 and closed_after == [True]
+
+
+def test_a_draft_with_more_markers_than_a_publish_allows_keeps_every_reference(monkeypatch):
+    monkeypatch.setattr(asset_refs, "switch_on", lambda: True)
+    hashes = [f"{n:064x}" for n in range(201)]
+    body = "\n\n".join(f"![x](agnes-asset:{h})" for h in hashes)
+    assert asset_refs.draft_hashes(body) == hashes
+    assert asset_refs.draft_hashes("\n\n".join(body.split("\n\n")[:200])) == hashes[:200]
+    with pytest.raises(UnknownAsset):
+        asset_refs.extract("".join(f'<img src="agnes-asset:{h}">' for h in hashes))
+
+
+def test_streaming_rewrite_handles_a_marker_past_the_old_limit_and_a_tag_split_anywhere():
+    url = {A: "/p/s/assets/A?t=1"}
+    filler = "<p>" + "x" * (3 * 1024 * 1024) + "</p>"
+    document = f'{filler}<img alt="n" src="agnes-asset:{A}"><a href=\'agnes-asset:{A}\'>f</a><p>\u00e9</p>'
+    out = b"".join(asset_refs.rewrite_stream(iter([document.encode()]), url.get)).decode()
+    assert out.count("/p/s/assets/A?t=1") == 2 and "agnes-asset:" not in out
+    small = f'<p>\u00e9</p><img alt="n" src="agnes-asset:{A}" /><video poster=agnes-asset:{A} controls></video>'
+    whole = asset_refs.rewrite(small, url.get)
+    raw = small.encode()
+    for size in (1, 2, 3, 7, 11):
+        pieces = iter([raw[n : n + size] for n in range(0, len(raw), size)])
+        assert b"".join(asset_refs.rewrite_stream(pieces, url.get)).decode() == whole
+
+
+def test_an_entity_encoded_marker_is_found_and_rewritten_like_a_plain_one():
+    html = f'<img src="agnes-&#97;sset&#58;{A}">'
+    assert asset_refs.extract(html) == [A]
+    assert A in asset_refs.rewrite(html, lambda h: f"/x/{h}")
+
+
+@pytest.mark.parametrize(
+    "header", ["bytes=" + "9" * 5000 + "-", "bytes=0-" + "9" * 5000, "bytes=\u0661-\u0662", "bytes=" + "9" * 19 + "-"]
+)
+def test_an_absurd_or_non_ascii_range_is_ignored_not_an_error(header):
+    assert choose_range(header, None, 1000, A) == ("full", 0, 999)
+
+
+def test_an_empty_file_is_never_a_negative_range():
+    assert choose_range("bytes=0-", None, 0, A) == ("full", 0, 0)
+    assert choose_range(None, None, 0, A) == ("full", 0, 0)

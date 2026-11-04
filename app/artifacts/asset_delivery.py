@@ -21,7 +21,6 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.secrets import (
     ASSET_TOKEN_TYPE,
     HOST_CLAIM,
-    password_active,
     read_asset_token,
 )
 
@@ -34,7 +33,7 @@ INLINE_TYPES = {
     "video": frozenset({"video/mp4", "video/webm"}),
     "audio": frozenset({"audio/mpeg", "audio/ogg"}),
 }
-_RANGE = re.compile(r"bytes=(\d*)-(\d*)", re.IGNORECASE)
+_RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})", re.IGNORECASE)
 
 
 def mint(
@@ -73,30 +72,9 @@ def delivery_url(share_id: str, sha256: str, token: str) -> str:
     return f"/p/{quote(share_id, safe='')}/assets/{sha256}?t={token}"
 
 
-class _Resume:
-    def __init__(self, head: list[bytes], rest: Iterator[bytes]) -> None:
-        self._head = iter(head)
-        self._rest = rest
-
-    def __iter__(self) -> _Resume:
-        return self
-
-    def __next__(self) -> bytes:
-        chunk = next(self._head, None)
-        if chunk is not None:
-            return chunk
-        return next(self._rest)
-
-    def close(self) -> None:
-        close = getattr(self._rest, "close", None)
-        if callable(close):
-            close()
-
-
 def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revision: int | None) -> Iterator[bytes]:
     if revision is None or not asset_refs.switch_on():
         return stream
-    from app.instance_config import artifacts_limits
     repo = asset_refs.assets_repo()
     known = set(repo.ref_hashes(ctx.artifact_id, page_id, int(revision))) if repo is not None else set()
     if not known:
@@ -104,22 +82,6 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
     binding = ctx.binding or ctx.asset_binding
     if ctx.actor is not None and not binding:
         return stream
-    limit = int(artifacts_limits()["max_link_rewrite_bytes"])
-    head: list[bytes] = []
-    size = 0
-    for chunk in stream:
-        head.append(chunk)
-        size += len(chunk)
-        if size > limit:
-            return _Resume(head, stream)
-    raw = b"".join(head)
-    close = getattr(stream, "close", None)
-    if callable(close):
-        close()
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return iter([raw])
     user_id = str(ctx.actor["id"]) if ctx.actor is not None and ctx.actor.get("id") else None
     cache: dict[str, str] = {}
 
@@ -139,7 +101,7 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
             cache[sha256] = delivery_url(ctx.share_id, sha256, token)
         return cache[sha256]
 
-    return iter([asset_refs.rewrite(text, resolve).encode("utf-8")])
+    return asset_refs.rewrite_stream(stream, resolve)
 
 
 @dataclass
@@ -157,12 +119,23 @@ def _account(subject: str) -> dict | None:
     return user
 
 
+def _may_edit(ctx: ReaderContext) -> bool:
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.artifacts.service import service
+
+    actor = {**(ctx.actor or {}), "principal": ctx.user}
+    return ArtifactContentAccess(service()).may_edit(actor, ctx.artifact)
+
+
 def _by_session(request: Request, share_id: str, sha256: str) -> dict | None:
     from app.artifacts.access import at_least
     from src.repositories import artifact_assets_repo
 
+    dest = request.headers.get("sec-fetch-dest")
+    if dest is not None and dest.strip().lower() != "document":
+        return None
     ctx = reader_auth.resolve_reader_context(request, share_id, need="read")
-    editor = ctx.actor is not None and at_least(ctx.level, "manage")
+    editor = ctx.actor is not None and (at_least(ctx.level, "manage") or _may_edit(ctx))
     if not editor and not artifact_assets_repo().readable(ctx.artifact_id, sha256):
         return None
     return ctx.artifact
@@ -199,11 +172,7 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
             return None
         if artifact.get("visibility") != "public" or artifacts_config().get("external_access") == "deny":
             return None
-    if (
-        password_active(artifact)
-        and not at_least(level, "manage")
-        and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
-    ):
+    if not at_least(level, "manage") and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0):
         return None
     page_id = str(claims.get("pg") or "")
     revision = claims.get("rev")
@@ -235,6 +204,16 @@ def authorize(request: Request, share_id: str, sha256: str) -> Plan | None:
     return Plan(artifact=artifact, row=row)
 
 
+def _object_present(row: dict) -> bool:
+    from app.api.artifacts_reader import _service
+
+    try:
+        return _service().store.last_modified(row["object_key"]) is not None
+    except Exception:
+        log.warning("artifact asset object could not be checked: %s", row["object_key"], exc_info=True)
+        return False
+
+
 def not_found() -> Response:
     response = Response(status_code=404)
     apply_asset_headers(response)
@@ -246,8 +225,8 @@ def etag_of(sha256: str) -> str:
 
 
 def choose_range(header: str | None, if_range: str | None, size: int, sha256: str) -> tuple[str, int, int]:
-    full = ("full", 0, size - 1)
-    if not header:
+    full = ("full", 0, max(size - 1, 0))
+    if not header or size <= 0:
         return full
     if if_range is not None and if_range.strip() != etag_of(sha256):
         return full
@@ -322,45 +301,67 @@ class _Slot:
 
 
 class _SlotStream:
-    def __init__(self, iterator: Iterator[bytes], first: bytes, slot: _Slot) -> None:
+    def __init__(self, iterator: Iterator[bytes], first: bytes | None, slot: _Slot) -> None:
         self._iterator = iterator
-        self._first: bytes | None = first
+        self._first = first
         self._slot = slot
+        self._pending: asyncio.Future[bytes | None] | None = None
+        self._closed = False
 
     def __aiter__(self) -> _SlotStream:
         return self
 
-    async def __anext__(self) -> bytes:
+    async def read(self) -> bytes | None:
+        future: asyncio.Future[bytes | None] = asyncio.ensure_future(asyncio.to_thread(_next_chunk, self._iterator))
+        self._pending = future
         try:
-            if self._first is not None:
-                head, self._first = self._first, None
-                return head
-            chunk = await asyncio.to_thread(_next_chunk, self._iterator)
-            if chunk is None:
-                await self.aclose()
-                raise StopAsyncIteration
-            return chunk
+            chunk = await asyncio.shield(future)
         except BaseException:
-            await self.aclose()
+            self._finish()
             raise
+        self._pending = None
+        if chunk is None:
+            self._finish()
+        return chunk
+
+    async def __anext__(self) -> bytes:
+        if self._first is not None:
+            head, self._first = self._first, None
+            return head
+        chunk = await self.read()
+        if chunk is None:
+            raise StopAsyncIteration
+        return chunk
+
+    def _close_now(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        close = getattr(self._iterator, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                log.debug("asset stream close failed", exc_info=True)
+        self._slot.release()
+
+    def _finish(self) -> None:
+        future = self._pending
+        if future is not None and not future.done():
+            future.add_done_callback(self._after_read)
+        else:
+            self._close_now()
+
+    def _after_read(self, future: asyncio.Future[bytes | None]) -> None:
+        if not future.cancelled():
+            future.exception()
+        self._close_now()
 
     async def aclose(self) -> None:
-        close = getattr(self._iterator, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                log.debug("asset stream close failed", exc_info=True)
-        self._slot.release()
+        self._finish()
 
     def __del__(self) -> None:
-        close = getattr(self._iterator, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                log.debug("asset stream close failed", exc_info=True)
-        self._slot.release()
+        self._finish()
 
 
 async def serve(request: Request, share_id: str, sha256: str) -> Response:
@@ -370,18 +371,28 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
     row = plan.row
     size = int(row["size"])
     headers = base_headers(row, sha256)
-    kind, start, end = choose_range(request.headers.get("range"), request.headers.get("if-range"), size, sha256)
+    head_request = request.method == "HEAD"
+    kind, start, end = choose_range(
+        None if head_request else request.headers.get("range"),
+        None if head_request else request.headers.get("if-range"),
+        size,
+        sha256,
+    )
+    if size == 0:
+        kind = "full"
+    if (head_request or kind == "unsatisfiable") and not await asyncio.to_thread(_object_present, row):
+        return not_found()
     if kind == "unsatisfiable":
         response = Response(status_code=416, headers={**headers, "content-range": f"bytes */{size}"})
         response.headers["content-length"] = "0"
         apply_asset_headers(response)
         return response
     status = 206 if kind == "partial" else 200
-    length = end - start + 1
+    length = 0 if size == 0 else end - start + 1
     headers["content-length"] = str(length)
     if kind == "partial":
         headers["content-range"] = f"bytes {start}-{end}/{size}"
-    if request.method == "HEAD":
+    if head_request or size == 0:
         response = Response(status_code=status, headers=headers)
         apply_asset_headers(response)
         return response
@@ -395,25 +406,15 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
         apply_asset_headers(busy)
         return busy
     slot = _Slot(semaphore)
-    iterator = _service().store.iter_range(row["object_key"], start, end)
+    stream = _SlotStream(_service().store.iter_range(row["object_key"], start, end), None, slot)
     try:
-        first = await asyncio.to_thread(_next_chunk, iterator)
+        first = await stream.read()
     except KeyError:
-        close = getattr(iterator, "close", None)
-        if callable(close):
-            close()
-        slot.release()
         log.warning("artifact asset object is missing: %s", row["object_key"])
         return not_found()
-    except BaseException:
-        close = getattr(iterator, "close", None)
-        if callable(close):
-            close()
-        slot.release()
-        raise
     if first is None:
-        slot.release()
         return not_found()
-    response = StreamingResponse(_SlotStream(iterator, first, slot), status_code=status, headers=headers)
+    stream._first = first
+    response = StreamingResponse(stream, status_code=status, headers=headers)
     apply_asset_headers(response)
     return response

@@ -107,7 +107,7 @@ GATE_CSP = (
 )
 
 
-def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
+def content_csp(asset_origin: str | None = None, *, frame: bool = False, assets: str | None = None) -> str:
     """The §8.1 policy, with the reader host named EXPLICITLY as a source.
 
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
@@ -124,9 +124,9 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
         return base
     from app.switches import switch_value
 
-    if switch_value("artifact_knowledge_spaces"):
-        base = base.replace("img-src data: blob:", f"img-src data: blob: {asset_origin}").replace(
-            "media-src data: blob:", f"media-src data: blob: {asset_origin}"
+    if assets and switch_value("artifact_knowledge_spaces"):
+        base = base.replace("img-src data: blob:", f"img-src data: blob: {assets}").replace(
+            "media-src data: blob:", f"media-src data: blob: {assets}"
         )
     return (
         base.replace("script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'")
@@ -154,7 +154,16 @@ def asset_origin_for(request: object) -> str:
     return f"{scheme}://{host}"
 
 
-def apply_content_headers(response: Response, *, frame: bool = False, asset_origin: str | None = None) -> None:
+def assets_source_for(request: object) -> str | None:
+    share_id = getattr(request, "path_params", {}).get("share_id")
+    if not share_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(share_id)):
+        return None
+    return f"{asset_origin_for(request)}/p/{share_id}/assets/"
+
+
+def apply_content_headers(
+    response: Response, *, frame: bool = False, asset_origin: str | None = None, assets: str | None = None
+) -> None:
     """Stamp the §8.1 set on a response that carries author content.
 
     ``frame=True`` selects :data:`FRAME_CSP` — only ``/review/frame`` may.
@@ -170,7 +179,7 @@ def apply_content_headers(response: Response, *, frame: bool = False, asset_orig
     the two headers agreeing about the same decision.
     """
     h = response.headers
-    h["content-security-policy"] = content_csp(asset_origin, frame=frame)
+    h["content-security-policy"] = content_csp(asset_origin, frame=frame, assets=assets)
     h["x-frame-options"] = "SAMEORIGIN" if frame else "DENY"
     h["x-content-type-options"] = "nosniff"
     # No speculative DNS resolution of hosts named in author content: a
@@ -224,7 +233,9 @@ def main_origin() -> str:
     return origin if _ORIGIN_RE.match(origin) else ""
 
 
-def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False) -> str:
+def embed_csp(
+    asset_origin: str | None, parent_origin: str, *, ask: bool = False, assets: str | None = None
+) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
     Identical to :func:`content_csp` — the sandbox without
@@ -240,7 +251,7 @@ def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False
       reader host's own origin, exactly as on ``/p/{share_id}``: the frame
       gets the rules of the reading page, nothing more.
     """
-    policy = content_csp(asset_origin)
+    policy = content_csp(asset_origin, assets=assets)
     if asset_origin and not ask:
         policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
     ancestors = parent_origin or "'none'"
@@ -352,6 +363,7 @@ __all__ = [
     "apply_content_headers",
     "apply_embed_headers",
     "apply_static_headers",
+    "assets_source_for",
     "embed_csp",
     "embed_gate_csp",
     "main_origin",

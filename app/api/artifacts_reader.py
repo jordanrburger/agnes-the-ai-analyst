@@ -67,6 +67,7 @@ from app.artifacts.headers import (
     apply_embed_headers,
     apply_static_headers,
     asset_origin_for,
+    assets_source_for,
     embed_csp,
     embed_gate_csp,
     main_origin,
@@ -908,7 +909,9 @@ def _document_response(
         iterator = _with_head_snippet(iterator, head)
     body = _chain(iterator, tail) if tail else iterator
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, frame=frame, asset_origin=asset_origin_for(request))
+    apply_content_headers(
+        response, frame=frame, asset_origin=asset_origin_for(request), assets=assets_source_for(request)
+    )
     return response
 
 
@@ -3011,8 +3014,12 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request))
-    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
+    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode, assets=assets_source_for(request)),
+        parent_origin=parent,
+    )
     return response
 
 
