@@ -767,6 +767,10 @@ re-derived rather than taken on trust. An unknown model prices at the same
 (`price_key: default`). With the `llm_model_routing` switch on, an admin can
 give such a model its own price in `ai.prices`; a row priced from it says
 `price_key: admin:<model id>` (see [Admin-set prices](llm-routing.md#admin-set-prices)).
+A call a model route sent to its cascade or to a fallback model carries
+`route_hop` (`cascade` or `fallback`, null otherwise; span attribute
+`agnes.route_hop`). A fallback is its own row beside the call that failed,
+which keeps its `status` and `error_type` (see [Fallback](llm-routing.md#fallback)).
 
 ### Reading it
 
