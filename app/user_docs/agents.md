@@ -1009,9 +1009,11 @@ it is deactivated or loses access to chat, and a link made with a personal
 access token stops working once that token is revoked or expires. A link made
 through a [connector](/documentation/connect-your-tools) that signed in with
 OAuth (for example Claude Desktop or Claude.ai) stops working once that
-connector revokes its token; you cannot revoke a connector's token in
-{{ brand }}, so otherwise such a link works until it expires or the person who
-made it is deactivated or loses access to chat. A Cowork
+connector revokes its token or once the sessions of the person who made it
+are ended: when they choose **Sign out**, change or reset their password, or
+an admin revokes their sessions (`POST /api/admin/users/{user_id}/revoke-sessions`).
+Otherwise such a link works until it expires or the person who made it is
+deactivated or loses access to chat. A Cowork
 setup bundle signs in with a personal access token, so its links follow the
 personal access token rule. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
