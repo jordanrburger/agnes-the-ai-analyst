@@ -1248,6 +1248,8 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     recording={Boolean(artifact.readership_enabled)}
+                    visibility={artifact.visibility}
+                    publicUrl={artifact.url}
                   />
                 ),
               },

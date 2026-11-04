@@ -37,6 +37,8 @@ export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
+export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
+export type Visit = components['schemas']['ArtifactVisit']
 export type Webhook = components['schemas']['ArtifactWebhook']
 export type WebhookCreate = components['schemas']['WebhookCreate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
@@ -62,6 +64,7 @@ export type SpacePage = components['schemas']['PageItem']
 export type SpacePageContent = components['schemas']['PageContent']
 
 const ACCESS_REQUEST_PAGE = 100
+export const VISITS_PAGE = 50
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -80,6 +83,7 @@ export const KEYS = {
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
+  visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
   share: (id: string) => ['artifact-detail', id, 'share'] as const,
@@ -243,6 +247,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   reads: (id: string): Promise<ReadsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/reads', path(id))),
+  visits: (id: string): Promise<VisitsResponse> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/visits', {
+        params: { path: { artifact_id: id }, query: { limit: VISITS_PAGE, offset: 0 } },
+      }),
+    ),
   transferOwnership: (id: string, newOwner: string) =>
     unwrap(
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
