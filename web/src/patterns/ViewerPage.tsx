@@ -34,6 +34,7 @@ export interface ViewerBar {
   present?: boolean
   panelEntry?: { tab: string; text: string; icon?: ReactNode; count?: number }
   assistant?: ReactNode
+  titleMenu?: boolean
   primaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   menuLabel?: string
@@ -187,6 +188,7 @@ export function ViewerPage<T>({
           ) : undefined
         }
         assistant={head.assistant}
+        titleMenu={head.titleMenu}
         primaryAction={head.primaryAction}
         menu={head.menu}
         menuLabel={head.menuLabel}

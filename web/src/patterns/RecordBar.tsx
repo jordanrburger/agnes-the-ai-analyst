@@ -1,4 +1,5 @@
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   PanelLeftIcon,
@@ -39,6 +40,7 @@ export interface RecordBarProps {
   menuLabel?: string
   panel?: RecordBarPanelToggle | RecordBarPanelToggle[]
   assistant?: ReactNode
+  titleMenu?: boolean
 }
 
 export function RecordBar({
@@ -56,6 +58,7 @@ export function RecordBar({
   menuLabel = 'More actions',
   panel,
   assistant,
+  titleMenu = false,
 }: RecordBarProps) {
   const toggles = Array.isArray(panel) ? panel : panel ? [panel] : []
   const iconPanel = !Array.isArray(panel) && panel && !panel.text ? panel : null
@@ -105,6 +108,28 @@ export function RecordBar({
             <h1 className="tw:sr-only">{title}</h1>
             <div className="record-bar__field">{titleField}</div>
           </>
+        ) : titleMenu && menu && menu.length > 0 ? (
+          <div className="record-bar__name record-bar__name--menu">
+            <h1 className="tw:sr-only">{title}</h1>
+            <OverflowMenu
+              label={menuLabel}
+              items={menu}
+              align="start"
+              trigger={
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  className="record-bar__title-button"
+                  aria-label={`${title}, ${menuLabel.toLowerCase()}`}
+                  title={title}
+                >
+                  <span className="record-bar__title-text">{title}</span>
+                  <ChevronDownIcon aria-hidden size={14} />
+                </Button>
+              }
+            />
+          </div>
         ) : (
           <h1 className="record-bar__name" title={title}>
             {title}
@@ -142,7 +167,11 @@ export function RecordBar({
               size="small"
               aria-pressed={toggle.open}
               aria-label={toggle.count ? `${toggle.text}, ${toggle.count} open` : toggle.text}
-              className="record-bar__panel record-bar__panel--text"
+              className={
+                toggle.ai
+                  ? 'record-bar__panel record-bar__panel--text agnes-ai-pill'
+                  : 'record-bar__panel record-bar__panel--text'
+              }
               onClick={toggle.onToggle}
             >
               {toggle.icon}
@@ -171,7 +200,7 @@ export function RecordBar({
         )}
         {assistant}
         {primaryAction}
-        {menu && menu.length > 0 && (
+        {menu && menu.length > 0 && !(titleMenu && !titleField) && (
           <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
         )}
       </div>

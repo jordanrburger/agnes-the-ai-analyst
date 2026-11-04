@@ -67,6 +67,20 @@ describe('editor TopBar', () => {
     expect(agnes).toHaveBeenCalled()
   })
 
+  it('shows the title as a menu and edits it only after Rename', async () => {
+    const user = userEvent.setup()
+    bar()
+    expect(screen.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveFocus()
+  })
+
+  it('opens on the title field when the document has no title yet', () => {
+    bar({ title: '' })
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument()
+  })
+
   it('shows Discard next to Publish', async () => {
     const user = userEvent.setup()
     const props = bar()

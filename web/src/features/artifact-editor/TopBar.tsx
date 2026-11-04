@@ -1,4 +1,5 @@
 import { Button, TextInput, ToggleGroup } from '@keboola/design'
+import { useState } from 'react'
 import { EyeIcon, MessageSquareIcon } from '@keboola/design/icons'
 import {
   AgnesSparkle,
@@ -71,10 +72,12 @@ export function TopBar({
   localBackup: boolean
 }) {
   const narrow = useNarrow('(max-width: 767px)')
+  const [renaming, setRenaming] = useState(() => !title.trim())
   const problem =
     status.state === 'failed' || status.state === 'conflict' || status.state === 'offline'
   const other: EditorMode = mode === 'slides' ? 'document' : 'slides'
   const menu: OverflowMenuItem[] = [
+    { label: 'Rename', onSelect: () => setRenaming(true) },
     ...(narrow
       ? [
           { label: 'Preview', onSelect: onPreview, disabled: busy },
@@ -84,7 +87,7 @@ export function TopBar({
           },
         ]
       : []),
-    { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
+    { label: 'Download as Markdown', onSelect: onDownload, separator: true },
     ...(narrow && canDiscard
       ? [
           {
@@ -101,14 +104,28 @@ export function TopBar({
       back={{ label: backLabel, onClick: onBack }}
       lead={<KindTile kind="page" size={20} />}
       title={title || 'Untitled document'}
+      titleMenu
+      menuLabel="Document actions"
       titleField={
-        <TextInput
-          aria-label="Title"
-          value={title}
-          placeholder="Untitled document"
-          autoComplete="off"
-          onValueChange={onTitle}
-        />
+        renaming ? (
+          <TextInput
+            aria-label="Title"
+            value={title}
+            placeholder="Untitled document"
+            autoComplete="off"
+            autoFocus
+            onValueChange={onTitle}
+            onBlur={() => {
+              if (title.trim()) setRenaming(false)
+            }}
+            onKeyDown={(event) => {
+              if ((event.key === 'Enter' || event.key === 'Escape') && title.trim()) {
+                event.preventDefault()
+                setRenaming(false)
+              }
+            }}
+          />
+        ) : undefined
       }
       marks={
         <>
@@ -186,8 +203,7 @@ export function TopBar({
               open: panel.open,
               onToggle: panel.onToggle,
               text: 'Agnes',
-              icon: <AgnesSparkle />,
-              iconOnly: true,
+              icon: <AgnesSparkle size={14} />,
               ai: true,
             },
       )}

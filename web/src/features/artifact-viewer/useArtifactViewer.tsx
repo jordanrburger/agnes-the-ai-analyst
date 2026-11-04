@@ -595,10 +595,11 @@ export function useArtifactViewer(
           />
         </>
       ),
+      titleMenu: true,
       assistant:
         a.viewer?.ask_url && !trashed ? (
           <AskAgnesButton
-            compact
+            look="pill"
             href={
               showing !== null && showing !== head
                 ? `${a.viewer.ask_url}?v=${showing}`

@@ -103,3 +103,7 @@
   bar puts Comments and Ask Agnes as icons in the same place as the editor's. The formatting bubble no longer
   stays on screen after the editor loses focus, the Publish dialog says Tags instead of Keywords, and the
   Agnes panel on a phone fills the sheet again.
+  The viewer's and editor's bars are lighter: the title opens the menu that ⋯ used to (rename, download,
+  links, versions, trash), Agnes is a labelled pill in the AI colours, Share in the viewer is a quiet
+  button, and the status beside the title is small muted text. In the editor the title is plain text and
+  turns into a field from Rename (or at once on a document without a title).

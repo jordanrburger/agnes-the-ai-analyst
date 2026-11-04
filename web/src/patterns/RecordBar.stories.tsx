@@ -40,7 +40,7 @@ function Full() {
       lead={<KindTile kind="page" size={20} />}
       title="Q3 revenue review (board)"
       marks={<StatusMark tone="draft" />}
-      assistant={<AskAgnesButton compact href="/chat" label="Ask Agnes" />}
+      assistant={<AskAgnesButton look="pill" href="/chat" label="Ask Agnes" />}
       tools={
         <IconButton label="Present" variant="invisible" size="icon-sm">
           <PresentationIcon aria-hidden size={16} />
