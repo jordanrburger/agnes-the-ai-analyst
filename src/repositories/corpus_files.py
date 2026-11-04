@@ -284,17 +284,25 @@ class CorpusFilesRepository:
         q_norm = (q or "").strip()
         if not q_norm:
             return []
+        readable = _readable_ids(scope)
+        if readable is not None and not readable:
+            return []
         pattern = f"%{self._escape_like(q_norm)}%"
+        params: list[Any] = [pattern, pattern]
+        scope_sql = ""
+        if readable is not None:
+            scope_sql = f"AND corpus_id IN ({', '.join('?' for _ in readable)}) "
+            params.extend(sorted(readable))
+        params.append(limit)
         rows = self.conn.execute(
             f"SELECT {self._SELECT} FROM corpus_files "
             "WHERE (LOWER(filename) LIKE LOWER(?) ESCAPE '\\' OR LOWER(path) LIKE LOWER(?) ESCAPE '\\') "
             f"AND {not_anchor_sql('corpus_id')} "
+            f"{scope_sql}"
             "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?",
-            [pattern, pattern, limit],
+            params,
         ).fetchall()
-        files = [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
-        readable = _readable_ids(scope)
-        return files if readable is None else [f for f in files if f["corpus_id"] in readable]
+        return [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
 
     def match_filenames(
         self,

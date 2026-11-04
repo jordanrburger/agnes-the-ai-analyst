@@ -115,7 +115,7 @@ class ReadScope:
 
     @property
     def admin_surface_open(self) -> bool:
-        return not self.sp_active and self._anchor_reads.every_kind_all
+        return self.unrestricted
 
     def readable_evidence_files(self, conn: Any, fact_ids: list[str]) -> set[tuple[str, str]]:
         if not fact_ids:
@@ -239,11 +239,15 @@ class ReadScope:
         return _visibility_mode() == "all_evidence"
 
     @property
+    def reads_all_collections(self) -> bool:
+        return not self.sp_active and self.accessible_collection_ids is None
+
+    @property
     def unrestricted(self) -> bool:
-        return self.accessible_collection_ids is None and not self.sp_active and self._anchor_reads.every_kind_all
+        return self.reads_all_collections and self._anchor_reads.every_kind_all
 
     def admin_fast_path(self, caller_is_admin: bool) -> bool:
-        return caller_is_admin and self._anchor_reads.every_kind_all and (not self.sp_enforced or self.unrestricted)
+        return caller_is_admin and self.unrestricted
 
     @property
     def membership_shortcuts_valid(self) -> bool:
