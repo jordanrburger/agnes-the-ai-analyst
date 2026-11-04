@@ -479,7 +479,7 @@ class ArtifactsPgRepository:
         return [r[0] for r in rows]
 
     def live_ids_for_principal(
-        self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str
+        self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
     ) -> list[str]:
         own = "OR (p.created_by_agent_id = :agent AND p.owner_user_id = :uid)" if agent_id else ""
         sql = f"SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.id = ANY(:ids) {own})"

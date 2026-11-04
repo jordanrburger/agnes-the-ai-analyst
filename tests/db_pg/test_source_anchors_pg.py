@@ -632,6 +632,21 @@ def test_co_session_caller_reads_only_the_live_intersection(repo):
     assert not _visible(repo, scope, other["node"])
 
 
+def test_channel_principal_reads_only_its_intersection(repo):
+    from app.auth.session_principal import ChannelPrincipal
+    from src.source_anchors import read_kind
+
+    held = _artifact(READER, title="Held")
+    other = _artifact(READER, title="Other")
+    fields = {f.name for f in dataclasses.fields(ChannelPrincipal)}
+    values = {name: f"{name}-value" for name in fields}
+    values["intersection"] = {"artifact": frozenset({held})}
+    principal = ChannelPrincipal(**values)
+    readable = read_kind("artifact", principal)
+    assert readable == frozenset({held})
+    assert other not in readable
+
+
 @pytest.mark.parametrize("persona", [READER, OWNER, "stranger", ADMIN])
 def test_artifact_reader_matches_the_artifact_read_rule(repo, persona):
     from app.artifacts.access import effective_level, readable_artifact_ids
