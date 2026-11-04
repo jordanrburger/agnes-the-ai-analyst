@@ -25592,9 +25592,9 @@ export interface paths {
          * Get Metric
          * @description Get a single metric definition by ID.
          *
-         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the
-         *     standard ``table_not_in_stack_message``) if it exists but the caller
-         *     lacks access to (any of) its table(s).
+         *     RBAC-gated (#953): 404 if the metric doesn't exist; 403
+         *     (``metric_not_shared_message``, naming only the metric id) if it exists
+         *     but the caller lacks access to (any of) its table(s).
          */
         get: operations["get_metric_api_metrics__metric_id__get"];
         put?: never;

@@ -203362,7 +203362,7 @@
     },
     "/api/metrics/{metric_id}": {
       "get": {
-        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403 (using the\nstandard ``table_not_in_stack_message``) if it exists but the caller\nlacks access to (any of) its table(s).",
+        "description": "Get a single metric definition by ID.\n\nRBAC-gated (#953): 404 if the metric doesn't exist; 403\n(``metric_not_shared_message``, naming only the metric id) if it exists\nbut the caller lacks access to (any of) its table(s).",
         "operationId": "get_metric_api_metrics__metric_id__get",
         "parameters": [
           {
