@@ -772,15 +772,17 @@ def test_a_pending_page_that_attaches_brings_its_saved_asset_refs(world):
         mode="document",
         base_version=None,
     )
+    page = world["pages"].create(actor=OWNER_ACTOR, artifact_id=aid, title="Page", markdown="# Page\n")
+    refs_before = len(refs_of(world, aid, sha))
     child = copies.create_child(
         working_copy_id="wc-child-1",
         owner_user_id=OWNER,
         parent_working_copy_id=root["id"],
-        planned_page_id="ap_" + "1" * 32,
+        planned_page_id=page["id"],
         title="Page",
         markdown=f"# Page\n\n![x](agnes-asset:{sha})\n",
     )
-    assert child is not None and refs_of(world, aid, sha) == []
+    assert child is not None and len(refs_of(world, aid, sha)) == refs_before == 0
     attached = copies.attach_child(
         "wc-child-1", OWNER, root_working_copy_id=root["id"], artifact_id=aid, revision=child["revision"], version=1
     )
