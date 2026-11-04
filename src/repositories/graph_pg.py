@@ -3667,24 +3667,6 @@ class GraphPgRepository:
         response even for a caller whose OWN visible set was small: the
         candidate scan itself, not the output size, was the expensive part.
 
-        Two deliberate departures from the exact per-caller CTE, both
-        already precedented by :meth:`approximate_counts_for_collections`
-        (same incident, admin fact-count half):
-
-        * Scoped by ``corpus_ids`` alone (``None`` = no filter, the
-          admin/"see everything" case) — an indexed ``claims.corpus_id``
-          scan, never the ``NOT EXISTS`` correction check or the
-          audience-tiering join `_visible_nodes_for_corpus_cte` pays for
-          every candidate row regardless of which ones survive. The RBAC
-          boundary is `corpus_ids` itself: every caller of this method
-          passes a set already vetted by ownership/grant checks (or `None`
-          only when the caller IS unrestricted), so narrowing further here
-          would be redundant, not safer.
-        * A `wrong`/`restricted` correction is not excluded (the "approximate"
-          trade the sibling method already makes) — a small, typically-empty
-          set relative to a facet menu, and this is a MENU of filter
-          OPTIONS, not a disclosure of specific evidence.
-
         ``q`` (used by the typeahead route, `GET /library/facets/{facet}`)
         narrows to labels matching it, ranked the same way (by document
         count) rather than alphabetically — the most useful few matches
@@ -3714,21 +3696,25 @@ class GraphPgRepository:
             return {}
         if not scope.membership_shortcuts_valid:
             return acl_facets.top_values(self._engine, scope, corpus_ids, types, limit_per_type, q)
+        membership_vis = scope.collection_membership_visible("ncm")
+        claim_vis = scope.claim_visible("c")
+        tiered_claims = scope.tiered_collection_claims("c")
         withheld = scope.facet_withheld("f.id")
-        counted_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM counted)")
+        q_norm = (q or "").strip()
+        label_candidates = acl_facets.LABEL_CANDIDATES if q_norm else ""
+        counted_labels = scope.facet_labels(f"fact_id IN (SELECT fact_id FROM counted){label_candidates}")
         top_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM top)")
         params: Dict[str, Any] = {
             "types": list(types),
             "limit_per_type": limit_per_type,
-            **merge_params(withheld, counted_labels, top_labels),
+            **merge_params(membership_vis, claim_vis, tiered_claims, withheld, counted_labels, top_labels),
         }
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
             corpus_filter = "c.corpus_id = ANY(:corpus_ids) AND "
-            membership_filter = "corpus_id = ANY(:corpus_ids) AND "
+            membership_filter = "ncm.corpus_id = ANY(:corpus_ids) AND "
             params["corpus_ids"] = list(corpus_ids)
-        q_norm = (q or "").strip()
         label_where = ""
         if q_norm:
             label_where = "WHERE label ILIKE :q"
@@ -3736,15 +3722,16 @@ class GraphPgRepository:
         sql = sa.text(
             f"""
             WITH counted_from_membership AS (
-                SELECT fact_id, SUM(documents_count) AS n
-                FROM node_collection_membership
-                WHERE {membership_filter}EXISTS (SELECT 1 FROM graph_collection_stats)
-                GROUP BY fact_id
+                SELECT ncm.fact_id, SUM(ncm.documents_count) AS n
+                FROM node_collection_membership ncm
+                WHERE {membership_filter}{membership_vis} AND EXISTS (SELECT 1 FROM graph_collection_stats)
+                GROUP BY ncm.fact_id
             ),
             scoped_claims AS (
                 SELECT DISTINCT c.fact_id, c.corpus_file_id
                 FROM claims c
-                WHERE {corpus_filter}c.fact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
+                WHERE {corpus_filter}c.fact_id IS NOT NULL AND {claim_vis}
+                  AND ({tiered_claims} OR NOT EXISTS (SELECT 1 FROM graph_collection_stats))
             ),
             counted_from_claims AS (
                 SELECT fact_id, COUNT(DISTINCT corpus_file_id) AS n
@@ -3752,7 +3739,7 @@ class GraphPgRepository:
                 GROUP BY fact_id
             ),
             counted AS (
-                SELECT f.type AS type, m.fact_id AS fact_id, m.n AS n
+                SELECT f.type AS type, m.fact_id AS fact_id, SUM(m.n) AS n
                 FROM (
                     SELECT fact_id, n FROM counted_from_membership
                     UNION ALL
@@ -3760,6 +3747,7 @@ class GraphPgRepository:
                 ) m
                 JOIN nodes f ON f.id = m.fact_id
                 WHERE f.type = ANY(:types) AND {withheld}
+                GROUP BY f.type, m.fact_id
             ),
             {self._facet_top_values_sql(
                 q_present=bool(q_norm),
@@ -3797,6 +3785,7 @@ class GraphPgRepository:
             return acl_facets.membership(self._engine, scope, corpus_ids, fact_ids)
         labels = scope.facet_labels("fact_id = ANY(:fact_ids)")
         withheld = scope.facet_withheld("f.id")
+        claim_vis = scope.claim_visible("c")
         sql = sa.text(
             f"""
             SELECT DISTINCT c.corpus_id AS corpus_id, f.type AS type,
@@ -3804,10 +3793,14 @@ class GraphPgRepository:
             FROM claims c
             JOIN nodes f ON f.id = c.fact_id
             LEFT JOIN ({labels}) a ON a.fact_id = f.id
-            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND TRUE AND {withheld}
+            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND {claim_vis} AND {withheld}
             """
         )
-        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **merge_params(labels, withheld)}
+        params = {
+            "corpus_ids": list(corpus_ids),
+            "fact_ids": list(fact_ids),
+            **merge_params(labels, withheld, claim_vis),
+        }
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
