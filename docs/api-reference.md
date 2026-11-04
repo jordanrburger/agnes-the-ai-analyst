@@ -7895,8 +7895,9 @@ refused with `401` on every route ("Token scope does not allow this request" on
 the REST API; the OTLP ingest answers `otlp_unauthorized`); the row stays until
 revoked. A token minted here before its scope was stored has no stored
 scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
-with no expiry or one that lives longer than the 30-minute preview grant, or a
-person's `telemetry` claim with an expiry, gets the same `401`. So does a token,
+with no expiry or one that lives longer than the 30-minute preview grant, a
+person's `telemetry` claim with an expiry, or a `data-app:<slug>` claim held by
+anyone but that app's owner, gets the same `401`. So does a token,
 data-app viewer token, artifact reader credential or agent file link minted
 from a token whose stored scope is not `general`, `bootstrap-analyst` or
 `telemetry`. Any other claim on a token without

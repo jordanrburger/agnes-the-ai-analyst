@@ -9,8 +9,9 @@
   expiry, which only `POST /auth/tokens` could mint. A token minted there
   before 2026-10-07 has no stored scope, so its `scope` claim decides: a
   `data-app-preview:<slug>` claim with no expiry or living longer than the
-  30-minute preview grant, or a person's `telemetry` claim with an expiry, is
-  refused the same way, and any other claim on such a token keeps working as
+  30-minute preview grant, a person's `telemetry` claim with an expiry, or a
+  `data-app:<slug>` claim held by anyone but that app's owner, is refused the
+  same way, and any other claim on such a token keeps working as
   before, as its owner. A token, data-app viewer token, artifact reader
   credential or agent file link minted from a token whose stored scope is not
   `general`, `bootstrap-analyst` or `telemetry` is refused too. Service-account

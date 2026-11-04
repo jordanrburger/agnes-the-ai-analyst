@@ -395,23 +395,28 @@ def _unscoped_row_pat(user_id, email, scope, expires_delta, **claims):
 def test_a_pat_with_no_stored_scope_is_judged_by_its_claim(seeded_app):
     from datetime import timedelta
 
-    from src.repositories import users_repo
+    from src.repositories import data_apps_repo, users_repo
 
     users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    data_apps_repo().create(slug="owned", name="Owned", owner_user_id="analyst1")
+    data_apps_repo().create(slug="foreign", name="Foreign", owner_user_id="admin1")
     year, grant = timedelta(days=365), timedelta(seconds=1800)
     refused = [
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", year),
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", None),
         _unscoped_row_pat("analyst1", "analyst@test.com", "telemetry", timedelta(days=90)),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:foreign", year),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:missing", year),
     ]
     resolved = [
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", grant),
         _unscoped_row_pat("analyst1", "analyst@test.com", "telemetry", None),
         _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-git:demo", year),
         _unscoped_row_pat("svc1", "svc@test.com", "telemetry", timedelta(days=90)),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:owned", year),
     ]
-    assert [_resolve_everywhere(t) for t in refused] == [(None, "pat_scope_forbidden")] * 3
-    assert [_resolve_everywhere(t)[1] for t in resolved] == [None] * 4
+    assert [_resolve_everywhere(t) for t in refused] == [(None, "pat_scope_forbidden")] * 5
+    assert [_resolve_everywhere(t)[1] for t in resolved] == [None] * 5
 
 
 def test_a_successor_of_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app):
