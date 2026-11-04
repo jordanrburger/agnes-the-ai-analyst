@@ -49,3 +49,16 @@ def test_labels_are_private_normalized_counted_and_die_with_the_app(repos):
     apps.delete(first)
     assert tags.tags_for("u1", [first]) == {}
     assert tags.tags_for("u2", [first]) == {}
+
+
+def test_a_labelled_app_is_found_by_its_label_whatever_the_page_cap(repos):
+    apps, tags = repos
+    old = apps.create(slug="old-report", name="Old report", owner_user_id="u1")
+    apps.create(slug="newer", name="Newer", owner_user_id="u1")
+    tags.update_tags("u1", old, add=["quarterly"])
+    tags.update_tags("u2", old, add=["theirs"])
+
+    assert tags.app_ids_for_tag("u1", "quarterly") == [old]
+    assert tags.app_ids_for_tag("u2", "quarterly") == []
+    assert [row["slug"] for row in apps.list(include_drafts=False, ids=[old], limit=1)] == ["old-report"]
+    assert apps.list(include_drafts=False, ids=[]) == []

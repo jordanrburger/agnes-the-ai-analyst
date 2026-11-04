@@ -37,6 +37,14 @@ class DataAppUserTagsPgRepository:
             out.setdefault(app_id, []).append(tag)
         return out
 
+    def app_ids_for_tag(self, user_id: str, tag: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT app_id FROM data_app_user_tags WHERE user_id = :uid AND tag = :tag"),
+                {"uid": user_id, "tag": tag},
+            ).all()
+        return [r[0] for r in rows]
+
     def list_tags(self, user_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

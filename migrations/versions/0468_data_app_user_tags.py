@@ -1,10 +1,3 @@
-"""data apps — personal labels (private per-user labels on apps).
-
-Revision ID: 0468_data_app_user_tags
-Revises: 0466_artifact_space_rename
-Create Date: 2026-10-30
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

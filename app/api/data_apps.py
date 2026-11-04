@@ -2327,6 +2327,13 @@ def _labels_gate() -> None:
         raise HTTPException(status_code=404, detail="data_app_labels_disabled")
 
 
+def _app_ids_with_tag(person_id: str, tag: str) -> list[str] | None:
+    try:
+        return data_app_user_tags_repo().app_ids_for_tag(person_id, tag)
+    except RequiresPostgresBackend:
+        return None
+
+
 def _my_tags_for(person_id: str, app_ids: list[str]) -> dict[str, list[str]] | None:
     try:
         return data_app_user_tags_repo().tags_for(person_id, app_ids)
@@ -2390,6 +2397,11 @@ async def list_data_apps(
         # excludes linked_hidden and scopes by connection prefix; source_ref
         # is "<connection_id>:<external_app_id>".
         rows = repo.list_linked(source_ref_prefix=f"{source}:" if source is not None else None)
+    elif wanted_tag:
+        tagged_ids = _app_ids_with_tag(_person_id(user) or "", wanted_tag)
+        if tagged_ids is None:
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
+        rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
     else:
         rows = repo.list(include_drafts=False)
     visible: list[tuple[dict, str]] = []

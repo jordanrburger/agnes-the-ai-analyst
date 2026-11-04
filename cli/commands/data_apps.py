@@ -545,12 +545,19 @@ def list_apps(
 
 
 @data_apps_app.command("tags", rich_help_panel=_SECTION_APPS)
-def my_tags(json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """List YOUR private labels (My labels) on apps, with how many apps carry each."""
+def my_tags(
+    limit: int = typer.Option(50, "--limit", min=1, help="Max labels"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List YOUR private labels (My labels) on apps, with how many apps carry each.
+
+    Server-only: your labels live on the server and are never pulled to this
+    machine, so there is no --scope.
+    """
     resp = api_get("/api/data-apps/tags")
     if resp.status_code != 200:
         _fail(resp)
-    rows = resp.json().get("data") or []
+    rows = (resp.json().get("data") or [])[:limit]
     if json:
         typer.echo(json_lib.dumps(rows, indent=2, default=str))
         return
@@ -559,6 +566,7 @@ def my_tags(json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
         return
     for r in rows:
         typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
+    typer.echo("source: server")
 
 
 @data_apps_app.command("tag", rich_help_panel=_SECTION_APPS)
