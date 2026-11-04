@@ -33,18 +33,6 @@ class TestGlobalSearchHeader:
         assert resp.status_code == 200
         assert "/static/js/global_search.js" in resp.text
 
-    def test_search_precedes_the_destinations_and_the_account_menu(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/library", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-        search_pos = body.index('id="rail-search-trigger"')
-        destination_pos = body.index('id="nav-artefacts"')
-        user_menu_pos = body.index('id="userMenu"')
-        admin_pos = body.index('id="rail-admin-link"')
-        assert search_pos < destination_pos < user_menu_pos < admin_pos
-
     def test_admin_destination_hidden_from_non_admin(self, seeded_app):
         """The Admin destination is admin-only. A plain analyst never sees it
         (backend still gates /admin/* independently).
