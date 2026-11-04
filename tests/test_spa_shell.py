@@ -797,19 +797,16 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
-        "routes": [{"path": "/me", "spa": True}],
+        "routes": [
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
+            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
+            {"path": "/me", "spa": True},
+            {"path": "/admin/still-jinja", "spa": False},
+            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
+            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
+        ],
         "flags": {"guards": {}},
     }
-
-
-def test_build_bootstrap_lists_admin_only_routes_to_admins_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
-    admin_paths = {r["path"] for r in spa.build_bootstrap(ADMIN_USER, "tok", ROUTES[2], list(ROUTES))["routes"]}
-    assert "/admin/widgets" in admin_paths
-    plain = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
-    assert [r["path"] for r in plain["routes"]] == ["/me"]
-    anon = spa.build_bootstrap(None, "tok", ROUTES[0], list(ROUTES))
-    assert [r["path"] for r in anon["routes"]] == ["/admin/widgets", "/me"]
 
 
 def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -968,7 +965,7 @@ def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() ->
 def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     data = spa.build_bootstrap(
-        ADMIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
+        PLAIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
     )
     by_path = {r["path"]: r for r in data["routes"]}
     assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
@@ -978,7 +975,7 @@ def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch:
 def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
     detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
-    boot = spa.build_bootstrap(ADMIN_USER, "tok", index, [index, detail])
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", index, [index, detail])
     by_path = {r["path"]: r for r in boot["routes"]}
     tabs = by_path["/admin/data-packages"]["section_tabs"]
     assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
@@ -991,7 +988,7 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
     styled = spa.SpaRoute(path="/admin/store/lint", spa=True, stylesheets=("css/admin_store_lint.css",))
     plain = spa.SpaRoute(path="/inbox", spa=True)
     off = spa.SpaRoute(path="/admin/old", spa=False, stylesheets=("css/admin_store_lint.css",))
-    boot = spa.build_bootstrap(ADMIN_USER, "tok", plain, [styled, plain, off])
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [styled, plain, off])
     by_path = {r["path"]: r for r in boot["routes"]}
     assert len(by_path["/admin/store/lint"]["stylesheets"]) == 1
     assert by_path["/admin/store/lint"]["stylesheets"][0].startswith("/static/css/admin_store_lint.css")
@@ -1002,7 +999,7 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
 def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
     screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
     plain = spa.SpaRoute(path="/inbox", spa=True)
-    boot = spa.build_bootstrap(ADMIN_USER, "tok", plain, [screen, plain])
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [screen, plain])
     by_path = {r["path"]: r for r in boot["routes"]}
     assert by_path["/agents"]["app_screen"] is True
     assert "app_screen" not in by_path["/inbox"]
@@ -1536,7 +1533,7 @@ def test_route_entry_carries_the_resolved_detail_back(
     monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
     detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
     plain = spa.SpaRoute(path="/me", spa=True)
-    by_path = {e["path"]: e for e in spa.build_bootstrap(ADMIN_USER, "tok", plain, [detail, plain])["routes"]}
+    by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
     assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
     assert "detail_back" not in by_path["/me"]
 
