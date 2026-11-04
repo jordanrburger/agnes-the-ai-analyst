@@ -1453,6 +1453,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_defined_term_guard",
+        purpose="rollout",
+        issue=3839,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_defined_term_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A lesson that names an agreed metric or glossary term waits for a person even under automatic approval, "
+            "is not proposed to a domain shared with everyone, and also reaches Source gaps as a suggested change, "
+            "routed to the metric's owner when there is one. Delivered memory tells the agent that definitions come "
+            "first and to say when a team's rule differs. Off: such lessons take the normal memory path. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts and when memory is delivered."
+        ),
+    ),
+    Switch(
         name="memory_check_early_stop",
         purpose="rollout",
         issue=5924,

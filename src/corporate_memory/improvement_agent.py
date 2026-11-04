@@ -29,10 +29,22 @@ from src.corporate_memory.improvement_decision import (
     fallback_decision,
     within_ceiling,
 )
-from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
+from src.corporate_memory.improvement_prompt import (
+    STATEMENT_FINDING,
+    STATEMENT_RULE,
+    collapse,
+    with_defined_term_rule,
+)
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, OWNER_ACTIONS, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.policy import (
+    AUTO_ACTIONS,
+    CONFLICT_AWARE_KEY,
+    DEFINED_TERMS_KEY,
+    IMPROVEMENT_AGENT_ACTOR,
+    OWNER_ACTIONS,
+    SCOPE_KEEPING_ACTIONS,
+)
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
     MAX_COMBINE_CANDIDATES,
@@ -48,7 +60,9 @@ from src.corporate_memory.source_gaps import (
     GAP_KNOWLEDGE,
     SOURCE_GAP,
     belongs_to_semantic_layer,
+    defined_terms_named,
     gap_kind,
+    load_defined_terms,
     load_semantic_coverage,
 )
 from src.grant_scopes import EVERYONE
@@ -218,6 +232,7 @@ class _Run:
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
         self.semantic_coverage = load_semantic_coverage()
+        self.defined_terms = load_defined_terms()
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -276,9 +291,29 @@ class _Run:
         self._after_write(proposal_id)
         return True
 
+    def _defined_terms_of(self, signal: dict) -> list[str]:
+        if _target_kind(signal) != TARGET_KIND_MEMORY:
+            return []
+        return defined_terms_named(signal.get("entities") or [], self.defined_terms)
+
+    def _without_everyone(self, domain_ids: list[str]) -> list[str]:
+        everyone = {d["id"] for d in self.domains if EVERYONE in d["readers"]}
+        return [domain_id for domain_id in domain_ids if domain_id not in everyone]
+
+    def _offer_to_metric_owner(self, decision: Decision, signal: dict) -> None:
+        gap_signal = {**signal, "signal_kind": SOURCE_GAP}
+        statement = normalise(decision.statement)
+        reader = MemoryReader.organisation()
+        if self.proposals.open_proposal_with_statement(statement, target_kind=TARGET_KIND_SOURCE_GAP, reader=reader):
+            return
+        self._write(_fix_gap(decision, gap_signal), gap_signal)
+
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         decision = _report_fallback(decision, signal, self.index)
+        defined_terms = self._defined_terms_of(signal)
         domain_ids = _domain_ids(decision, signal)
+        if defined_terms and decision.action == "create":
+            domain_ids = self._without_everyone(domain_ids)
         payload = {
             "title": decision.title,
             "statement": decision.statement,
@@ -293,6 +328,10 @@ class _Run:
         }
         if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
             payload.update(_gap_route(decision, payload["entities"]))
+        if defined_terms:
+            payload[DEFINED_TERMS_KEY] = defined_terms
+            named = ", ".join(defined_terms)
+            payload["reason"] = f"{decision.reason} Names an agreed definition ({named}), so a person decides.".strip()
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         author = authored_by(signal, decision.statement)
@@ -325,6 +364,8 @@ class _Run:
         self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
         self._after_write(proposal["id"])
+        if defined_terms and decision.action in AUTO_ACTIONS:
+            self._offer_to_metric_owner(decision, signal)
 
     def _states_a_rule(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
@@ -533,6 +574,7 @@ class _Run:
             or decision.statement_kind != STATEMENT_RULE
             or _target_kind(signal) != TARGET_KIND_MEMORY
             or signal.get("approved_upstream")
+            or self._defined_terms_of(signal)
             or not merge_enabled()
         ):
             return False
@@ -583,12 +625,13 @@ class _Run:
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
         try:
+            defined_terms = self._defined_terms_of(signal)
             decision = decide_signal(
-                {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
+                {**signal, "author_groups": self._groups_of(signal.get("user_id")), "defined_terms": defined_terms},
                 ranked,
                 self.domains,
                 self.extractor,
-                policy=self.policy,
+                policy=with_defined_term_rule(self.policy) if defined_terms else self.policy,
                 timeout_s=remaining,
             )
         except (LLMRateLimitError, LLMTimeoutError) as exc:

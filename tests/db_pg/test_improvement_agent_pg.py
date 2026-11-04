@@ -721,3 +721,42 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
     assert stats["held_source_gaps"] == 1
     [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
     assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"
+
+
+@pytest.mark.parametrize("guard_on", [True, False], ids=["guard_on", "guard_off"])
+def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store, monkeypatch, guard_on):
+    from app import switches
+    from src.corporate_memory.policy import policy_decision
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    signals, proposals, _ = store
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: guard_on if name == "memory_defined_term_guard" else real(name)
+    )
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    statement = "The sales team excludes refunds from revenue."
+    _capture(signals, "c1", [{**_signal(0, statement=statement, kind="user_corrected"), "entities": ["Revenue"]}])
+    extractor = Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]})
+    stats = _run(extractor)
+    assert stats["created"] == 1
+    reader = MemoryReader.organisation()
+    [lesson] = [proposals.get(row["id"], reader=reader) for row in proposals.list(reader=reader)]
+    gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
+    verified = {**lesson, "status": "verified", "support_distinct_users": 5}
+    if guard_on:
+        assert lesson["payload"]["defined_terms"] == ["Revenue"]
+        assert lesson["payload"]["domain_ids"] == ["md_finance"]
+        assert policy_decision(verified, config) == "review"
+        assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
+    else:
+        assert "defined_terms" not in lesson["payload"]
+        assert lesson["payload"]["domain_ids"] == ["md_all", "md_finance"]
+        assert gaps == []

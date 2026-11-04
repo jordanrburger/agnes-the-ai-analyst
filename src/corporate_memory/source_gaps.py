@@ -122,6 +122,46 @@ def belongs_to_semantic_layer(signal: Mapping, coverage: SemanticCoverage) -> bo
     return any(variants & coverage.names for variants in named)
 
 
+def defined_term_guard_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("memory_defined_term_guard"))
+
+
+def defined_term_names(model_rows: Iterable[Mapping], metric_rows: Iterable[Mapping]) -> frozenset[str]:
+    names: set[str] = set()
+    for row in model_rows:
+        document = row.get("document_json")
+        if row.get("status") != VALID_MODEL or not isinstance(document, Mapping):
+            continue
+        for model in document.get("semantic_model") or []:
+            if not isinstance(model, Mapping):
+                continue
+            metrics = [m for m in model.get("metrics") or [] if isinstance(m, Mapping)]
+            names.update(_singular(normalise_name(metric.get("name"))) for metric in metrics)
+            names.update(_singular(normalise_name(entry.get("term"))) for entry in glossary_entries(dict(model)))
+    for row in metric_rows:
+        for key in ("id", "name", "display_name"):
+            names |= _variants(row.get(key))
+    return frozenset(names - {""})
+
+
+def load_defined_terms() -> frozenset[str]:
+    if not defined_term_guard_on():
+        return frozenset()
+    from src.repositories import metric_repo, semantic_model_repo
+
+    try:
+        return defined_term_names(semantic_model_repo().list_all(), metric_repo().list())
+    except Exception:
+        logger.exception("memory-improvement: agreed definitions unreadable; no lesson is held for them")
+        return frozenset()
+
+
+def defined_terms_named(entities: Iterable[Any], terms: frozenset[str]) -> list[str]:
+    return sorted({str(entity).strip() for entity in entities if _variants(entity) & terms})
+
+
 def gap_kind(payload: Mapping[str, Any]) -> str:
     from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
 

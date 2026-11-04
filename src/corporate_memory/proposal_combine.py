@@ -8,7 +8,7 @@ from typing import Any
 from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_decision import MAX_TITLE_CHARS, PER_CALL_LLM_ERRORS
 from src.corporate_memory.improvement_prompt import STATEMENT_RULE, collapse
-from src.corporate_memory.policy import ORG_WIDE_HINT
+from src.corporate_memory.policy import DEFINED_TERMS_KEY, ORG_WIDE_HINT
 from src.corporate_memory.scope import ALL
 from src.observability.llm_context import llm_context
 from src.repositories.improvement_proposals_pg import (
@@ -94,6 +94,7 @@ def combinable(proposal: Mapping[str, Any], *, domain_ids: Collection[str], scop
         and proposal.get("action") == COMBINABLE_ACTION
         and not payload.get("conflict_item_ids")
         and not payload.get("approved_upstream")
+        and not payload.get(DEFINED_TERMS_KEY)
         and not payload.get(REOPENS_PROPOSAL_KEY)
         and (payload.get("statement_kind") or STATEMENT_RULE) == STATEMENT_RULE
         and same_reach(payload, domain_ids, scope)

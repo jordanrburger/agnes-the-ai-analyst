@@ -16,6 +16,7 @@ CONFLICT_AWARE_KEY = "conflict_aware"
 ALREADY_KNOWN_ACTIONS = frozenset({"create"})
 ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
+DEFINED_TERMS_KEY = "defined_terms"
 
 
 def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -98,6 +99,8 @@ def policy_decision(
         return "review"
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
+        return "review"
+    if payload.get(DEFINED_TERMS_KEY):
         return "review"
     if _legacy_agent_update(proposal, payload):
         return "review"
