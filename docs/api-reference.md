@@ -7897,7 +7897,8 @@ scope and is judged by its `scope` claim: a `data-app-preview:<slug>` claim
 with no expiry or one that lives longer than the 30-minute preview grant, or a
 person's `telemetry` claim with an expiry, gets the same `401`. So does a token,
 data-app viewer token, artifact reader credential or agent file link minted
-from a token whose stored scope is refused.
+from a token whose stored scope is refused. Any other claim on a token without
+a stored scope keeps working as before, as its owner.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 

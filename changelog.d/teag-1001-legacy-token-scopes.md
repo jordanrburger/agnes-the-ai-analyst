@@ -9,7 +9,8 @@
   before 2026-10-07 has no stored scope, so its `scope` claim decides: a
   `data-app-preview:<slug>` claim with no expiry or living longer than the
   30-minute preview grant, or a person's `telemetry` claim with an expiry, is
-  refused the same way. A token, data-app viewer token, artifact reader
+  refused the same way, and any other claim on such a token keeps working as
+  before, as its owner. A token, data-app viewer token, artifact reader
   credential or agent file link minted from a token whose stored scope is
   refused is refused too. Service-account
   `telemetry` tokens keep working with or without an expiry, as do tokens from
@@ -36,5 +37,5 @@
   action = 'token.create' AND params->>'scope' = 'telemetry' AND params ?
   'surface' AND NOT params ? 'replaced' AND NOT params ? 'for_user_id'`.
   Tokens without a stored scope that are now refused show in the audit log as
-  `token.create` entries that carry `surface` with `scope` starting
-  `data-app-preview:` or equal to `telemetry`.
+  `token.create` entries with `scope` starting `data-app-preview:` or equal to
+  `telemetry`; entries written since 2026-09-04 also carry `surface`.
