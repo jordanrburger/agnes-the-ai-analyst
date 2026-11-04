@@ -5568,6 +5568,23 @@ of the target revision are carried over internally, so an agent with a content g
 summary is carried with its source and a model-written home summary is regenerated. Ids are instance-local
 and not part of the ZIP export.
 
+**Assets.** An Editor (or an agent with a content grant) stores images, video, audio and files for an artifact
+with `PUT /api/artifacts/{id}/assets`; the stored object is immutable and named by its SHA-256 per artifact
+(`artifact_assets`, `artifact_asset_refs`, `artifact_asset_leases`; Postgres-only). The bytes are streamed to a spool
+file, hashed on the fly and capped by `artifacts.limits.max_asset_bytes`; the type is sniffed from magic bytes against
+a closed allowlist and never taken from the client (SVG, HTML and PDF are opaque `file`s). Under the artifact row lock
+the upload reserves a `pending` row (counted once per hash toward `max_asset_bytes_per_artifact` and
+`max_assets_per_artifact`), puts the object at `artifacts/{id}/assets/{sha256}/{generation}`, then moves the row to
+`ready` only if its generation is still current. The generation comes from a global sequence, so a delayed delete of an
+old object can never hit a re-upload, and an expired `pending` row is taken over with a new generation that fences the
+stale worker. A ready asset with no references and no live lease becomes eligible once `unused_since` is older than
+`artifacts.limits.asset_delete_grace_days`; the daily `artifacts-reserved-expire` job claims it (`ready` to `deleting`
+under the same row lock a reference insert takes), queues the key on the deletion outbox and removes the row once the
+object is gone. This runs whether or not `artifact_knowledge_spaces` is on. Reconcile never deletes under
+`artifacts/*/assets/` and reports a ready asset whose object is missing as `artifact.blob_missing` (`kind: asset`).
+`ObjectStore.iter_range` reads an inclusive byte range on S3, GCS and local disk. References from published pages and
+delivery to readers are not part of this foundation.
+
 **Page links and backlinks.** Every revision of the home page and of each Page stores
 the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw
 `target_ref`, `home` or an `ap_` id, in source order, at most
@@ -6852,6 +6869,11 @@ the table below except the form response cap, are set in
 | Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
 | draft pages of one new document (`max_pages_per_new_document`) | 30 |
 | page links recorded per revision (`max_links_per_revision`) | 500 |
+| one asset (`max_asset_bytes`) | 200 MiB |
+| all assets of one artifact (`max_asset_bytes_per_artifact`) | 5 GiB |
+| assets per artifact (`max_assets_per_artifact`) | 5000 |
+| asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
+| days an unused asset is kept (`asset_delete_grace_days`) | 7 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |

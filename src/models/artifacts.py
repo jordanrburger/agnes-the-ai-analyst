@@ -1397,6 +1397,73 @@ class ArtifactRevisionLink(Base):
     target_ref: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+ARTIFACT_ASSET_GENERATION_SEQ = Sequence("artifact_asset_generation_seq", metadata=Base.metadata)
+
+
+class ArtifactAsset(Base):
+    __tablename__ = "artifact_assets"
+    __table_args__ = (
+        ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], name="fk_artifact_assets_artifact", ondelete="CASCADE"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_artifact_assets_sha256"),
+        CheckConstraint("generation >= 1", name="ck_artifact_assets_generation"),
+        CheckConstraint("size >= 0", name="ck_artifact_assets_size"),
+        CheckConstraint("media_class IN ('image', 'video', 'audio', 'file')", name="ck_artifact_assets_class"),
+        CheckConstraint("state IN ('pending', 'ready', 'deleting')", name="ck_artifact_assets_state"),
+        UniqueConstraint("object_key", name="uq_artifact_assets_object_key"),
+        Index("ix_artifact_assets_state", "state", "unused_since"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str] = mapped_column(Text, nullable=False)
+    media_class: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    object_key: Mapped[str] = mapped_column(Text, nullable=False)
+    filename: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    unused_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    upload_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ArtifactAssetRef(Base):
+    __tablename__ = "artifact_asset_refs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "sha256"],
+            ["artifact_assets.artifact_id", "artifact_assets.sha256"],
+            name="fk_artifact_asset_refs_asset",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("holder_kind IN ('revision', 'working_copy')", name="ck_artifact_asset_refs_holder"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    holder_kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    holder_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactAssetLease(Base):
+    __tablename__ = "artifact_asset_leases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "sha256"],
+            ["artifact_assets.artifact_id", "artifact_assets.sha256"],
+            name="fk_artifact_asset_leases_asset",
+            ondelete="CASCADE",
+        ),
+        Index("ix_artifact_asset_leases_expires", "expires_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    holder: Mapped[str] = mapped_column(Text, primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ArtifactRevisionOutline(Base):
     __tablename__ = "artifact_revision_outlines"
     __table_args__ = (

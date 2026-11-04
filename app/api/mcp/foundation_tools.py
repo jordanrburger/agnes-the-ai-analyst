@@ -1418,6 +1418,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_restore",
     "artifact_page_versions",
     "artifact_page_links",
+    "artifact_asset_list",
+    "artifact_asset_get",
+    "artifact_asset_delete",
     "artifact_page_outline",
     "artifact_page_section_read",
     "artifact_page_section_replace",
@@ -2175,6 +2178,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_restore",
             "artifact_page_versions",
             "artifact_page_links",
+            "artifact_asset_list",
+            "artifact_asset_get",
+            "artifact_asset_delete",
             "artifact_page_outline",
             "artifact_page_section_read",
             "artifact_page_section_replace",
@@ -14162,6 +14168,45 @@ def register_foundation_tools(
         """
         body = await _artifact_call("get", f"{await _artifact_page_path(artifact_id, page_id)}/links")
         return _artifact_page_data(body)
+
+    @tool(read_only=True, title="List Artifact Assets")
+    async def artifact_asset_list(artifact_id: str, after: str | None = None, limit: int = 100) -> dict:
+        """List the images, videos, audio clips and files stored for an artifact, with its asset usage and limits.
+
+        Editor access or an explicit agent content grant. Continue with after set to next_after. Each asset
+        carries the marker (agnes-asset:<sha256>) a page uses to show it. Filenames are untrusted labels.
+        Upload is CLI only (agnes artifact asset upload): a file is streamed, never sent as a tool argument.
+        Mirrors GET /api/artifacts/{id}/assets.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if after:
+            params["after"] = after
+        resolved = await _artifact_id(artifact_id)
+        body = await _artifact_call("get", f"/api/artifacts/{_path_segment(resolved)}/assets", params=params)
+        return _artifact_page_data(body)
+
+    @tool(read_only=True, title="Get Artifact Asset")
+    async def artifact_asset_get(artifact_id: str, sha256: str) -> dict:
+        """Read one stored asset: type, size, label, marker, how many pages use it and when it is deleted if unused.
+
+        Editor access or an explicit agent content grant. Mirrors GET /api/artifacts/{id}/assets/{sha256}.
+        """
+        resolved = await _artifact_id(artifact_id)
+        body = await _artifact_call("get", f"/api/artifacts/{_path_segment(resolved)}/assets/{_path_segment(sha256)}")
+        return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Delete Unused Artifact Asset")
+    async def artifact_asset_delete(artifact_id: str, sha256: str) -> dict:
+        """Mark an asset no page uses as unused now; it is deleted after the grace period.
+
+        Editor access or an explicit agent content grant. An asset a page still uses is refused with
+        asset_in_use. Repeating the call restarts the grace period.
+        Mirrors DELETE /api/artifacts/{id}/assets/{sha256}.
+        """
+        resolved = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(resolved)}/assets/{_path_segment(sha256)}"
+        )
 
     @tool(read_only=True, title="List Artifact Page Sections")
     async def artifact_page_outline(artifact_id: str, page_id: str, version: int | None = None) -> dict:

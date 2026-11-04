@@ -14452,6 +14452,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Assets
+         * @description List the artifact's stored assets with the artifact's asset usage and limits.
+         *
+         *     Editor access or an agent content grant. Continue with `after` set to `next_after`.
+         */
+        get: operations["list_assets_api_artifacts__artifact_id__assets_get"];
+        /**
+         * Upload Asset
+         * @description Store an image, video, audio clip or file as an immutable asset of the artifact.
+         *
+         *     The request body is the raw file, streamed and capped by `artifacts.limits.max_asset_bytes`; an optional
+         *     `X-Filename` header (percent-encoded UTF-8) is kept as a label only. The type is decided by the server from the bytes: PNG, JPEG,
+         *     GIF and WebP images, MP4 and WebM video, MP3 and Ogg audio; everything else (SVG, HTML and PDF included)
+         *     is stored as an opaque `file`. The asset is named by the SHA-256 of its bytes, so sending the same bytes
+         *     again answers `200` with the existing asset. Editor access or an agent content grant; the artifact's
+         *     assets are capped in count and in total size. `409 upload_in_progress` or `409 asset_deleting` mean retry
+         *     the same upload shortly; `429 too_many_uploads` means the server is busy. An uploaded asset that no page
+         *     uses is kept for `artifacts.limits.asset_delete_grace_days` after its last use and then deleted. Answers
+         *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        put: operations["upload_asset_api_artifacts__artifact_id__assets_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/assets/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Asset
+         * @description Show one stored asset: its type, size, label, the marker to write into a page and when it is deleted if unused.
+         *
+         *     Editor access or an agent content grant.
+         */
+        get: operations["show_asset_api_artifacts__artifact_id__assets__sha256__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Asset
+         * @description Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.
+         *
+         *     Editor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating
+         *     the call is safe and restarts the grace period; `GET` the asset to see when it is deleted.
+         */
+        delete: operations["delete_asset_api_artifacts__artifact_id__assets__sha256__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -42319,6 +42384,62 @@ export interface components {
             state: string;
             /** Task State */
             task_state: string;
+        };
+        /** AssetItem */
+        AssetItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Delete After */
+            delete_after?: string | null;
+            /** Filename */
+            filename?: string | null;
+            /** Marker */
+            marker: string;
+            /**
+             * Media Class
+             * @enum {string}
+             */
+            media_class: "image" | "video" | "audio" | "file";
+            /** Media Type */
+            media_type: string;
+            /** References */
+            references?: number | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "ready" | "deleting";
+            /** Unused Since */
+            unused_since?: string | null;
+            /** Uploaded At */
+            uploaded_at?: string | null;
+        };
+        /** AssetList */
+        AssetList: {
+            /** Data */
+            data: components["schemas"]["AssetItem"][];
+            /** Next After */
+            next_after?: string | null;
+            usage: components["schemas"]["AssetUsage"];
+        };
+        /** AssetUsage */
+        AssetUsage: {
+            /** Bytes */
+            bytes: number;
+            /** Count */
+            count: number;
+            /** Max Bytes */
+            max_bytes: number;
+            /** Max Count */
+            max_count: number;
         };
         /** AssignIdentityRequest */
         AssignIdentityRequest: {
@@ -108526,6 +108647,206 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactAskContext"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_assets_api_artifacts__artifact_id__assets_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_asset_api_artifacts__artifact_id__assets_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The same bytes were already stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetItem"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_asset_api_artifacts__artifact_id__assets__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sha256: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_asset_api_artifacts__artifact_id__assets__sha256__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sha256: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

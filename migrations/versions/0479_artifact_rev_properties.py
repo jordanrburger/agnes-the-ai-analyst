@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0478_artifact_rev_properties"
-down_revision: str | None = "0477_artifact_revision_outlines"
+revision: str = "0479_artifact_rev_properties"
+down_revision: str | None = "0478_artifact_assets"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -27,7 +27,7 @@ def downgrade() -> None:
         if rows:
             named = ", ".join(f"{owner}:v{number}" for owner, number in rows)
             raise RuntimeError(
-                f"cannot downgrade 0478_artifact_rev_properties: revisions carry properties ({named})"
+                f"cannot downgrade 0479_artifact_rev_properties: revisions carry properties ({named})"
             )
     op.execute("ALTER TABLE artifact_page_versions DROP COLUMN IF EXISTS properties")
     op.execute("ALTER TABLE artifact_versions DROP COLUMN IF EXISTS properties")
