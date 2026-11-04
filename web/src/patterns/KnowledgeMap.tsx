@@ -108,6 +108,7 @@ export interface KnowledgeMapExplorerProps extends MapData, MapViewChoice {
   results?: readonly KnowledgeMapNode[]
   resultsNote?: string
   onAsk?: (question: string) => void
+  searchPlaceholder?: string
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -1135,6 +1136,7 @@ export function KnowledgeMapExplorer({
   onAsk,
   view = '2d',
   onViewChange,
+  searchPlaceholder = 'Find a client, person, project… or ask',
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
   const spaceOffered = useSpaceOffered()
@@ -1225,7 +1227,7 @@ export function KnowledgeMapExplorer({
               onValueChange={setQuery}
               allowClear
               disableDebounce
-              placeholder="Find a client, person, project… or ask"
+              placeholder={searchPlaceholder}
               aria-label="Find on the map"
               aria-controls="knowledge-explorer-results"
               aria-activedescendant={term ? `knowledge-result-${active}` : undefined}

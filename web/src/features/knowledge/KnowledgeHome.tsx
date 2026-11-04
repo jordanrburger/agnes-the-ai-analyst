@@ -9,6 +9,7 @@ import type { Bootstrap } from '../../bootstrap'
 import {
   AppLink,
   KnowledgeMap,
+  KnowledgeMapExplorer,
   ListRow,
   StateView,
   StatusMark,
@@ -32,7 +33,6 @@ import { topicMark } from './topicParts'
 import { useTopics } from './useTopics'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
-const START_HERE = 6
 const RECENT = 8
 const SOURCE_SECTIONS = new Set(['data_package', 'recipe', 'files'])
 const DATA_SECTIONS = new Set(['data_package'])
@@ -109,19 +109,6 @@ export function KnowledgeHomeBody({
       .map((t) => ({ t, r: rank(t) }))
       .sort((a, b) => a.r - b.r)
   }, [topics, terms])
-  const startHere = useMemo(
-    () =>
-      [...topics]
-        .filter((t) => t.state !== 'conflict')
-        .sort(
-          (a, b) =>
-            Number(b.state === 'agreed') - Number(a.state === 'agreed') ||
-            b.size - a.size ||
-            a.name.localeCompare(b.name),
-        )
-        .slice(0, START_HERE),
-    [topics],
-  )
   const recent = useMemo(() => {
     const topicOf = new Map<string, Topic>()
     for (const t of topics) {
@@ -165,7 +152,6 @@ export function KnowledgeHomeBody({
   const needsCount = review.pending ? 0 : review.items.length
   const pinned = ranked[0] && ranked[0].r <= 1 ? ranked[0].t : undefined
   const found = ranked.map(({ t }) => t).filter((t) => t !== pinned)
-
   if (failed)
     return (
       <StateView state="failed" message="Knowledge couldn’t load. Reload the page to try again." />
@@ -218,31 +204,6 @@ export function KnowledgeHomeBody({
               <span className="khome__go">Review</span>
             </AppLink>
           ) : null}
-
-          <section className="khome__section" aria-labelledby="khome-start">
-            <div className="khome__head">
-              <h2 id="khome-start">Start here</h2>
-              <span>Topics, one page per business idea</span>
-              <AppLink href={knowledgePath('topics')} className="khome__more">
-                All {topics.length} topics
-              </AppLink>
-            </div>
-            {pending ? (
-              <StateView state="loading" message="Gathering topics" />
-            ) : startHere.length === 0 ? (
-              <p className="knowledge-home__calm">
-                Topics appear as you agree on definitions and decisions.
-              </p>
-            ) : (
-              <ul className="knowledge-topics">
-                {startHere.map((t) => (
-                  <li key={t.id}>
-                    <TopicCard topic={t} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
 
           <div className={curator ? 'khome__split' : undefined}>
             <section className="khome__section" aria-labelledby="khome-recent">
@@ -339,17 +300,18 @@ function Health({ topics, pending }: { topics: readonly Topic[]; pending: boolea
   )
 }
 
-function TopicCard({ topic: t }: { topic: Topic }) {
+function TopicRow({ topic: t }: { topic: Topic }) {
   const mark = topicMark(t)
   return (
-    <AppLink href={topicHref(t.id)} className="knowledge-topic">
-      <span className="knowledge-topic__head">
-        <span className="knowledge-topic__name">{t.name}</span>
-        {mark ? <StatusMark {...knowledgeStatus(mark)} /> : null}
-      </span>
-      <span className="knowledge-topic__lead">{lead(t)}</span>
-      {t.area ? <span className="knowledge-topic__area">{t.area}</span> : null}
-    </AppLink>
+    <ListRow
+      href={topicHref(t.id)}
+      mark={<KindTile kind="library" size={28} />}
+      title={t.name}
+      sub={lead(t)}
+      clamp={1}
+      meta={t.area ?? undefined}
+      trailing={mark ? <StatusMark {...knowledgeStatus(mark)} /> : undefined}
+    />
   )
 }
 
@@ -406,13 +368,11 @@ function SearchResults({
               : 'No topic matches. Press Enter to ask Agnes instead.'}
           </p>
         ) : (
-          <ul className="knowledge-topics">
+          <div className="kreview__list">
             {found.slice(0, 9).map((t) => (
-              <li key={t.id}>
-                <TopicCard topic={t} />
-              </li>
+              <TopicRow key={t.id} topic={t} />
             ))}
-          </ul>
+          </div>
         )}
       </section>
       {sources.length > 0 ? (
@@ -573,6 +533,15 @@ export function KnowledgeMapBody({
   const [prefs, setPrefs] = useState<MapPrefs>(readPrefs)
   const narrow = useNarrow()
   const map = useMapData(topics, usedFor, prefs)
+  const [full, setFull] = useState(false)
+  const openNode = (id: string | null) => {
+    if (!id) return
+    if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
+    else if (id.startsWith('pkg:')) {
+      const name = map.nodes.find((n) => n.id === id)?.label ?? ''
+      void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
+    }
+  }
   const changePrefs = (updated: MapPrefs) => {
     setPrefs(updated)
     writePrefs(updated)
@@ -630,16 +599,22 @@ export function KnowledgeMapBody({
         nodes={map.nodes}
         links={map.links}
         groups={map.groups}
-        onSelect={(id) => {
-          if (!id) return
-          if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
-          else if (id.startsWith('pkg:')) {
-            const name = map.nodes.find((n) => n.id === id)?.label ?? ''
-            void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
-          }
-        }}
+        onSelect={openNode}
+        onExplore={() => setFull(true)}
         height={narrow ? 360 : 560}
         legend
+      />
+      <KnowledgeMapExplorer
+        open={full}
+        onClose={() => setFull(false)}
+        title="Knowledge map"
+        searchPlaceholder="Find a topic or data package"
+        meta={`${map.shown} topics`}
+        label="Map of topics and the data they use"
+        nodes={map.nodes}
+        links={map.links}
+        groups={map.groups}
+        onSelect={openNode}
       />
     </div>
   )

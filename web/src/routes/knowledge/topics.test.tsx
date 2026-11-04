@@ -181,20 +181,12 @@ function mount(path: string) {
 }
 
 describe('Knowledge home', () => {
-  it('leads with search, explains topics and shows where to start', async () => {
+  it('leads with search and what changed, without a picked list of topics', async () => {
     mount('/knowledge')
     expect(await screen.findByRole('heading', { name: 'Knowledge' })).toBeInTheDocument()
     expect(screen.getByLabelText('Search Knowledge')).toBeInTheDocument()
-    expect(screen.getByText(/one page per business idea/)).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: 'Start here' })).toBeInTheDocument()
-    const arr = await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
-    expect(
-      arr.some((a) => a.getAttribute('href') === '/knowledge/topics/annual-recurring-revenue'),
-    ).toBe(true)
-    expect(screen.getByRole('link', { name: 'All 2 topics' })).toHaveAttribute(
-      'href',
-      '/knowledge/topics',
-    )
+    expect(await screen.findByRole('heading', { name: 'Recently changed' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Start here' })).not.toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Knowledge' })
     expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   })
