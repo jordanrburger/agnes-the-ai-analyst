@@ -61,8 +61,10 @@ export const useLibrarySaves = (client: ChatApi, chatId: string | null): Library
     () =>
       chatId
         ? Object.entries(states).flatMap(([key, state]) => {
-            const [owner, path, stamp] = key.split('\n')
-            return owner === chatId && path && stamp ? [{ path, stamp, state }] : []
+            const first = key.indexOf('\n')
+            const last = key.lastIndexOf('\n')
+            if (first < 0 || last <= first || key.slice(0, first) !== chatId) return []
+            return [{ path: key.slice(first + 1, last), stamp: key.slice(last + 1), state }]
           })
         : [],
     [states, chatId],
