@@ -1,7 +1,7 @@
 # 05 — How do entities resolve across sources, using an entity list?
 
 Type: research
-Status: open
+Status: resolved
 Blocked by: 01, 03
 
 ## Question
@@ -16,3 +16,58 @@ duplicating it. Do not copy its customer names or figures here.
 
 Check how the list's rows are themselves evidenced and permissioned (ticket 06), and whether
 an entity's name shown to a caller can come from a list they cannot read.
+
+## Answer
+
+### What was read
+
+On `origin/main` at `2dd0c9305c`: `src/facts/resolution.py` (tiers and legal-form tokens) and
+`GraphPgRepository.merge_nodes` and `split_node` in `src/repositories/graph_pg.py`. Also the body of draft PR
+#6288, the reviewed merge. Nothing was run.
+
+### How resolution works today
+
+A node's identity is `<type>:<slug>`, and two mentions with the same slug become one node with no check.
+`resolution.py` only measures fragmentation. Its strongest tier, `exact_core`, drops legal forms such as `ltd`,
+`inc` and `group`, so "Acme Ltd" and "Acme Inc" share a core name. On main, `merge_nodes` drops every edge of the
+merged node through the cascade, and nothing calls it. PR #6288 fixes that and adds a reviewed merge, a durable
+undo (newest first) and separation, as admin REST and CLI, with no MCP tool, behind `graph_merge_tools`. It is a
+draft waiting for a migration slot.
+
+### What a wrong merge costs
+
+Take a UK customer, Acme Ltd, and a US vendor, Acme Inc, merged into one organisation:
+
+- **Wrong facts that look right.** A question about the customer returns the vendor's invoices. Where the two
+  disagree on a value, the latest document date wins.
+- **Wrong counts.** Totals and rankings include the other company.
+- **No widening.** Visibility is decided per claim and per alias, so a merge changes nothing about who sees what.
+  PR #6288 tests this in both collection and document mode.
+
+A missed merge leaves the same customer under two nodes, so an answer is incomplete but not wrong. Resolution
+should prefer leaving a mention unlinked to guessing.
+
+## Ruling (Jordan, 4 Nov)
+
+**Organisations merge automatically only through an entity list an admin names.**
+
+- Each list row is one organisation node, keyed by the row's id, so two organisations with the same name and two
+  ids stay apart.
+- A mention links to a row only when exactly one row matches at `exact_core`. When two rows match, it links to
+  neither and goes on a review list.
+- Names with no row do not become organisation nodes on the record route. Admins see them as names seen but not
+  on the list.
+- Undo for a list-made link is correcting the row, after which claims re-derive on the next sync.
+
+This costs one setup step per instance: organisations need a list. The rest of the core works with no
+configuration.
+
+Accepted with it as defaults:
+
+1. Only nodes of the same type merge, as `merge_nodes` already enforces.
+2. A caller sees a name only from a source they can read. A name only the list holds stays hidden from someone who
+   cannot read that table (ticket 01, condition 3).
+3. Merging existing duplicates uses PR #6288's reviewed merge, built on rather than duplicated, and never an agent
+   tool. This ticket's build depends on #6288 landing.
+4. No LLM in resolution. Telling namesakes apart from context waits with extraction, which is held.
+5. The list follows ticket 06: admin-named, on a table with no access policy, and only names and ids enter.
