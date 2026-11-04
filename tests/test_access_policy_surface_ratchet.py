@@ -318,6 +318,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
         "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
     ),
+    "src/source_anchors.py::_metric_reader": (
+        "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
+        "it returns metric ids only and reads no row, column or value. Only a metric's display name enters the graph"
+    ),
     "app/api/cant_answer.py::_readable_tables": (
         "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
         "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"

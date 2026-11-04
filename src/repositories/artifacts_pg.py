@@ -1038,6 +1038,17 @@ class ArtifactsPgRepository:
             params["qraw"] = q.strip()
         return where, params, personal
 
+    def graph_record_rows(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, a.title, a.status, a.head_version, a.updated_at, v.queries_key "
+                    "FROM artifacts a LEFT JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version"
+                )
+            )
+            return [dict(row) for row in rows.mappings().all()]
+
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)
 

@@ -85675,6 +85675,125 @@
         "title": "ReconciliationState",
         "type": "object"
       },
+      "RecordKindReport": {
+        "properties": {
+          "anchors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchors"
+          },
+          "below_floor": {
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          },
+          "would_delete": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Delete"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "created",
+          "updated",
+          "unchanged",
+          "deleted",
+          "errors",
+          "below_floor"
+        ],
+        "title": "RecordKindReport",
+        "type": "object"
+      },
+      "RecordReconcileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_large_delete": {
+            "default": false,
+            "title": "Allow Large Delete",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        "title": "RecordReconcileRequest",
+        "type": "object"
+      },
+      "RecordReconcileResult": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/RecordKindReport"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "orphans_deleted": {
+            "title": "Orphans Deleted",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kinds",
+          "orphans_deleted"
+        ],
+        "title": "RecordReconcileResult",
+        "type": "object"
+      },
       "ReextractResult": {
         "properties": {
           "row": {
@@ -133170,6 +133289,79 @@
           }
         },
         "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/records/reconcile": {
+      "post": {
+        "description": "Run the record route's sweep now and report it per source kind. The\nhourly job never takes ``allow_large_delete``: only this route does, and it\nrefuses a credential an agent carries.",
+        "operationId": "graph_records_reconcile_api_admin_graph_records_reconcile_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RecordReconcileRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordReconcileResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Records Reconcile",
         "tags": [
           "admin"
         ]

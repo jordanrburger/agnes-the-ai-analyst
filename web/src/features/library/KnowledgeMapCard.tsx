@@ -49,6 +49,7 @@ import {
   type KnowledgeConnectionGroup,
   type KnowledgeNeighbourhood,
   type KnowledgeOverview,
+  type SourceRecord,
 } from './knowledge'
 import type { FacetParam } from './state'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -111,7 +112,7 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 type Knowledge = ReturnType<typeof useKnowledge>
 
 const summary = (overview: KnowledgeOverview) =>
-  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the documents you can read.`
+  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the sources you can read.`
 
 const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview
@@ -143,7 +144,7 @@ export function KnowledgeMapCard({
       meta={
         overview
           ? `${summary(overview)} Pick one to dive in.`
-          : 'Entities and relationships found in the documents you can read.'
+          : 'Entities and relationships found in the sources you can read.'
       }
       label={mapLabel(brand, overview)}
       loading={!overview && !failed}
@@ -402,7 +403,11 @@ export function KnowledgeExplorer({
       title: claim.document.name ?? claim.document.path ?? 'Document',
       subtitle: folder ? `In ${folder.name}` : undefined,
       onClose: () => onOpenClaim(null),
-      content: <DocumentBody client={knowledge.client} claim={claim} folder={folder} />,
+      content: claim.source_record ? (
+        <SourceRecordBody record={claim.source_record} quote={claim.quote} />
+      ) : (
+        <DocumentBody client={knowledge.client} claim={claim} folder={folder} />
+      ),
     })
   }
 
@@ -560,8 +565,8 @@ function EntityBody({
         title="Where it comes from"
         description={
           claimsMore
-            ? `The first ${claims?.length ?? 0} quotes from documents you can read. Open one to see it in context.`
-            : 'Quoted from documents you can read. Open a quote to see it in context.'
+            ? `The first ${claims?.length ?? 0} quotes from sources you can read. Open one to see it in context.`
+            : 'Quoted from sources you can read. Open a quote to see it in context.'
         }
       >
         {claimsPending ? (
@@ -572,7 +577,7 @@ function EntityBody({
             message="The sources could not be loaded. Close and reopen to try again."
           />
         ) : sources.length === 0 ? (
-          <StateView state="empty" message="No document you can read mentions it." />
+          <StateView state="empty" message="No source you can read mentions it." />
         ) : (
           <div className="knowledge-sources">
             {sources.map((source) => {
@@ -692,6 +697,19 @@ function ConnectionSection({
         </Button>
       )}
     </section>
+  )
+}
+
+function SourceRecordBody({ record, quote }: { record: SourceRecord; quote: string }) {
+  return (
+    <>
+      <KnowledgeMapExcerpt text={quote} quote={quote} />
+      {record.url && (
+        <Button asChild variant="secondary" size="small">
+          <AppLink href={record.url}>Open {record.kind}</AppLink>
+        </Button>
+      )}
+    </>
   )
 }
 

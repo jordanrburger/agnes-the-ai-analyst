@@ -2973,6 +2973,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/records/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Records Reconcile
+         * @description Run the record route's sweep now and report it per source kind. The
+         *     hourly job never takes ``allow_large_delete``: only this route does, and it
+         *     refuses a credential an agent carries.
+         */
+        post: operations["graph_records_reconcile_api_admin_graph_records_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -65570,6 +65592,48 @@ export interface components {
              */
             status: "current" | "delayed" | "halted";
         };
+        /** RecordKindReport */
+        RecordKindReport: {
+            /** Anchors */
+            anchors?: number | null;
+            /** Below Floor */
+            below_floor: number;
+            /** Created */
+            created: number;
+            /** Deleted */
+            deleted: number;
+            /** Errors */
+            errors: number;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            /** Unchanged */
+            unchanged: number;
+            /** Updated */
+            updated: number;
+            /** Would Delete */
+            would_delete?: number | null;
+        };
+        /** RecordReconcileRequest */
+        RecordReconcileRequest: {
+            /**
+             * Allow Large Delete
+             * @default false
+             */
+            allow_large_delete: boolean;
+            /** Kind */
+            kind?: string | null;
+        };
+        /** RecordReconcileResult */
+        RecordReconcileResult: {
+            /** Kinds */
+            kinds: components["schemas"]["RecordKindReport"][];
+            /** Orphans Deleted */
+            orphans_deleted: number;
+            /** Status */
+            status: string;
+        };
         /** ReextractResult */
         ReextractResult: {
             row: components["schemas"]["FacetRow"] | null;
@@ -84592,6 +84656,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_records_reconcile_api_admin_graph_records_reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RecordReconcileRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordReconcileResult"];
                 };
             };
             /** @description Not authenticated */

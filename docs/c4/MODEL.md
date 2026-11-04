@@ -1550,6 +1550,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiJiraConnector` Jira connector — SLA poll and consistency check [in-process]
   - → `apiSessionPipeline` Session pipeline — Runs session processors on the scheduler's call [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Regenerates knowledge digests on the scheduler's call [in-process]
+  - → `wkGraphRecords` Record Route sweep — Runs the Record Route sweep at an admin's request [in-process]
   - → `apiLlmObservability` LLM observability and cost — Prices token usage [in-process]
   - → `analytics` Analytics plane — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Server-config overlay, upgrade-freeze marker and queued backend-switch jobs [File]
@@ -2312,6 +2313,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
+  - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -2862,6 +2864,18 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
   - ← `apiInstanceAdmin` Instance admin and operations — Runs the session collector on the scheduler's call [in-process]
   - ← `wkRuntime` Job runtime — session-collector [in-process]
 
+##### Record Route sweep — `wkGraphRecords`
+
+*Component · Python*
+
+graph-record-reconcile: hourly, with no model call, writes tables, metrics and artifacts into the knowledge graph as Claims, read from each source's own table, and removes what has gone.
+
+- Uses:
+  - → `appState` App state — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+- Used by:
+  - ← `apiInstanceAdmin` Instance admin and operations — Runs the Record Route sweep at an admin's request [in-process]
+  - ← `wkRuntime` Job runtime — graph-record-reconcile [in-process]
+
 ##### Knowledge packaging and digests — `wkKnowledgePackaging`
 
 *Component · Python*
@@ -3287,6 +3301,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
+  - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters and usage records [SQL]

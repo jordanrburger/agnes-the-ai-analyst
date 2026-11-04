@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -608,6 +608,13 @@ class ReadScope:
             f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
             {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
         )
+
+    def source_record_urls(self, conn: Any, rows: Iterable[Any]) -> dict[str, str]:
+        anchored = [row["corpus_file_id"] for row in rows if is_anchor_collection(row["corpus_id"])]
+        if not anchored:
+            return {}
+        query = sa.text("SELECT corpus_file_id, source_url FROM corpus_file_sources WHERE corpus_file_id = ANY(:ids)")
+        return {row[0]: row[1] for row in conn.execute(query, {"ids": anchored}).all()}
 
     @cached_property
     def _audience_corpora(self) -> frozenset[str]:

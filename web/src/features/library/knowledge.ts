@@ -28,11 +28,19 @@ export interface GraphEdge {
   attrs?: Record<string, GraphAttr | unknown>
 }
 
+export interface SourceRecord {
+  kind: string
+  id: string
+  url: string | null
+  label: string
+}
+
 export interface GraphClaim {
   id: string
   corpus_id: string
   corpus_file_id: string
   document: { name?: string; path?: string; source_url?: string | null }
+  source_record?: SourceRecord
   quote: string
 }
 
@@ -462,7 +470,7 @@ export function entitySummary(
   if (rest > 0) sentences.push(`Plus ${rest} more ${pluralWord(rest, 'connection')}`)
   if (documentCount !== null && documentCount > 0) {
     sentences.push(
-      `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'document' : 'documents'} you can read`,
+      `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'source' : 'sources'} you can read`,
     )
   }
   return sentences.length > 0 ? sentences.map(sentence).join(' ') : null

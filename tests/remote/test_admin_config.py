@@ -477,6 +477,7 @@ SWEEP: dict[str, SweptFlag] = {
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
+    "graph_record_route": SweptFlag(("graph", "record_route")),
 }
 
 

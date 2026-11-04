@@ -782,6 +782,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
     return "every 1m"
 
 
+def _graph_record_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-record-reconcile row")
+        return None
+    return "every 1h"
+
+
 def _voice_call_sweep_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1236,6 +1248,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "graph-record-reconcile": {
+        "kind": "graph-record-reconcile",
+        "idempotency_key": "graph-record-reconcile",
     },
     "voice-call-sweep": {
         "kind": "voice-call-sweep",
@@ -2019,6 +2035,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    graph_record_sched = _graph_record_reconcile_schedule()
+    if graph_record_sched is not None:
+        jobs.append(
+            (
+                "graph-record-reconcile",
+                graph_record_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-record-reconcile"],
             )
         )
 

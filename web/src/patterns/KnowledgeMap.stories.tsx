@@ -48,7 +48,7 @@ const meta = {
   args: {
     label: 'Map of what Agnes knows',
     title: 'What Agnes knows',
-    meta: '17 entities and 16 relationships found in the documents you can read.',
+    meta: '17 entities and 16 relationships found in the sources you can read.',
     nodes,
     links,
     groups,
@@ -101,7 +101,7 @@ const manyLinks: KnowledgeMapLink[] = manyNodes.flatMap((node, at) =>
 
 export const ManyEntities: Story = {
   args: {
-    meta: `${manyNodes.length} entities and ${manyLinks.length} relationships found in the documents you can read.`,
+    meta: `${manyNodes.length} entities and ${manyLinks.length} relationships found in the sources you can read.`,
     nodes: manyNodes,
     links: manyLinks,
     groups: MANY_GROUPS.map(({ key, label, share }) => ({ key, label, count: share })),
