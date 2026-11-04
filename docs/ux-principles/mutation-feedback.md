@@ -1,6 +1,6 @@
 # mutation-feedback
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** Every action a person triggers reports its outcome: success as a toast or a visible change in place, failure always as a readable message that names the next step — never a button that silently returns to its idle state.
 

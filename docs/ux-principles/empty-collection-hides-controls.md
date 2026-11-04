@@ -1,6 +1,6 @@
 # empty-collection-hides-controls
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A collection with no records at all shows only its empty state — what the collection holds and how to add the first record — with no search, filter, sort or display controls; when search or filters leave nothing, the controls stay so the person can widen them.
 
