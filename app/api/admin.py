@@ -8825,8 +8825,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("instance", "client_navigation", False),
             "hint": (
-                "Off by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Rollout switch for client-side navigation."
+                "On by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Off: the server draws them, as before. Rollout switch for "
+                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and

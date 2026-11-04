@@ -19,6 +19,8 @@ other stays broken.
 
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -134,6 +136,7 @@ class TestUserMenuKeepsAnOrientationEntry:
     regress, but the switch-independence itself is worth pinning so it
     cannot quietly grow one back."""
 
+    @pytest.mark.usefixtures("server_rail")
     def test_orientation_entry_survives_the_switch_either_way(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]

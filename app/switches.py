@@ -3870,17 +3870,19 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=3132,
         introduced="2026-10-22",
+        default_on_since="2026-11-04",
         config_keys=("instance", "client_navigation"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
-            "renders the server rail exactly as before. Read on every request."
+            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
+            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
+            "page renders the server rail exactly as before. Read on every request."
         ),
     ),
     Switch(
