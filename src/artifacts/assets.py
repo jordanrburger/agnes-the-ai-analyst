@@ -227,6 +227,7 @@ def upload(
     store: Any = None,
     assets: Any = None,
     now: datetime | None = None,
+    holder: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     spool.close()
     if spool.size == 0:
@@ -240,7 +241,7 @@ def upload(
 
         assets = artifact_assets_repo()
     sha256 = spool.sha256
-    holder = f"upload:{actor_id}"
+    holder = holder or f"upload:{actor_id}"
     outcome, row = assets.reserve(
         artifact_id,
         sha256,

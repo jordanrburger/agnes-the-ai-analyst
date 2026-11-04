@@ -775,13 +775,6 @@ def test_a_capability_this_reader_does_not_know_is_refused(tmp_path):
     assert caught.value.reason == "unsupported_capability"
 
 
-def test_assets_are_not_readable_yet(tmp_path):
-    asset = {"id": "0" * 64, "media_type": "image/png", "size": 1, "path": "assets/x.png", "referenced_by": []}
-    with pytest.raises(ArchiveInvalid) as caught:
-        validate_archive(_with(assets=[asset])(tmp_path), LIMITS)
-    assert caught.value.reason == "unsupported_capability"
-
-
 def test_reading_file_names_are_safe_unique_and_never_take_the_reserved_ones():
     names = NameAllocator(("Home", "README"))
     titles = ("Plan", "plan", "PLAN", "Q3/Q4 \U0001f680 plan", "CON", "con", "Home", "readme", "", "...", "a:b*c?")

@@ -158,6 +158,59 @@ def rewrite_stream(chunks: Iterator[bytes], resolve: Callable[[str], str | None]
     return generate()
 
 
+def _destinations(tokens: Any, pattern: re.Pattern[str]) -> set[int]:
+    found: set[int] = set()
+    for token in tokens:
+        if token.type in ("link_open", "image") and token.markup != "autolink":
+            value = token.attrGet("href" if token.type == "link_open" else "src")
+            match = pattern.fullmatch(str(value or ""))
+            if match:
+                found.add(int(match.group(1)))
+        if token.type in ("html_block", "html_inline"):
+            for tag in scan(token.content):
+                for key, value in tag.attrs:
+                    match = pattern.fullmatch((value or "").strip()) if (tag.name, key) in POSITIONS else None
+                    if match:
+                        found.add(int(match.group(1)))
+        if token.children:
+            found |= _destinations(token.children, pattern)
+    return found
+
+
+def rewrite_markdown(text: str, resolve: Callable[[str], str | None]) -> str:
+    if PREFIX not in text:
+        return text
+    import uuid
+
+    from app.switches import switch_value
+    from src.artifacts.builder import make_markdown
+
+    matches = list(MARKER_TEXT.finditer(text))
+    if not matches:
+        return text
+    nonce = uuid.uuid4().hex
+    while nonce in text:
+        nonce = uuid.uuid4().hex
+    marked: list[str] = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        marked.append(text[cursor : match.start()])
+        marked.append(f"{PREFIX}rw-{nonce}-{index}")
+        cursor = match.end()
+    marked.append(text[cursor:])
+    pattern = re.compile(re.escape(f"{PREFIX}rw-{nonce}-") + r"(\d+)")
+    real = _destinations(make_markdown(math=bool(switch_value("artifact_web_editor"))).parse("".join(marked)), pattern)
+    out: list[str] = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        out.append(text[cursor : match.start()])
+        url = resolve(match.group(1)) if index in real else None
+        out.append(url or match.group(0))
+        cursor = match.end()
+    out.append(text[cursor:])
+    return "".join(out)
+
+
 def markers_in(text: str) -> list[str]:
     seen: dict[str, None] = {}
     for match in MARKER_TEXT.finditer(text):

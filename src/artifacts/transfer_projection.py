@@ -93,6 +93,7 @@ def render_readme(
     link_rewrite: str = "none",
     unresolved: list[tuple[str, str, str]] | None = None,
     extras: list[tuple[str, str]] | None = None,
+    assets: int = 0,
 ) -> bytes:
     scope_text = (
         "every retained revision of every page, trashed pages included, and every comment and decision"
@@ -129,7 +130,12 @@ def render_readme(
             "- `.agnes/` holds the machine part: the manifest and the full history of every revision, with the "
             "live-data queries kept as inert evidence. Do not edit it."
         ),
-        "- `assets/` is reserved and empty; images stay inline in the pages.",
+        (
+            f"- `assets/` holds the {assets} uploaded file(s) the pages use, named by checksum. The reading files "
+            "point at them with relative paths; `.agnes/` keeps the original `agnes-asset:` markers."
+            if assets
+            else "- `assets/` is empty: the pages use no uploaded files."
+        ),
         "",
         "## How to open it",
         "",

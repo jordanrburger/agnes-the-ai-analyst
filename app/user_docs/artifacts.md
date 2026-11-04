@@ -948,7 +948,9 @@ visible anywhere, not even to its owner.
 An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
 and open the folder as a vault in Obsidian, or read it in any Markdown editor:
 `Home.md` and one file per Page show what each Page displayed when you exported,
-and a `README.md` explains the rest. When the artifact has comments or decisions,
+and a `README.md` explains the rest. Images, video, audio and files you uploaded to the
+artifact travel in the `assets` folder, and the reading files point at them, so images show
+in Obsidian; `--scope current` takes only the files the displayed versions use. When the artifact has comments or decisions,
 `Comments.md` and `Decisions.md` list them for reading; they are copies like the rest. The same file carries every version still
 kept, the trashed Pages, all comments, replies and form responses, decisions,
 related links, the cover image and the artifact's settings, so another
@@ -998,6 +1000,9 @@ really want another copy. You can run one import at a time.
 
 What comes across, and what does not:
 
+- Uploaded images, video, audio and files come across with the versions that use them and
+  count against the new artifact's asset limits; an archive that would pass them is refused
+  before anything is stored.
 - Versions keep their exact content and are renumbered from 1; the pinned version, if
   there was one, stays pinned. Comments, decisions and their links to versions are carried
   over. A reference to a version the source had deleted is listed in the report.
