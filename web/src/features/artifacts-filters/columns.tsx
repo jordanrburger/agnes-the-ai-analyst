@@ -366,11 +366,18 @@ function TitleLine({
   )
 }
 
+function withoutParent(heading: string, parent: string): string {
+  if (!parent) return heading
+  if (heading === parent) return ''
+  return heading.startsWith(`${parent} > `) ? heading.slice(parent.length + 3) : heading
+}
+
 function sectionLine(row: ArtifactRowData): string | null {
   const section = row.best_section
   if (!section) return null
-  const heading = section.heading.trim()
   const page = section.page_id ? (section.page_title?.trim() ?? '') : ''
+  const title = row.title?.trim() ?? ''
+  const heading = withoutParent(withoutParent(section.heading.trim(), title), page)
   const line = [page, heading].filter(Boolean).join(' · ')
   return line || null
 }

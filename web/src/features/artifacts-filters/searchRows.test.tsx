@@ -62,6 +62,20 @@ describe('search rows', () => {
     expect(titleLink()).toBe('https://reader.test/p/abc/pages/pg_1')
   })
 
+  it('leaves the artifact title out of the matched section', () => {
+    const section = (heading: string) => ({
+      heading,
+      snippet: 'x',
+      page_id: null,
+      page_title: null,
+    })
+    const nested = draw(row({ best_section: section('Quarterly review > Results') }), true)
+    expect(matched(nested.container)?.textContent).toBe('Results')
+    nested.unmount()
+    const same = draw(row({ best_section: section('Quarterly review') }), true)
+    expect(matched(same.container)).toBeNull()
+  })
+
   it('shows the heading of the home document and keeps its link', () => {
     const { container } = draw(
       row({
