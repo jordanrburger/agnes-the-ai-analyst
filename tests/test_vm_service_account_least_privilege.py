@@ -269,7 +269,7 @@ EXPECTED_DEFINITIONS = {
     "local.per_instance_oauth_secrets)) : toset([])}",
     (".", "local.otel_collector_any_enabled"): "${anytrue([for inst in local.all_instances : inst.otel_collector_enabled])}",
     (".", "local.otel_collector_secrets"): "${local.otel_collector_any_enabled ? "
-    "setsubtract(toset(compact([var.otel_collector_token_secret])), "
+    "setsubtract(toset(compact([var.otel_collector.token_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
     "local.dispatcher_secrets, local.kai_agent_secrets, "
@@ -293,7 +293,11 @@ EXPECTED_DEFINITIONS = {
     (".", "var.artifacts_store_backend"): {"default": "s3", "type": "string"},
     (".", "var.customer_name"): {"type": "string"},
     (".", "var.datadog_api_key_secret"): {"default": "", "type": "string"},
-    (".", "var.otel_collector_token_secret"): {"default": "", "type": "string"},
+    (".", "var.otel_collector"): {
+        "default": {},
+        "type": "${object({endpoint = optional(string, \"\"), token_secret = "
+        'optional(string, ""), headers = optional(map(string), {})})}',
+    },
     (".", "var.dev_instances"): {
         "default": [],
         "type": "${list(object({name = string, machine_type = optional(string, "

@@ -8,14 +8,21 @@ does not already read.
 
 ## Turning it on
 
-Module-wide, where to send:
+Module-wide, where to send: one `otel_collector` object.
 
-| Variable | Meaning |
-|---|---|
-| `otel_collector_endpoint` | OTLP/gRPC `host:port`, e.g. `ingress.europe-west4.gcp.dash0.com:4317` |
-| `otel_collector_token_secret` | Secret Manager secret NAME holding the bearer token. The module grants the VM service account access to this one secret; the value lands only in a root-only environment file of the collector service |
-| `otel_collector_headers` | Extra, non-secret headers, e.g. `{ "Dash0-Dataset" = "agnes" }` |
-| `otel_collector_version`, `otel_collector_deb_sha256` | The pinned `otelcol-contrib` release and the SHA-256 of its `.deb`; the startup script refuses a package that does not match |
+```hcl
+otel_collector = {
+  endpoint     = "ingress.europe-west4.gcp.dash0.com:4317" # OTLP/gRPC host:port
+  token_secret = "dash0-ingest-token"                      # Secret Manager secret NAME
+  headers      = { "Dash0-Dataset" = "agnes" }             # extra, non-secret headers
+}
+```
+
+The module grants the VM service account access to the one `token_secret`
+secret; its value lands only in a root-only environment file of the collector
+service. The `otelcol-contrib` release and the SHA-256 of its `.deb` are pinned
+inside the module, and the startup script refuses a package that does not
+match; a newer collector arrives with a module release.
 
 Per VM, whether to send: `otel_collector_enabled = true` on its
 `prod_instance` / `dev_instances` entry. The collector is installed by the

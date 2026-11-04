@@ -1755,77 +1755,49 @@ variable "datadog_extra_tags" {
   }
 }
 
-variable "otel_collector_endpoint" {
+variable "otel_collector" {
   description = <<-EOT
-    OTLP/gRPC endpoint (`host:port`) the OpenTelemetry Collector sends to, on
-    every VM whose instance sets `otel_collector_enabled = true`. Any
-    OTLP-compatible backend works (Dash0, Grafana Cloud, a self-hosted
-    collector). Runs next to the Datadog agent, never instead of it.
+    Where the OpenTelemetry Collector sends, for every VM whose instance sets
+    `otel_collector_enabled = true`. Any OTLP-compatible backend works (Dash0,
+    Grafana Cloud, a self-hosted collector); it runs next to the Datadog agent,
+    never instead of it, and like the agent reaches a running VM only through a
+    recreate.
 
-    The collector is installed by the startup script, so like the Datadog agent
-    it reaches a running VM only through a recreate.
+      * `endpoint`: OTLP/gRPC `host:port`.
+      * `token_secret`: Secret Manager secret NAME (not the value) holding the
+        bearer token sent as `Authorization: Bearer <token>`. The module grants
+        the VM service account secretAccessor on exactly this secret; the
+        startup script writes the value only into a root-only environment file
+        of the collector service, never into /opt/agnes/.env.
+      * `headers`: additional, non-secret request headers, e.g.
+        `{ "Dash0-Dataset" = "agnes" }`.
   EOT
-  type        = string
-  default     = ""
+  type = object({
+    endpoint     = optional(string, "")
+    token_secret = optional(string, "")
+    headers      = optional(map(string), {})
+  })
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = var.otel_collector_endpoint == "" || can(regex("^[A-Za-z0-9.-]+:[0-9]{1,5}$", var.otel_collector_endpoint))
-    error_message = "otel_collector_endpoint must be host:port, e.g. ingress.europe-west4.gcp.dash0.com:4317."
-  }
-}
-
-variable "otel_collector_token_secret" {
-  description = <<-EOT
-    Secret Manager secret NAME (not the value) holding the bearer token the
-    collector sends as `Authorization: Bearer <token>`. The module grants the VM
-    service account secretAccessor on exactly this secret; the startup script
-    writes the value only into a root-only environment file of the collector
-    service, never into /opt/agnes/.env.
-  EOT
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.otel_collector_token_secret == "" || can(regex("^[A-Za-z0-9_-]{1,255}$", var.otel_collector_token_secret))
-    error_message = "otel_collector_token_secret must be a Secret Manager secret NAME (letters, digits, _ and -), not a secret value or a full resource path."
-  }
-}
-
-variable "otel_collector_headers" {
-  description = "Additional, non-secret OTLP request headers, e.g. { \"Dash0-Dataset\" = \"agnes\" }."
-  type        = map(string)
-  default     = {}
-
-  validation {
-    condition     = alltrue([for k in keys(var.otel_collector_headers) : can(regex("^[A-Za-z0-9-]+$", k)) && lower(k) != "authorization"])
-    error_message = "otel_collector_headers keys must be header names (letters, digits, -); Authorization comes from otel_collector_token_secret."
+    condition     = var.otel_collector.endpoint == "" || can(regex("^[A-Za-z0-9.-]+:[0-9]{1,5}$", var.otel_collector.endpoint))
+    error_message = "otel_collector.endpoint must be host:port, e.g. ingress.europe-west4.gcp.dash0.com:4317."
   }
 
   validation {
-    condition     = alltrue([for v in values(var.otel_collector_headers) : !can(regex("[\"\\n]", v))])
-    error_message = "otel_collector_headers values must not contain quotes or newlines."
+    condition     = var.otel_collector.token_secret == "" || can(regex("^[A-Za-z0-9_-]{1,255}$", var.otel_collector.token_secret))
+    error_message = "otel_collector.token_secret must be a Secret Manager secret NAME (letters, digits, _ and -), not a secret value or a full resource path."
   }
-}
-
-variable "otel_collector_version" {
-  description = "Exact otelcol-contrib release to install, pinned like datadog_agent_version so a boot never silently changes what is collecting. Changing it requires the matching otel_collector_deb_sha256."
-  type        = string
-  default     = "0.163.2"
 
   validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.otel_collector_version))
-    error_message = "otel_collector_version must be an exact release, e.g. 0.163.2."
+    condition     = alltrue([for k in keys(var.otel_collector.headers) : can(regex("^[A-Za-z0-9-]+$", k)) && lower(k) != "authorization"])
+    error_message = "otel_collector.headers keys must be header names (letters, digits, -); Authorization comes from otel_collector.token_secret."
   }
-}
-
-variable "otel_collector_deb_sha256" {
-  description = "SHA-256 of otelcol-contrib_<otel_collector_version>_linux_amd64.deb from the opentelemetry-collector-releases GitHub release. The startup script refuses to install a package that does not match."
-  type        = string
-  default     = "5a175c93c5a560368c1bdbf0ec25fdc06e7b7d852f424bf7dbc36da6fd495db7"
 
   validation {
-    condition     = can(regex("^[0-9a-f]{64}$", var.otel_collector_deb_sha256))
-    error_message = "otel_collector_deb_sha256 must be a lowercase hex SHA-256."
+    condition     = alltrue([for v in values(var.otel_collector.headers) : !can(regex("[\"\\n]", v))])
+    error_message = "otel_collector.headers values must not contain quotes or newlines."
   }
 }
 

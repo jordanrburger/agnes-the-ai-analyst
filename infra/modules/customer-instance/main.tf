@@ -167,8 +167,10 @@ locals {
     ) : {}
   }
 
+  otel_collector_version     = "0.163.2"
+  otel_collector_deb_sha256  = "5a175c93c5a560368c1bdbf0ec25fdc06e7b7d852f424bf7dbc36da6fd495db7"
   otel_collector_any_enabled = anytrue([for inst in local.all_instances : inst.otel_collector_enabled])
-  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector_token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets)) : toset([])
+  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets)) : toset([])
   otel_collector_journald_units = [
     "agnes-db-backup.service",
     "agnes-db-restore-full.service",
@@ -182,8 +184,8 @@ locals {
       role                   = inst.role
       instance               = inst.name
       customer               = var.customer_name
-      endpoint               = var.otel_collector_endpoint
-      headers                = var.otel_collector_headers
+      endpoint               = var.otel_collector.endpoint
+      headers                = var.otel_collector.headers
       base_url               = (inst.tls_mode == "caddy" && inst.domain != "") ? "https://${inst.domain}" : "http://127.0.0.1:8000"
       acme_hosts             = (inst.tls_mode == "caddy" && inst.domain != "") ? [inst.domain] : []
       tls_hosts              = (inst.tls_mode == "caddy" && inst.domain != "") ? compact([inst.domain, try(inst.domain_alias, "")]) : []
@@ -1122,9 +1124,9 @@ resource "google_compute_instance" "vm" {
     datadog_files_b64             = local.datadog_files_b64[each.value.name]
     otel_collector_enabled        = each.value.otel_collector_enabled
     otel_collector_config_b64     = local.otel_collector_config_b64[each.value.name]
-    otel_collector_version        = var.otel_collector_version
-    otel_collector_deb_sha256     = var.otel_collector_deb_sha256
-    otel_collector_token_secret   = var.otel_collector_token_secret
+    otel_collector_version        = local.otel_collector_version
+    otel_collector_deb_sha256     = local.otel_collector_deb_sha256
+    otel_collector_token_secret   = var.otel_collector.token_secret
     dispatcher_enabled            = each.value.dispatcher_enabled
     dispatcher_image              = var.dispatcher_image
     dispatcher_key_secret         = var.dispatcher_key_secret
@@ -1211,8 +1213,8 @@ resource "google_compute_instance" "vm" {
       error_message = "enable_datadog = true requires datadog_api_key_secret (the Secret Manager secret NAME holding the agent's API key)."
     }
     precondition {
-      condition     = !each.value.otel_collector_enabled || (var.otel_collector_endpoint != "" && var.otel_collector_token_secret != "")
-      error_message = "otel_collector_enabled = true requires otel_collector_endpoint and otel_collector_token_secret."
+      condition     = !each.value.otel_collector_enabled || (var.otel_collector.endpoint != "" && var.otel_collector.token_secret != "")
+      error_message = "otel_collector_enabled = true requires otel_collector.endpoint and otel_collector.token_secret."
     }
 
     # Asking for a destination whose collector was never provisioned is the

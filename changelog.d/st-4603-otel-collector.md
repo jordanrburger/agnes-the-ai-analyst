@@ -3,8 +3,9 @@
   The Terraform module installs a pinned OpenTelemetry Collector on every VM
   whose instance sets `otel_collector_enabled = true`, sending host, container,
   app, Postgres, HTTP/TLS-check and heartbeat metrics plus container and
-  host-job logs to `otel_collector_endpoint`, with the token from
-  `otel_collector_token_secret`. Off by default; a VM picks it up on recreate.
+  host-job logs to the endpoint in the module's `otel_collector` object, with
+  the token from its `token_secret`. Off by default; a VM picks it up on
+  recreate.
   See `docs/otel-collector.md`.
 - **The app image carries `org.opencontainers.image.version`**, so a log
   shipper can tag container logs with the release without reading the
