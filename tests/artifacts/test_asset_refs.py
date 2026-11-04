@@ -245,3 +245,16 @@ def test_markdown_rewrite_replaces_inside_angle_brackets_but_not_an_autolink():
     )
     assert out.splitlines()[0] == f"![photo](<assets/{sha}.png>)"
     assert out.splitlines()[2] == f"<agnes-asset:{sha}>"
+
+
+def test_markdown_rewrite_reaches_raw_html_attributes_of_the_contract_only():
+    sha = "ef" * 32
+    text = (
+        f'<video src="agnes-asset:{sha}" poster="agnes-asset:{sha}" title="agnes-asset:{sha}"></video>\n\n'
+        f'inline <img src="agnes-asset:{sha}"> here <span data-x="agnes-asset:{sha}">x</span>\n'
+    )
+    out = asset_refs.rewrite_markdown(text, lambda found: f"assets/{found}.png")
+    new = f"assets/{sha}.png"
+    assert f'<video src="{new}" poster="{new}" title="agnes-asset:{sha}">' in out
+    assert f'<img src="{new}">' in out
+    assert f'data-x="agnes-asset:{sha}"' in out

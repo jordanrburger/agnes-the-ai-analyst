@@ -166,6 +166,12 @@ def _destinations(tokens: Any, pattern: re.Pattern[str]) -> set[int]:
             match = pattern.fullmatch(str(value or ""))
             if match:
                 found.add(int(match.group(1)))
+        if token.type in ("html_block", "html_inline"):
+            for tag in scan(token.content):
+                for key, value in tag.attrs:
+                    match = pattern.fullmatch((value or "").strip()) if (tag.name, key) in POSITIONS else None
+                    if match:
+                        found.add(int(match.group(1)))
         if token.children:
             found |= _destinations(token.children, pattern)
     return found
