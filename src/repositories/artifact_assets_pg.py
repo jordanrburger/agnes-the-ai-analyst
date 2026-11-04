@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -95,10 +96,13 @@ class ArtifactAssetsPgRepository:
         pending_ttl_s: int,
         lease_ttl_s: int,
         now: datetime | None = None,
+        guard: Callable[[], None] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         now = _now(now)
         with self.engine.begin() as conn:
             status = self._lock_artifact(conn, artifact_id)
+            if status is not None and guard is not None:
+                guard()
             if status is None:
                 return "missing_artifact", None
             if status == "trashed":
@@ -189,11 +193,14 @@ class ArtifactAssetsPgRepository:
         holder: str,
         lease_ttl_s: int,
         now: datetime | None = None,
+        guard: Callable[[], None] | None = None,
     ) -> dict[str, Any] | None:
         now = _now(now)
         with self.engine.begin() as conn:
             if self._lock_artifact(conn, artifact_id) is None:
                 return None
+            if guard is not None:
+                guard()
             row = (
                 conn.execute(
                     sa.text(
@@ -274,12 +281,19 @@ class ArtifactAssetsPgRepository:
             )
 
     def mark_unused(
-        self, artifact_id: str, sha256: str, *, now: datetime | None = None
+        self,
+        artifact_id: str,
+        sha256: str,
+        *,
+        now: datetime | None = None,
+        guard: Callable[[], None] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         now = _now(now)
         with self.engine.begin() as conn:
             if self._lock_artifact(conn, artifact_id) is None:
                 return "missing", None
+            if guard is not None:
+                guard()
             row = self._row(conn, artifact_id, sha256, lock=True)
             if row is None:
                 return "missing", None
@@ -401,6 +415,18 @@ class ArtifactAssetsPgRepository:
                 self._enqueue(conn, str(artifact_id), [row["object_key"]])
                 expired.append(dict(row))
         return expired
+
+    def present_keys(self, keys: list[str]) -> set[str]:
+        if not keys:
+            return set()
+        with self.engine.connect() as conn:
+            return {
+                str(r)
+                for r in conn.execute(
+                    sa.text("SELECT object_key FROM artifact_assets WHERE object_key = ANY(:keys)"),
+                    {"keys": list(keys)},
+                ).scalars()
+            }
 
     def delete_expired_leases(self, now: datetime) -> int:
         with self.engine.begin() as conn:

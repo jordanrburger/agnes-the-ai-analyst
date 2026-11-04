@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from src.artifacts.errors import ArtifactError, InvalidContent, InvalidState, NotFound, StorageFailed, TooLarge
 
@@ -45,23 +46,35 @@ def classify(head: bytes) -> tuple[str, str]:
     if head.startswith(b"OggS"):
         return "audio/ogg", "audio"
     if head.startswith(b"ID3") or (
-        len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0 and head[1] & 0x06 != 0 and head[1] & 0x18 != 0x08
+        len(head) >= 2
+        and head[0] == 0xFF
+        and head[1] & 0xE0 == 0xE0
+        and head[1] & 0x06 == 0x02
+        and head[1] & 0x18 != 0x08
     ):
         return "audio/mpeg", "audio"
     return OCTET_STREAM, "file"
 
 
+_BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
 def clean_filename(raw: str | None) -> str | None:
     if raw is None:
         return None
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+    try:
+        decoded = unquote(raw, errors="strict")
+    except UnicodeDecodeError as exc:
+        raise InvalidContent("the filename is not valid UTF-8") from exc
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded):
         raise InvalidContent("the filename holds control characters")
     try:
-        raw.encode("utf-8")
+        decoded.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise InvalidContent("the filename is not valid Unicode") from exc
-    name = raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
-    if not name:
+    decoded = "".join(ch for ch in decoded if ch not in _BIDI_CONTROLS)
+    name = decoded.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not name or name in (".", ".."):
         raise InvalidContent("the filename is empty")
     if len(name) > MAX_FILENAME_CHARS:
         raise InvalidContent(f"the filename is over {MAX_FILENAME_CHARS} characters")
@@ -242,6 +255,7 @@ def upload(
         pending_ttl_s=PENDING_TTL_S,
         lease_ttl_s=LEASE_TTL_S,
         now=now,
+        guard=authorize,
     )
     if outcome == "ready":
         assert row is not None
@@ -280,7 +294,9 @@ def upload(
     try:
         store.put_file(spool.path, key, spool.md5)
         authorize()
-        final = assets.finalize(artifact_id, sha256, generation, holder=holder, lease_ttl_s=LEASE_TTL_S, now=now)
+        final = assets.finalize(
+            artifact_id, sha256, generation, holder=holder, lease_ttl_s=LEASE_TTL_S, now=now, guard=authorize
+        )
     except BaseException as exc:
         _release(assets, store, artifact_id, sha256, generation)
         if isinstance(exc, Exception) and not isinstance(exc, ArtifactError):

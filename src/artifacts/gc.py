@@ -109,7 +109,54 @@ def is_asset_key(key: str) -> bool:
     return check(key)
 
 
-def gc_assets(*, assets: Any, store: ObjectStore, grace_days: int, now: datetime | None = None, limit: int = 200) -> dict:
+ORPHAN_ASSET_MIN_AGE_S = 2 * 1800
+ORPHAN_ASSET_SCAN_CAP = 100_000
+
+
+def sweep_orphan_asset_objects(*, assets: Any, store: ObjectStore, limit: int, now: datetime) -> int:
+    deleted = 0
+    batch: list[str] = []
+
+    def flush() -> None:
+        nonlocal deleted
+        present = assets.present_keys(batch)
+        for key in batch:
+            if deleted >= limit:
+                break
+            if key in present:
+                continue
+            try:
+                modified = store.last_modified(key)
+            except Exception:  # noqa: BLE001 - an unreadable age keeps the object
+                continue
+            if modified is None or (now - modified).total_seconds() < ORPHAN_ASSET_MIN_AGE_S:
+                continue
+            try:
+                store.delete_object(key)
+            except Exception as exc:  # noqa: BLE001 - retried on the next pass
+                logger.warning("artifacts-asset-gc: could not delete orphan %s: %s", key, exc)
+                continue
+            deleted += 1
+        batch.clear()
+
+    scanned = 0
+    for key in store.list_keys("artifacts/"):
+        if not is_asset_key(key):
+            continue
+        scanned += 1
+        batch.append(key)
+        if len(batch) >= 500:
+            flush()
+        if deleted >= limit or scanned >= ORPHAN_ASSET_SCAN_CAP:
+            break
+    if deleted < limit:
+        flush()
+    return deleted
+
+
+def gc_assets(
+    *, assets: Any, store: ObjectStore, grace_days: int, now: datetime | None = None, limit: int = 200
+) -> dict:
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=max(1, int(grace_days)))
     expired = assets.expire_pending(now, limit)
@@ -134,7 +181,9 @@ def gc_assets(*, assets: Any, store: ObjectStore, grace_days: int, now: datetime
         if assets.finish_deleting(row["artifact_id"], row["sha256"], int(row["generation"])):
             removed += 1
     leases = assets.delete_expired_leases(now)
+    orphans = sweep_orphan_asset_objects(assets=assets, store=store, limit=limit, now=now)
     return {
+        "asset_orphans_deleted": orphans,
         "assets_pending_expired": len(expired),
         "assets_claimed": claimed,
         "assets_deleted": removed,
@@ -456,4 +505,3 @@ def _reconcile_locked(
         "missing": missing,
         "missing_assets": missing_assets,
     }
-

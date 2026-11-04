@@ -135,6 +135,7 @@ def _age(aid: str, sha: str, days: int) -> None:
         (b"%PDF-1.7", "application/octet-stream", "file"),
         (b"\x00\x00\x00\x18ftypheic", "application/octet-stream", "file"),
         (b"\xff\xf1\x50\x80", "application/octet-stream", "file"),
+        (b"\xff\xfd\x90\x00", "application/octet-stream", "file"),
     ],
 )
 def test_server_sniffs_a_closed_allowlist_and_everything_else_is_an_opaque_file(head, media_type, media_class):
@@ -734,3 +735,128 @@ def test_too_many_uploads_at_once_are_told_to_retry(state_backend, seeded_app_bo
     assert busy.value.status == 429 and busy.value.code == "too_many_uploads"
     with asset_service.upload_slot():
         pass
+
+
+def test_a_label_is_decoded_cleaned_of_bidi_controls_and_never_dot_segments():
+    assert asset_service.clean_filename("p%C5%99%C3%ADloha.png") == "p\u0159\u00edloha.png"
+    assert asset_service.clean_filename("a\u202egnp.exe") == "agnp.exe"
+    for bad in ("..", ".", "\u202e", "%2e%2e", "dir/..", "%FF"):
+        with pytest.raises(ArtifactError):
+            asset_service.clean_filename(bad)
+
+
+def test_the_cli_uploads_a_file_with_a_non_ascii_name(
+    state_backend, seeded_app_both, cli_client_both, monkeypatch, store, tmp_path
+):
+    invoke = cli_client_both["invoke"]
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    path = tmp_path / "p\u0159\u00edloha.png"
+    path.write_bytes(_png(170))
+
+    uploaded = invoke(["artifact", "asset", "upload", aid, str(path), "--json"])
+
+    assert uploaded.exit_code == 0, uploaded.output
+    assert _row(aid, _sha(path.read_bytes()))["filename"] == "p\u0159\u00edloha.png"
+
+
+def test_an_editor_revoked_while_waiting_for_the_artifact_lock_cannot_mutate(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from app.api.artifact_assets import _authorizer
+    from src.artifacts.service import service
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo, users_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    kept = _png(180)
+    _upload(aid, kept, store)
+    unused_before = _row(aid, _sha(kept))["unused_since"]
+    users_repo().create(id="editor2", email="editor2@test.com", name="Editor Two")
+    editor = {"id": "editor2", "email": "editor2@test.com"}
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"editor2": "manage"}, actor_id="analyst1")
+    authorize = _authorizer(service(), editor, aid)
+    data = _png(181)
+    failures: list = []
+
+    def attempt(call) -> None:
+        try:
+            call()
+        except ArtifactError as exc:
+            failures.append(exc)
+
+    with get_engine().connect() as holder:
+        trans = holder.begin()
+        holder.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": aid})
+        uploading = threading.Thread(target=attempt, args=(lambda: _upload(aid, data, store, authorize=authorize),))
+        unmarking = threading.Thread(
+            target=attempt, args=(lambda: _repo().mark_unused(aid, _sha(kept), guard=authorize),)
+        )
+        uploading.start()
+        unmarking.start()
+        uploading.join(0.5)
+        assert uploading.is_alive() and unmarking.is_alive()
+        repo.replace_user_grants(holder, aid, {}, actor_id="analyst1")
+        trans.commit()
+    uploading.join(10)
+    unmarking.join(10)
+
+    assert len(failures) == 2
+    assert _row(aid, _sha(data)) is None and _row(aid, _sha(kept))["unused_since"] == unused_before
+    pending = _repo()
+    outcome, row = pending.reserve(
+        aid,
+        _sha(data),
+        size=len(data),
+        media_type="image/png",
+        media_class="image",
+        filename=None,
+        actor="analyst1",
+        holder="h",
+        max_bytes=10**9,
+        max_count=10,
+        pending_ttl_s=60,
+        lease_ttl_s=60,
+    )
+    assert outcome == "created"
+
+    def refuse() -> None:
+        raise ArtifactError("insufficient_level", 403, "revoked")
+
+    with pytest.raises(ArtifactError):
+        pending.finalize(aid, _sha(data), row["generation"], holder="h", lease_ttl_s=60, guard=refuse)
+    assert _row(aid, _sha(data))["state"] == "pending"
+
+
+def test_a_late_write_that_lost_its_row_is_swept_once_old_enough_and_nothing_else_is(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.gc import gc_assets
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _artifact(c, tok)
+    live, _ = _upload(aid, _png(190), store)
+    now = datetime.now(UTC)
+    sha = "b" * 64
+    prefix = f"artifacts/{aid}/assets/{sha}"
+    old_orphan, young_orphan, unknown_age = f"{prefix}/1", f"{prefix}/2", f"{prefix}/3"
+    wrong_generation = f"artifacts/{aid}/assets/{live['sha256']}/{int(live['generation']) + 1000}"
+    for key in (old_orphan, young_orphan, unknown_age, wrong_generation):
+        store.objects[key] = b"late write"
+    long_ago = now - timedelta(hours=3)
+    store.modified[old_orphan] = long_ago
+    store.modified[wrong_generation] = long_ago
+    store.modified[live["object_key"]] = long_ago
+    store.modified[young_orphan] = now - timedelta(minutes=5)
+    store.modified.pop(unknown_age, None)
+
+    result = gc_assets(assets=_repo(), store=store, grace_days=7, now=now)
+
+    assert result["asset_orphans_deleted"] == 2
+    assert old_orphan not in store.objects and wrong_generation not in store.objects
+    assert young_orphan in store.objects and unknown_age in store.objects and live["object_key"] in store.objects

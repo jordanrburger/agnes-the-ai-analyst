@@ -14471,7 +14471,7 @@ export interface paths {
          * @description Store an image, video, audio clip or file as an immutable asset of the artifact.
          *
          *     The request body is the raw file, streamed and capped by `artifacts.limits.max_asset_bytes`; an optional
-         *     `X-Filename` header is kept as a label only. The type is decided by the server from the bytes: PNG, JPEG,
+         *     `X-Filename` header (percent-encoded UTF-8) is kept as a label only. The type is decided by the server from the bytes: PNG, JPEG,
          *     GIF and WebP images, MP4 and WebM video, MP3 and Ogg audio; everything else (SVG, HTML and PDF included)
          *     is stored as an opaque `file`. The asset is named by the SHA-256 of its bytes, so sending the same bytes
          *     again answers `200` with the existing asset. Editor access or an agent content grant; the artifact's

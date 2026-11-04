@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import typer
 
@@ -55,7 +56,7 @@ def upload(
         headers={
             "Content-Type": "application/octet-stream",
             "Content-Length": str(os.path.getsize(path)),
-            "X-Filename": path.name,
+            "X-Filename": quote(path.name, safe=""),
         },
         timeout=900.0,
         on_client=lambda _client: None,
