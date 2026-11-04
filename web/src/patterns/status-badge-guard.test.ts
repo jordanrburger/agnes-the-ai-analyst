@@ -56,7 +56,10 @@ export function statusBadges(source: string): Finding[] {
         .filter((t): t is string => t !== null)
         .join(' ')
       if (WORDS.has(text.toLowerCase()))
-        found.push({ word: text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 })
+        found.push({
+          word: text,
+          line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
+        })
     }
     ts.forEachChild(node, visit)
   }
@@ -99,9 +102,9 @@ describe('status-badge: detector', () => {
   })
 
   it('accepts a Badge that names a category', () => {
-    expect(statusBadges(`const A = () => <><Badge>Built in</Badge><Badge>{kind}</Badge></>`)).toEqual(
-      [],
-    )
+    expect(
+      statusBadges(`const A = () => <><Badge>Built in</Badge><Badge>{kind}</Badge></>`),
+    ).toEqual([])
   })
 })
 
@@ -121,7 +124,9 @@ describe('status-badge: web/src routes and features', () => {
   it('no exemption outlives its need', () => {
     const offending = offendingFiles()
     const stale = Object.keys(exemptions()).flatMap((file) =>
-      offending.has(file) ? [] : [`${file}: it shows no state as a Badge now — remove its exemption`],
+      offending.has(file)
+        ? []
+        : [`${file}: it shows no state as a Badge now — remove its exemption`],
     )
     expect(stale).toEqual([])
   })
