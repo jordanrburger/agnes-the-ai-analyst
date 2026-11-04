@@ -572,7 +572,8 @@ needed, what happens if it is not done, and where it belongs>
 
 ## Feature switch
 <only when this task adds or changes user-visible behaviour, i.e. is a
-feature in disguise; otherwise leave the section out>
+feature in disguise, or is an additive improvement (`Not needed: additive,
+<reason>`); otherwise leave the section out>
 Existing switch: <name>
 
 ## Code pointers
@@ -647,7 +648,9 @@ an admin can turn it on per instance and off again. The `## Feature switch`
 section is required on a Feature (lint rule F5) and holds exactly one line:
 `New rollout switch: <name>`, `Existing switch: <name>` or `Not needed:
 <reason from the not-a-feature list>`, decided in Step 1a. A Bug or Task
-that is in fact a feature gets the section too; one that is not leaves it out.
+that is in fact a feature gets the section too, and so does a Task that is an
+additive improvement (`Not needed: additive, <reason>`), so the exemption's
+reason is on record; any other leaves it out.
 A sub-issue of a feature names the parent feature's switch. The switch moves
 from New through Done to Removed as described in `docs/feature-flags.md` ->
 "Lifecycle of a feature switch".
