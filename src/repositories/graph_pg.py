@@ -4730,8 +4730,6 @@ class GraphPgRepository:
                 for r in alias_rows:
                     display_name.setdefault(r["fact_id"], r["natural_key"])
 
-                # GLOBAL readable claims for the page's subjects, as in search():
-                # a revealed subject counts every claim, everyone else only readable ones.
                 claim_vis = scope.claim_visible("c")
                 claim_best_variant = scope.best_variant("c")
                 claim_revealed = scope.revealed_or("c.fact_id = ANY(:revealed_ids)", "c")
