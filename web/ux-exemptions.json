@@ -114,17 +114,41 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
+    "features/decisions/request-actions.tsx": {
+      "kind": "delegated",
+      "reason": "Discard draft is an action with a title and body that features/decisions/actions.tsx asks through ConfirmAction before submit."
+    },
+    "features/marketplace-detail/page.tsx": {
+      "kind": "reversible",
+      "reason": "Remove from my agents is undone by Add to my agents on the same page."
+    },
     "features/metrics/OwnerAdmin.tsx": {
       "kind": "reversible",
       "reason": "Removes the owner assignment of a metric; the owner can be assigned again in the same panel."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "undo",
+      "reason": "Removing an inbox item hides it with an Undo toast and deletes it only once the toast is gone."
     },
     "features/notifications/RowMenu.tsx": {
       "kind": "undo",
       "reason": "Delete removes a notification and InboxPage shows a toast with Undo."
     },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "undo",
+      "reason": "Remove shows an Undo toast that restores the instruction; Unshare is an on/off toggle."
+    },
     "routes/admin/apps.tsx": {
       "kind": "delegated",
       "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
+    },
+    "routes/admin/improvement/questions.tsx": {
+      "kind": "reversible",
+      "reason": "Reopen and Unsplit undo a resolve or a split; the admin resolves or splits the question again in the same list."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "reversible",
+      "reason": "Stop delivering withdraws the approved instructions; Approve on the same section delivers them again."
     },
     "routes/admin/semantic-layer.tsx": {
       "kind": "reversible",
@@ -145,10 +169,6 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
-    },
-    "routes/workflows/$artifact_id.tsx": {
-      "kind": "delegated",
-      "reason": "Deactivate… calls useControls (features/workflows/useControls.tsx), which asks through ConfirmAction before the DELETE."
     }
   },
   "unsaved-changes": {
