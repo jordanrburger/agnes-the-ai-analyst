@@ -73,6 +73,23 @@ server is never sent to another: when `agnes update` points Claude Code at the
 new server, it removes the header file until a token for that server is
 stored.
 
+## Without it: what your Activity counts
+
+Without session telemetry, {{ brand }} gets only what `agnes push` uploads
+when a session ends: Claude Code sessions run in your {{ brand }} workspace
+folder. Sessions in any other folder and every Codex session never arrive, so
+your [Activity center](/me/activity) and your administrators' Adoption page
+count less than your local counters show.
+
+When your administrator has turned on the telemetry off notice, {{ brand }}
+says so. Your Activity center shows "Only sessions uploaded from your workspace
+are counted" while you hold no telemetry token, and Claude Code shows
+a one-line notice with `agnes telemetry enable` when a new session starts on a
+machine where telemetry is off and your administrator does not require it. The
+notice comes from what the last `agnes update` found, so it stops after you run
+`agnes telemetry enable`, and it is not repeated when you resume or compact a
+session.
+
 ## When Claude Code sends nothing
 
 When the helper fails, Claude Code sends no telemetry at all and reports it

@@ -7,12 +7,10 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
 from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import (
-    access_token_repo,
     client_sessions_repo,
     otlp_inbox_repo,
     user_group_members_repo,
@@ -21,6 +19,7 @@ from src.repositories import (
 )
 from src.service_accounts import HUMAN_KIND
 from src.session_telemetry.inbox import store_first_enabled
+from src.session_telemetry.upload_only import holds_telemetry_token
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -168,14 +167,10 @@ def required_telemetry(
             member["groups"].append(group["name"])
     last_seen = sessions.last_telemetry_by_owner(list(members))
     cutoff = datetime.now(UTC) - timedelta(days=stale_after_days)
-    tokens = access_token_repo()
     for user_id, member in members.items():
         last = last_seen.get(user_id)
         member["last_telemetry_at"] = last
-        member["telemetry_token"] = any(
-            token.get("scopes") == TELEMETRY_SCOPE and not pat_is_expired(token)
-            for token in tokens.list_for_user(user_id, include_revoked=False)
-        )
+        member["telemetry_token"] = holds_telemetry_token(user_id)
         member["stale"] = last is None or last < cutoff
     ordered = sorted(members.values(), key=lambda member: (not member["stale"], member["email"]))
     log_safe(

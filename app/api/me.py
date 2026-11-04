@@ -108,6 +108,7 @@ def _me_payload(request: Request, user: dict) -> dict:
     )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
+    from src.session_telemetry.upload_only import enabled as telemetry_off_notice
 
     auth = build_auth_context(user, request=request)
     name = str(user.get("name") or "") if isinstance(user, dict) else ""
@@ -141,7 +142,7 @@ def _me_payload(request: Request, user: dict) -> dict:
         },
         "external_identity": _external_identity_for(auth.account_id),
         "conversations": _conversation_slots(request, auth.email),
-        "telemetry": {"required": _telemetry_required(auth.account_id)},
+        "telemetry": {"required": _telemetry_required(auth.account_id), "off_notice": telemetry_off_notice()},
     }
 
 

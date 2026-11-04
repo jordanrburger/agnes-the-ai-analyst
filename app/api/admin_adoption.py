@@ -33,6 +33,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.session_telemetry.upload_only import upload_only
 
 router = APIRouter(prefix="/api/admin/adoption", tags=["admin-adoption"])
 logger = logging.getLogger(__name__)
@@ -93,6 +94,7 @@ class AdoptionTopUserRow(BaseModel):
     connector_calls: int
     last_active: str | None
     cost_usd: float | None
+    upload_only: bool | None = None
 
 
 class AdoptionTopUsersResponse(BaseModel):
@@ -139,6 +141,7 @@ class AdoptionUserKpisResponse(BaseModel):
     cost_usd: float | None
     cost_unpriced_sessions: int
     cost_unpriced_tokens: int
+    upload_only: bool | None = None
 
 
 class AdoptionUserDay(BaseModel):
@@ -482,7 +485,10 @@ def adoption_top_users(
     cards use, rather than a second pricing
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
-    as zero."""
+    as zero. ``upload_only`` is true for a person who holds no telemetry token,
+    whose numbers count only sessions uploaded from their Agnes workspace
+    (``null`` while the telemetry off notice switch is off, and for a row with
+    no account)."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
     connector_rows = _connector_calls(cutoff)
@@ -497,6 +503,7 @@ def adoption_top_users(
                 "name": extra["name"],
                 "email": extra["email"],
                 "registered": extra["registered"],
+                "resolved_user_id": extra["user_id"] if extra["registered"] else None,
                 "active_seconds": 0,
                 "sessions": 0,
                 "prompts": 0,
@@ -515,8 +522,10 @@ def adoption_top_users(
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
     usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
+    marks = upload_only(r["resolved_user_id"] for r in rows if r.get("resolved_user_id"))
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
+        r["upload_only"] = None if marks is None else marks.get(r.get("resolved_user_id") or "")
         if usage is not None and r.get("user_id"):
             r["tokens"] = usage[r["user_id"]]["total"]
             r["prompts"] = usage[r["user_id"]]["prompts"]
@@ -571,7 +580,9 @@ def adoption_user_kpis(
     difference, measured with the SAME query and predicate (a second call with
     an unmatchable username isolates the id-only population), and is ``0`` for
     everyone whose sessions all carry an id. A non-zero value means
-    ``cost_usd`` understates the tokens next to it.
+    ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+    when the person holds no telemetry token (``null`` while the telemetry off
+    notice switch is off).
     """
     window = _norm_window(window)
     target = _resolve(user_id)
@@ -608,6 +619,7 @@ def adoption_user_kpis(
         "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
         "prompts": k["prompts"] if usage is None else usage[user_id]["prompts"] + unattributed_prompts,
         "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
+        "upload_only": (upload_only([user_id]) or {}).get(user_id),
     }
 
 

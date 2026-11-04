@@ -2906,6 +2906,16 @@ FIELDS: dict[str, _Field] = {
         "the Telemetry page, and shows each person when their telemetry last arrived.",
         "control": "toggle",
     },
+    "features.telemetry_off_notice": {
+        "label": "Say when someone's activity counts only uploaded sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People without a telemetry token see on My activity that only sessions uploaded from their "
+        "workspace count, Adoption marks them Uploads only, and Claude Code shows a one-line notice at session "
+        "start where telemetry is off and not required.",
+        "control": "toggle",
+    },
     "features.telemetry_health": {
         "label": "Show session telemetry health",
         "area": "privacy",
