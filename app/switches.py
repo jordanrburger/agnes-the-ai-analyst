@@ -667,6 +667,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_credential_connection_link",
+        purpose="rollout",
+        introduced="2026-11-04",
+        issue=5313,
+        config_keys=("features", "home_credential_connection_link"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a number someone reads with their own account fails because that account is not "
+            "connected to the data source, or its connection expired, Home's Connect your account "
+            "opens that one connection, and the artifact's data read (API, CLI and MCP) names it. "
+            "A pinned number that fails this way, or whose technical account is not connected, "
+            "offers the fix instead of Retry. Off: Connect your account opens the whole Connections "
+            "list, the data read does not name the connection and a pinned number offers Retry."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",

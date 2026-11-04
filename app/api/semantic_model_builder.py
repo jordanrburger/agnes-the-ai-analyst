@@ -61,7 +61,9 @@ from app.api.builder_core import (
     turn_failure,
     turn_response,
 )
+from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_studio_enabled
 from connectors.bigquery.access import BqAccess, get_bq_access
 
 logger = logging.getLogger(__name__)
@@ -670,9 +672,11 @@ async def semantic_model_builder_turn(
     Stateless like ``entity_builder`` — a model has no row until *Save*
     (``POST /api/semantic-models/apply``), so the draft travels in the
     request and nothing here reads or writes ``semantic_models``. Open to
-    anyone signed in: an admin's eventual Save publishes, anyone else's
-    queues for review, but drafting is not itself gated on that.
+    an admin, and to anyone else signed in only while the Studio is on
+    (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
     """
+    if not get_studio_enabled() and not is_user_admin(user["id"]):
+        raise HTTPException(status_code=403, detail={"kind": "studio_disabled"})
     message = (payload.message or "").strip()
     if not message and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})

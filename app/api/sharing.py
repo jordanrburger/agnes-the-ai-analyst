@@ -388,7 +388,7 @@ class SetSharesRequest(BaseModel):
         description=(
             "Artifacts only: desired end state of the direct (per-person) grants, "
             "each an email plus a level. Omitted = leave people untouched; [] = remove "
-            "every direct grant. Ignored for every other resource type."
+            "every direct grant. A non-empty list is refused with 422 for every other resource type."
         ),
     )
     levels: dict[str, str] | None = Field(
@@ -1237,6 +1237,8 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
+    if resource_type != "artifact" and payload.users:
+        raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
     admin = is_user_admin(user["id"])
     if resource_type != "artifact" and payload.group_ids is None:
         # Only an artifact reads an omitted `group_ids` as "untouched";
