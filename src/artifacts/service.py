@@ -2828,7 +2828,9 @@ class ArtifactsService:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets])))
+            self.repo.enqueue_blob_deletions(
+                conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets]))
+            )
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
