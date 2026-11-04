@@ -1457,7 +1457,9 @@ class ImprovementProposalsPgRepository:
         payload = (
             proposals.c.payload.op("-")(key)
             if value is None
-            else proposals.c.payload.op("||")(sa.func.jsonb_build_object(key, value))
+            else proposals.c.payload.op("||")(
+                sa.func.jsonb_build_object(key, sa.cast(sa.literal(json.dumps(value), sa.Text), JSONB))
+            )
         )
         stmt = (
             sa.update(proposals)

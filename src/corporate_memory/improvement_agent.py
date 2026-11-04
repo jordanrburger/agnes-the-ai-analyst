@@ -61,6 +61,7 @@ from src.corporate_memory.source_gaps import (
     SOURCE_GAP,
     belongs_to_semantic_layer,
     defined_terms_named,
+    DEFINITIONS_UNREADABLE,
     gap_kind,
     load_defined_terms,
     load_semantic_coverage,
@@ -232,7 +233,9 @@ class _Run:
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
         self.semantic_coverage = load_semantic_coverage()
-        self.defined_terms = load_defined_terms()
+        loaded_terms = load_defined_terms()
+        self.defined_terms = loaded_terms or frozenset()
+        self.definitions_unreadable = loaded_terms is None
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -279,7 +282,25 @@ class _Run:
         if decision_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
 
+    def _definition_hold(self, signal: dict) -> list[str]:
+        if _target_kind(signal) != TARGET_KIND_MEMORY:
+            return []
+        if self.definitions_unreadable:
+            return [DEFINITIONS_UNREADABLE]
+        return self._defined_terms_of(signal)
+
+    def _bring_definition_hold(self, proposal_id: str, signal: dict) -> None:
+        hold = self._definition_hold(signal)
+        if not hold:
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        held = (proposal.get("payload") or {}).get(DEFINED_TERMS_KEY) or []
+        combined = sorted({*held, *hold})
+        if combined != held:
+            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+
     def _attach(self, proposal_id: str, signal: dict) -> bool:
+        self._bring_definition_hold(proposal_id, signal)
         try:
             self.proposals.add_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
@@ -328,10 +349,11 @@ class _Run:
         }
         if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
             payload.update(_gap_route(decision, payload["entities"]))
-        if defined_terms:
-            payload[DEFINED_TERMS_KEY] = defined_terms
-            named = ", ".join(defined_terms)
-            payload["reason"] = f"{decision.reason} Names an agreed definition ({named}), so a person decides.".strip()
+        hold = self._definition_hold(signal)
+        if hold:
+            payload[DEFINED_TERMS_KEY] = hold
+            named = ", ".join(hold)
+            payload["reason"] = f"{decision.reason} Touches agreed definitions ({named}), so a person decides.".strip()
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         author = authored_by(signal, decision.statement)
