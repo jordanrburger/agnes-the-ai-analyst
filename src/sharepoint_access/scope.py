@@ -642,8 +642,41 @@ class ReadScope:
             {**rule.params, "rs_audience_corpora": corpora},
         )
 
+    @cached_property
+    def _tiered_readable_collections(self) -> frozenset[str]:
+        readable = self.accessible_collection_ids
+        if not readable:
+            return frozenset()
+        from src.audience_classes import tiered_collection_ids
+
+        query = sa.text(
+            "SELECT c.id FROM unnest(CAST(:rs_candidates AS text[])) AS c(id) "
+            "WHERE EXISTS (SELECT 1 FROM claims tc WHERE tc.corpus_id = c.id AND tc.audience IS NOT NULL)"
+        )
+        tagged = frozenset(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+        return (readable & tiered_collection_ids()) | tagged
+
+    def collection_membership_visible(self, alias: str) -> Sql:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return _TRUE
+        return Sql(
+            f"{alias}.corpus_id = ANY(:rs_untiered_collections)",
+            {"rs_untiered_collections": sorted(readable - self._tiered_readable_collections)},
+        )
+
+    def tiered_collection_claims(self, alias: str) -> Sql:
+        tiered = self._tiered_readable_collections
+        if not tiered:
+            return Sql("FALSE")
+        return Sql(f"{alias}.corpus_id = ANY(:rs_tiered_collections)", {"rs_tiered_collections": sorted(tiered)})
+
     def facet_labels(self, fact_ids_where: str) -> Sql:
-        rule = self.alias_visible("node_aliases", "FALSE") if self.sp_active else _TRUE
+        rule = self.alias_visible(
+            "node_aliases",
+            "EXISTS (SELECT 1 FROM corrections fr WHERE fr.subject_kind = 'fact'"
+            " AND fr.subject_id = node_aliases.fact_id AND fr.verdict = 'revealed')",
+        )
         return Sql(
             "SELECT fact_id, MIN(natural_key) AS label FROM node_aliases "
             f"WHERE {_and(fact_ids_where, rule.text)} GROUP BY fact_id",
@@ -651,8 +684,6 @@ class ReadScope:
         )
 
     def facet_withheld(self, fact_col: str) -> Sql:
-        if not self.sp_active:
-            return _TRUE
         return Sql(
             "NOT EXISTS (SELECT 1 FROM corrections fw WHERE fw.subject_kind = 'fact'"
             f" AND fw.subject_id = {fact_col} AND fw.verdict IN ('wrong', 'restricted'))"
