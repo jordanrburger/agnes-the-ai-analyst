@@ -419,6 +419,9 @@ export function TaxonomyActions({
       label: 'Refit Topics from scratch…',
       onSelect: () => setConfirming('refit'),
       disabled: !topics?.refit_available,
+      disabledReason: !topics
+        ? 'Loading topics…'
+        : (topics.refit_reason ?? 'Refit is not available.'),
     },
   ]
   return (

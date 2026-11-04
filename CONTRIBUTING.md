@@ -714,15 +714,25 @@ produces phantom failures that cost more to disprove than the run was worth.
 
 What CI treats as documentation-only is decided by `scripts/ci/ci_scope.py`: a
 pull request or merge-queue entry in which every changed path is a root-level
-`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or `changelog.d/`, or any
-file under `docs/product/product-pages/` (the product pages and their
-generator, published as artifacts, never shipped or tested by the suite).
-Such a diff skips the test matrices and `docker-build` and runs only the
-`docs-tests` job: the test files whose string literals name the changed tree
-(or a `*.md` glob), plus `ALWAYS_RUN`. A non-markdown file under those trees,
-or a markdown file that non-test runtime code names (`docs/api-reference.md` is
-rendered by the web and CLI, and root `CLAUDE.md` and `README.md` are named
-too), is a code change and gets the scope in
+`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/`, `.github/` or
+`changelog.d/`, or any file under `docs/product/product-pages/` (the product
+pages and their generator, published as artifacts, never shipped or tested by
+the suite). Such a diff skips the test matrices and `docker-build` and runs
+only the `docs-tests` job: the test files measured opening a changed file or
+listing one of its directories, the test files whose string literals hold its
+full path, the test files added or changed since the measurement that name it,
+and `ALWAYS_RUN`. The weekly `coverage-map` workflow measures this:
+`scripts/ci/markdown_reads_plugin.py` records which test file opens which
+tracked `*.md` and lists which directory (in the test process and in the Python
+subprocesses it starts) and uploads the table as the `markdown-reads` artifact.
+A file added since that run also selects the tests that read its directory's
+other markdown. Without the artifact the lane falls back to the test files
+whose string literals name the changed tree. A non-markdown file
+under those trees, or a markdown file that non-test runtime code names
+(`docs/api-reference.md` is rendered by the web and CLI, root `README.md` is
+named too; the contributor router `CLAUDE.md` is not, as runtime code only
+names the analyst workspace's file of that name), is a code change and gets the
+scope in
 [What CI runs, per event](#what-ci-runs-per-event). `release.yml` decides
 whether to build an image with its own rule, `scripts/ci/docs_only_change.py`.
 

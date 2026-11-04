@@ -6431,6 +6431,142 @@
         "title": "AgentRef",
         "type": "object"
       },
+      "AgentResponseFailureDetail": {
+        "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          }
+        },
+        "title": "AgentResponseFailureDetail",
+        "type": "object"
+      },
+      "AgentResponseFailureOut": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentResponseFailureDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "title": "AgentResponseFailureOut",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -12556,6 +12692,26 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactErrorConnection": {
+        "properties": {
+          "key": {
+            "description": "The source connection to connect, as Settings \u2192 Connections names it.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "The connection's display name.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ArtifactErrorConnection",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -16290,6 +16446,17 @@
               }
             ],
             "title": "Error"
+          },
+          "error_connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactErrorConnection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Viewer mode only, while the home_credential_connection_link switch is on: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
           "mode": {
             "title": "Mode",
@@ -34209,6 +34376,8 @@
             "title": "Description"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           }
@@ -35152,10 +35321,14 @@
       "CreateUserRequest": {
         "properties": {
           "email": {
+            "maxLength": 320,
+            "minLength": 1,
             "title": "Email",
             "type": "string"
           },
           "name": {
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -55017,6 +55190,11 @@
           },
           "artifacts": {
             "title": "Artifacts",
+            "type": "boolean"
+          },
+          "credential_connection_link": {
+            "default": false,
+            "title": "Credential Connection Link",
             "type": "boolean"
           }
         },
@@ -98218,7 +98396,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.",
+            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.",
             "title": "Users"
           }
         },
@@ -205738,7 +205916,7 @@
     },
     "/api/semantic-models/builder/turn": {
       "post": {
-        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nanyone signed in: an admin's eventual Save publishes, anyone else's\nqueues for review, but drafting is not itself gated on that.",
+        "description": "Run one turn of the semantic-model builder. Proposes; never writes.\n\nStateless like ``entity_builder`` \u2014 a model has no row until *Save*\n(``POST /api/semantic-models/apply``), so the draft travels in the\nrequest and nothing here reads or writes ``semantic_models``. Open to\nan admin, and to anyone else signed in only while the Studio is on\n(``403 studio_disabled`` otherwise), the same gate as queueing a Save.",
         "operationId": "semantic_model_builder_turn_api_semantic_models_builder_turn_post",
         "parameters": [
           {
@@ -219376,6 +219554,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponseFailureOut"
+                }
+              }
+            },
+            "description": "The turn failed with nothing answered, such as an engine error"
           }
         },
         "summary": "Create Agent Response",

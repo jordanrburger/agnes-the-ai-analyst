@@ -1030,39 +1030,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-- [Issue reports](/admin/issues): problems people reported. If you turn on
-  **failure_issues** under session analysis in
-  [Instance settings](/admin/server-config), {{ brand }} also files a report
-  when the same tool keeps failing, or the assistant keeps being unable to do
-  something in the same Conversation Topic, across several people's
-  conversations. Such a report is from
-  `system:session-analysis`, links each conversation on
-  [Session analysis](/admin/session-analysis), and gets a comment when more
-  conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too. If you turn on **issue_triage**
-  in [Instance settings](/admin/server-config), you can decide which
-  reports reach that support team: `agnes admin issue rubric set` saves a
-  rubric of responders (one of your groups, or the support team) and the
-  coordinators group that takes every report nobody else does. While the
-  rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. Agnes reads each new report
-  against the responders' descriptions with your instance's AI key, and a
-  report it is unsure of, or cannot read, goes to the coordinators. The
-  model and how sure it must be are **issue_triage** settings in Instance
-  settings. Reports filed before you switched the
-  rubric on are sent as before. A report sent to the support team also
-  tells them which responder triage picked and, when one of your people
-  reassigned it there, that person's name, when they did, and when the
-  report was filed; never a reason or an email address.
-  **Issue triage** in the Issue reports menu
-  shows how many open reports each team has and how long the oldest has
-  waited, the reports still waiting for triage, and how often triage was
-  unsure or failed over the last 7 days (also `agnes admin issue
-  triage-health`). Below that, **Responder history** shows, for a period you
-  pick, how many reports each team and the support team received, passed on,
-  declined or had withdrawn, and resolved, and every move with who made it
-  and when; search the moves by report title or `#number`, and filter them by
-  team or by kind of move (also `agnes admin issue triage-history`).
+- [Issue reports](/admin/issues): problems people reported, their
+  conversation, status and who holds each one. How reports reach your teams
+  or a support team, which settings to turn on and what to agree with your
+  operator are in
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

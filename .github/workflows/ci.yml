@@ -135,11 +135,29 @@ jobs:
           done
           echo "::warning title=Coverage map::no coverage-map artifact is available; the coverage selector runs its rule layer only"
 
+      - name: Fetch the latest measured markdown reads
+        id: markdown_reads
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          readsdir="$RUNNER_TEMP/markdown-reads"
+          mkdir -p "$readsdir"
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name markdown-reads --dir "$readsdir" 2>/dev/null && [ -s "$readsdir/markdown-reads.json" ]; then
+              echo "markdown reads from run $run_id"
+              echo "path=$readsdir/markdown-reads.json" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=Markdown reads::no markdown-reads artifact is available; a markdown-only diff runs the tests that name the changed paths"
+
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
         env:
           PR_SELECTION: ${{ vars.PR_SELECTION }}
           COVERAGE_MAP: ${{ steps.coverage_map.outputs.path }}
+          MARKDOWN_READS: ${{ steps.markdown_reads.outputs.path }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -163,6 +181,9 @@ jobs:
             exit 0
           fi
           scope=(python3 -m scripts.ci.ci_scope --main-shards "$MAIN_SHARDS" --pg-shards "$PG_SHARDS")
+          if [ -n "$MARKDOWN_READS" ]; then
+            scope+=(--markdown-reads "$MARKDOWN_READS")
+          fi
           case "$EVENT" in
             pull_request)
               if [ "$FULL_CI_LABEL" = true ]; then

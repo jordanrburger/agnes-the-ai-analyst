@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
@@ -314,7 +314,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
     await unwrap(api.DELETE('/api/artifacts/{artifact_id}/purge', path(id)))
   },
   rotateLink: (id: string) =>
-    unwrap(api.POST('/api/artifacts/{artifact_id}/rotate-link', path(id))),
+    irreversible(api.POST('/api/artifacts/{artifact_id}/rotate-link', path(id))),
   setPassword: (id: string, password: string) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/password', { ...path(id), body: { password } })),
   clearPassword: async (id: string) => {

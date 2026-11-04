@@ -66,7 +66,7 @@ from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
 from src.semantic.effective import effective_row, effective_rows
 from src.semantic.importer import MODEL_PAGE_PREFIX, reserved_model_slugs
-from src.semantic.ownership import is_source_owned, with_owned_model_count
+from src.semantic.ownership import is_owning_source_removed, is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
 from src.semantic_context import get_semantic_context as _get_semantic_context
@@ -449,18 +449,30 @@ def _is_source_owned(row: dict) -> bool:
     return is_source_owned(row)
 
 
-def _source_owned_message(row: dict) -> str:
+def _source_owned_reason(row: dict, source_removed: bool, *, admin_caller: bool = True) -> str:
+    owner = f"source '{row['source']}'" + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
+    if not source_removed:
+        return f"{owner} — edit it there, then re-sync, rather than here"
+    gone = f"{owner}, which no longer exists, so no re-sync will change it"
+    if not use_pg():
+        return f"{gone}, and detaching it, the only way to change it here, needs the Postgres app-state backend"
+    if not admin_caller:
+        return f"{gone} — an admin has to detach it first, then it can be changed here"
     return (
-        f"this model is owned by source '{row['source']}'"
-        + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
-        + " — edit it there, then re-sync, rather than here"
+        f"{gone} — detach it first "
+        f"(POST /api/admin/semantic-models/{row['id']}/detach with confirm_detach=true), then change it here"
     )
 
 
 def _raise_source_owned(row: dict) -> None:
+    source_removed = is_owning_source_removed(row)
     raise HTTPException(
         status_code=409,
-        detail={"code": "source_owned", "message": _source_owned_message(row)},
+        detail={
+            "code": "source_owned",
+            "message": f"this model is owned by {_source_owned_reason(row, source_removed)}",
+            "source_removed": source_removed,
+        },
     )
 
 
@@ -534,9 +546,8 @@ def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
             "source_owned",
-            f"slug '{slug}' is owned by source '{existing['source']}'"
-            + (f" (source_ref={existing['source_ref']!r})" if existing.get("source_ref") else "")
-            + " — edit it there, then re-sync, rather than here",
+            f"slug '{slug}' is owned by "
+            + _source_owned_reason(existing, is_owning_source_removed(existing), admin_caller=False),
         )
     if expected_content_hash is not None:
         current = existing.get("content_hash") if existing is not None else None

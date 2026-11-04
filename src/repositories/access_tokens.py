@@ -128,8 +128,9 @@ class AccessTokenRepository:
             try:
                 others = self.conn.execute(
                     """SELECT COUNT(*) FROM personal_access_tokens
-                       WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?""",
-                    [user_id, scopes, name],
+                       WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?
+                         AND (expires_at IS NULL OR expires_at > ?)""",
+                    [user_id, scopes, name, datetime.now(UTC)],
                 ).fetchone()
                 if others is not None and others[0] >= cap:
                     self.conn.execute("ROLLBACK")
