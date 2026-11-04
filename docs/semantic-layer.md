@@ -470,6 +470,19 @@ A model that came from a registered source cannot be edited through the API —
 at the source: a commit in the git repo, or upstream for a connection-backed
 source. A model created directly through the admin API stays editable.
 
+Removing a source keeps the models it imported. Nothing syncs them any more,
+so the `409 source_owned` for such a model says its source no longer exists
+and names detaching instead (`POST /api/admin/semantic-models/{model_id}/detach`
+with `confirm_detach=true`, `agnes admin semantic detach`); once detached, it
+can be edited or deleted like a manual model. The `409` detail carries
+`source_removed: true` in that case. `POST /api/semantic-models/apply` (also
+used by the web model builder and by non-admins) says an admin has to detach it
+instead of naming the admin route. Detaching needs the Postgres app-state
+backend; on a DuckDB-backed instance the message says so. The Databricks
+source (`databricks_default`) is the exception while a workspace is configured:
+the next scheduled sweep registers it again and re-syncs its models, so the
+`409` keeps the usual "edit it there, then re-sync" message.
+
 This is not bureaucracy. A scheduled sync prunes what upstream no longer has, so
 an edit made downstream would be reverted on the next run — silently, and at an
 unpredictable time.
