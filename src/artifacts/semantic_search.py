@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,6 +36,7 @@ SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
 FALLBACK_FLOOR_MS = 500
+INDEX_CHECK_INTERVAL_SECONDS = 60.0
 
 SEMANTIC = "semantic"
 DEGRADED = "degraded"
@@ -85,6 +87,37 @@ def _pages_enabled() -> bool:
     from app.artifacts.knowledge import enabled
 
     return enabled()
+
+
+_INDEX_CHECK = threading.Lock()
+_next_index_check = 0.0
+
+
+def _index_check_due() -> bool:
+    global _next_index_check
+    now = time.monotonic()
+    with _INDEX_CHECK:
+        if now < _next_index_check:
+            return False
+        _next_index_check = now + INDEX_CHECK_INTERVAL_SECONDS
+        return True
+
+
+def refresh_stale_index(repo: Any) -> None:
+    from src.artifacts.links import enqueue_index
+    from src.repositories import artifact_search_sections_repo
+
+    try:
+        config = embeddings_config()
+        stale = repo.has_stale_index() or (
+            config is not None
+            and artifact_search_sections_repo().stale_ids(config.fingerprint, 1, pages=_pages_enabled())
+        )
+    except sa.exc.SQLAlchemyError:
+        log.exception("artifacts: the stale index check failed")
+        return
+    if stale:
+        enqueue_index()
 
 
 class _Cut(Exception):
@@ -214,8 +247,6 @@ def _semantic(
                 section_vectors.reset()
             pending = start_query_embedding(config, query, deadline)
         try:
-            with _timed(outcome, "stale"):
-                outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
             with _timed(outcome, "lexical"):
                 lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
             with _timed(outcome, "embed_wait"):
@@ -225,7 +256,7 @@ def _semantic(
             pending.cancel()
         lexical = {row["id"]: row for row in lexical_rows}
         _budget_ms(deadline)
-        memory: Callable[[int], dict[str, Any]] | None = None
+        memory: Callable[[int, bool], dict[str, Any]] | None = None
         if not in_database:
             from src.artifacts import section_vectors
 
@@ -238,7 +269,14 @@ def _semantic(
                 raise SearchModelError(str(exc)) from exc
             _budget_ms(deadline)
             with _timed(outcome, "score"):
-                memory = snapshot.scorer(vector).sections_for(list(lexical))
+                sections_for = snapshot.scorer(vector).sections_for(list(lexical), home_only=not _pages_enabled())
+
+            def counted_sections(pool: int, full: bool) -> dict[str, Any]:
+                if full:
+                    outcome.stages["full_sections"] = 1.0
+                return sections_for(pool, full)
+
+            memory = counted_sections
             _budget_ms(deadline)
         with _timed(outcome, "candidates"):
             candidates = repo.semantic_candidates(
@@ -300,7 +338,7 @@ def _semantic(
 
 def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs: dict[str, Any]) -> SearchOutcome:
     deadline = time.monotonic() + deadline_ms() / 1000
-    outcome = SearchOutcome(rows=[], total=0, mode=DEGRADED)
+    outcome = SearchOutcome(rows=[], total=0, mode=DEGRADED, refresh_index=_index_check_due())
     try:
         with _timed(outcome, "search"):
             _semantic(

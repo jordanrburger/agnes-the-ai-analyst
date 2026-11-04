@@ -630,7 +630,8 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
-    if searching and svc.repo.has_stale_index():
+    semantic = semantic_search.applies(q, sort)
+    if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     governed = get_metric_governance_enabled()
@@ -650,11 +651,11 @@ def list_artifacts(
     }
     outcome = None
     before_ms = (time.perf_counter() - route_wall) * 1000
-    if semantic_search.applies(q, sort):
+    if semantic:
         outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
         rows, total = outcome.rows, outcome.total
         if outcome.refresh_index:
-            background.add_task(enqueue_index)
+            background.add_task(semantic_search.refresh_stale_index, svc.repo)
     else:
         rows, total = svc.repo.list_view(uid, q=q, sort=sort, limit=limit, offset=offset, **list_kwargs)
     from app.instance_config import artifact_chat_enabled

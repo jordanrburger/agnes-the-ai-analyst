@@ -1735,14 +1735,19 @@ trashed artifact's section rows with the fenced clear, the write fence refuses r
 trashed artifact, the candidate query drops trashed artifacts whatever
 `include_trashed` says (the word-matching list keeps listing them for their owner and
 Admins), and the sweep picks up a trashed artifact that still has rows. Trashing and
-restoring an artifact enqueue its index job (with `better_search` on).
+restoring an artifact enqueue its index job (with `better_search` on). A search no longer
+looks for stale artifacts itself: at most once a minute per process it checks after the
+response and enqueues the sweep.
 
 **Without the `vector` extension.** Migration 0470 creates the `embedding` column as
 `vector` when it can create the extension and as `real[]` otherwise. On `real[]` the
 index job writes the embeddings as arrays and a search ranks them in the app process:
 `src/artifacts/section_vectors.py` keeps every section vector of the current model
 fingerprint in memory (float32, normalised once, about 41 MB per 10,000 sections at 1,024
-dimensions) and scores the query by exact cosine. A background thread per process loads
+dimensions) and scores the query by exact cosine. A search sends Postgres only each
+candidate artifact's four best sections (more on a tie); when a readable artifact that lost
+sections to that cut ends up with fewer than two valid ones, the query runs again with all
+of them, so the result is the same. A background thread per process loads
 and refreshes the vectors, outside any search: it reads `artifact_id, max(generation)` per
 artifact (a delete writes a tombstone row with a new generation), reloads only the
 artifacts whose generation changed, drops the ones that disappeared and reloads everything
@@ -1774,9 +1779,10 @@ writes are not blocked), and an invalid leftover of a failed build is dropped an
 again. An index for an earlier dimension stays until an operator drops it.
 
 An admin's response to a semantic search carries a `Server-Timing` header with each stage in
-ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup`, `stale`,
+ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup`,
 `lexical`, `embed_wait`, `embed_call`, `snapshot`, `score`, `candidates`, `rerank`, `hydrate`,
-`snippets`, `search`, `fallback` when it fell back to word matching, and `route`.
+`snippets`, `search`, `fallback` when it fell back to word matching, `route`, and
+`full_sections` when the candidate query had to run with every section.
 
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word

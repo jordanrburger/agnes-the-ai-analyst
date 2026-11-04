@@ -327,24 +327,70 @@ _MEMORY_SIMS = (
 )
 
 
-def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True, memory: bool = False) -> str:
-    page_rows = (
+def _page_rows_sql(pages: bool) -> str:
+    return (
         "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL AND ap.head_version = s.page_version))"
         if pages
         else "s.page_id = ''"
     )
-    sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
-    sims_join = ""
-    if memory:
-        pool = ""
-        near = "v.near"
-        sim = "v.sim"
-        sims_join = (
-            f"JOIN {_MEMORY_SIMS} ON v.artifact_id = s.artifact_id AND v.page_id = s.page_id "
-            "AND v.ordinal = s.ordinal AND v.version_number = s.version_number "
-            "AND v.generation = s.generation"
+
+
+def _memory_candidates_sql(where: str, *, pages: bool) -> str:
+    return f"""
+        WITH v AS MATERIALIZED (
+          SELECT * FROM {_MEMORY_SIMS}
+        ), allowed AS MATERIALIZED (
+          SELECT p.id, p.title, p.head_version
+            FROM (SELECT DISTINCT artifact_id FROM v) c
+            JOIN artifacts p ON p.id = c.artifact_id
+            LEFT JOIN users u ON u.id = p.owner_user_id
+            {_HEAD_VERSION_JOIN}
+           WHERE {where}
+             AND p.status <> 'trashed'
+        ), scored AS (
+          SELECT s.artifact_id, allowed.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
+                 s.version_number, v.sim, v.near
+            FROM v
+            JOIN allowed ON allowed.id = v.artifact_id
+            JOIN artifact_search_sections s
+              ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
+             AND s.version_number = v.version_number AND s.generation = v.generation
+            LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
+           WHERE {_page_rows_sql(pages)}
+             AND s.version_number = allowed.head_version
+             AND s.model_fingerprint = :fp
+             AND s.embedding IS NOT NULL
+        ), ranked AS MATERIALIZED (
+          SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
+            FROM scored
+        ), top AS (
+          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+        ), counted AS (
+          SELECT artifact_id, max(rn) AS found FROM ranked GROUP BY artifact_id
+        ), short AS (
+          SELECT 1
+            FROM unnest(CAST(:v_truncated AS varchar[])) AS t(artifact_id)
+            JOIN allowed ON allowed.id = t.artifact_id
+            LEFT JOIN counted ON counted.artifact_id = t.artifact_id
+           WHERE COALESCE(counted.found, 0) < 2
         )
-    elif dims is None:
+        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
+               r.in_top, f.incomplete
+          FROM (SELECT EXISTS (SELECT 1 FROM short) AS incomplete) f
+          LEFT JOIN (
+            SELECT ranked.*, ranked.artifact_id IN (SELECT artifact_id FROM top) AS in_top
+              FROM ranked
+             WHERE ranked.rn <= 2
+               AND (ranked.artifact_id IN (SELECT artifact_id FROM top) OR ranked.artifact_id = ANY(:include_ids))
+          ) r ON TRUE
+         ORDER BY r.artifact_id, r.rn
+    """
+
+
+def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True) -> str:
+    page_rows = _page_rows_sql(pages)
+    sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
+    if dims is None:
         pool = ""
         near = "TRUE"
     else:
@@ -360,13 +406,12 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
               SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
         near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-    in_pool = "" if dims is None or memory else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
                  s.version_number, {sim} AS sim, {near} AS near
             FROM artifact_search_sections s
-            {sims_join}
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
@@ -1266,7 +1311,7 @@ class ArtifactsPgRepository:
         dimensions: int | None = None,
         ann_sections: int = 400,
         include_pages: bool = True,
-        memory: Callable[[int], dict[str, Any]] | None = None,
+        memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
@@ -1283,14 +1328,19 @@ class ArtifactsPgRepository:
         )
         dims = int(dimensions or 0)
         if memory is not None:
-            sql = sa.text(_semantic_candidates_sql(where, None, pages=include_pages, memory=True))
+            sql = sa.text(_memory_candidates_sql(where, pages=include_pages))
             with self._engine.connect() as conn:
                 pool = max(1, int(ann_sections))
+                full = False
                 while True:
-                    sims = memory(pool)
+                    sims = memory(pool, full)
                     exhausted = sims.pop("exhausted")
                     next_best = sims.pop("next_best")
                     rows = conn.execute(sql, {**params, **sims}).mappings().all()
+                    if rows[0]["incomplete"]:
+                        full = True
+                        continue
+                    rows = [r for r in rows if r["artifact_id"] is not None]
                     accepted = sorted((float(r["sim"]) for r in rows if r["in_top"] and r["rn"] == 1), reverse=True)
                     if exhausted or (len(accepted) >= params["limit"] and accepted[params["limit"] - 1] > next_best):
                         break
