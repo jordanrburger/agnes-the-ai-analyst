@@ -444,7 +444,8 @@ export function LiveEditor({
               controllers.delete(id)
               settlePending(editor, id, settled)
             },
-            signal: (id) => {
+            alive: (id) => hasPending(editor, id),
+          signal: (id) => {
               const controller = new AbortController()
               controllers.set(id, controller)
               return controller.signal

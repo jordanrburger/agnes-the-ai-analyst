@@ -30,6 +30,7 @@ export interface FileDeps {
   begin: (label: string) => string
   settle: (id: string, settled: Settled) => void
   signal?: (id: string) => AbortSignal
+  alive?: (id: string) => boolean
   progress: (name: string, fraction: number) => () => void
   fail: (text: string) => void
 }
@@ -47,6 +48,10 @@ export async function addFiles(
     else queued.push({ file, id: deps.begin(file.name) })
   }
   for (const { file, id } of queued) {
+    if (deps.alive && !deps.alive(id)) {
+      deps.settle(id, null)
+      continue
+    }
     let settled: Settled = null
     try {
       settled = await place(file, deps, upload, prepare, alt, deps.signal?.(id))

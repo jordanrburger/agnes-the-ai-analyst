@@ -76,6 +76,20 @@ describe('addFiles', () => {
     expect(calls.errors).toEqual([])
   })
 
+  it('does not upload a queued file whose placeholder was deleted while an earlier one uploaded', async () => {
+    const gone = new Set<string>()
+    const upload = vi.fn(async () => {
+      gone.add('id2')
+      return { sha256: SHA, media_class: 'image' } as AssetItem
+    })
+    const { value, calls } = deps({ upload, alive: (id) => !gone.has(id) })
+    await addFiles([png, png], value)
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(calls.settled).toHaveLength(2)
+    expect(calls.settled[1]).toBeNull()
+    expect(calls.errors).toEqual([])
+  })
+
   it('keeps the data URI path for a document without an artifact', async () => {
     const { value, calls } = deps({ artifactId: null })
     await addFiles([png, mp3], value)
