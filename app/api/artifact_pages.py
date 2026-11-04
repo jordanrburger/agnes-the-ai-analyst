@@ -36,6 +36,7 @@ class PageItem(BaseModel):
     summary: str | None = None
     keywords: list[str] = Field(default_factory=list)
     summary_source: str | None = None
+    properties: dict[str, Any] = Field(default_factory=dict)
 
 
 class PageList(BaseModel):
@@ -49,6 +50,7 @@ class PageCreate(BaseModel):
     markdown_source: str | None = Field(default=None, min_length=1)
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = None
 
 
 class PagePublish(BaseModel):
@@ -60,6 +62,7 @@ class PagePublish(BaseModel):
     note: str | None = None
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = None
 
 
 class PageContent(BaseModel):
@@ -78,6 +81,7 @@ class PageContent(BaseModel):
     truncated: bool
     next_offset: int | None = None
     content: str
+    properties: dict[str, Any] = Field(default_factory=dict)
     links: list[ArtifactPageLink] | None = None
     links_omitted: Literal["too_large"] | None = None
 
@@ -203,6 +207,7 @@ class PageVersion(BaseModel):
     summary: str | None = None
     keywords: list[str] = Field(default_factory=list)
     summary_source: str | None = None
+    properties: dict[str, Any] = Field(default_factory=dict)
 
 
 class PageVersions(BaseModel):

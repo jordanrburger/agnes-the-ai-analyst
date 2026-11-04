@@ -125,6 +125,7 @@ from src.artifacts.selectors import (
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
+from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
@@ -776,6 +777,7 @@ class ArtifactsService:
         content_system_viewer: str | None = None,
         writing_style_ref: Any = None,
         fallback_design_ref: str | None = None,
+        properties: Any = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -792,6 +794,9 @@ class ArtifactsService:
         inherited bundle are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
+        checked_properties = validate_properties(properties)
+        if checked_properties is not None:
+            refuse_when_off()
         change = cls._merge_design_header(content, RefChange.of(design_system_ref), design_systems)
         if change.kind == "replace":
             cls._check_design_system_ref(change.value, design_systems)
@@ -806,6 +811,7 @@ class ArtifactsService:
         return {
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
+            "properties": checked_properties,
             "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
             "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
@@ -889,6 +895,7 @@ class ArtifactsService:
         editor_gate: bool = False,
         summary_source: str | None = None,
         section_hint: Any = None,
+        properties: dict[str, Any] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -930,6 +937,7 @@ class ArtifactsService:
                 inherit_keywords=inherit_keywords,
                 summary_source=summary_source,
                 section_hint=section_hint,
+                properties=properties,
             )
         if import_ctx is not None:
             return self._replay_version(
@@ -947,6 +955,7 @@ class ArtifactsService:
                 summary=summary,
                 keywords=keywords,
                 state=state,
+                properties=properties,
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
@@ -1005,6 +1014,7 @@ class ArtifactsService:
                 keywords=keywords,
                 inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
+                properties=properties,
             )
 
         try:  # upload
@@ -1029,7 +1039,11 @@ class ArtifactsService:
             ),
             self.repo.engine.begin() as conn,
         ):
-            self.repo.get_in(conn, artifact_id, for_update=True)
+            locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if properties is not None:
+                refuse_when_off()
+                if locked is not None:
+                    self._reauthorize(actor, locked, "manage")
             if design_system_ref is not None and not self.repo.lock_design_system_version(
                 conn, *_split_ref(design_system_ref)
             ):
@@ -1116,6 +1130,7 @@ class ArtifactsService:
         summary: str | None,
         keywords: list[str] | None,
         state: str,
+        properties: dict[str, Any] | None = None,
     ) -> dict:
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
@@ -1152,6 +1167,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                properties=properties,
             )
             self.repo.set_version_import_meta(
                 conn,
@@ -1366,7 +1382,7 @@ class ArtifactsService:
     ) -> Iterator[None]:
         try:
             yield
-        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized):
+        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized, PropertiesDisabled):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
             raise
         except Exception:
@@ -1489,6 +1505,7 @@ class ArtifactsService:
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
+        properties: Any = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1510,6 +1527,9 @@ class ArtifactsService:
         if password is not None:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        checked_properties = validate_properties(properties)
+        if checked_properties is not None:
+            refuse_when_off()
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title, design_repo, self.store)
         # Validated BEFORE the artifact row exists: a bundle whose queries
@@ -1543,6 +1563,7 @@ class ArtifactsService:
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
                 in_version_txn=in_version_txn,
+                properties=checked_properties,
             )
         except Exception:
             if cover_key is not None:
@@ -1595,6 +1616,7 @@ class ArtifactsService:
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
+        properties: dict[str, Any] | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1642,6 +1664,7 @@ class ArtifactsService:
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
+            properties=properties,
         )
         return artifact
 
@@ -1667,6 +1690,7 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         section_hint: Any = None,
         revision_title: str | None = None,
+        properties: Any = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1699,6 +1723,7 @@ class ArtifactsService:
                 queries is not None
                 or actions is not None
                 or title is not None
+                or properties is not None
                 or change.kind != "omitted"
                 or not require_head
                 or RefChange.of(content_system_ref).kind != "omitted"
@@ -1745,6 +1770,7 @@ class ArtifactsService:
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),
+            properties=properties,
         )
         effective = checked["design_change"]
         design_ref, design_state = self.resolve_design_system_ref(
@@ -1795,6 +1821,7 @@ class ArtifactsService:
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
             section_hint=section_hint,
+            properties=checked["properties"],
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(

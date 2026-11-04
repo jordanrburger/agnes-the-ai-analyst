@@ -22,6 +22,7 @@ import sqlalchemy as sa
 from src.artifacts import transfer
 from src.artifacts.errors import InvalidContent, NotFound
 from src.artifacts.pages import home_page_id
+from src.artifacts.properties import as_map
 from src.artifacts.transfer import (
     HISTORY_ROOT,
     HOME_PAGE_ID,
@@ -76,7 +77,7 @@ _EMPTY_BRACKETS = re.compile(r"<\s*>|\(\s*\)|\[\s*\]")
 _EXT = re.compile(r"^[a-z0-9]{1,5}$")
 
 _VERSION_COLUMNS = (
-    "number, title, note, base_version, source_type, summary, keywords, summary_source, cover_key, cover_sha256, "
+    "number, title, note, base_version, source_type, summary, keywords, summary_source, properties, cover_key, cover_sha256, "
     "design_system_ref, design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, "
     "writing_style_digest, author_user_id, author_agent_id, reserved_at, finalized_at, html_key, html_sha256, "
     "source_key, queries_key, imported_author_name, imported_created_at, imported_original_id, "
@@ -84,7 +85,7 @@ _VERSION_COLUMNS = (
 )
 _PAGE_VERSION_COLUMNS = (
     "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.summary, pv.keywords, "
-    "pv.summary_source, pv.author_user_id, "
+    "pv.summary_source, pv.properties, pv.author_user_id, "
     "pv.author_agent_id, pv.reserved_at, pv.finalized_at, pv.html_key, pv.html_sha256, pv.source_key, "
     "pv.imported_author_name, pv.imported_created_at, pv.imported_original_id"
 )
@@ -444,6 +445,7 @@ def _revision(
         summary=row.get("summary"),
         keywords=row.get("keywords"),
         summary_source=row.get("summary_source"),
+        properties=as_map(row.get("properties")),
         cover_sha256=row.get("cover_sha256") if cover_ref else None,
         design_system_ref=row.get("design_system_ref"),
         design_system_ref_state=row.get("design_system_ref_state"),
@@ -825,6 +827,7 @@ def _build_manifest(
         export_id=export_id,
         exported_at=exported_at,
         source=source,
+        required_capabilities=["properties"] if any(r.properties for r in revisions) else [],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
         omissions=res.omissions,

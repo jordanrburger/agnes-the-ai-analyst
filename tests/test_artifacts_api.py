@@ -276,6 +276,7 @@ class FakeArtifactsRepo:
         writing_style_digest=None,
         publish_token=None,
         inherit_keywords=False,
+        properties=None,
     ) -> None:
         if inherit_keywords and keywords is None:
             head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
@@ -283,6 +284,7 @@ class FakeArtifactsRepo:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
             "keywords": keywords,
+            "properties": properties or {},
             "summary_source": "author" if summary else None,
             "artifact_id": artifact_id,
             "number": number,

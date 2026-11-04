@@ -1226,6 +1226,7 @@ def _create(ctx: _Ctx) -> None:
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)
+    _properties_fact(ctx)
     html, markdown = ctx.get("html"), ctx.get("markdown")
     source = ctx.get("markdown_source")
     if isinstance(markdown, str) and markdown:
@@ -1484,7 +1485,16 @@ def _page_content(ctx: _Ctx) -> None:
         ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
+def _properties_fact(ctx: _Ctx) -> None:
+    properties = ctx.get("properties")
+    if not isinstance(properties, dict):
+        return
+    text = json.dumps(properties, sort_keys=True, ensure_ascii=False, default=str)
+    ctx.fact("Properties", text[:500] + (" [truncated]" if len(text) > 500 else "") if properties else "Cleared")
+
+
 def _page_metadata(ctx: _Ctx) -> None:
+    _properties_fact(ctx)
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = ctx.get("keywords")
     if isinstance(keywords, list):

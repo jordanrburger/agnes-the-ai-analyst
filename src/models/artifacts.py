@@ -266,6 +266,7 @@ class ArtifactVersion(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     summary_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    properties: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     # -- migration ``0157`` -- the security review ``viewer``-mode data waits
     # for (``src/artifacts/code_review.py``). ``code_review_run`` fences a
     # result write to the request it answers; an admin override clears it.
@@ -1515,6 +1516,7 @@ class ArtifactPageVersion(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     summary_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    properties: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
 
 class ArtifactSpace(Base):
