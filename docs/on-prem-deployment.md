@@ -1633,7 +1633,8 @@ Things the managed path provides that you now own:
 - **Postgres and container sizing.** See Phase 2.
 - **The watchdog and DB-backup systemd units.** These ship with the Terraform
   module, not with the compose path, and their scripts are cloud-agnostic —
-  worth lifting rather than rewriting.
+  worth lifting rather than rewriting. The DB-backup script needs GNU coreutils
+  8.31 or newer on the host.
 - **An object store.** None is bundled. Artifacts use local disk or a store
   you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
   there is no object versioning as on the GCP bucket.

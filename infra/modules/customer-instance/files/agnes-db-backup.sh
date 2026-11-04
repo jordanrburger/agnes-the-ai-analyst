@@ -245,7 +245,7 @@ pg_dump_backup() {
 pg_restore_from_dump() {
     local dump_file="$1"
     shift
-    as_app_uid cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore "$@"
+    as_app_uid env --default-signal=PIPE cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore "$@"
     local -a statuses=("${PIPESTATUS[@]}")
     [ "${statuses[1]}" -eq 0 ] && { [ "${statuses[0]}" -eq 0 ] || [ "${statuses[0]}" -eq 141 ]; }
 }
