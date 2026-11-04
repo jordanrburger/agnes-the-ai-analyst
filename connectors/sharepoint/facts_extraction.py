@@ -146,12 +146,14 @@ from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
     STOP_DOCUMENT_LIMIT,
     PassGate,
+    batch_results_in_flight,
     documents_left,
     facts_extraction_readiness,  # noqa: F401
     facts_spend_cap_state,
     record_facts_stop,
     resolve_document_limit,
     stop_chain_at_document_limit,
+    unpartitioned_pass_in_flight,
 )
 
 logger = logging.getLogger(__name__)
@@ -4911,7 +4913,7 @@ def run_facts_extraction(
     report = _Report(ontology_models)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     gate = PassGate(resolve_document_limit(max_documents))
-    report.document_limit = gate.document_limit or None
+    report.document_limit = gate.document_limit
     state.pop("facts_last_stop", None)
     anonymize_marked = anonymize_marked_collection_ids(connection)
     shipper = _BatchShipper(
@@ -5256,7 +5258,7 @@ def _run_batch_pass(
     report = _Report(ontology_models)
     state = load_state(connection_id)
     gate = PassGate(resolve_document_limit(max_documents))
-    report.document_limit = gate.document_limit or None
+    report.document_limit = gate.document_limit
     state.pop("facts_last_stop", None)
     docs_state: Dict[str, Any] = state["docs"]
     batch_attempts: Dict[str, int] = state.setdefault("batch_attempts", {})
@@ -5677,8 +5679,8 @@ def _run_batch_pass(
             compare_version=bool(reread or wanted_doc_ids),
         )
         limit = gate.document_limit
-        pending_works = list(islice(plan, limit + 1)) if limit else list(plan)
-        over_limit = bool(limit) and len(pending_works) > limit
+        pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
+        over_limit = limit is not None and len(pending_works) > limit
         if over_limit:
             del pending_works[limit:]
         docs_planned += len(pending_works)
@@ -5973,8 +5975,10 @@ def run_standalone_facts_extraction(
         )
 
     from connectors.sharepoint.crawler import _Deadline
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import FactsPassLocked, any_facts_pass_running, facts_pass_lock
 
+    if (partition is None or partition[1] <= 1) and any_facts_pass_running(connection_id):
+        raise FactsPassLocked(f"a facts-extraction pass is already running for connection {connection_id!r}")
     resolved_timeout = _standalone_timeout_seconds() if timeout_s is None else timeout_s
     deadline = _Deadline(resolved_timeout)
     with facts_pass_lock(connection_id, partition=partition):
@@ -6151,8 +6155,9 @@ def enqueue_facts_extraction_passes(
         else pending
     )
     limit = resolve_document_limit(extras.get("max_documents"))
-    one_job = named or extras.get("reread")
-    count = 1 if one_job else plan_facts_partition_count(min(resolved_pending, limit) if limit else resolved_pending)
+    count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
+    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+        count = 1
 
     from app.worker.registry import job_max_attempts
 
@@ -6301,7 +6306,7 @@ def maybe_continue_pass(
             if streamed_pass_suppressed_by_provider_limit() is not None:
                 _reset_facts_continuation_chain(connection_id)
                 return None
-            if budget:
+            if budget is not None:
                 stop_chain_at_document_limit(connection_id, budget, reread=reread)
                 return None
         elif not report.get("interrupted") or report.get("interrupted_reason") != "timeout":
@@ -6317,8 +6322,8 @@ def maybe_continue_pass(
             _reset_facts_continuation_chain(connection_id)
             return None
 
-        remaining = budget - int(report.get("docs_submitted") or 0) if budget else None
-        if remaining is not None and remaining <= 0:
+        remaining = None if budget is None else max(0, budget - int(report.get("docs_submitted") or 0))
+        if remaining == 0 and not batch_results_in_flight(connection_id):
             stop_chain_at_document_limit(connection_id, budget, reread=reread)
             return None
 

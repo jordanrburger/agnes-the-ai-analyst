@@ -6,7 +6,12 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from connectors.sharepoint.facts_counts import count_pending_documents
-from connectors.sharepoint.facts_pass_limits import facts_extraction_readiness, facts_reread_cost_estimate
+from connectors.sharepoint.facts_pass_limits import (
+    facts_extraction_readiness,
+    facts_jobs_in_flight,
+    facts_reread_cost_estimate,
+)
+from connectors.sharepoint.state_store import any_facts_pass_running
 from src.audit_helpers import log_safe
 
 
@@ -78,6 +83,20 @@ def _reread_payload(connection_id: str, confirm_documents: Optional[int]) -> Tup
     return {"reread": True, "max_documents": documents}, {"mode": "reread", "documents": documents, **cost}
 
 
+def _refuse_while_a_pass_is_active(connection_id: str) -> None:
+    jobs = facts_jobs_in_flight(connection_id)
+    if jobs or any_facts_pass_running(connection_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "facts_extraction_already_running",
+                "job_id": jobs[0]["id"] if jobs else None,
+                "job_ids": [job["id"] for job in jobs],
+                "message": "A claim extraction pass is running for this connection. Try again when it finishes.",
+            },
+        )
+
+
 def facts_run_plan(
     connection_id: str, options: Optional[FactsExtractionRunOptions]
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
@@ -92,6 +111,9 @@ def facts_run_plan(
     usable, error = facts_extraction_readiness(named_documents=bool(named))
     if not usable:
         raise HTTPException(status_code=409, detail=error)
+
+    if named or (reread and options.confirm_documents is not None):
+        _refuse_while_a_pass_is_active(connection_id)
 
     extra_payload: Dict[str, Any] = {}
     audit_params: Optional[Dict[str, Any]] = None

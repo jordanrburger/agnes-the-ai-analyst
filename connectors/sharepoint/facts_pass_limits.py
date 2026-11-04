@@ -5,7 +5,7 @@ import math
 import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from connectors.sharepoint.document_dates import now_iso as _now_iso
 
@@ -129,7 +129,7 @@ def facts_reread_cost_estimate(documents: int) -> Dict[str, Any]:
 
 
 class PassGate:
-    def __init__(self, document_limit: int) -> None:
+    def __init__(self, document_limit: Optional[int]) -> None:
         self.document_limit = document_limit
         self._next_spend_check = 0.0
         self._spend_stop: Optional[str] = None
@@ -142,13 +142,38 @@ class PassGate:
             self._spend_stop = {"reached": STOP_SPEND_CAP, "unreadable": STOP_SPEND_UNREADABLE}.get(status)
         if self._spend_stop:
             return self._spend_stop
-        if self.document_limit and submitted >= self.document_limit:
+        if self.document_limit is not None and submitted >= self.document_limit:
             return STOP_DOCUMENT_LIMIT
         return None
 
 
-def resolve_document_limit(max_documents: Optional[int]) -> int:
-    return int(max_documents) if max_documents else _max_documents_per_pass()
+def resolve_document_limit(max_documents: Optional[int]) -> Optional[int]:
+    if max_documents is not None:
+        return int(max_documents)
+    return _max_documents_per_pass() or None
+
+
+def facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
+    from src.repositories import jobs_repo
+
+    repo = jobs_repo()
+    return [
+        job
+        for status in ("queued", "running")
+        for job in repo.list(kind="sharepoint-facts-extraction", status=status, limit=200)
+        if str((job.get("payload_json") or {}).get("connection_id")) == str(connection_id)
+    ]
+
+
+def unpartitioned_pass_in_flight(connection_id: str) -> bool:
+    return any(not (job.get("payload_json") or {}).get("partition") for job in facts_jobs_in_flight(connection_id))
+
+
+def batch_results_in_flight(connection_id: str) -> bool:
+    from connectors.sharepoint.facts_extraction import load_state
+
+    docs = load_state(connection_id)["docs"]
+    return any(isinstance(entry, dict) and entry.get("status") == "batch-submitted" for entry in docs.values())
 
 
 def documents_left(connection_id: str, report: Any, *, reread: bool, doc_ids: Optional[Sequence[str]]) -> int:
@@ -159,7 +184,7 @@ def documents_left(connection_id: str, report: Any, *, reread: bool, doc_ids: Op
     return count_pending_documents(connection_id, reread=reread)
 
 
-def record_facts_stop(state: Dict[str, Any], reason: str, limit: int) -> None:
+def record_facts_stop(state: Dict[str, Any], reason: str, limit: Optional[int]) -> None:
     state["facts_last_stop"] = {"reason": reason, "limit": limit or None, "at": _now_iso()}
 
 

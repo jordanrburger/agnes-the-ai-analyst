@@ -1016,7 +1016,11 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   across its partitions and does not continue while a limit is set. A confirmed
   re-read uses its confirmed count instead and runs as one job, which continues
   after a timeout until that count is used up, so every confirmed document gets
-  read. It reads more slowly than a fan-out.
+  read. It reads more slowly than a fan-out. A re-read or a trial refuses with
+  `409 facts_extraction_already_running` while any pass for the connection is
+  queued or running, because a whole-ledger save would overwrite a partition's
+  progress. A batch pass that used up its limit and timed out continues only to
+  collect what it submitted.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes
