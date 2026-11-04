@@ -13,6 +13,7 @@ disposition; never hard-deleted by the API.
 from __future__ import annotations
 
 import uuid
+from threading import Lock
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -25,6 +26,8 @@ _COLS = (
 
 
 class MemoryDomainSuggestionsRepository:
+    _pending_lock = Lock()
+
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn
 
@@ -43,6 +46,24 @@ class MemoryDomainSuggestionsRepository:
             [sid, name, description, rationale, created_by],
         )
         return sid
+
+    def create_or_get_pending(
+        self, *, name: str, description: Optional[str] = None,
+        rationale: Optional[str] = None, created_by: Optional[str] = None,
+    ) -> tuple[str, bool]:
+        with self._pending_lock:
+            existing = self.conn.execute(
+                "SELECT id FROM memory_domain_suggestions "
+                "WHERE created_by = ? AND name = ? AND status = 'pending' "
+                "ORDER BY created_at, id LIMIT 1",
+                [created_by, name],
+            ).fetchone()
+            if existing:
+                return existing[0], False
+            return self.create(
+                name=name, description=description, rationale=rationale,
+                created_by=created_by,
+            ), True
 
     def get(self, sid: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(
