@@ -22,10 +22,7 @@ function DefinitionRoute() {
   const { _splat } = Route.useParams()
   const { query, ctx } = useDefinitionPage(api, bootstrap, _splat ?? '')
   const report = useReportOrAsk(api)
-  const approval = useMetricApproval(
-    api,
-    query.data?.kind === 'metric' ? query.data.id : null,
-  )
+  const approval = useMetricApproval(api, query.data?.kind === 'metric' ? query.data.id : null)
   return (
     <DetailPage<DefinitionRow>
       query={query}

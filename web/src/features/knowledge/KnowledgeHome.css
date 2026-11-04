@@ -991,6 +991,12 @@
   justify-content: space-between;
 }
 
+.khome__maptools-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 @media (max-width: 900px) {
   .khome__split {
     grid-template-columns: minmax(0, 1fr);

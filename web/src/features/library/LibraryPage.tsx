@@ -608,7 +608,8 @@ export function useLibraryPage({
       })
   }
   const path = destination?.path ?? SURFACE_PATHS[surface]
-  const routerContext = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
+  const router = useRouter()
+  const routerContext = router.options.context as { bootstrap?: Bootstrap } | undefined
   const knowledgeSidebar =
     slim && routerContext?.bootstrap ? knowledgeNav(api, routerContext.bootstrap) : undefined
   const viewsModel: IndexViewsModel = {
@@ -741,6 +742,7 @@ export function useLibraryPage({
     const now = historyIndex()
     mapOpenedAt.current = null
     if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
+    else if (knowledgeOn) void router.navigate({ href: '/knowledge/map' })
     else change({ map: undefined, entity: undefined, doc: undefined })
   }
   const knowledgeCard =

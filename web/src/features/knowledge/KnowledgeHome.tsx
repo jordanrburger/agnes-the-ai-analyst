@@ -1,4 +1,4 @@
-import { SearchInput } from '@keboola/design'
+import { Button, SearchInput } from '@keboola/design'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -592,32 +592,38 @@ export function KnowledgeMapBody({
               ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
               : `${map.shown} topics`}
         </span>
-        <DisplayMenu
-          compact={narrow}
-          grouping={{
-            label: 'Colour by',
-            items: [
-              { value: 'kind', label: 'Type' },
-              { value: 'area', label: 'Subject' },
-              { value: 'status', label: 'Status' },
-            ],
-            value: prefs.colorBy,
-            onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
-          }}
-          fields={{
-            label: 'Show',
-            items: [
-              { key: 'data', label: 'Data packages' },
-              { key: 'loose', label: 'Topics that use no data' },
-            ],
-            shown: prefs.shown,
-            onChange: (shown) => changePrefs({ ...prefs, shown }),
-          }}
-          changed={
-            prefs.colorBy !== MAP_DEFAULT.colorBy || prefs.shown.join() !== MAP_DEFAULT.shown.join()
-          }
-          onReset={() => changePrefs(MAP_DEFAULT)}
-        />
+        <span className="khome__maptools-actions">
+          <Button asChild variant="secondary" size="small">
+            <AppLink href="/library?map=open">People and projects</AppLink>
+          </Button>
+          <DisplayMenu
+            compact={narrow}
+            grouping={{
+              label: 'Colour by',
+              items: [
+                { value: 'kind', label: 'Type' },
+                { value: 'area', label: 'Subject' },
+                { value: 'status', label: 'Status' },
+              ],
+              value: prefs.colorBy,
+              onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
+            }}
+            fields={{
+              label: 'Show',
+              items: [
+                { key: 'data', label: 'Data packages' },
+                { key: 'loose', label: 'Topics that use no data' },
+              ],
+              shown: prefs.shown,
+              onChange: (shown) => changePrefs({ ...prefs, shown }),
+            }}
+            changed={
+              prefs.colorBy !== MAP_DEFAULT.colorBy ||
+              prefs.shown.join() !== MAP_DEFAULT.shown.join()
+            }
+            onReset={() => changePrefs(MAP_DEFAULT)}
+          />
+        </span>
       </div>
       <KnowledgeMap
         label="Map of topics and the data they use"
