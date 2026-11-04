@@ -58,7 +58,7 @@ const PromoteDialog = ({
         guardRails: rails,
         scope,
       }),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: collabKeys.list })
       onDone()

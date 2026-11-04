@@ -34,12 +34,12 @@ const InvitationForm = ({
   const [consent, setConsent] = useState(false)
   const accept = useMutation({
     mutationFn: () => client.accept(invitation.session_id, invitation.id, rails, scope),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: onJoined,
   })
   const decline = useMutation({
     mutationFn: () => client.decline(invitation.session_id, invitation.id),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: onLeave,
   })
   const busy = accept.isPending || decline.isPending
