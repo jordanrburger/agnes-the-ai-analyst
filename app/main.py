@@ -1301,11 +1301,13 @@ async def _reconcile_slack_bot_identity(app, initial_identity: tuple[str, int, s
 
     resolved_for: str | None = None
     resolved_generation: int | None = None
+    resolved_identity: str | None = None
     if initial_identity is not None:
         token, generation, identity = initial_identity
         if identity and identity == app.state.slack_bot_user_id:
             resolved_for = token
             resolved_generation = generation
+            resolved_identity = identity
     pending_identity: tuple[str, int, str] | None = None
     vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
@@ -1328,11 +1330,15 @@ async def _reconcile_slack_bot_identity(app, initial_identity: tuple[str, int, s
                 app.state.slack_bot_user_id = identity
                 resolved_for = token
                 resolved_generation = generation
+                resolved_identity = identity
         if bot_token is not None and (bot_token != resolved_for or generation != resolved_generation):
             if bot_token != resolved_for:
                 app.state.slack_bot_user_id = None
                 resolved_for = None
                 resolved_generation = None
+                resolved_identity = None
+            elif resolved_identity and app.state.slack_bot_user_id is None:
+                app.state.slack_bot_user_id = resolved_identity
             if not bot_token:
                 resolved_for = bot_token
                 resolved_generation = generation

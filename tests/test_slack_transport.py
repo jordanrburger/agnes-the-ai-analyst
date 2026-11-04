@@ -474,10 +474,11 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         reset_coordination_for_tests()
 
 
+@pytest.mark.parametrize("changed", ["SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"])
 @pytest.mark.parametrize("lookup_ok", [True, False])
 @pytest.mark.parametrize("identity_source", ["reconciler", "startup"])
-def test_slack_app_token_rotation_preserves_resolved_bot_identity(
-    monkeypatch, slack_vault, caplog, lookup_ok, identity_source
+def test_slack_token_change_preserves_resolved_bot_identity(
+    monkeypatch, slack_vault, caplog, lookup_ok, identity_source, changed
 ):
     import contextlib
     from types import SimpleNamespace
@@ -549,18 +550,20 @@ def test_slack_app_token_rotation_preserves_resolved_bot_identity(
             await until(lambda: app.state.slack_bot_user_id == "U_BOT")
             published.clear()
             slack_vault(SLACK_APP_TOKEN="xapp-second", SLACK_BOT_TOKEN="xoxb-bot")
-            announce_slack_secrets_changed("SLACK_APP_TOKEN")
+            announce_slack_secrets_changed(changed)
             await asyncio.wait_for(refresh_started.wait(), 5)
             assert app.state.slack_bot_user_id == "U_BOT"
+            before_lookup = [None, "U_BOT"] if changed == "SLACK_BOT_TOKEN" else []
+            assert published == before_lookup
             release_refresh.set()
             if lookup_ok:
-                await until(lambda: published == ["U_BOT"])
+                await until(lambda: published == [*before_lookup, "U_BOT"])
             else:
                 await until(lambda: any("could not be refreshed" in record.message for record in caplog.records))
                 app.state.slack_identity_wake.set()
                 await until(lambda: calls >= 3)
             assert app.state.slack_bot_user_id == "U_BOT"
-            assert None not in published
+            assert published == [*before_lookup, *(["U_BOT"] if lookup_ok else [])]
         finally:
             app.state.slack_secrets_unsubscribe()
             app.state.slack_identity_reconciler.cancel()

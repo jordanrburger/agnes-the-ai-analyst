@@ -451,6 +451,7 @@ sender to resend in a few seconds instead of starting a chat. The server
 retries the identity lookup automatically; no restart is needed. Replacing
 the bot token also pauses mentions until Slack confirms the replacement
 bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
