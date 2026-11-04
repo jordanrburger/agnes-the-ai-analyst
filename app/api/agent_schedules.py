@@ -92,6 +92,7 @@ _INTERVAL_MAX_MINUTES = 365 * 24 * 60
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
+_RAN_STATUSES = frozenset({"enqueued", "backlogged"})
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -146,6 +147,8 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
+    if out.get("last_status") not in _RAN_STATUSES:
+        out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
