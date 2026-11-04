@@ -220,14 +220,12 @@ def test_backends_waiting_on_a_lock_are_sampled_by_the_flush(env, monkeypatch):
 
 
 def test_a_full_inbox_is_counted_as_its_own_refusal_and_named_in_the_verdict(env, telemetry_token, monkeypatch):
-    from app import switches
     from src.session_telemetry import inbox
 
     client, admin_token, engine = env
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name in ("otlp_store_first", "telemetry_health") or real(name)
-    )
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    features = {"sections": {"features": {"otlp_store_first": True, "telemetry_health": True}}}
+    assert client.post("/api/admin/server-config", json=features, headers=admin).status_code == 200
     monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
     monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 1)
     signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
@@ -235,6 +233,6 @@ def test_a_full_inbox_is_counted_as_its_own_refusal_and_named_in_the_verdict(env
 
     assert ledger.flush() is True
     assert _rows(engine) == {("logs", "inbox_full"): 1}
-    report = client.get("/api/admin/telemetry/health?window=1h", headers={"Authorization": f"Bearer {admin_token}"})
-    assert report.json()["requests"]["refused"] == 1
-    assert "inbox of waiting batches was full" in report.json()["verdict"]["headline"]
+    report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
+    assert report["requests"]["refused"] == 1
+    assert "inbox_full" in {item["code"] for item in report["verdict"]["evidence"]}

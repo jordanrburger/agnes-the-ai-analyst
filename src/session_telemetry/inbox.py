@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 import zlib
 from datetime import timedelta
@@ -25,6 +26,7 @@ _NEAR_CAP_CHECK_SECONDS = 0.25
 _NEAR_CAP_BYTES = 64 * 1024 * 1024
 _pending_checked_at = float("-inf")
 _pending = 0
+_pending_read = threading.Lock()
 
 
 class InboxFull(Exception):
@@ -70,14 +72,22 @@ def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
             return bytes(out)
 
 
-def inbox_is_full(incoming: int = 0) -> bool:
+def _read_pending() -> None:
     global _pending, _pending_checked_at
-    now = time.monotonic()
+    if not _pending_read.acquire(blocking=False):
+        return
+    try:
+        _pending = otlp_inbox_repo().pending_bytes()
+        _pending_checked_at = time.monotonic()
+    finally:
+        _pending_read.release()
+
+
+def inbox_is_full(incoming: int = 0) -> bool:
     near_cap = _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES
     check_every = min(_FULL_CHECK_SECONDS, _NEAR_CAP_CHECK_SECONDS) if near_cap else _FULL_CHECK_SECONDS
-    if now - _pending_checked_at >= check_every:
-        _pending_checked_at = now
-        _pending = otlp_inbox_repo().pending_bytes()
+    if time.monotonic() - _pending_checked_at >= check_every:
+        _read_pending()
     return _pending + incoming > MAX_PENDING_BYTES
 
 

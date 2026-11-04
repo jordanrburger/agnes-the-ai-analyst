@@ -875,7 +875,7 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds at most 512 MiB of waiting batches. Above that the server
+- The inbox holds about 512 MiB of waiting batches. Above that the server
   asks the client to retry a second later until the worker catches up. The
   telemetry health report counts these requests as *Refused, inbox full*.
   Claude Code keeps nothing, so a batch whose retries are also refused is lost.
