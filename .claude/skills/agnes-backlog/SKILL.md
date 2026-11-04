@@ -198,7 +198,10 @@ effect, a changed behaviour of an existing feature.
 **Not a feature** (no switch): a bug fix that restores intended behaviour, a
 security fix, a copy or text change, a refactor, internal tooling, CI, tests,
 dev skills and agents, documentation, a performance change without a behaviour
-change. When in doubt, it is a feature.
+change, and an additive low-risk improvement to an existing capability (it adds
+a field, a link or a clearer message and removes or changes nothing a user,
+caller or test relies on); record it as `Not needed: additive, <reason>`.
+Otherwise, when in doubt, it is a feature.
 
 For a feature, pick the switch:
 
