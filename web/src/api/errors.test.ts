@@ -139,10 +139,6 @@ describe('humanError', () => {
     [api(413, { error: 'file_too_large', max_bytes: 10485760 }), /10 MB/],
     [api(501, { error: 'requires_postgres_backend' }), /Postgres/],
     [new ApiError('{"error":"empty_file"}', 422), /empty/],
-    [
-      api(403, { reason: 'collection_edit_required', hint: 'Ask the owner for edit access.' }),
-      'Ask the owner for edit access.',
-    ],
     [api(500, 'some_unmapped_code'), /Reload the page/],
     [api(404, 'some_unmapped_code'), /no longer exists/],
     [new TypeError('Failed to fetch'), /Could not reach the server/],
@@ -151,5 +147,11 @@ describe('humanError', () => {
     expect(text).not.toMatch(/[a-z]+_[a-z_]+/)
     if (typeof expected === 'string') expect(text).toBe(expected)
     else expect(text).toMatch(expected)
+  })
+
+  it('passes the server hint through unchanged when the refusal carries no coded message', () => {
+    const hint = 'server-provided hint'
+    const refusal = api(403, { reason: 'collection_edit_required', hint })
+    expect(humanError(refusal)).toBe(hint)
   })
 })
