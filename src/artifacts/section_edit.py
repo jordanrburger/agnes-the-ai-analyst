@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ def _lazy_base_rows(page_id: str, base_version: int, version_row: Any, store: An
             return ()
         raw = store.get_bytes(row["source_key"])
         outline = outline_of(raw, "markdown")
-        return tuple(build_rows(outline, [], None, page_id, base_version))
+        return tuple(build_rows(outline, [], None, page_id, base_version, True))
     except RequiresPostgresBackend:
         return ()
     except Exception:
@@ -207,7 +208,7 @@ class SectionEditor:
                 raise StorageFailed("Page source is unavailable")
         outline = outline_of(raw, row.get("source_type", "markdown"))
         previous = list(stored["sections"]) if stored is not None and stored["status"] == OK else []
-        rows = build_rows(outline, previous, None, page_id, number)
+        rows = build_rows(outline, previous, None, page_id, number, True)
         with repo.engine.begin() as conn:
             repo.store(
                 conn,
@@ -247,11 +248,29 @@ class SectionEditor:
             "parser_version": outline["parser_version"],
         }
 
+    def _require_source_access(self, actor: Any, parent: dict, ref: Any) -> None:
+        if not ref.is_home:
+            return
+        from app.artifacts.access import at_least
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        if at_least(self.artifacts._level(actor, parent), "manage") or ArtifactContentAccess(self.artifacts).may_edit(
+            actor, parent
+        ):
+            return
+        raise ArtifactError(
+            "insufficient_level",
+            403,
+            "reading the retained source needs Editor access",
+            hint="ask the artifact's owner for Editor access, or read the agent representation instead",
+        )
+
     def _read_target(self, actor: Any, artifact_id: str, page_id: str, version: int | None) -> tuple:
         parent, ref, page = self._resolve(actor, artifact_id, page_id, write=False)
         number = version if version is not None else page["head_version"]
         if number is None:
             raise NotFound("Page version not found")
+        self._require_source_access(actor, parent, ref)
         row = self._row(artifact_id, ref, int(number))
         outline = self._outline(artifact_id, ref, int(number), row)
         self.artifacts.charge_export(
@@ -301,9 +320,20 @@ class SectionEditor:
         }
 
     @staticmethod
-    def _token(actor_key: str, canonical: str, section_id: str, key: str, markdown: str, expected: str) -> str:
-        material = "\0".join(
-            [actor_key, canonical, section_id, key, hashlib.sha256(markdown.encode("utf-8")).hexdigest(), expected]
+    def _token(
+        actor_key: str, canonical: str, section_id: str, key: str, markdown: str, expected: str, fields: dict
+    ) -> str:
+        material = json.dumps(
+            [
+                actor_key,
+                canonical,
+                section_id,
+                key,
+                hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+                expected,
+                {name: "<omitted>" if value is OMITTED else value for name, value in sorted(fields.items())},
+            ],
+            sort_keys=True,
         )
         return "sec:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
 
@@ -383,6 +413,13 @@ class SectionEditor:
             idempotency_key,
             markdown,
             expected_sha256,
+            {
+                "base_version": base_version,
+                "note": note,
+                "title": title,
+                "summary": summary,
+                "keywords": keywords,
+            },
         )
         replayed = self._replay(artifact_id, ref, token, section_id)
         if replayed is not None:

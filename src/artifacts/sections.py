@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -152,8 +153,28 @@ def outline_of(source: bytes | None, source_type: str = "markdown") -> Outline:
     return Outline(OK, digest, len(sections), tuple(sections))
 
 
+def lazy_ids(sections: tuple[Section, ...] | list[Section], page_id: str) -> list[str]:
+    paths: list[tuple[str, ...]] = []
+    seen: Counter = Counter()
+    ids: list[str] = []
+    for section in sections:
+        parent = paths[section.parent] if section.parent is not None else ()
+        path = (*parent, section.heading)
+        paths.append(path)
+        occurrence = seen[path]
+        seen[path] += 1
+        material = json.dumps([page_id, "lazy", list(path), occurrence])
+        ids.append("sec_" + hashlib.sha256(material.encode()).hexdigest()[:16])
+    return ids
+
+
 def reconcile(
-    sections: tuple[Section, ...] | list[Section], base: list[dict], forced: dict[int, str], page_id: str, revision: int
+    sections: tuple[Section, ...] | list[Section],
+    base: list[dict],
+    forced: dict[int, str],
+    page_id: str,
+    revision: int,
+    lazy: bool = False,
 ) -> list[str]:
     ids: list[str | None] = [None] * len(sections)
     used: set[str] = set()
@@ -208,9 +229,18 @@ def reconcile(
             ids[indexes[0]] = rows[0]["id"]
             used.add(rows[0]["id"])
 
+    fresh = lazy_ids(sections, page_id) if lazy else None
+    taken = {known for known in ids if known is not None}
     result: list[str] = []
     for index, known in enumerate(ids):
-        result.append(known if known is not None else section_id(page_id, revision, index))
+        if known is None:
+            known = (
+                fresh[index]
+                if fresh is not None and fresh[index] not in taken
+                else section_id(page_id, revision, index)
+            )
+            taken.add(known)
+        result.append(known)
     if len(set(result)) != len(result):
         raise ArtifactError("section_identity_broken", 500, "Section identifiers collided")
     return result
@@ -238,11 +268,18 @@ def rows_of(sections: tuple[Section, ...] | list[Section], ids: list[str]) -> li
     ]
 
 
-def build_rows(outline: Outline, base: list[dict], hint: SectionHint | None, page_id: str, revision: int) -> list[dict]:
+def build_rows(
+    outline: Outline,
+    base: list[dict],
+    hint: SectionHint | None,
+    page_id: str,
+    revision: int,
+    lazy: bool = False,
+) -> list[dict]:
     if outline.status != OK:
         return []
     forced = {hint.ordinal: hint.section_id} if hint is not None and hint.ordinal < len(outline.sections) else {}
-    return rows_of(outline.sections, reconcile(outline.sections, base, forced, page_id, revision))
+    return rows_of(outline.sections, reconcile(outline.sections, base, forced, page_id, revision, lazy))
 
 
 def line_ending_at(text: str, start: int, end: int) -> str:

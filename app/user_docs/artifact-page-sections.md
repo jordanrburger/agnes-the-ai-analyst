@@ -15,6 +15,8 @@ page written in HTML has no sections.
 
 ## Read and replace a section
 
+On a subpage a reader may read the outline and sections. On the home page they need Editor access, the same as reading its retained source.
+
 - `agnes artifact page outline <artifact> <page>` lists the sections with their ids and hashes.
 - `agnes artifact page section <artifact> <page> <section-id>` reads one section and shows its hash.
 - `agnes artifact page section-update <artifact> <page> <section-id> --markdown FILE --expected-sha256 HASH --base-version N`

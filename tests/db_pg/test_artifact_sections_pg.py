@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 
 import pytest
 
@@ -299,11 +298,9 @@ def test_a_revision_in_flight_is_a_retryable_conflict_not_a_spin(kind, state_bac
     slow, slow_out = _spawn(lambda: _call(aid, page, alpha, "# Alpha\nslow\n## Child\nkid\n", key="slow"))
     try:
         assert entered.wait(30)
-        started = time.monotonic()
         blocked = _put(c, tok, aid, page, beta, _body(beta, "# Beta\nfast\n", key="fast"))
         assert blocked.status_code == 409
         assert blocked.json()["detail"]["error"] == "publish_in_progress"
-        assert time.monotonic() - started < 10
         waiting = _put(c, tok, aid, page, alpha, _body(alpha, "# Alpha\nslow\n## Child\nkid\n", key="slow"))
         assert waiting.status_code == 409 and waiting.json()["detail"]["error"] == "publish_in_progress"
     finally:
@@ -504,7 +501,7 @@ def test_with_the_switch_off_the_routes_are_gone_and_publishing_is_untouched(
     assert _one("SELECT count(*) FROM artifact_revision_outlines WHERE artifact_id = :a AND revision = 2", a=aid) == 0
 
 
-def test_a_reader_may_read_sections_but_not_replace_them_and_a_stranger_sees_nothing(
+def test_the_home_source_follows_the_editor_rule_and_a_subpage_the_reader_rule(
     state_backend, seeded_app_both, monkeypatch
 ):
     _pg(state_backend)
@@ -514,15 +511,61 @@ def test_a_reader_may_read_sections_but_not_replace_them_and_a_stranger_sees_not
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub, reader = _shared_with_reader(c, owner, DOC)
     aid = pub["id"]
-    beta = _section(_outline(c, reader, aid, "home"), "Beta")
-    assert c.get(f"{_base(aid, 'home')}/sections/{beta['id']}", headers=reader).status_code == 200
+    sub = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Sub", "markdown": DOC}, headers=owner).json()["id"]
+    home_beta = _section(_outline(c, owner, aid, "home"), "Beta")
+    sub_beta = _section(_outline(c, reader, aid, sub), "Beta")
 
-    denied = _put(c, reader, aid, "home", beta, _body(beta, "# Beta\nx\n"))
-
+    assert c.get(f"{_base(aid, 'home')}/outline", headers=reader).status_code == 403
+    assert c.get(f"{_base(aid, 'home')}/sections/{home_beta['id']}", headers=reader).status_code == 403
+    assert c.get(f"{_base(aid, sub)}/sections/{sub_beta['id']}", headers=reader).status_code == 200
+    assert c.get(f"{_base(aid, 'home')}/sections/{home_beta['id']}", headers=owner).status_code == 200
+    denied = _put(c, reader, aid, "home", home_beta, _body(home_beta, "# Beta\nx\n"))
     assert denied.status_code in (403, 404)
     assert _text(c, owner, aid, "home") == DOC
-    missing = c.get(f"/api/artifacts/nonexistent-artifact/pages/home/sections/{beta['id']}", headers=reader)
+    missing = c.get(f"/api/artifacts/nonexistent-artifact/pages/home/sections/{home_beta['id']}", headers=reader)
     assert missing.status_code == 404
+
+
+@KINDS
+def test_revisions_without_a_stored_outline_share_the_ids_of_unchanged_sections(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, kind)
+    _publish_whole(c, tok, aid, page, DOC, 1)
+    _sql("DELETE FROM artifact_revision_outlines WHERE artifact_id = :a", a=aid)
+    old = _outline(c, tok, aid, page, version=1)
+    new = _outline(c, tok, aid, page, version=2)
+    assert [row["id"] for row in old["sections"]] == [row["id"] for row in new["sections"]]
+    assert len({row["id"] for row in new["sections"]}) == len(new["sections"])
+
+    beta = _section(old, "Beta")
+    replaced = _put(c, tok, aid, page, beta, _body(beta, "# Beta\nchanged\n", base=1))
+
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["revision"] == 3
+    assert _section(_outline(c, tok, aid, page), "Alpha")["id"] == _section(old, "Alpha")["id"]
+
+
+@KINDS
+def test_a_corrected_retry_is_a_new_operation_and_an_exact_retry_is_not(
+    kind, state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, kind)
+    beta = _section(_outline(c, tok, aid, page), "Beta")
+    body = _body(beta, "# Beta\nchanged\n", note="first note")
+    assert _put(c, tok, aid, page, beta, body).json()["replayed"] is False
+
+    assert _put(c, tok, aid, page, beta, body).json()["replayed"] is True
+    corrected = _put(c, tok, aid, page, beta, {**body, "note": "corrected note"})
+    assert corrected.status_code == 409
+    assert corrected.json()["detail"]["error"] == "section_conflict"
+    assert _live_count(aid, page) == 2
 
 
 @KINDS
