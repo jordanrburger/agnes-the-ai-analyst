@@ -609,10 +609,14 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
-    def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
+    def test_curator_tools_answer_404_when_switched_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_curator_tools" and real(name))
         responses = [
             c.get("/api/memory/curated-questions", headers=h),
             c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),

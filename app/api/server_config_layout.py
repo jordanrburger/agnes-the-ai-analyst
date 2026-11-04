@@ -3389,7 +3389,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
         "control": "toggle",
     },
     "features.improvement_five_tabs": {
