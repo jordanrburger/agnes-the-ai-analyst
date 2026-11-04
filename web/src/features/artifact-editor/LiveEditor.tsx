@@ -53,7 +53,9 @@ import { EditorSidePanel } from './EditorSidePanel'
 import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
-import { isImageType, prepareImage } from './images'
+import { addFiles as addDroppedFiles } from './addFiles'
+import { beginPending, hasPending, settlePending } from './pendingUpload'
+import { mediaKind } from './assets'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PageNavigator } from './PageNavigator'
@@ -115,8 +117,9 @@ export function LiveEditor({
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const readerOn =
-    useRouteContext({ from: '__root__' }).bootstrap.artifacts?.space_reader_enabled === true
+  const bootstrap = useRouteContext({ from: '__root__' }).bootstrap
+  const readerOn = bootstrap.artifacts?.space_reader_enabled === true
+  const csrfToken = bootstrap.csrf_token
   const pageId = copy.page_id ?? null
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -133,6 +136,9 @@ export function LiveEditor({
   const [frontMatter, setFrontMatterState] = useState(prepared.frontMatter)
   const [localBackup, setLocalBackup] = useState(true)
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
+  const artifactIdRef = useRef(artifactId)
+  artifactIdRef.current = artifactId
+  const assetsOffRef = useRef(false)
   const panelKey = documentKey(copy, artifactId)
   const preference = usePanelPreference(panelKey)
   const reloadAfterRef = useRef(false)
@@ -216,6 +222,7 @@ export function LiveEditor({
         getMode: () => modeRef.current,
         onEditFormula: (target) => formulaRef.current(target),
         getLinkTargets: () => linkTargetsRef.current,
+        getArtifactId: () => artifactIdRef.current,
       }),
     [],
   )
@@ -234,8 +241,8 @@ export function LiveEditor({
           style: 'outline:none;min-height:50vh;color:var(--ds-text-primary)',
         },
         handlePaste: (_view, event) => {
-          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
-            isImageType(f.type),
+          const files = Array.from(event.clipboardData?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
           )
           if (files.length === 0) return false
           event.preventDefault()
@@ -243,8 +250,8 @@ export function LiveEditor({
           return true
         },
         handleDrop: (_view, event) => {
-          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
-            isImageType(f.type),
+          const files = Array.from(event.dataTransfer?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
           )
           if (files.length === 0) return false
           event.preventDefault()
@@ -410,18 +417,65 @@ export function LiveEditor({
   })
 
   const addFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[], alt?: string) => {
       if (!editor) return
-      for (const file of files) {
-        const image = await prepareImage(file)
-        if ('error' in image) {
-          toast.error(image.error)
-          continue
+      const shown = new Map<string, number>()
+      const dismissers = new Map<string, () => void>()
+      const controllers = new Map<string, AbortController>()
+      const watch = () => {
+        for (const [id, controller] of controllers) {
+          if (!hasPending(editor, id)) controller.abort()
         }
-        editor.chain().focus().setImage({ src: image.src, alt: image.alt }).run()
+      }
+      editor.on('update', watch)
+      try {
+        await addDroppedFiles(
+          files,
+          {
+            artifactId: artifactIdRef.current,
+            csrfToken,
+            assetsOff: assetsOffRef,
+            begin: (label) => {
+              const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+              beginPending(editor, id, label)
+              return id
+            },
+            settle: (id, settled) => {
+              controllers.delete(id)
+              settlePending(editor, id, settled)
+            },
+            alive: (id) => hasPending(editor, id),
+            signal: (id) => {
+              const controller = new AbortController()
+              controllers.set(id, controller)
+              return controller.signal
+            },
+            progress: (name, fraction) => {
+              const percent = Math.round(fraction * 100)
+              const last = shown.get(name)
+              const key = `asset-upload:${name}`
+              if (last === undefined || percent === 100 || Math.abs(percent - last) >= 10) {
+                shown.set(name, percent)
+                dismissers.set(
+                  name,
+                  toast.info(`Uploading ${name} (${percent}%)`, { id: key, timeout: 15_000 }),
+                )
+              }
+              return () => {
+                shown.delete(name)
+                dismissers.get(name)?.()
+                dismissers.delete(name)
+              }
+            },
+            fail: (text) => toast.error(text),
+          },
+          alt,
+        )
+      } finally {
+        editor.off('update', watch)
       }
     },
-    [editor],
+    [editor, csrfToken],
   )
   filesRef.current = (files) => void addFiles(files)
 
@@ -1550,9 +1604,9 @@ export function LiveEditor({
       {dialog === 'image' && editor && (
         <ImageDialog
           onClose={() => setDialog(null)}
-          onInsert={(image) => {
-            editor.chain().focus().setImage(image).run()
+          onAdd={(file, alt) => {
             setDialog(null)
+            void addFiles([file], alt)
           }}
         />
       )}

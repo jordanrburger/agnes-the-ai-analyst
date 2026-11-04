@@ -4858,6 +4858,11 @@ _EXEMPT: dict[str, str] = {
         "the interactive web surface, so a CLI or MCP caller never holds one to copy; "
         "the full chat itself is what `agnes chat` and the MCP session tools already reach"
     ),
+    "/api/artifacts/{artifact_id}/assets/{sha256}/preview": (
+        "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
+        "published, a browser image request an agent or script has no use for. Their reading path is "
+        "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
+    ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "
         "docked artifact frame (`purpose=ask`): mints single-use codes the reader host "

@@ -203,6 +203,53 @@ def show_asset(
     return _item(row, references=assets.ref_count(pub["id"], sha256))
 
 
+def _preview_row(svc: Any, user: Any, pub: dict, sha256: str) -> dict | None:
+    try:
+        _authorizer(svc, user, pub["id"])()
+    except ArtifactError:
+        return None
+    row = _assets().get(pub["id"], sha256)
+    if row is None or row["state"] != "ready":
+        return None
+    return row
+
+
+_BINARY = {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+
+
+@router.get(
+    "/{artifact_id}/assets/{sha256}/preview",
+    response_model=None,
+    responses={
+        200: {"description": "The stored bytes.", "content": _BINARY},
+        206: {"description": "The requested byte range.", "content": _BINARY},
+        404: {"description": "No such asset, or the caller may not edit the artifact."},
+        416: {"description": "The range is outside the file."},
+    },
+)
+async def preview_asset(
+    request: Request,
+    sha256: str = Path(pattern=_SHA256),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Stream a ready asset to an editor's own page, so the editor can show it before it is published.
+
+    Editor access or an agent content grant, the signed-in session of the main origin. Served with the
+    locked-down asset headers, single `Range` requests and `ETag`, from the stored bytes only; a type that is
+    not an inline image, video or audio clip is sent as an attachment. Anyone else, an unknown hash and an
+    asset that is still being uploaded get the same empty `404`. Never recorded as a read, and the link is
+    never part of the stored document: the page keeps `agnes-asset:<sha256>`.
+    """
+    from app.artifacts import asset_delivery
+
+    user, pub, _level = ctx
+    row = await run_in_threadpool(_preview_row, svc, user, pub, sha256)
+    if row is None:
+        return asset_delivery.not_found()
+    return await asset_delivery.respond(request, row, sha256)
+
+
 @router.delete("/{artifact_id}/assets/{sha256}", status_code=204)
 def delete_asset(
     sha256: str = Path(pattern=_SHA256),
