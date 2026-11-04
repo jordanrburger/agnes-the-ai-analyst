@@ -370,3 +370,49 @@ def test_a_resumed_import_takes_over_a_pending_asset_its_killed_attempt_left(
     done = artifact_assets_repo().get(new, sha)
     assert done["state"] == "ready" and done["generation"] != row["generation"]
     assert store.objects[done["object_key"]] == source["bytes"]["new"]
+
+
+def test_abandoning_a_pending_asset_is_fenced_by_generation_and_by_the_import_lease(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, owner, importer = _env(state_backend, seeded_app_both, monkeypatch)
+    source = _source(c, owner)
+    new = _post(c, importer, _export(c, owner, source["id"])).json()["artifact_id"]
+    from src.repositories import artifact_assets_repo
+
+    repo = artifact_assets_repo()
+    sha = source["shas"]["new"]
+    args = {
+        "size": 300,
+        "media_type": "image/png",
+        "media_class": "image",
+        "filename": None,
+        "actor": "admin1",
+        "holder": f"import:{new}",
+        "max_bytes": 10**9,
+        "max_count": 100,
+        "lease_ttl_s": 86400,
+    }
+    _outcome, first = repo.reserve(new, sha, pending_ttl_s=21600, **args)
+    _sql("UPDATE artifact_assets SET upload_expires_at = now() - interval '1 minute' WHERE artifact_id = :a", a=new)
+    outcome, second = repo.reserve(new, sha, pending_ttl_s=21600, **args)
+    assert outcome == "takeover" and second["generation"] != first["generation"]
+
+    assert repo.abandon_pending(new, sha, first["generation"], lambda conn: None) is False
+    assert repo.get(new, sha)["upload_expires_at"] == second["upload_expires_at"]
+
+    def lost(conn):
+        raise ImportAborted("lease_lost", "lost")
+
+    with pytest.raises(ImportAborted):
+        repo.abandon_pending(new, sha, second["generation"], lost)
+    assert repo.get(new, sha)["upload_expires_at"] == second["upload_expires_at"]
+
+    def fence(conn):
+        reason = _service().repo.fence_import(conn, source["id"], "analyst1", "token", 300)
+        if reason is not None:
+            raise ImportAborted(reason, reason)
+
+    with pytest.raises(ImportAborted):
+        repo.abandon_pending(source["id"], sha, 1, fence)
+    assert repo.abandon_pending(new, sha, second["generation"], lambda conn: None) is True

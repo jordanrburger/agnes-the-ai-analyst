@@ -445,16 +445,25 @@ class ArtifactAssetsPgRepository:
                 ).scalars()
             }
 
-    def abandon_pending(self, artifact_id: str, sha256: str, now: datetime | None = None) -> bool:
+    def abandon_pending(
+        self,
+        artifact_id: str,
+        sha256: str,
+        generation: int,
+        guard: Callable[[Connection], None],
+        now: datetime | None = None,
+    ) -> bool:
         now = _now(now)
         with self.engine.begin() as conn:
-            self._lock_artifact(conn, artifact_id)
+            if self._lock_artifact(conn, artifact_id) is None:
+                return False
+            self._run_guard(conn, guard)
             result = conn.execute(
                 sa.text(
                     "UPDATE artifact_assets SET upload_expires_at = :now WHERE artifact_id = :a AND sha256 = :s "
-                    "AND state = 'pending' AND upload_expires_at > :now"
+                    "AND state = 'pending' AND generation = :g AND upload_expires_at > :now"
                 ),
-                {"a": artifact_id, "s": sha256, "now": now},
+                {"a": artifact_id, "s": sha256, "g": generation, "now": now},
             )
             return bool(result.rowcount)
 

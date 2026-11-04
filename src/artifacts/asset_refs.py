@@ -161,7 +161,7 @@ def rewrite_stream(chunks: Iterator[bytes], resolve: Callable[[str], str | None]
 def _destinations(tokens: Any, pattern: re.Pattern[str]) -> set[int]:
     found: set[int] = set()
     for token in tokens:
-        if token.type in ("link_open", "image"):
+        if token.type in ("link_open", "image") and token.markup != "autolink":
             value = token.attrGet("href" if token.type == "link_open" else "src")
             match = pattern.fullmatch(str(value or ""))
             if match:
@@ -199,8 +199,7 @@ def rewrite_markdown(text: str, resolve: Callable[[str], str | None]) -> str:
     for index, match in enumerate(matches):
         out.append(text[cursor : match.start()])
         url = resolve(match.group(1)) if index in real else None
-        angled = match.start() > 0 and text[match.start() - 1] == "<" and text[match.end() : match.end() + 1] == ">"
-        out.append(url if url and not angled else match.group(0))
+        out.append(url or match.group(0))
         cursor = match.end()
     out.append(text[cursor:])
     return "".join(out)

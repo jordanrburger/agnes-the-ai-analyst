@@ -236,3 +236,12 @@ def test_markdown_rewrite_changes_real_destinations_and_leaves_code_and_text_alo
     assert f"`agnes-asset:{sha}`" in out
     assert f"or agnes-asset:{sha} in text" in out
     assert f"```\n![x](agnes-asset:{sha})\n```" in out
+
+
+def test_markdown_rewrite_replaces_inside_angle_brackets_but_not_an_autolink():
+    sha = "cd" * 32
+    out = asset_refs.rewrite_markdown(
+        f"![photo](<agnes-asset:{sha}>)\n\n<agnes-asset:{sha}>\n", lambda found: f"assets/{found}.png"
+    )
+    assert out.splitlines()[0] == f"![photo](<assets/{sha}.png>)"
+    assert out.splitlines()[2] == f"<agnes-asset:{sha}>"
