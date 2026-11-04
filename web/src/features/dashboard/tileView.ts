@@ -275,12 +275,7 @@ const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not 
 
 const NO_CREDENTIAL = /^\s*credential_(missing|expired)\b/
 
-export type FailureCause =
-  | 'not_a_number'
-  | 'no_credential'
-  | 'no_access'
-  | 'no_answer'
-  | 'unknown'
+export type FailureCause = 'not_a_number' | 'no_credential' | 'no_access' | 'no_answer' | 'unknown'
 
 interface FailureInput {
   code?: string

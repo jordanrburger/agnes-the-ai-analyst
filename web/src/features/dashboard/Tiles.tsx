@@ -822,7 +822,7 @@ export function Tiles({
     .slice(0, STARTERS_CHECKED)
     .filter((c, i) => {
       if (!readsSnapshotOnly(c)) return true
-      const check = candidateState(starterChecks[i]!)
+      const check = candidateState(starterChecks[i]!, c.data_mode)
       return check.settled && !check.broken
     })
     .slice(0, ROW)
