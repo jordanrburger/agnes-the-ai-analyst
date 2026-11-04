@@ -69,13 +69,17 @@ case "$cmd" in
                     exit 1
                 fi
                 printf 'FAKE-CUSTOM-FORMAT-DUMP\n'
+                if [ "${FAKE_PG_DUMP_BIG:-0}" = "1" ]; then head -c 4000000 /dev/zero; fi
                 exit 0
                 ;;
             createdb)
                 exit "${FAKE_CREATEDB_RC:-0}"
                 ;;
             pg_restore)
-                cat >/dev/null   # drain stdin so the redirect never blocks
+                case " ${FAKE_PG_RESTORE_LIST_STOPS_EARLY:-0} $* " in
+                    " 1 --list ") ;;
+                    *) cat >/dev/null ;;   # drain stdin so the redirect never blocks
+                esac
                 if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -f "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -L "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -s "$FAKE_RESTORE_WATCH_FILE" ]; then
                     echo "restore saw the empty log file" >> "$TRANSCRIPT"
                 fi
@@ -623,6 +627,21 @@ rm -f "$transcript.list"
 full_restore_run || fail "U: a repeated separator must not fail the run"
 grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" || fail "U: a repeated separator must not fall back to the default"
 echo "OK: U — a failed unit fails the gate, and table lists parse like the API"
+
+run_scenario V
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+(
+    trap '' PIPE
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        FAKE_PG_CONTAINER_UP=1 FAKE_PG_DUMP_BIG=1 FAKE_PG_RESTORE_LIST_STOPS_EARLY=1 \
+        WEBHOOK_URL="" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed"
+) || fail "V: pg_restore --list stopping early under an ignored SIGPIPE must not fail the run"
+grep -q '^OK ' "$tmp"/data/backups/system-duckdb/*/PG_STATUS || fail "V: PG_STATUS must be OK"
+echo "OK: V — an early pg_restore exit passes when systemd ignores SIGPIPE"
 
 echo "OK: T — a skip keeps an unresolved failure"
 
