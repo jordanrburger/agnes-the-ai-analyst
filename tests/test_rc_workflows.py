@@ -316,6 +316,12 @@ def test_the_runner_context_is_not_used_where_a_job_cannot_read_it():
 
 def test_the_shards_come_from_the_candidates_tree_and_are_checked_in_readiness():
     steps = _steps("readiness")
+    carries = _index(steps, lambda step: step.get("id") == "carries")
+    assert "tests/remote/shards.yaml" in steps[carries]["run"]
+    assert _index(steps, lambda step: step.get("name") == "Check out the candidate's tests") < carries
+    assert carries < _index(steps, lambda step: step.get("id") == "plan")
+    record = next(step for step in steps if step.get("name") == "Record the readiness")
+    assert '"${CARRIES}"' in record["run"] and '!= "skipped"' in record["run"]
     plan = next(step for step in steps if step.get("id") == "plan")
     assert "candidate/tests/remote/shards.yaml" in plan["run"]
     check = next(step for step in steps if step.get("id") == "shard_check")
