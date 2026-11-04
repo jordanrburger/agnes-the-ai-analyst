@@ -2480,6 +2480,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_labels_enabled": {
+        "label": "My labels on apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
+        "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",

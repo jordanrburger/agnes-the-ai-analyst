@@ -1568,6 +1568,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_labels",
+        purpose="rollout",
+        issue=6053,
+        introduced="2026-10-30",
+        config_keys=("features", "data_app_labels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
+            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="unsaved_changes_guard",
         purpose="rollout",
         issue=6371,
