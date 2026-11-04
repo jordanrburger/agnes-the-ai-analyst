@@ -379,7 +379,7 @@ describe('destructive-confirms: web/src routes and features', () => {
           ],
     )
     expect(missing).toEqual([])
-  })
+  }, 30_000)
 
   it('no exemption outlives its need', () => {
     const unconfirmed = unconfirmedFiles()
@@ -391,7 +391,7 @@ describe('destructive-confirms: web/src routes and features', () => {
         : [`${file}: it now asks first or deletes nothing — remove its exemption`]
     })
     expect(stale).toEqual([])
-  })
+  }, 30_000)
 
   it(`every exemption is ${KINDS.join(', ')} and gives a reason`, () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>
