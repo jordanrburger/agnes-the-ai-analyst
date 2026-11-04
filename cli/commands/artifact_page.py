@@ -7,6 +7,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
 from cli.commands.artifact_space import _ARTIFACT, _check, pinned_head_notice
+from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 
 page_app = typer.Typer(help="Read and publish Markdown or HTML pages within an artifact.", no_args_is_help=True)
@@ -33,6 +34,14 @@ def _metadata(summary: str | None, keywords: str | None) -> dict:
     if keywords is not None:
         body["keywords"] = [word.strip() for word in keywords.split(",") if word.strip()]
     return body
+
+
+def _print_properties(properties: dict | None) -> None:
+    from src.artifacts.agent_access import fence_untrusted
+
+    for key, value in sorted((properties or {}).items()):
+        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
+        typer.echo(f"property {key}: {fence_untrusted(text)}")
 
 
 def _output(response, artifact_id: str, as_json: bool, *, published: bool = False) -> None:
@@ -76,7 +85,10 @@ def show(
 
     Server-only: pages and their history are server app-state, never pulled locally.
     """
-    _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}"), artifact_id, as_json)
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}")
+    _output(response, artifact_id, as_json)
+    if not as_json and response.status_code == 200:
+        _print_properties(response.json().get("properties"))
 
 
 @page_app.command("read")
@@ -148,9 +160,17 @@ def update(
     keywords: str | None = typer.Option(
         None, help="Comma-separated keywords; an empty value clears them, leaving it out keeps the current ones."
     ),
+    properties_file: Path | None = typer.Option(
+        None,
+        "--properties-file",
+        exists=True,
+        dir_okay=False,
+        help="JSON object of properties for this revision. Left out keeps the base revision's; {} clears them.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish against this page's latest version; refuse a stale base."""
+    properties = read_properties_file(properties_file)
     _output(
         api_post(
             f"/api/artifacts/{artifact_id}/pages/{page_id}/versions",
@@ -160,6 +180,7 @@ def update(
                 "title": title,
                 "note": note,
                 **_metadata(summary, keywords),
+                **({"properties": properties} if properties is not None else {}),
             },
         ),
         artifact_id,

@@ -40178,6 +40178,13 @@ export interface components {
             markdown_source?: string | null;
             /** Password */
             password?: string | null;
+            /**
+             * Properties
+             * @description Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.
+             */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
             /** Queries */
             queries?: {
                 [key: string]: unknown;
@@ -41978,6 +41985,10 @@ export interface components {
             note?: string | null;
             /** Number */
             number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
             /** Queries Hash */
             queries_hash?: string | null;
             /** Queries Key */
@@ -42080,6 +42091,10 @@ export interface components {
             note?: string | null;
             /** Number */
             number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
             /** Queries Hash */
             queries_hash?: string | null;
             /** Queries Key */
@@ -63018,6 +63033,10 @@ export interface components {
             offset: number;
             /** Page Id */
             page_id: string;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
             /** Reader Url */
             reader_url?: string | null;
             /** Representation */
@@ -63049,6 +63068,10 @@ export interface components {
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -63093,6 +63116,10 @@ export interface components {
              * @default 0
              */
             position: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
             /** Published Version */
             published_version?: number | null;
             /** Reader Url */
@@ -63192,6 +63219,10 @@ export interface components {
             markdown_source?: string | null;
             /** Note */
             note?: string | null;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -63234,6 +63265,10 @@ export interface components {
             note?: string | null;
             /** Number */
             number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
             /** Reader Url */
             reader_url?: string | null;
             /**
@@ -76441,6 +76476,13 @@ export interface components {
             markdown_source?: string | null;
             /** Note */
             note?: string | null;
+            /**
+             * Properties
+             * @description Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.
+             */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Queries
              * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.

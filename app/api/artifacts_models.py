@@ -398,6 +398,7 @@ class ArtifactVersion(_Imported):
     summary: str | None = None
     keywords: list[str] | None = None
     summary_source: str | None = None
+    properties: dict[str, Any] = Field(default_factory=dict)
     code_review_state: str | None = None
     code_review_findings: list[dict[str, Any]] | None = None
     code_review_reviewer: str | None = None

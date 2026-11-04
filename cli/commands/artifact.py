@@ -29,6 +29,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
@@ -421,6 +422,7 @@ def _submit_version(
     summary: str | None = None,
     summary_file: Path | None = None,
     keywords: str | None = None,
+    properties_file: Path | None = None,
     require_head: bool = True,
     content_system: str | None = None,
     clear_content_system: bool = False,
@@ -463,6 +465,9 @@ def _submit_version(
     if a is not None:
         body["actions"] = a
     _add_summary(body, summary, summary_file, keywords)
+    properties = read_properties_file(properties_file)
+    if properties is not None:
+        body["properties"] = properties
     resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
     if resp.status_code != 201:
         _fail(resp, ref=artifact_id)
@@ -541,6 +546,13 @@ def update(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    properties_file: Path | None = typer.Option(
+        None,
+        "--properties-file",
+        exists=True,
+        dir_okay=False,
+        help="JSON object of properties for this revision. Left out keeps the base revision's; {} clears them.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new version of an artifact (Editors only).
@@ -562,6 +574,7 @@ def update(
         summary=summary,
         summary_file=summary_file,
         keywords=keywords,
+        properties_file=properties_file,
         require_head=require_head,
         content_system=content_system,
         clear_content_system=clear_content_system,
@@ -2912,7 +2925,8 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 __all__ = ["artifact_app"]
 
-from cli.commands.artifact_space import pinned_head_notice, space_app as _space_app
+from cli.commands.artifact_space import pinned_head_notice
+from cli.commands.artifact_space import space_app as _space_app
 
 artifact_app.add_typer(_space_app, name="space", rich_help_panel=_SECTION_FIND)
 

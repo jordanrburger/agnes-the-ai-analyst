@@ -39,6 +39,7 @@ from src.artifacts.import_context import (
 )
 from src.artifacts.pages import home_page_id
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
+from src.artifacts.properties import validate_properties
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.artifacts.transfer import HOME_PAGE_ID, ArchiveInvalid, FileRef, Manifest, TransferLimits
 from src.repositories import artifact_pages_repo
@@ -390,6 +391,7 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, Svc._check_note, revision.note)
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
+        _guard(where, validate_properties, revision.properties)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
     per_page: dict[str, int] = {}
@@ -404,6 +406,7 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, Svc._check_note, revision.note)
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
+        _guard(where, validate_properties, revision.properties)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":
@@ -920,6 +923,7 @@ class _Replay:
                 queries=None,
                 summary=summary,
                 keywords=normalize_keywords(version.keywords, allow_generic=True),
+                properties=dict(version.properties),
                 state="live",
                 import_ctx=self.ctx,
                 imported=imported,
@@ -980,6 +984,7 @@ class _Replay:
                     create_page=create,
                     summary=normalize_summary(pv.summary),
                     keywords=normalize_keywords(pv.keywords, allow_generic=True),
+                    properties=dict(pv.properties),
                     import_ctx=self.ctx,
                     imported=ImportedPageVersion(
                         original_page_id=page.id,
