@@ -44,8 +44,12 @@ Claims a caller may read, dated the same and most recent, that give different va
 _Avoid_: Contradiction, conflict (unqualified)
 
 **Claim**:
-One Document asserting one thing about one Entity or Relationship, carried with the Quote that says it and the Document's date. The unit of evidence everything else in the graph is derived from.
+One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
+
+**Source Record**:
+A table, metric, artifact, skill, plugin, agent, memory item or entity-list row that a Claim cites instead of a Document. On every read, that object's own access rule decides whether the caller may use the Claim.
+_Avoid_: Anchor, source document, record (unqualified)
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.

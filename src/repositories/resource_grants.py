@@ -40,6 +40,7 @@ import duckdb
 
 from src.grant_access_levels import READ as READ_LEVEL
 from src.grant_access_levels import validate as validate_access_level
+from src.source_anchors import refuse_anchor_grant
 from src.repository_errors import RequiresPostgresBackend
 
 

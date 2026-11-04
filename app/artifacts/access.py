@@ -214,6 +214,19 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
     return levels
 
 
+def readable_artifact_ids(user: Any) -> frozenset[str] | None:
+    from src.repositories import artifacts_repo
+
+    restricted = restricted_principal_scope(user)
+    if restricted is not None:
+        ids, agent_id = restricted
+        return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, human_id(user)))
+    if admin_sees_every_artifact(user):
+        return None
+    uid = human_id(user)
+    return frozenset(artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid)))
+
+
 def admin_sees_every_artifact(user: Any) -> bool:
     from app.auth.super_admin import admin_reaches_private_content
 

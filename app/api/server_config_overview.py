@@ -11,6 +11,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.server_config_layout import AREAS, FIELDS
+from app.switches import switch_value
+from src.sharepoint_access import read_model
+from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
 Severity = Literal["bad", "warn"]
 AreaState = Literal["ok", "warn", "bad", "off"]
@@ -500,6 +503,17 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 action="Restrict to your domain",
                 area="access",
                 target="auth.allowed_domain",
+            )
+        )
+    if switch_value("graph_source_anchors") and read_model.current() == "document":
+        attention.append(
+            AttentionItem(
+                id="source_anchors_document_mode",
+                severity="warn",
+                text=DOCUMENT_MODE_REFUSAL,
+                action="Review the setting",
+                area="knowledge",
+                target="graph.source_anchors",
             )
         )
     if not ai_ready:

@@ -98,6 +98,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.source_anchors import is_anchor_collection
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 
@@ -1663,10 +1664,15 @@ def _live_agent(resource_id: str) -> dict | None:
     return row if row and not row.get("deleted_at") else None
 
 
+def _grantable_corpus_file(resource_id: str) -> dict | None:
+    row = corpus_files_repo().get(resource_id)
+    return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
+
+
 _RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
     ResourceType.AGENT: _live_agent,
     ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
-    ResourceType.CORPUS_FILE: lambda resource_id: corpus_files_repo().get(resource_id),
+    ResourceType.CORPUS_FILE: _grantable_corpus_file,
     ResourceType.STORE_ENTITY: lambda resource_id: store_entities_repo().get(resource_id),
     ResourceType.MCP_SOURCE: lambda resource_id: mcp_sources_repo().get(resource_id),
     ResourceType.KNOWLEDGE_DIGEST: lambda resource_id: knowledge_digests_repo().get(resource_id),

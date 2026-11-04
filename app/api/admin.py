@@ -7203,6 +7203,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rule."
             ),
         },
+        "source_anchors": {
+            "kind": "bool",
+            "default": _flag_default("graph", "source_anchors", False),
+            "hint": (
+                "Graph claims evidenced by a Source Record (an artifact or a table): on every read the source's "
+                "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
+                "and any already written are hidden from everyone, admins included."
+            ),
+        },
         "library_read_timeout_s": {
             "kind": "int",
             "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
@@ -11025,6 +11034,15 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
+def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from src.sharepoint_access import read_model
+    from src.source_anchors import DOCUMENT_MODE_REFUSAL
+
+    patch = sections.get("graph")
+    turned_on = isinstance(patch, dict) and bool(patch.get("source_anchors"))
+    return [f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}"] if turned_on and read_model.current() == "document" else []
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -11340,7 +11358,7 @@ def update_server_config(
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
         # stored value is not one, which a client's own diff cannot tell.
         "danger_fields": danger_fields,
-        "warnings": _model_id_warnings(request.sections),
+        "warnings": [*_model_id_warnings(request.sections), *_source_anchor_warnings(request.sections)],
     }
 
 

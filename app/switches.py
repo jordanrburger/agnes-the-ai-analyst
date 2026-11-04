@@ -3950,6 +3950,25 @@ SWITCHES: tuple[Switch, ...] = (
             "before. Read on every upload."
         ),
     ),
+    Switch(
+        name="graph_source_anchors",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-04",
+        config_keys=("graph", "source_anchors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Graph claims evidenced by a Source Record (an artifact or a table) instead of a Document: on every "
+            "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
+            "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
+            "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

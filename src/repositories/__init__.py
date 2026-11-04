@@ -169,6 +169,7 @@ __all__ = [
     "ontology_drafts_repo",
     "share_requests_repo",
     "graph_ingest_runs_repo",
+    "source_anchors_repo",
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
@@ -753,6 +754,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # transaction.
     "graph_ingest_runs": {
         PG: ("src.repositories.graph_ingest_runs_pg", "GraphIngestRunsPgRepository"),
+    },
+    "source_anchors": {
+        PG: ("src.repositories.source_anchors_pg", "SourceAnchorsPgRepository"),
     },
     # The admin override for the fact-extraction prompt — PG-only, A3
     # ratchet: no DuckDB backend. Storage is a row in the SHARED
@@ -1827,6 +1831,13 @@ def graph_ingest_runs_repo() -> Any:
     §7.2/§13.2 source card). PG-only — raises ``RequiresPostgresBackend``
     on a DuckDB-backed instance."""
     return _build("graph_ingest_runs")
+
+
+def source_anchors_repo() -> Any:
+    """Hidden evidence rows a graph Claim cites when its source is a Source
+    Record rather than a Document. PG-only — raises
+    ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
+    return _build("source_anchors")
 
 
 def facts_prompt_repo() -> Any:

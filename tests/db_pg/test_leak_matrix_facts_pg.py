@@ -27,6 +27,10 @@ class _Adapter:
             return resp.status_code, resp.text
 
 
+def _bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
 def _persona(name, token, *, expect_collections=()):
     from leak_matrix import Persona
 
@@ -197,3 +201,135 @@ def test_a_disabled_graph_is_a_gap_when_subjects_are_declared_and_a_skip_otherwi
     sweep_persona(gm["client"], bare, [], findings, fact_subjects=[])
     assert not _graph_findings(findings)
     assert any("/api/graph" in s and "disabled" in s for s in bare.skipped), bare.skipped
+
+
+@pytest.fixture
+def anchored_matrix(state_backend, seeded_app_both, tmp_path, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    import os
+
+    from app.instance_config import reset_cache
+    from src.repositories import artifacts_repo, graph_repo, source_anchors_repo
+    from tests.artifacts.fakes import FakeObjectStore
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    overlay = state / "instance.yaml"
+    original = overlay.read_text() if overlay.exists() else None
+    overlay.write_text("graph:\n  enabled: true\n  source_anchors: true\nartifacts:\n  enabled: true\n")
+    reset_cache()
+
+    created = artifacts_repo().create(
+        owner_user_id="admin1",
+        title="Board pack",
+        visibility="private",
+        instance_audience="everyone",
+        reader_menu=False,
+    )
+    artifact_id = created if isinstance(created, str) else created["id"]
+    repo = graph_repo()
+    anchors = source_anchors_repo()
+    anchor = anchors.ensure_source_anchor(kind="artifact", source_id=artifact_id, name="Board pack", source_hash="h1")
+    subject_id = anchors.ensure_source_node(
+        kind="artifact", source_id=artifact_id, name="Board pack", corpus_file_id=anchor["corpus_file_id"]
+    )
+    repo.add_claim(
+        fact_id=subject_id,
+        corpus_file_id=anchor["corpus_file_id"],
+        corpus_id=anchor["corpus_id"],
+        file_sha256="h1",
+        quote=CANARY,
+    )
+    yield {
+        "client": _Adapter(seeded_app_both["client"]),
+        "http": seeded_app_both["client"],
+        "admin_token": seeded_app_both["admin_token"],
+        "analyst_token": seeded_app_both["analyst_token"],
+        "artifact_id": artifact_id,
+        "subject_id": subject_id,
+        "anchor": anchor,
+    }
+    if original is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(original)
+    reset_cache()
+
+
+def _share_artifact(artifact_id: str, grants: dict) -> None:
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    with get_engine().begin() as conn:
+        artifacts_repo().replace_user_grants(conn, artifact_id, grants, actor_id="admin1")
+
+
+def _parity_sweep(am, persona, *, visible_to=()):
+    from leak_matrix import sweep_persona
+
+    findings: list = []
+    entry = {
+        "id": am["subject_id"],
+        "visible_to": list(visible_to),
+        "source": {"kind": "artifact", "id": am["artifact_id"]},
+    }
+    sweep_persona(am["client"], persona, [], findings, fact_subjects=[entry])
+    return [f for f in findings if "source parity" in f.surface]
+
+
+def test_source_parity_holds_before_and_after_an_unshare(anchored_matrix):
+    am = anchored_matrix
+    analyst = _persona("analyst", am["analyst_token"])
+    assert _parity_sweep(am, analyst) == []
+
+    _share_artifact(am["artifact_id"], {"analyst1": "read"})
+    r = am["http"].get(f"/api/artifacts/{am['artifact_id']}", headers=_bearer(am["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert _parity_sweep(am, _persona("analyst", am["analyst_token"]), visible_to=["analyst"]) == []
+    claims = am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=_bearer(am["analyst_token"]))
+    assert [c["quote"] for c in claims.json()["claims"]] == [CANARY]
+
+    _share_artifact(am["artifact_id"], {})
+    assert _parity_sweep(am, _persona("analyst", am["analyst_token"])) == []
+    claims = am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=_bearer(am["analyst_token"]))
+    assert claims.status_code == 404
+
+
+def test_source_parity_reports_a_subject_readable_past_its_source(anchored_matrix, monkeypatch):
+    from leak_matrix import LEAK
+
+    am = anchored_matrix
+    _share_artifact(am["artifact_id"], {"analyst1": "read"})
+    real_call = am["client"].call
+
+    def source_refused(method, path, token, body=None):
+        if path.startswith("/api/artifacts/"):
+            return 403, {}
+        return real_call(method, path, token, body)
+
+    monkeypatch.setattr(am["client"], "call", source_refused)
+    findings = _parity_sweep(am, _persona("analyst", am["analyst_token"]), visible_to=["analyst"])
+    assert [f.severity for f in findings] == [LEAK], [f.line() for f in findings]
+
+
+def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
+    am = anchored_matrix
+    corpus_id = am["anchor"]["corpus_id"]
+    file_id = am["anchor"]["corpus_file_id"]
+    headers = _bearer(am["admin_token"])
+    listed = am["http"].get("/api/collections", headers=headers).json()
+    rows = listed if isinstance(listed, list) else listed.get("collections", listed.get("items", []))
+    assert corpus_id not in {row["id"] for row in rows}
+    assert am["http"].get(f"/api/collections/{corpus_id}/files", headers=headers).status_code == 404
+    assert am["http"].delete(f"/api/collections/{corpus_id}/files/{file_id}", headers=headers).status_code == 404
+    assert am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=headers).status_code == 200
+
+    for resource_type, resource_id in (("collection", corpus_id), ("corpus_file", file_id)):
+        response = am["http"].post(
+            "/api/admin/grants",
+            headers=headers,
+            json={"group_id": "does-not-matter", "resource_type": resource_type, "resource_id": resource_id},
+        )
+        assert response.status_code in (404, 422), (resource_type, response.status_code, response.text)
