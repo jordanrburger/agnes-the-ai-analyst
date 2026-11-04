@@ -127,10 +127,14 @@ def test_round_trip_keeps_assets_refs_and_reading_files_identical(state_backend,
     assert _one("SELECT count(*) FROM artifact_assets WHERE artifact_id = :a AND state = 'ready'", a=new) == 4
 
     second = _members(_export(c, importer, new))
+    renamed = (".agnes/history/ap_",)
     for name in set(members) | set(second):
-        if name in (".agnes/manifest.json", "README.md"):
+        if name in (".agnes/manifest.json", "README.md") or name.startswith(renamed):
             continue
         assert members.get(name) == second.get(name), name
+    assert sorted(b for n, b in members.items() if n.startswith(renamed)) == sorted(
+        b for n, b in second.items() if n.startswith(renamed)
+    )
 
 
 def test_history_scope_carries_an_asset_only_an_old_revision_uses_and_current_does_not(
