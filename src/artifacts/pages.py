@@ -705,6 +705,7 @@ class ArtifactPagesService:
         if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
             raise ImportMismatch(f"page version {imported.original_number} no longer matches the archive checksum")
         revision_links = prepare(source_bytes)
+        revision_assets = asset_refs.prepare(artifact_id, document.html)
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
             if create_page:
@@ -771,6 +772,7 @@ class ArtifactPagesService:
                 ):
                     raise StorageFailed("Page reservation was lost during the import")
                 record(conn, artifact_id, page_id, number, revision_links)
+                asset_refs.record(conn, artifact_id, page_id, number, revision_assets)
                 ctx.record(conn, ["page_versions", f"{imported.original_page_id}:{imported.original_number}"], number)
         except ImportAborted:
             raise

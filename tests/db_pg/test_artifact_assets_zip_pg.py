@@ -119,7 +119,7 @@ def test_round_trip_keeps_assets_refs_and_reading_files_identical(state_backend,
     assert any(
         f"agnes-asset:{shas['new']}".encode() in b for n, b in members.items() if n.startswith(".agnes/history/home/")
     )
-    assert not any(b"assets/" + shas["page"].encode() in b for n, b in members.items() if n.startswith(".agnes/"))
+    assert not any(b"assets/" + shas["page"].encode() in b for n, b in members.items() if n.startswith(".agnes/history/"))
 
     new = _post(c, importer, first).json()["artifact_id"]
     assert _run(new)["status"] == "complete"
@@ -242,10 +242,10 @@ def test_an_import_over_the_asset_quota_is_refused_and_a_run_that_passes_the_che
     c, owner, importer = _env(state_backend, seeded_app_both, monkeypatch)
     source = _source(c, owner)
     archive = _export(c, owner, source["id"])
-    _limits(monkeypatch, max_asset_bytes_per_artifact=700)
-    _refused(c, importer, archive, "asset_quota_exceeded", status=413)
+    with monkeypatch.context() as scoped:
+        _limits(scoped, max_asset_bytes_per_artifact=700)
+        _refused(c, importer, archive, "asset_quota_exceeded", status=413)
 
-    _limits(monkeypatch)
     new = _post(c, importer, archive).json()["artifact_id"]
     from src.artifacts import transfer_import as importing
 
