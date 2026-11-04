@@ -104,14 +104,21 @@ type HeadingTag = 'h2' | 'h3' | 'h4'
 function heading(Tag: HeadingTag) {
   return function ProseHeadingElement({ id, children }: { id?: string; children?: ReactNode }) {
     return (
-      <Tag id={id} className="prose-view__heading">
+      <Tag
+        id={id}
+        className="prose-view__heading"
+        aria-labelledby={id ? `${id}__title` : undefined}
+      >
+        {id ? <span id={`${id}__title`}>{children}</span> : children}
         {id ? (
-          <a className="prose-view__anchor" href={`#${id}`}>
-            {children}
+          <a
+            className="prose-view__anchor"
+            href={`#${id}`}
+            aria-label={`Link to ${textOf(children)}`}
+          >
+            #
           </a>
-        ) : (
-          children
-        )}
+        ) : null}
       </Tag>
     )
   }

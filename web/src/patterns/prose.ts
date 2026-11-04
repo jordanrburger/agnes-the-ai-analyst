@@ -73,7 +73,7 @@ export function outlineOf(
     headings.push({
       level,
       line,
-      id: next(raw, headings.length === 0 ? firstId : undefined),
+      id: next(headingLabel(raw), headings.length === 0 ? firstId : undefined),
       text: headingLabel(raw),
     })
   }
