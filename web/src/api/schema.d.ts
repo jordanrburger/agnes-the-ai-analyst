@@ -38528,16 +38528,26 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** AgentResponseFailureDetail */
+        AgentResponseFailureDetail: {
+            /** Cap */
+            cap?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Sessions */
+            sessions?: string[] | null;
+        };
         /** AgentResponseFailureOut */
         AgentResponseFailureOut: {
             /** Code */
             code?: string | null;
-            /** Detail */
-            detail?: {
-                [key: string]: unknown;
-            } | null;
-            /** Hint */
-            hint?: string | null;
+            detail?: components["schemas"]["AgentResponseFailureDetail"] | null;
             /** Message */
             message?: string | null;
             /** Session Id */

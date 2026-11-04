@@ -287,13 +287,21 @@ class AgentResponseRequest(BaseModel):
         return v
 
 
-class AgentResponseFailureOut(BaseModel):
+class AgentResponseFailureDetail(BaseModel):
     code: str | None = None
     message: str | None = None
     hint: str | None = None
+    open: int | None = None
+    cap: int | None = None
+    sessions: list[str] | None = None
+
+
+class AgentResponseFailureOut(BaseModel):
+    code: str | None = None
+    message: str | None = None
     session_id: str | None = None
     usage: dict[str, Any] | None = None
-    detail: dict[str, Any] | None = None
+    detail: AgentResponseFailureDetail | None = None
 
 
 def _clamp_timeout(raw: int) -> int:
