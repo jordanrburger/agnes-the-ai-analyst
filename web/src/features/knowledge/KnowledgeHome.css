@@ -880,6 +880,10 @@
   padding: 4px;
 }
 
+.kreview__list > .list-row[class] {
+  margin-inline: 0;
+}
+
 .knowledge-issue__mark[data-why='question'] {
   background: var(--ds-accent-info-bg, var(--ds-surface-sunken));
   color: var(--ds-accent-info-ink);
