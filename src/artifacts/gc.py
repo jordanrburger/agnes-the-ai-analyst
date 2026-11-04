@@ -126,7 +126,8 @@ def sweep_orphan_asset_objects(*, assets: Any, store: ObjectStore, limit: int, n
                 continue
             try:
                 modified = store.last_modified(key)
-            except Exception:  # noqa: BLE001 - an unreadable age keeps the object
+            except Exception as exc:  # noqa: BLE001 - an unreadable age keeps the object
+                logger.warning("artifacts-asset-gc: could not read the age of %s: %s", key, exc)
                 continue
             if modified is None or (now - modified).total_seconds() < ORPHAN_ASSET_MIN_AGE_S:
                 continue
