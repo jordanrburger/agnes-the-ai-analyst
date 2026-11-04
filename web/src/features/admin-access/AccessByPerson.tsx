@@ -16,7 +16,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { adminUserDetailApi } from '../admin-user-detail/api'
-import { adminUsersApi } from '../admin-users/api'
+import { PAGE_SIZE, adminUsersApi } from '../admin-users/api'
 import type { AdminUser } from '../admin-users/types'
 import { OVERVIEW_KEY, accessApi } from './api'
 import { ACCESS_HEADER } from './header'
@@ -31,6 +31,10 @@ export interface AccessByPersonProps {
   open: string | undefined
   term: string
   onSearch: (next: { person?: string; q?: string }, push?: boolean) => void
+}
+
+function ownGroups(user: AdminUser): number {
+  return user.groups.filter((g) => g.name !== 'Everyone').length
 }
 
 function groupsLine(user: AdminUser): string {
@@ -106,6 +110,14 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
         }}
       />
       <div className="split-view__rows">
+        {narrow && single.isError && (
+          <Note tone="warn">That person has no account here any more.</Note>
+        )}
+        {rows.length >= PAGE_SIZE && (
+          <p className="index-cell-muted tw:px-0 tw:pb-2">
+            Showing the first {PAGE_SIZE}. Search to find anyone else.
+          </p>
+        )}
         {people.isPending ? (
           <StateView state="loading" message="Loading people" />
         ) : people.isError ? (
@@ -137,6 +149,11 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
     </div>
   )
 
+  const openedId = narrow ? open : undefined
+  useEffect(() => {
+    if (openedId) window.scrollTo?.({ top: 0 })
+  }, [openedId])
+
   const isSelf = selected?.id === selfId
   const canViewAs = selected !== undefined && !isSelf && selected.active !== false
   const items = reach.data?.items ?? []
@@ -153,10 +170,17 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
         eyebrow: 'Person',
         title: personName(user),
         subtitle: personName(user) !== user.email ? user.email : undefined,
-        back: narrow ? { href: '/admin/access/people', label: 'Access' } : undefined,
+        back: narrow
+          ? {
+              href: term
+                ? `/admin/access/people?q=${encodeURIComponent(term)}`
+                : '/admin/access/people',
+              label: 'People',
+            }
+          : undefined,
         badges: <PersonStatus user={user} />,
         facts: [
-          { label: 'Groups', value: String(user.groups.length) },
+          { label: 'Groups', value: String(ownGroups(user)) },
           { label: 'Can use', value: reach.data ? String(live) : '…' },
         ],
         primaryAction: canViewAs ? (
@@ -164,7 +188,9 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
             action={{
               label: viewAs.isPending ? 'Opening…' : 'View as them',
               hint: 'Opens Agnes read-only as this person. You cannot change anything until you exit.',
-              onClick: () => viewAs.mutate(user),
+              onClick: () => {
+                if (!viewAs.isPending) viewAs.mutate(user)
+              },
             }}
           />
         ) : undefined,
@@ -195,7 +221,10 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
         {
           id: 'groups',
           title: 'Groups',
-          meta: `${pluralize(user.groups.length, 'group', 'groups')}. Everything below comes through one of them.`,
+          meta:
+            ownGroups(user) > 0
+              ? `${pluralize(ownGroups(user), 'group', 'groups')} besides Everyone. Everything below comes through one of them.`
+              : 'Only Everyone, the group every account is in.',
           body: <GroupChips user={user} />,
         },
         {
@@ -210,7 +239,18 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
     />
   ) : null
 
-  const paneOnly = narrow && Boolean(open)
+  const emptyPane = single.isError ? (
+    <StateView
+      state="not_found"
+      message="This person has no account here any more. Pick someone from the list."
+    />
+  ) : people.isPending || single.isFetching ? (
+    <StateView state="loading" message="Loading person" />
+  ) : (
+    <StateView state="empty" message="Pick a person to see their groups and what they can use." />
+  )
+
+  const paneOnly = narrow && selected !== undefined
   return (
     <div className="index-page">
       {paneOnly ? null : (
@@ -224,21 +264,7 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
         paneKey={selected?.id}
         list={list}
         pane={open || !narrow ? pane : null}
-        empty={
-          single.isError ? (
-            <StateView
-              state="not_found"
-              message="This person has no account here any more. Pick someone from the list."
-            />
-          ) : people.isPending || single.isFetching ? (
-            <StateView state="loading" message="Loading person" />
-          ) : (
-            <StateView
-              state="empty"
-              message="Pick a person to see their groups and what they can use."
-            />
-          )
-        }
+        empty={emptyPane}
       />
     </div>
   )

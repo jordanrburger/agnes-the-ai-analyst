@@ -44,6 +44,10 @@ html[data-look="next"][data-theme="dark"] {
         --split-view-height: calc(100dvh - var(--shell-gap) - var(--view-as-offset));
     }
 
+    html[data-look="next"][data-ui-layout="rail"] body.chat-page-body:has(.view-as-banner) .container {
+        height: calc(100dvh - var(--shell-gap) - var(--view-as-offset));
+    }
+
     html[data-look="next"] body:has(.view-as-banner) .shell-frame--panel,
     html[data-look="next"] body:has(.view-as-banner) .shell-frame--edge {
         top: calc(var(--shell-gap) + var(--view-as-offset));
