@@ -5,12 +5,6 @@ name: Release infra module
 # whole repository. Wraps scripts/release-infra-module.sh — the script stays
 # runnable locally, and this only supplies a runner and a push credential.
 #
-# Needs INFRA_TAG_PUSH_TOKEN (a fine-grained PAT or GitHub App token with
-# Contents:write AND Actions:write on this repo) rather than GITHUB_TOKEN:
-# GitHub starts no workflow run from an event a GITHUB_TOKEN created, which
-# covers both the tag push and the dispatch below. Without the secret this
-# refuses and points at the local script, which needs nothing.
-#
 # The published tree holds only the module, so it carries no .github/workflows
 # and the tag push therefore fires nothing by itself (verified: the same tag on
 # a main commit does fire). Propagation is dispatched by name instead.
@@ -38,6 +32,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     concurrency:
       group: release-infra-module-${{ inputs.tag }}
       cancel-in-progress: false
@@ -47,21 +44,9 @@ jobs:
           fetch-depth: 0 # the reachability guard needs main's history
           persist-credentials: false
 
-      - name: Guard — push credential
-        env:
-          TOKEN_SET: ${{ secrets.INFRA_TAG_PUSH_TOKEN != '' }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          set -euo pipefail
-          if [ "$DRY_RUN" = "true" ] || [ "$TOKEN_SET" = "true" ]; then
-            exit 0
-          fi
-          echo "::error::INFRA_TAG_PUSH_TOKEN is not set. Either add it (fine-grained PAT with Contents:write on this repo) or publish from a clone: scripts/release-infra-module.sh ${{ inputs.tag }}"
-          exit 1
-
       - name: Authenticate git
         env:
-          TOKEN: ${{ secrets.INFRA_TAG_PUSH_TOKEN || github.token }}
+          TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
@@ -93,7 +78,7 @@ jobs:
       - name: Dispatch tag propagation
         if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ secrets.INFRA_TAG_PUSH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail

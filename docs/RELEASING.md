@@ -1526,11 +1526,9 @@ starts no workflow run at all. Propagation is therefore asked for by name:
 dispatches it after the push, and the script does the same when `gh` is
 available (otherwise it prints the command).
 
-The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
-PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
-would work for neither half: GitHub starts no workflow run from an event a
-`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
-the secret the workflow refuses and the local script remains the way to publish.
+The workflow runs on the built-in `GITHUB_TOKEN` and needs no secret: GitHub starts
+no run from a tag that token pushes, but it does start one from its
+`workflow_dispatch`, which is what the propagation uses.
 
 ### Replacing a VM after a startup-script change
 
