@@ -5598,6 +5598,22 @@ released only when the copy is discarded; `gc_assets` also prunes refs whose cop
 yet. Stored source and stored HTML keep markers, as do `/raw`, `/source`, the Markdown exports and the API source; an
 agent read lists the markers it finds with how to look each one up (`assets` and `assets_note`).
 
+Inline media conversion (`src/artifacts/media_conversion.py`, scanners in `src/artifacts/media_scan.py`) is one explicit,
+per-page operation: `POST .../pages/{page}/convert-media`. It publishes one new revision or nothing. The scanners return
+exact value spans of media positions only (Markdown image destinations after the Markdown tokenizer confirms they render
+as images, and `img/src`, `video/src`, `video/poster`, `audio/src`, `source/src` in HTML read by a tokenizer of its own so
+the result does not depend on the Python version); script, style, textarea, title and comment text, `a/href`, duplicate
+or malformed attributes and reference definitions are skipped with a reason, and the new text is the old text with only
+those spans replaced. A Markdown page patches its source and renders through the normal publish; an HTML page keeps
+`source_type` and its bytes outside the spans, and its Markdown companion is patched only where a payload's hash is
+referenced by the resulting HTML. The plan (positions, decoded sizes and hashes, the replacement ceiling, the distinct
+reference ceiling of the result and an advisory quota check) runs before any upload; payloads are then decoded one at a
+time into an `AssetSpool` and stored with the ordinary upload path. An upload failure publishes nothing and leaves the
+uploaded assets stored under their lease. `base_version` must be the newest revision. The result counts are written to
+`artifact_media_conversions` in the finalize transaction of the revision, keyed by page and publish token, so a retry
+after a lost response returns the original answer. Earlier revisions keep their inline media; comment anchors resolve as
+they do for any new revision, with no promise beyond that.
+
 `GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
 revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
 `/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs gets a literal byte substitution as it streams: each
@@ -6919,6 +6935,8 @@ the table below except the form response cap, are set in
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
+| inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
+| inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |

@@ -15158,6 +15158,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert Media
+         * @description Move the inline base64 images and media of one page into stored assets and publish one new revision.
+         *
+         *     Editor access or an agent content grant. `base_version` must be the newest revision of the page
+         *     (`409 base_not_head` otherwise). Only PNG, JPEG, GIF and WebP images, MP4 and WebM video and MP3 and Ogg
+         *     audio in `img`, `video`, `audio` and `source` attributes and Markdown images are converted; everything
+         *     else stays inline and is counted in `skipped`. The conversion is all or nothing: a page with more than
+         *     `artifacts.limits.max_media_conversions_per_call` media, or whose result would pass the asset limits, is
+         *     refused before anything is uploaded. Nothing to convert answers `200` with `published_version: null`.
+         *     Retrying the same `idempotency_key` returns the original counts. Answers `404
+         *     artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        post: operations["convert_media_api_artifacts__artifact_id__pages__page_id__convert_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/pages/{page_id}/links": {
         parameters: {
             query?: never;
@@ -59160,6 +59189,47 @@ export interface components {
             slots: components["schemas"]["BuilderSlotOut"][];
             /** Suggestions */
             suggestions: string[];
+        };
+        /** MediaConvert */
+        MediaConvert: {
+            /** Base Version */
+            base_version: number;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Note */
+            note?: string | null;
+        };
+        /** MediaConverted */
+        MediaConverted: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id: string;
+            /** Converted */
+            converted: number;
+            /** Head Pinned */
+            head_pinned: boolean;
+            /** Head Version */
+            head_version?: number | null;
+            /** Inline Bytes Removed */
+            inline_bytes_removed: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "home" | "page";
+            /** Page Id */
+            page_id: string;
+            /** Published Version */
+            published_version?: number | null;
+            /** Replayed */
+            replayed: boolean;
+            /** Skipped */
+            skipped: {
+                [key: string]: number;
+            };
+            /** Uploaded */
+            uploaded: number;
         };
         /** MediaUpload */
         MediaUpload: {
@@ -110688,6 +110758,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageContent"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_media_api_artifacts__artifact_id__pages__page_id__convert_media_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaConvert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaConverted"];
                 };
             };
             /** @description Not authenticated */

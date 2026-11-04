@@ -361,6 +361,46 @@ def section_update(
     pinned_head_notice(result, artifact_id, result.get("published_version"))
 
 
+@page_app.command("convert-media")
+def convert_media(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    base_version: int = typer.Option(
+        ..., min=1, help="The newest revision of the page, which the conversion is based on."
+    ),
+    idempotency_key: str | None = typer.Option(
+        None, help="Reuse the same key to retry safely; a fresh one is generated and printed when left out."
+    ),
+    note: str | None = typer.Option(None),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Move the inline base64 images and media of a page into stored assets, as one new revision."""
+    import uuid
+
+    key = idempotency_key or uuid.uuid4().hex
+    if idempotency_key is None:
+        typer.echo(f"idempotency key: {key}", err=True)
+    body = {"base_version": base_version, "idempotency_key": key, **({"note": note} if note is not None else {})}
+    response = api_post(f"/api/artifacts/{artifact_id}/pages/{page_id}/convert-media", json=body)
+    _check(response, artifact_id)
+    result = response.json()
+    if as_json:
+        typer.echo(json.dumps({**result, "source": "server"}, indent=2, default=str))
+        return
+    if result["published_version"] is None:
+        typer.echo("Nothing to convert; no revision was published.")
+    else:
+        replayed = " (replayed)" if result["replayed"] else ""
+        typer.echo(
+            f"Published revision {result['published_version']}{replayed}: converted {result['converted']}, "
+            f"uploaded {result['uploaded']}, removed {result['inline_bytes_removed']} bytes of inline media."
+        )
+    for reason, count in sorted(result["skipped"].items()):
+        typer.echo(f"skipped {reason}: {count}")
+    typer.echo("source: server")
+    pinned_head_notice(result, artifact_id, result.get("published_version"))
+
+
 @page_app.command("trash")
 def trash(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
     """Move a subpage to the bin without deleting its history."""

@@ -1637,6 +1637,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
         "max_sections_per_revision",
+        "max_media_conversions_per_call",
+        "max_concurrent_media_conversions",
     }
 )
 
@@ -1660,6 +1662,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
     "max_sections_per_revision": (1, 20000),
+    "max_media_conversions_per_call": (1, 200),
+    "max_concurrent_media_conversions": (1, 16),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3646,6 +3650,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
+        "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3721,6 +3726,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
         ("limits", "max_sections_per_revision"),
+        ("limits", "max_media_conversions_per_call"),
+        ("limits", "max_concurrent_media_conversions"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -6236,6 +6243,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most sections (headings) one Markdown page revision is outlined with (1 to 20000). A "
                         "page over it cannot be edited by section. Read per call."
+                    ),
+                },
+                "max_media_conversions_per_call": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most inline images or media one page conversion replaces in a single call (1 to 200). A "
+                        "page with more is refused before anything is uploaded. Read per call."
+                    ),
+                },
+                "max_concurrent_media_conversions": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "How many inline media conversions one server process runs at once (1 to 16). More answer "
+                        "429. Read per call."
                     ),
                 },
                 "max_rows_per_query": {

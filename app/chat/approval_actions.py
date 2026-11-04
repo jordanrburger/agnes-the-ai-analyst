@@ -1540,6 +1540,18 @@ def _section_replace(ctx: _Ctx) -> None:
     ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
 
 
+def _convert_media(ctx: _Ctx) -> None:
+    _page_target(ctx, "move the inline media of a page into stored assets")
+    ctx.get("idempotency_key")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    ctx.note(
+        "Inline images and media are stored as assets and the page is published as one new revision. "
+        "Earlier revisions keep their inline media, so storage grows first. A stale base version is refused."
+    )
+
+
 def _page_trash(ctx: _Ctx) -> None:
     _page_target(ctx, "move a page to the trash")
     ctx.note(
@@ -1649,6 +1661,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_create": ("Create an artifact page", _page_create),
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
+    "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
     "artifact_asset_delete": ("Delete an unused asset", _asset_delete),
