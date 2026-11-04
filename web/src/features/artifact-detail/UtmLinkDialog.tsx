@@ -7,7 +7,7 @@ const LABELS: Record<UtmField, string> = {
   source: 'Source',
   medium: 'Medium',
   campaign: 'Campaign',
-  content: 'Content (recipient)',
+  content: 'Content',
   term: 'Term',
 }
 
