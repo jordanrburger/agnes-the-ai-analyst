@@ -76,7 +76,10 @@ const QUESTIONS: [RegExp, string[]][] = [
       'chat.rate_messages_per_hour',
     ],
   ],
-  [/\b(subprocessors?|gateways?|residency|another ai|second ai)\b/i, ['ai.providers']],
+  [
+    /\b(subprocessors?|residency|(another|second|extra|more) (ai |llm )?(providers?|gateways?|compan(y|ies))|(another|second) ai)\b/i,
+    ['ai.providers'],
+  ],
   [/\b(ai|model|claude|gpt|llm)\b/i, ['ai.provider', 'ai.model', 'ai.api_key']],
   [
     /\b(logo|brand|name|colou?r|theme)\b/i,
