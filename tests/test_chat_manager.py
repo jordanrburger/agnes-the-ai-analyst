@@ -8933,7 +8933,7 @@ def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("mode", ["fresh", "resumed", "claude", "api", "unknown", "busy"])
+@pytest.mark.parametrize("mode", ["fresh", "resumed", "claude", "api", "unknown", "refused", "stale_ref", "busy"])
 def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copilot(manager, monkeypatch, mode):
     import app.chat.manager as manager_mod
 
@@ -8956,6 +8956,11 @@ def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copi
                 live.copilot_preparation_allowed = False
             if mode == "busy":
                 live.turns_undone.append("accepted-question")
+            if mode == "refused":
+                monkeypatch.setattr(manager._repo, "confirm_runner_protocol", lambda *args, **kwargs: False)
+            if mode == "stale_ref":
+                manager._repo.set_sandbox_ref(session.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid + 1)
+            unconfirmed = mode in ("unknown", "refused", "stale_ref")
             ready = {"type": "runner_ready"}
             if mode != "unknown":
                 ready.update(
@@ -8965,7 +8970,7 @@ def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copi
             handle.emit(ready)
             assert await _wait_until(lambda: handle.pump_parked)
             assert manager._repo.get_session(session.id).relay_protocol_version == (
-                None if mode == "unknown" else RELAY_PROTOCOL_VERSION
+                None if unconfirmed else RELAY_PROTOCOL_VERSION
             )
             frames = [json.loads(value) for value in handle._stdin_buf]
             assert frames[0]["type"] == "ticket_push"
@@ -8973,8 +8978,9 @@ def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copi
                 [{"type": "copilot_prepare", **policy}] if mode == "fresh" else []
             )
             visible_ready = [frame for frame in ws.sent if frame["type"] == "runner_ready"]
-            assert len(visible_ready) == 1
-            assert set(visible_ready[0]) <= {"type", "seq", "id"}
+            assert len(visible_ready) == (not unconfirmed)
+            if visible_ready:
+                assert set(visible_ready[0]) <= {"type", "seq", "id"}
             await manager._push_ticket_frame(live)
             handle.emit(ready)
             assert await _wait_until(lambda: handle.pump_parked)

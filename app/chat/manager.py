@@ -1178,6 +1178,7 @@ class LiveSession:
     #: a repository read. None for an unprofiled session.
     profile: str | None = None
     runner_generation: int = 0
+    confirmed_runtime: tuple[SandboxHandle, int, int | None, int, str | None] | None = None
     runner_protocol_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     copilot_preparation_allowed: bool = False
     expected_runner_protocol: int | None = None
@@ -4332,6 +4333,67 @@ class ChatManager:
         await ws.send_json(
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
+        await self._send_runtime_ready_snapshot(live, ws)
+
+    def _has_current_runtime_confirmation(
+        self, live: LiveSession, confirmation: tuple[SandboxHandle, int, int | None, int, str | None]
+    ) -> bool:
+        handle, generation, owner_generation, _, _ = confirmation
+        return bool(
+            not getattr(self, "_shutting_down", False)
+            and self._live.get(live.chat_id) is live
+            and live.state == SessionState.ACTIVE
+            and not live.fenced
+            and not live.quiescing
+            and not live.cancel_event.is_set()
+            and live.handle is handle
+            and live.runner_generation == generation
+            and live.owner_generation == owner_generation
+            and live.confirmed_runtime is confirmation
+            and live.current_pump is not None
+            and not live.current_pump.done()
+            and live.current_wait is not None
+            and not live.current_wait.done()
+        )
+
+    async def _send_runtime_ready_snapshot(self, live: LiveSession, sink) -> None:
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, selected_copilot
+
+        if not selected_copilot(self._config):
+            return
+        confirmation = live.confirmed_runtime
+        if confirmation is None or not self._has_current_runtime_confirmation(live, confirmation):
+            return
+        handle, _, owner_generation, version, _ = confirmation
+        if owner_generation is None:
+            return
+        try:
+            if version == FAST_CONVERSATION_PROTOCOL_VERSION:
+                await self._copilot_live_policy(live, require_confirmed=True)
+            row, owner = await asyncio.gather(
+                asyncio.to_thread(self._repo.get_session, live.chat_id),
+                asyncio.to_thread(chat_turns_repo().get_owner, live.chat_id),
+            )
+        except Exception:
+            logger.warning("Current runtime readiness unavailable for %s", live.chat_id, exc_info=True)
+            return
+        async with live.runner_protocol_lock:
+            if (
+                not self._has_current_runtime_confirmation(live, confirmation)
+                or row is None
+                or (row.sandbox_id, row.runner_pid) != (handle.sandbox_id, handle.pid)
+                or row.relay_protocol_version != version
+                or owner is None
+                or owner.get("owner_gateway") != routing.this_gateway_id()
+                or owner.get("generation") != owner_generation
+                or owner.get("lease_live") is not True
+                or owner.get("quiesce_generation") is not None
+                or (version == FAST_CONVERSATION_PROTOCOL_VERSION and not live.fixed_credentials_ready.is_set())
+            ):
+                return
+            frame = stamp_frame(live.chat_id, {"type": "runner_ready"})
+        async with asyncio.timeout(5):
+            await sink.send_json(frame)
 
     def _load_agent_row(self, agent_id: str | None, session: Any = None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
@@ -6668,6 +6730,7 @@ class ChatManager:
         await sink.send_json(
             stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
+        await self._send_runtime_ready_snapshot(live, sink)
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -7423,7 +7486,12 @@ class ChatManager:
 
     async def _confirm_runner_ready(
         self, live: LiveSession, handle: SandboxHandle, generation: int, frame: dict
-    ) -> None:
+    ) -> bool:
+        owner_generation = live.owner_generation
+        async with live.runner_protocol_lock:
+            if live.fenced or live.handle is not handle or live.runner_generation != generation:
+                return False
+            live.confirmed_runtime = None
         version = frame.pop("relay_protocol_version", None)
         harness = frame.pop("harness", None)
         from src.agent_runs import coerce_copilot_diagnostics
@@ -7447,7 +7515,7 @@ class ChatManager:
             if harness == "copilot" and diagnostics is not None
             else None
         )
-        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, selected_copilot
         from app.chat.copilot_routing import readiness_key
         from app.chat.critical_threads import critical_thread
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
@@ -7462,16 +7530,22 @@ class ChatManager:
                 FAST_CONVERSATION_PROTOCOL_VERSION,
             )
         ):
-            return
+            return False
         fixed = live.expected_runner_protocol == FAST_CONVERSATION_PROTOCOL_VERSION
-        if (version == FAST_CONVERSATION_PROTOCOL_VERSION) != fixed or (
-            version in (COPILOT_ROUTING_PROTOCOL_VERSION, FAST_CONVERSATION_PROTOCOL_VERSION) and harness != "copilot"
+        selected = selected_copilot(self._config)
+        if (
+            (version == FAST_CONVERSATION_PROTOCOL_VERSION) != fixed
+            or (
+                version in (COPILOT_ROUTING_PROTOCOL_VERSION, FAST_CONVERSATION_PROTOCOL_VERSION)
+                and harness != "copilot"
+            )
+            or (selected and harness != "copilot")
         ):
-            return
+            return False
         attesting_routing = version == COPILOT_ROUTING_PROTOCOL_VERSION
         async with live.runner_protocol_lock:
             if live.fenced or live.handle is not handle or live.runner_generation != generation:
-                return
+                return False
             try:
                 confirmed = await critical_thread(
                     self._repo.confirm_runner_protocol,
@@ -7481,13 +7555,13 @@ class ChatManager:
                     version=RELAY_PROTOCOL_VERSION if attesting_routing else version,
                     owner_gateway=routing.this_gateway_id() if live.owner_generation is not None else None,
                     owner_generation=live.owner_generation,
-                    **({"require_not_quiescing": True} if fixed else {}),
+                    **({"require_not_quiescing": True} if fixed or (selected and owner_generation is not None) else {}),
                 )
             except Exception:
                 logger.warning("Runner protocol confirmation unavailable for %s", live.chat_id, exc_info=True)
-                return
+                return False
             if not confirmed:
-                return
+                return False
             if attesting_routing:
                 committed = await critical_thread(
                     log_safe,
@@ -7511,7 +7585,7 @@ class ChatManager:
                     },
                 )
                 if not committed or live.fenced or live.handle is not handle or live.runner_generation != generation:
-                    return
+                    return False
                 try:
                     published = await critical_thread(
                         self._repo.confirm_runner_protocol,
@@ -7521,12 +7595,31 @@ class ChatManager:
                         version=version,
                         owner_gateway=routing.this_gateway_id() if live.owner_generation is not None else None,
                         owner_generation=live.owner_generation,
+                        **({"require_not_quiescing": True} if selected and owner_generation is not None else {}),
                     )
                 except Exception:
                     logger.warning("Copilot capability publication unavailable for %s", live.chat_id, exc_info=True)
-                    return
+                    return False
                 if not published:
-                    return
+                    return False
+            if (
+                live.fenced
+                or live.handle is not handle
+                or live.runner_generation != generation
+                or live.owner_generation != owner_generation
+            ):
+                return False
+            if harness == "copilot":
+                container_id = getattr(handle, "container_id", None)
+                live.confirmed_runtime = (
+                    handle,
+                    generation,
+                    owner_generation,
+                    version,
+                    container_id
+                    if isinstance(container_id, str) and re.fullmatch(r"[0-9a-f]{64}", container_id)
+                    else None,
+                )
             prepare = live.copilot_preparation_allowed
             live.copilot_preparation_allowed = False
         if fixed:
@@ -7538,21 +7631,19 @@ class ChatManager:
             or getattr(self._provider, "provides_own_credentials", False) is True
             or live.surface != Surface.WEB.value
         ):
-            return
+            return True
         try:
             policy = await self._copilot_live_policy(live)
             async with live._stdin_lock, live.runner_protocol_lock:
-                if (
-                    live.fenced
-                    or live.handle is not handle
-                    or live.runner_generation != generation
-                    or live.turns_undone
-                ):
-                    return
+                if live.fenced or live.handle is not handle or live.runner_generation != generation:
+                    return False
+                if live.turns_undone:
+                    return True
                 handle.stdin.write((json.dumps({"type": "copilot_prepare", **policy}) + "\n").encode())
                 await handle.stdin.drain()
         except Exception:
             logger.warning("Idle Copilot preparation unavailable for %s", live.chat_id, exc_info=True)
+        return True
 
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
@@ -7569,7 +7660,13 @@ class ChatManager:
             if live.handle is not handle or live.runner_generation != generation:
                 return
             if frame.get("type") == "runner_ready":
-                await self._confirm_runner_ready(live, handle, generation, frame)
+                confirmed = await self._confirm_runner_ready(live, handle, generation, frame)
+                from app.chat.copilot_policy import selected_copilot
+
+                if not confirmed and selected_copilot(self._config):
+                    continue
+                if live.fenced or live.handle is not handle or live.runner_generation != generation:
+                    return
                 self.schedule_pending_dispatch(live.chat_id)
             if frame.get("type") == "steer_result":
                 await self._broadcast_steering_result(live, frame)
@@ -9870,6 +9967,9 @@ class ChatManager:
         to learn to suppress it (review finding on #1145).
         """
         async with self._runner_install_lock(live, handle, fresh_runner=fresh_runner):
+            confirmation = live.confirmed_runtime
+            previous_handle = live.handle
+            previous_generation = live.runner_generation
             if handle is not None and fresh_runner:
                 registered = self._live.get(live.chat_id) is live
                 persisting = self._own_runner_install(self._persist_fresh_runner_ref(live, handle))
@@ -9903,6 +10003,43 @@ class ChatManager:
                 live.handle = handle
                 live.runner_generation += 1
                 live.copilot_preparation_allowed = False
+            live.confirmed_runtime = None
+            if (
+                not fresh_runner
+                and confirmation is not None
+                and confirmation[1] == previous_generation
+                and confirmation[2] == live.owner_generation
+                and confirmation[4] is not None
+                and confirmation[4] == getattr(confirmation[0], "container_id", None)
+                and (
+                    confirmation[0] is previous_handle
+                    or (previous_handle is None and live.state == SessionState.PAUSED)
+                )
+                and not live.fenced
+                and not live.quiescing
+                and not live.cancel_event.is_set()
+                and live.state != SessionState.DEAD
+            ):
+                if handle is None and live.state == SessionState.PAUSED:
+                    live.confirmed_runtime = (
+                        confirmation[0],
+                        live.runner_generation,
+                        live.owner_generation,
+                        confirmation[3],
+                        confirmation[4],
+                    )
+                elif (
+                    handle is not None
+                    and confirmation[4] == getattr(handle, "container_id", None)
+                    and (confirmation[0].sandbox_id, confirmation[0].pid) == (handle.sandbox_id, handle.pid)
+                ):
+                    live.confirmed_runtime = (
+                        handle,
+                        live.runner_generation,
+                        live.owner_generation,
+                        confirmation[3],
+                        confirmation[4],
+                    )
         if is_action_mode_session(live):
             await asyncio.to_thread(action_dispatch.retire_session, live.chat_id, "runner_replaced")
         # A new (or no) runner has no turns in flight: whatever the old one

@@ -200,12 +200,13 @@ describe('chat stream: connect and send', () => {
   })
 
   it.each([
+    { type: 'ready' },
     { type: 'ready', heartbeat: true },
     { type: 'ready', steering_supported: true },
   ] as const)(
     'does not promote hidden readiness metadata to a running executor: %j',
     async (metadata) => {
-      const t = setup()
+      const t = setup({ requiresRuntimeReady: () => true })
       const prepared = t.stream.preconnect('c1', '/stream?ticket=initial')
       t.last().open = true
       t.serve({ type: 'admission_ready', protocol: 1 })
@@ -228,7 +229,7 @@ describe('chat stream: connect and send', () => {
   )
 
   it('saves through admission readiness while engine startup and recovery stay separate', async () => {
-    const t = setup()
+    const t = setup({ requiresRuntimeReady: () => true })
     await t.stream.open('c1')
     t.last().open = true
     t.last().handlers.onOpen()
@@ -285,6 +286,59 @@ describe('chat stream: connect and send', () => {
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
     t.stream.close()
   })
+
+  it('keeps a reconnected legacy executor usable without Copilot admission or a second boot frame', async () => {
+    const t = setup()
+    await t.stream.open('c1')
+    t.last().open = true
+    t.last().handlers.onOpen()
+    t.serve({ type: 'ready', heartbeat: true, turn_in_flight: false })
+    t.serve({ type: 'ready', steering_supported: false })
+    expect(t.phase()).toBe('open')
+    expect(await t.stream.send('follow-up', 'Continue this conversation')).toBe(true)
+    expect(t.last().sent).toContainEqual({
+      type: 'user_msg',
+      client_msg_id: 'follow-up',
+      text: 'Continue this conversation',
+    })
+    t.stream.close()
+  })
+
+  it.each([
+    { hidden: false, admission: true },
+    { hidden: true, admission: true },
+    { hidden: false, admission: false },
+  ])(
+    'invalidates native readiness when its executor is replaced: %j',
+    async ({ hidden, admission }) => {
+      const t = setup({ requiresRuntimeReady: () => true })
+      const prepared = hidden ? t.stream.preconnect('c1', '/stream?ticket=initial') : null
+      if (!hidden) await t.stream.open('c1')
+      t.last().open = true
+      if (admission) t.serve({ type: 'admission_ready', protocol: 1 })
+      t.serve({ type: 'runner_ready' })
+      expect(t.stream.isRuntimeReady('c1')).toBe(true)
+      t.serve({ type: 'ready' })
+      t.serve({ type: 'ready', heartbeat: true })
+      t.serve({ type: 'ready', steering_supported: true })
+      if (prepared) expect(prepared.adopt()).toBe(true)
+      expect(t.stream.isRuntimeReady('c1')).toBe(false)
+      expect(t.phase()).toBe('starting')
+      const sent = t.stream.send('replacement', 'Continue with the replacement')
+      await flush()
+      if (admission) {
+        expect(await sent).toBe(true)
+        expect(t.last().sent).toContainEqual(expect.objectContaining({ admission_protocol: 1 }))
+      } else {
+        expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+      }
+      t.serve({ type: 'runner_ready' })
+      expect(t.stream.isRuntimeReady('c1')).toBe(true)
+      expect(t.phase()).toBe('open')
+      expect(await sent).toBe(true)
+      t.stream.close()
+    },
+  )
 
   it('waits for the pending admission identity before stopping and reconciles a lost ACK', async () => {
     const t = setup()

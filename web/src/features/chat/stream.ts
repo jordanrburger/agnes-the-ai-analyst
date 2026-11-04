@@ -113,6 +113,7 @@ export interface UndeliveredSubmit {
 
 export interface StreamDeps {
   openSocket: OpenSocket
+  requiresRuntimeReady?: () => boolean
   mintTicket: (chatId: string) => Promise<Ticket>
   cancelTurns: (chatId: string, turnIds: string[]) => Promise<TurnCancel>
   turnStatus: (chatId: string, turnIds: string[]) => Promise<TurnStatus>
@@ -152,11 +153,13 @@ export const closeAction = (code: number, reason: string, readOnly: boolean): Cl
 
 export const reconnectDelay = (attempt: number) => 2 ** attempt * 1000
 
-export const isRuntimeReadyFrame = (frame: ServerFrame): boolean =>
-  frame.type === 'runner_ready' ||
-  (frame.type === 'ready' &&
-    frame.heartbeat !== true &&
-    !(typeof frame.steering_supported === 'boolean' && frame.turn_in_flight === undefined))
+export const isRuntimeReadyFrame = (frame: ServerFrame, requireConfirmation = true): boolean =>
+  frame.type === 'runner_ready' || (!requireConfirmation && frame.type === 'ready')
+
+const isRuntimeStartingFrame = (frame: ServerFrame): boolean =>
+  frame.type === 'ready' &&
+  frame.heartbeat !== true &&
+  typeof frame.steering_supported !== 'boolean'
 
 export const restartReconnectDelay = (
   startedAt: number,
@@ -245,6 +248,16 @@ export const createChatStream = (deps: StreamDeps) => {
     if (runnerRecoveryTimer !== null) clearTimeout(runnerRecoveryTimer)
     runnerRecoveryTimer = null
     runnerRecovery = null
+  }
+
+  const startRuntime = (current: Live) => {
+    if (current.runnerReady) {
+      current.runnerReady = false
+      current.ready = new Promise<boolean>((resolve) => {
+        current.resolveReady = resolve
+      })
+    }
+    if (!runnerRecovery) status('starting', 'Getting the agent ready…')
   }
 
   const recoverRunner = (current: Live) => {
@@ -518,13 +531,17 @@ export const createChatStream = (deps: StreamDeps) => {
         break
       case 'ready':
       case 'runner_ready':
-        if (isRuntimeReadyFrame(frame)) {
-          clearRunnerRecovery()
+        if (deps.requiresRuntimeReady?.() === true && isRuntimeStartingFrame(frame))
+          startRuntime(current)
+        if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
+          if (frame.type === 'runner_ready' || frame.heartbeat !== true) clearRunnerRecovery()
           attempts = 0
           quiesce = null
           restart = null
-          current.runnerReady = true
-          current.resolveReady(true)
+          if (!runnerRecovery) {
+            current.runnerReady = true
+            current.resolveReady(true)
+          }
           status('open')
           if (earlyPending.size > 0) deps.onFullRefresh()
         }
@@ -622,6 +639,18 @@ export const createChatStream = (deps: StreamDeps) => {
         teardown()
         return
       }
+      if (deps.requiresRuntimeReady?.() === true && isRuntimeStartingFrame(frame)) {
+        startRuntime(current)
+        preparation.frames.delete('runner_ready')
+        preparation.frames.delete('ready')
+        if (preparation.timer === null) {
+          const prepared = preparation
+          prepared.timer = setTimeout(() => {
+            prepared.timer = null
+            if (preparation === prepared) teardown()
+          }, READY_TIMEOUT_MS)
+        }
+      }
       const previous = preparation.frames.get(frame.type)
       preparation.frames.set(
         frame.type,
@@ -631,7 +660,7 @@ export const createChatStream = (deps: StreamDeps) => {
         current.admissionReady = true
         current.resolveAdmission(true)
       }
-      if (isRuntimeReadyFrame(frame)) {
+      if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
         current.runnerReady = true
         current.resolveReady(true)
       }
@@ -645,7 +674,8 @@ export const createChatStream = (deps: StreamDeps) => {
       current.confirmed = true
       attempts = 0
       quiesce = null
-      if (current.runnerReady || current.admissionReady) status('open')
+      if (current.runnerReady || current.admissionReady || deps.requiresRuntimeReady?.() !== true)
+        status('open')
     }
     if (frame.type === 'pong') {
       const idle = frame.turn_in_flight === false && deps.isTurnInFlight() && pending.size === 0
@@ -813,6 +843,8 @@ export const createChatStream = (deps: StreamDeps) => {
         )
         for (const frame of frames) onServerFrame(current, frame)
         if (current.runnerReady) status('open')
+        else if (deps.requiresRuntimeReady?.() === true)
+          status('starting', 'Getting the agent ready…')
         return true
       },
       close: () => {

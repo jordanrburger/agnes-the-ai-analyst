@@ -609,6 +609,7 @@ export const useChatSession = ({
 
     const stream: ChatStream = createChatStream({
       openSocket,
+      requiresRuntimeReady: () => live.current.conversationPrewarm,
       mintTicket: (id) =>
         live.current.client.ticket(
           id,
@@ -707,7 +708,7 @@ export const useChatSession = ({
         if (frame.type === 'ready' && typeof frame.steering_supported === 'boolean') {
           setSteeringCapability({ chatId: id, supported: frame.steering_supported })
         }
-        if (!isRuntimeReadyFrame(frame)) break
+        if (!isRuntimeReadyFrame(frame, live.current.conversationPrewarm)) break
         preparationExpired.current = false
         setPreparationPending(false)
         if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)

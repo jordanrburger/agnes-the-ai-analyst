@@ -48,4 +48,5 @@
 - Upgrades from earlier Copilot deployments preserve saved chat turns and background runs while applying intervening upstream schema changes and repairing their migration history.
 - Follow-up questions remain clearly attributed to the current user after earlier agent results are supplied as context, without treating those results as instructions or approvals.
 - Background results retain their verified origin after history reload and appear once while another answer streams, without changing that answer’s Stop target.
-- Runtime preparation keeps its quiet input outline until the executor reports readiness or preparation expires. Transport heartbeats, capability metadata and preparation acceptance do not finish it.
+- Copilot runtime preparation keeps its quiet input outline until the executor reports readiness or preparation expires. Transport heartbeats, capability metadata and preparation acceptance do not finish it.
+- Reopening an existing conversation keeps the input available and ends its preparation outline when the current executor is already ready.

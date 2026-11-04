@@ -141,7 +141,10 @@ async def _ready(session, harness="copilot", version=3, expected=None):
         return None
 
     handle = SimpleNamespace(
-        sandbox_id="route-sandbox", pid=42, stdin=SimpleNamespace(write=lambda _: None, drain=drain)
+        sandbox_id="route-sandbox",
+        pid=42,
+        container_id="a" * 64,
+        stdin=SimpleNamespace(write=lambda _: None, drain=drain),
     )
     live = LiveSession(
         session.id, session.user_email, SessionState.ACTIVE, handle, datetime.now(UTC), datetime.now(UTC)
@@ -203,6 +206,112 @@ async def _ready(session, harness="copilot", version=3, expected=None):
         assert "copilot_diagnostics" not in frame
     finally:
         routing.this_gateway_id = original
+    return manager, live
+
+
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_reconnecting_sinks_receive_only_current_confirmed_runtime_readiness(fixed_app, monkeypatch, version):
+    from app.chat import routing
+    from app.chat.push_notify import ChatPushNotifier
+    from tests.chat_fakes import FakeWS
+
+    _, session, _, engine = fixed_app
+    if version == 2:
+        with engine.begin() as conn:
+            conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
+
+    async def run():
+        manager, live = await _ready(session, version=version, expected=4 if version == 4 else None)
+        manager._live = {session.id: live}
+        manager._push = ChatPushNotifier()
+        manager._shutting_down = False
+        pending = asyncio.Event()
+        live.current_pump = asyncio.create_task(pending.wait())
+        live.current_wait = asyncio.create_task(pending.wait())
+        try:
+            primary, participant = FakeWS(), FakeWS()
+            await manager._seat_sink(live, primary, is_primary=True)
+            await manager._seat_participant_sink(live, participant, session.user_email, replay_history=False)
+            assert [f["type"] for f in primary.sent] == ["ready", "runner_ready"]
+            assert [f["type"] for f in participant.sent] == ["ready", "runner_ready"]
+            assert (
+                await manager._confirm_runner_ready(
+                    live,
+                    live.handle,
+                    live.runner_generation,
+                    {"type": "runner_ready", "relay_protocol_version": version, "harness": "claude-code"},
+                )
+                is False
+            )
+            unconfirmed = FakeWS()
+            await manager._seat_sink(live, unconfirmed, is_primary=True)
+            assert [f["type"] for f in unconfirmed.sent] == ["ready"]
+            assert (
+                await manager._confirm_runner_ready(
+                    live,
+                    live.handle,
+                    live.runner_generation,
+                    {"type": "runner_ready", "relay_protocol_version": version, "harness": "copilot"},
+                )
+                is True
+            )
+            old = live.handle
+            live.state = SessionState.PAUSED
+            await manager._install_runner(live, None)
+            parked = FakeWS()
+            await manager._seat_sink(live, parked, is_primary=True)
+            assert [f["type"] for f in parked.sent] == ["ready"]
+            resumed = SimpleNamespace(**vars(old))
+            await manager._install_runner(live, resumed)
+            live.state = SessionState.ACTIVE
+            await manager._push_ticket_frame(live)
+            reconnected = FakeWS()
+            await manager._seat_sink(live, reconnected, is_primary=True)
+            assert [f["type"] for f in reconnected.sent] == ["ready", "runner_ready"]
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            class DelayedSink(FakeWS):
+                async def send_json(self, frame):
+                    if frame["type"] == "runner_ready":
+                        entered.set()
+                        await release.wait()
+                    await super().send_json(frame)
+
+            delayed = DelayedSink()
+            seating = asyncio.create_task(manager._seat_sink(live, delayed, is_primary=True))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                replacement_transport = SimpleNamespace(**vars(resumed))
+                installing = asyncio.create_task(manager._install_runner(live, replacement_transport))
+                await asyncio.sleep(0)
+                assert installing.done()
+                await installing
+                newer = FakeWS()
+                await manager._seat_sink(live, newer, is_primary=True)
+                assert [f["type"] for f in newer.sent] == ["ready", "runner_ready"]
+            finally:
+                release.set()
+                await seating
+            assert delayed.sent[-1]["seq"] < newer.sent[-1]["seq"]
+            live.runner_generation += 1
+            replaced = FakeWS()
+            await manager._seat_sink(live, replaced, is_primary=True)
+            assert [f["type"] for f in replaced.sent] == ["ready"]
+            live.runner_generation -= 1
+            assert chat_turns_repo().release_owner(session.id, "route-gateway", live.owner_generation)
+            expired = FakeWS()
+            await manager._seat_participant_sink(live, expired, session.user_email, replay_history=False)
+            assert [f["type"] for f in expired.sent] == ["ready"]
+            replacement = SimpleNamespace(**{**vars(resumed), "container_id": "b" * 64})
+            await manager._install_runner(live, replacement)
+            assert live.confirmed_runtime is None
+        finally:
+            live.current_pump.cancel()
+            live.current_wait.cancel()
+            await asyncio.gather(live.current_pump, live.current_wait, return_exceptions=True)
+
+    asyncio.run(run())
 
 
 def _body():
