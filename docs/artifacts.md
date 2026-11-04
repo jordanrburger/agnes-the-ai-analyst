@@ -2230,7 +2230,7 @@ visits. An expired but readable artifact is still measured.
   the late report is dropped and no new visit starts until a reload. Scroll is
   the maximum reached in the load, so it keeps a value reached before entering
   presentation mode, and it never falls when content grows later, which can
-  also make it show more than the person saw.
+  also make it show more than the person saw. A retried `engagement` webhook carries the current reader `url`, so it can differ from the first attempt after the reader host changes.
 
 ### Open counts for every artifact
 

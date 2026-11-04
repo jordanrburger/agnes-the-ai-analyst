@@ -68,9 +68,9 @@
   }
 
   function overflowHidden() {
-    return [document.documentElement, document.body].some(function (el) {
-      return el && window.getComputedStyle(el).overflowY === "hidden";
-    });
+    var root = window.getComputedStyle(document.documentElement).overflowY;
+    if (root !== "visible" || !document.body) { return root === "hidden"; }
+    return window.getComputedStyle(document.body).overflowY === "hidden";
   }
 
   function pickRoot() {
