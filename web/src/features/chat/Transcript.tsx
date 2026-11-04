@@ -121,7 +121,7 @@ export const Transcript = ({
     [runCards],
   )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
-  const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
+  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
   const cardsAt = (slot: number | typeof END) =>
     [...placedRuns]
@@ -138,6 +138,21 @@ export const Transcript = ({
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
   const anchor = useRef({ first: '', height: 0 })
+  const wasAnswering = useRef(false)
+  const answerLive = isAnswering(state)
+
+  useLayoutEffect(() => {
+    if (answerLive) {
+      wasAnswering.current = true
+      return
+    }
+    if (!wasAnswering.current || state.turnInFlight) return
+    wasAnswering.current = false
+    const el = ref.current
+    if (!atBottom || !el) return
+    const answers = el.querySelectorAll<HTMLElement>('[data-answer]')
+    reveal(answers[answers.length - 1] ?? null)
+  })
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -194,28 +209,29 @@ export const Transcript = ({
         ))}
       </Fragment>
     ) : (
-      <AssistantMessage
-        key={message.id}
-        message={message}
-        identity={identity}
-        onFeedback={onFeedback}
-        onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
-        latest={index === lastAnswer}
-        failed={(() => {
-          const next = state.items[index + 1]
-          return next?.kind === 'notice' && next.notice.retry === true
-        })()}
-        question={questionBefore(state.items, index)}
-        decisions={state.decisions}
-        decisionHandlers={decisionHandlers}
-        suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
-        artifactCards={artifactCards ?? undefined}
-        scheduleProposals={scheduleProposals}
-        fileChips={fileChips ?? undefined}
-        citations={citations ?? undefined}
-        paneErrored={paneErrored}
-        pinToHome={pinToHome}
-      />
+      <div key={message.id} data-answer className="tw:empty:hidden">
+        <AssistantMessage
+          message={message}
+          identity={identity}
+          onFeedback={onFeedback}
+          onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+          latest={index === lastAnswer}
+          failed={(() => {
+            const next = state.items[index + 1]
+            return next?.kind === 'notice' && next.notice.retry === true
+          })()}
+          question={questionBefore(state.items, index)}
+          decisions={state.decisions}
+          decisionHandlers={decisionHandlers}
+          suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          artifactCards={artifactCards ?? undefined}
+          scheduleProposals={scheduleProposals}
+          fileChips={fileChips ?? undefined}
+          citations={citations ?? undefined}
+          paneErrored={paneErrored}
+          pinToHome={pinToHome}
+        />
+      </div>
     )
   }
 
