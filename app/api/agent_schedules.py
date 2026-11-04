@@ -86,6 +86,7 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
+_INTERVAL_MAX_MINUTES = 365 * 24 * 60
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -184,8 +185,11 @@ def _validate_schedule(schedule: str) -> str:
         )
     if schedule.strip().lower() in ("on_change", "manual"):
         raise _err(400, "invalid_schedule", "an agent schedule needs a cadence: on_change and manual are not supported")
-    if parse_interval_minutes(schedule) == 0:
+    interval = parse_interval_minutes(schedule)
+    if interval == 0:
         raise _err(400, "invalid_schedule", "an interval of zero would run the agent on every sweep")
+    if interval is not None and interval > _INTERVAL_MAX_MINUTES:
+        raise _err(400, "invalid_schedule", "an interval cannot be longer than one year")
     return schedule
 
 
