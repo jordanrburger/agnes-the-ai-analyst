@@ -23,3 +23,4 @@
 - An `onSuccess` passed per call (`mutate(vars, { onSuccess })`) is not seen by the guard.
 - 56 files with 75 mutations are `debt`: written before the guard, they declare nothing yet.
 - While `mutation_success_toast` is off, a declared message is not shown; the guard still requires the declaration.
+- The switch is read from the page's bootstrap, like `unsaved_changes_guard`: an open tab picks up a change on its next full page load, not on client-side navigation.
