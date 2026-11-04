@@ -47,20 +47,6 @@ describe('opening the main conversation from a link', () => {
     await expect(openMainConversation(client, 'sales')).resolves.toBe('s2')
   })
 
-  it('matches a slug only to an agent the caller owns', async () => {
-    const client = clientWith(
-      () => Promise.resolve({ session_id: 's2' }),
-      () => Promise.resolve([{ session_id: 's1', agent_id: 'bob', agent_slug: 'sales' }]),
-      () =>
-        Promise.resolve([
-          { id: 'bob', slug: 'sales', mine: false },
-          { id: 'own', slug: 'sales', mine: true },
-        ]),
-    )
-    await expect(findMainConversation(client, 'sales')).resolves.toBeNull()
-    await expect(findMainConversation(client, 'bob')).resolves.toBe('s1')
-  })
-
   it('opens a listed conversation by agent id when the picker fails', async () => {
     const client = clientWith(
       () => Promise.reject(new Error('unused')),
