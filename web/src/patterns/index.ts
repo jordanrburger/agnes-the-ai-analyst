@@ -10,9 +10,11 @@ export const ARCHETYPES = [
   'SettingsArea',
   'BuilderShell',
   'LandingPage',
+  'ListPanePage',
 ] as const
 
 export { BranchItem, BranchList } from './BranchList'
+export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
   type CollapsibleListItem,

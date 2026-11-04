@@ -7,12 +7,10 @@ import {
   ConfirmAction,
   DetailPage,
   Note,
-  PageHeader,
   PrimaryActionButton,
   StateView,
   type DetailSection,
 } from '../../patterns'
-import { SplitView } from '../../patterns/SplitView'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { OVERVIEW_KEY, accessApi, type OverviewGroup } from './api'
@@ -20,7 +18,6 @@ import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
-import { ACCESS_HEADER } from './header'
 import { GroupMembers } from './GroupMembers'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
 import {
@@ -42,7 +39,6 @@ import { pluralize } from '../../patterns/pluralize'
 
 export interface AccessByGroupProps {
   api: ApiClient
-  tabs: React.ReactNode
   open: string | undefined
   term: string
   dialog: 'new' | 'edit' | 'grant' | undefined
@@ -62,9 +58,8 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function AccessByGroup({
+export function useAccessByGroup({
   api,
-  tabs,
   open,
   term,
   dialog,
@@ -345,60 +340,48 @@ export function AccessByGroup({
       </DetailPage>
     ) : null
 
-  const paneOnly = narrow && Boolean(open)
-  return (
-    <div className="index-page">
-      {paneOnly ? null : (
-        <>
-          <PageHeader {...ACCESS_HEADER} />
-          {tabs}
-        </>
-      )}
-      <SplitView
-        framed={!narrow}
-        paneKey={selected?.id}
-        list={list}
-        pane={open || !narrow ? pane : null}
-        empty={
-          overview.isPending ? (
-            <StateView state="loading" message="Loading groups" />
-          ) : badLink ? (
-            <StateView
-              state="not_found"
-              message="That group does not exist any more. Pick one from the list."
-            />
-          ) : (
-            <StateView
-              state="empty"
-              message="Pick a group to see its members and what it can use."
-            />
-          )
-        }
+  return {
+    list,
+    pane,
+    paneKey: selected?.id,
+    recordOpen: Boolean(open),
+    empty: overview.isPending ? (
+      <StateView state="loading" message="Loading groups" />
+    ) : badLink ? (
+      <StateView
+        state="not_found"
+        message="That group does not exist any more. Pick one from the list."
       />
-      <GroupDialog
-        open={dialog === 'new'}
-        mode="create"
-        initial={{ name: '', description: '' }}
-        onSave={async (values) => {
-          const created = await client.createGroup(values.name, values.description)
-          await refresh()
-          toast.success(`${values.name} created`)
-          onSearch({ open: created.id, dialog: undefined }, true)
-        }}
-        onClose={() => onSearch({ dialog: undefined })}
-      />
-      {selected && overview.data ? (
-        <GrantPicker
-          open={dialog === 'grant'}
-          group={selected}
-          overview={overview.data}
-          client={client}
-          refresh={refresh}
+    ) : (
+      <StateView state="empty" message="Pick a group to see its members and what it can use." />
+    ),
+    dialogs: (
+      <>
+        <GroupDialog
+          open={dialog === 'new'}
+          mode="create"
+          initial={{ name: '', description: '' }}
+          onSave={async (values) => {
+            const created = await client.createGroup(values.name, values.description)
+            await refresh()
+            toast.success(`${values.name} created`)
+            onSearch({ open: created.id, dialog: undefined }, true)
+          }}
           onClose={() => onSearch({ dialog: undefined })}
         />
-      ) : null}
-      {waiting.review.dialogs}
-      {waiting.review.panel}
-    </div>
-  )
+        {selected && overview.data ? (
+          <GrantPicker
+            open={dialog === 'grant'}
+            group={selected}
+            overview={overview.data}
+            client={client}
+            refresh={refresh}
+            onClose={() => onSearch({ dialog: undefined })}
+          />
+        ) : null}
+        {waiting.review.dialogs}
+        {waiting.review.panel}
+      </>
+    ),
+  }
 }

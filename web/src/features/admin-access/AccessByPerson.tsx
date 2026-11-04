@@ -2,16 +2,8 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
-import {
-  DetailPage,
-  ListRow,
-  Note,
-  PageHeader,
-  PrimaryActionButton,
-  StateView,
-} from '../../patterns'
+import { DetailPage, ListRow, Note, PrimaryActionButton, StateView } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
-import { SplitView } from '../../patterns/SplitView'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
@@ -19,7 +11,6 @@ import { adminUserDetailApi } from '../admin-user-detail/api'
 import { PAGE_SIZE, adminUsersApi } from '../admin-users/api'
 import type { AdminUser } from '../admin-users/types'
 import { OVERVIEW_KEY, accessApi } from './api'
-import { ACCESS_HEADER } from './header'
 import { GroupChips, PersonStatus, ReachList, personGroups, personName } from './PersonAccess'
 
 const SEARCH_DEBOUNCE_MS = 250
@@ -27,7 +18,6 @@ const SEARCH_DEBOUNCE_MS = 250
 export interface AccessByPersonProps {
   api: ApiClient
   selfId: string
-  tabs: React.ReactNode
   open: string | undefined
   term: string
   onSearch: (next: { person?: string; q?: string }, push?: boolean) => void
@@ -42,7 +32,7 @@ function groupsLine(user: AdminUser): string {
   return own.length ? own.map((g) => g.display_name || g.name).join(' · ') : 'Only Everyone'
 }
 
-export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: AccessByPersonProps) {
+export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessByPersonProps) {
   const users = useMemo(() => adminUsersApi(api), [api])
   const detail = useMemo(() => adminUserDetailApi(api), [api])
   const access = useMemo(() => accessApi(api), [api])
@@ -253,22 +243,11 @@ export function AccessByPerson({ api, selfId, tabs, open, term, onSearch }: Acce
     <StateView state="empty" message="Pick a person to see their groups and what they can use." />
   )
 
-  const paneOnly = narrow && selected !== undefined
-  return (
-    <div className="index-page">
-      {paneOnly ? null : (
-        <>
-          <PageHeader {...ACCESS_HEADER} />
-          {tabs}
-        </>
-      )}
-      <SplitView
-        framed={!narrow}
-        paneKey={selected?.id}
-        list={list}
-        pane={open || !narrow ? pane : null}
-        empty={emptyPane}
-      />
-    </div>
-  )
+  return {
+    list,
+    pane,
+    empty: emptyPane,
+    paneKey: selected?.id,
+    recordOpen: selected !== undefined,
+  }
 }

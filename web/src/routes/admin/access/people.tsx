@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { sectionTabsFor } from '../../../bootstrap'
-import { SectionTabs } from '../../../patterns'
-import { AccessByPerson } from '../../../features/admin-access/AccessByPerson'
+import { ListPanePage, SectionTabs } from '../../../patterns'
+import { useAccessByPerson } from '../../../features/admin-access/AccessByPerson'
+import { ACCESS_HEADER } from '../../../features/admin-access/header'
 
 type PeopleSearch = { q?: string; person?: string }
 
@@ -19,20 +20,27 @@ function AccessPeopleRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const view = useAccessByPerson({
+    api,
+    selfId: bootstrap.user.id ?? '',
+    open: search.person,
+    term: search.q ?? '',
+    onSearch: (next, push) =>
+      void navigate({
+        search: (prev) => validateSearch({ ...prev, ...next }),
+        replace: !push,
+        resetScroll: false,
+      }),
+  })
   return (
-    <AccessByPerson
-      api={api}
-      selfId={bootstrap.user.id ?? ''}
+    <ListPanePage
+      header={ACCESS_HEADER}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access/people')} />}
-      open={search.person}
-      term={search.q ?? ''}
-      onSearch={(next, push) =>
-        void navigate({
-          search: (prev) => validateSearch({ ...prev, ...next }),
-          replace: !push,
-          resetScroll: false,
-        })
-      }
+      list={view.list}
+      pane={view.pane}
+      empty={view.empty}
+      paneKey={view.paneKey}
+      recordOpen={view.recordOpen}
     />
   )
 }
