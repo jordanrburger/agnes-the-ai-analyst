@@ -456,7 +456,7 @@ tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
-`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+`agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
@@ -875,8 +875,10 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds at most 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up.
+- The inbox holds about 512 MiB of waiting batches. Above that the server
+  asks the client to retry a second later until the worker catches up. The
+  telemetry health report counts these requests as *Refused, inbox full*.
+  Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not

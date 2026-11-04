@@ -48,7 +48,7 @@ const VERDICT: Record<TelemetryHealth['verdict']['state'], { tone: StatusTone; l
   ok: { tone: 'ready', label: 'Nothing refused' },
 }
 
-const REFUSED_GROUP = ['busy', 'db_unavailable', 'too_large', 'undecodable']
+const REFUSED_GROUP = ['busy', 'db_unavailable', 'inbox_full', 'too_large', 'undecodable']
 const LEFT_GROUP = ['client_gone_stored', 'client_gone_lost']
 
 function sum(outcomes: Record<string, number>, names: string[]): number {

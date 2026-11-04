@@ -242,6 +242,7 @@ export const BootstrapSchema = z.object({
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
+      mutation_success_toast: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

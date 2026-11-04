@@ -8,7 +8,8 @@ Blocked by: —
 
 Name the questions that justify this, and the measure of success. Tables and metrics are
 already reachable through the catalog and semantic tools, so a record graph only pays when a
-question crosses sources. This is also the hedge for Test B not having run.
+question crosses sources. Test B could not measure lift (ticket 10), so the rerun of these
+questions is the first evidence of whether a graph helps.
 
 ## Recommendation for Jordan (not a decision)
 

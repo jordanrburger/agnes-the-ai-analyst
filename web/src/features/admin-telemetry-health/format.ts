@@ -21,6 +21,7 @@ export const OUTCOME_WORDS: Record<string, string> = {
   accepted: 'Accepted',
   busy: 'Refused, every slot busy',
   db_unavailable: 'Refused, database did not answer',
+  inbox_full: 'Refused, inbox full',
   client_gone_stored: 'Client left, batch stored',
   client_gone_lost: 'Client left, batch not confirmed',
   too_large: 'Refused, batch too large',

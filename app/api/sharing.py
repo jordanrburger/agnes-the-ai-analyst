@@ -439,24 +439,100 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
         raise HTTPException(status_code=404, detail="resource_not_found")
     if (
         owner != user["id"]
-        and not _admin_reaches_share(resource_type, user)
+        and not _admin_shares_for_others(user, resource_type, resource_id, owner)
         and not _is_data_app_collaborator(resource_type, resource_id, user)
     ):
         raise HTTPException(status_code=404, detail="resource_not_found")
 
 
-def _admin_shares_for_others(user: dict) -> bool:
-    return is_user_admin(user["id"]) and user_reaches_private_content(user["id"])
-
-
-def _admin_reaches_share(resource_type: str, user: dict) -> bool:
-    return _admin_shares_artifact(user) if resource_type == "artifact" else _admin_shares_for_others(user)
-
-
-def _admin_shares_artifact(user: dict) -> bool:
+def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, owner_id: str | None) -> bool:
     from app.auth.elevation import admin_reach
+    from app.auth.super_admin import owned_by_another_person
 
-    return admin_reach(user, rolling_out=True) and user_reaches_private_content(user["id"])
+    if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
+        return False
+    if admin_reach(user, rolling_out=True):
+        return True
+    return not owned_by_another_person(owner_id, user["id"]) and _credential_reads(resource_type, resource_id, user)
+
+
+def _reads_artifact(resource_id: str, user: dict) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(resource_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _reads_collection(resource_id: str, user: dict) -> bool:
+    from app.auth.access import can_user_access_collection
+
+    return can_user_access_collection(user, resource_id)
+
+
+def _reads_corpus_file(resource_id: str, user: dict) -> bool:
+    from app.api.collections import _collection_or_grant_file_or_404, _require_sp_readable_file
+    from src.repositories import corpus_files_repo
+
+    row = corpus_files_repo().get(resource_id)
+    if row is None:
+        return False
+    _collection_or_grant_file_or_404(row.get("corpus_id") or "", resource_id, user)
+    _require_sp_readable_file(resource_id, user)
+    return True
+
+
+def _reads_agent(resource_id: str, user: dict) -> bool:
+    from app.api.agents_admin import _load_agent
+
+    _load_agent(resource_id, user, None, require_owner=False)
+    return True
+
+
+def _reads_data_app(resource_id: str, user: dict) -> bool:
+    from app.auth.data_app_viewer import can_view_data_app
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and can_view_data_app(user["id"], row)
+
+
+def _reads_store_entity(resource_id: str, user: dict) -> bool:
+    from app.api.store import _enforce_visibility
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(resource_id)
+    if entity is None:
+        return False
+    _enforce_visibility(entity, user, None)
+    return True
+
+
+def _reads_design_system(resource_id: str, user: dict) -> bool:
+    from src.repositories import design_systems_repo
+
+    return design_systems_repo().get(resource_id) is not None
+
+
+_SHARE_READERS: dict[str, Callable[[str, dict], bool]] = {
+    "artifact": _reads_artifact,
+    "collection": _reads_collection,
+    "corpus_file": _reads_corpus_file,
+    "agent": _reads_agent,
+    "data_app": _reads_data_app,
+    "store_entity": _reads_store_entity,
+    "design_system": _reads_design_system,
+}
+
+
+def _credential_reads(resource_type: str, resource_id: str, user: dict) -> bool:
+    reader = _SHARE_READERS.get(resource_type)
+    if reader is None:
+        return False
+    try:
+        return reader(resource_id, user)
+    except HTTPException:
+        return False
 
 
 def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
@@ -920,7 +996,7 @@ def _validate_and_write_artifact_shares(
         # request waited cannot write grants (PR #2969 review, round 3).
         admin = is_user_admin(user["id"])
     owner_id = artifact.get("owner_user_id")
-    if owner_id != user["id"] and not (admin and _admin_shares_artifact(user)):
+    if owner_id != user["id"] and not (admin and _admin_shares_for_others(user, "artifact", resource_id, owner_id)):
         raise HTTPException(status_code=404, detail="resource_not_found")
     if artifact.get("status") == "trashed":
         # A trashed artifact's grants would only take effect on restore
@@ -1074,7 +1150,9 @@ def add_artifact_user_grant(
         artifact = repo.get(artifact_id)
         if artifact is None:
             raise HTTPException(status_code=404, detail="resource_not_found")
-        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not _admin_shares_artifact(actor):
+        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not _admin_shares_for_others(
+            actor, "artifact", artifact_id, artifact.get("owner_user_id")
+        ):
             raise HTTPException(status_code=404, detail="resource_not_found")
         if artifact.get("status") == "trashed":
             raise HTTPException(status_code=409, detail="artifact_trashed")

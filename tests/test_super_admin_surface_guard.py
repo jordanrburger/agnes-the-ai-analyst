@@ -152,7 +152,6 @@ PRIVATE_REACH_HELPERS = frozenset(
         "admin_reads_entity",
         "admin_sees_every_artifact",
         "_admin_shares_for_others",
-        "_admin_shares_artifact",
         "caller_reaches",
         "is_super_admin",
         "reads_transcript_derived",
