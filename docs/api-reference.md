@@ -1202,7 +1202,9 @@ interactive session and never Admin-group-eligible.
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
   PAT FOR the account. Session-token-only (a PAT-authenticated admin gets
   403), same boundary as `POST /auth/tokens`. `scope` is `general` (the
-  default), `bootstrap-analyst` or `telemetry`; any other scope is `400`.
+  default), `bootstrap-analyst` or `telemetry`; any other scope is `400`. A
+  `telemetry` token expires after 90 days unless the body sets
+  `expires_in_days` (`null` for no expiry); `ttl_seconds` is `400` for it.
   With super admin mode on, a service account that holds Transcript access
   or Audit log access is a
   protected account: minting for it and the `PATCH` below need a super admin

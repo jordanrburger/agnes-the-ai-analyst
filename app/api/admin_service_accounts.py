@@ -26,8 +26,8 @@ from pydantic import BaseModel
 
 from app.api.tokens import SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
-from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
+from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, use_pg, user_groups_repo, users_repo
@@ -165,7 +165,10 @@ async def mint_service_account_token(
     if payload.scope not in SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}:
         raise HTTPException(status_code=400, detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'")
     if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
-        raise HTTPException(status_code=400, detail="A telemetry token never expires; ttl_seconds is not allowed")
+        raise HTTPException(
+            status_code=400,
+            detail="A telemetry token takes expires_in_days, not ttl_seconds; send expires_in_days null for no expiry",
+        )
     result = mint_pat(account["id"], account["email"], payload)
     log_safe(
         user_id=admin["id"],

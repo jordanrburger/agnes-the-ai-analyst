@@ -185,6 +185,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: 'Re-run',
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Re-run', run: () => client.rerun(id) }),
       })
     }
@@ -192,6 +193,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: `Retry failed (${row.failed_items_count})`,
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Retry failed', run: () => client.retryFailed(id) }),
       })
     }
@@ -199,6 +201,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: `Retry empty (${row.empty_items_count})`,
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Retry empty', run: () => client.retryEmpty(id) }),
       })
     }
