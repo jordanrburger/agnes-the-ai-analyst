@@ -171,8 +171,11 @@ def unpartitioned_pass_in_flight(connection_id: str) -> bool:
 
 
 def note_pass_skipped(connection_id: str) -> None:
+    from connectors.sharepoint.facts_extraction import facts_extraction_enabled
     from src.repositories import source_connections_repo
 
+    if not facts_extraction_enabled():
+        return
     try:
         for job in facts_jobs_in_flight(connection_id):
             payload = job.get("payload_json") or {}
