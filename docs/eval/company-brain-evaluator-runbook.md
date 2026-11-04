@@ -149,6 +149,27 @@ nothing contradictory. A result here says whether the graph helps on that compan
 - The cost does not scale from it either: real documents are far longer.
 - The arms differ only in graph access, so a win is the graph's contribution for this agent and prompt only.
 
+### First result: no room to show lift (4 Nov 2026)
+
+Test B has not run as a comparison, and on this company it would not have told us anything:
+
+- **Probe.** 28 answers on lock `outfitters-4` cost $3.17 and projected the full run at about $63. Both arms passed 14 of
+  14, which raised the question of whether the graph-off arm leaves room for 5 points of lift.
+- **Graph-off check.** The graph-off arm ran alone, once on each of the 47 target cases, and passed **47 of 47** (19 join,
+  22 aggregation, 6 store-crossing) for $5.70, $0.20 of it estimated judges. It made no graph calls and had no errors.
+- **Reading, fixed before the check ran.** Graph-off at 95% or more means "can't tell", not negative, because 5 points of
+  lift is out of reach. So the full run was not bought.
+
+So ordinary search and document reading already answer every target question on these documents. That says nothing for
+or against the graph; this company can't measure it.
+
+Limits: one run per case and one judge, with no graph-on arm and no `lookup` or `absence` cases. A strict text match
+would give 39 of 47, but the harness grades by whether a judge finds the claim stated, as it does for every Test B
+answer. The check used a script outside the repo.
+
+Test B is no longer a condition for giving a customer the company graph's record route (#6500). A later attempt would
+need questions search alone can't answer or a messier company, which is a redesign.
+
 ## Running a check
 
 `--lock` takes a lock that pins `eval_agent`, the answer and judge models, `runs_per_case` and `margin`;
