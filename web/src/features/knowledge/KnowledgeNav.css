@@ -93,14 +93,9 @@
 }
 
 @media (min-width: 861px) {
-  :root .sidenav-page:has(.knav) > .sidenav-page__main {
-    padding-right: 32px;
-  }
-
   :root .sidenav-page:has(.knav) > .sidenav-page__main > .detail-page,
   :root .sidenav-page:has(.knav) > .sidenav-page__main > .index-page,
   :root .sidenav-page:has(.knav) > .sidenav-page__main > .index-page-frame:not(.is-docked) {
     max-width: 1120px;
-    margin-inline: auto;
   }
 }

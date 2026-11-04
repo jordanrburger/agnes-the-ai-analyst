@@ -2942,6 +2942,13 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 .sidenav-page__main > .index-page {
   width: 100%;
   max-width: 960px;
+  margin-inline: auto;
+}
+
+@media (min-width: 861px) {
+  .sidenav-page__main {
+    padding-right: 32px;
+  }
 }
 .sidenav-page__footer {
   margin-top: auto;
@@ -8344,7 +8351,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 :root[data-look='next'] .sidenav-page__main > .index-page-frame {
   width: 100%;
-  margin-inline: 0;
+  margin-inline: auto;
 }
 
 :root[data-look='next'] .sidenav-page__main > .index-page-frame:not(.is-docked) {

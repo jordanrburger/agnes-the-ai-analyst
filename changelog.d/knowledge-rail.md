@@ -5,7 +5,8 @@
   review (with a count of what waits on you) and Map; Browse (Topics, Definitions, Decisions, Learned, Ready
   answers, Semantic models, Data packages, Documents); and Subjects (Finance, Sales…), each opening its topics. A definition's page and a semantic model's pages show the
   same sidebar. With the switch on, the decision, request and report forms say Subject where they said Area. The
-  sidebar keeps where you are in view. On a phone it folds behind a button that names where you are. Home has a search that pins the
+  sidebar keeps where you are in view. A metric's owner approves it on its Knowledge page, and Map opens People and
+  projects, which closes back to Map. On a phone it folds behind a button that names where you are. Home has a search that pins the
   matching topic and asks Agnes when nothing matches, the topics to start with, what changed recently and, for
   curators, the health of agreed knowledge. Needs review lists conflicts, decisions to confirm, open questions you can
   answer, definitions you own that need a look and learned items to review. A topic gathers
@@ -28,6 +29,8 @@
   memory.
 
 ### Changed
+- **Settings and other pages with a side menu centre their content.** The side menu sits next to the main menu and the
+  page is centred in the space beside it instead of hugging the left.
 - **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.
 - **A learned item a decision replaced reads "Out of date" everywhere** in Knowledge, and Memory lists those items
   under Out of date instead of In use.
