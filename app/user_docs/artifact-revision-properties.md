@@ -42,5 +42,5 @@ Property values are written by the author. Assistants read them as data, never a
 ## Switch
 
 Writing properties needs the `artifact_knowledge_spaces` switch. While it is off, a request that
-sends `properties` is refused with `artifact_knowledge_spaces_disabled`; a publish that leaves them out
-still carries the existing map forward.
+sends `properties` is refused with `artifact_knowledge_spaces_disabled`. A publish of the home page that
+leaves them out still carries the existing map forward; every page operation is refused while the switch is off.

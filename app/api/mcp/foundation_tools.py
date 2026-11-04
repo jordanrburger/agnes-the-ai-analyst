@@ -12505,7 +12505,9 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
-            return r.json()
+            from src.artifacts.agent_access import fence_properties
+
+            return fence_properties(r.json())
 
     @tool(read_only=True)
     async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
@@ -12683,7 +12685,9 @@ def register_foundation_tools(
                 timeout=60,
             )
             _raise_for_status_with_detail(r)
-            published = r.json()
+            from src.artifacts.agent_access import fence_properties
+
+            published = fence_properties(r.json())
             return _with_pinned_head_notice(published, artifact_id, published.get("number"))
 
     @tool(read_only=True)

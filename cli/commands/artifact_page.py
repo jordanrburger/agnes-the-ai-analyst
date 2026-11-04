@@ -44,6 +44,12 @@ def _print_properties(properties: dict | None) -> None:
         typer.echo(f"property {key}: {fence_untrusted(text)}")
 
 
+def _print_fenced_properties(properties: dict | None) -> None:
+    for key, value in sorted((properties or {}).items()):
+        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
+        typer.echo(f"property {key}: {text}")
+
+
 def _output(response, artifact_id: str, as_json: bool, *, published: bool = False) -> None:
     _check(response, artifact_id)
     if response.status_code == 204:
@@ -123,6 +129,7 @@ def read(
         typer.echo(json.dumps(body, indent=2, default=str))
     else:
         typer.echo(body["content"])
+        _print_fenced_properties(body.get("properties"))
         if body.get("truncated"):
             typer.echo(f"Continue with --offset {body['next_offset']}")
         typer.echo("source: server")
