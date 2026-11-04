@@ -16,9 +16,7 @@ An adapter's only job is to return documents as text (see
 
 Wire shapes below are the live-verified ones from
 `docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md`
-and `docs/superpowers/specs/2026-07-17-keboola-relationship-metrics-design.md`
-— plus `semantic-model.sql_dialect`, whose wire values (`Snowflake`,
-`BigQuery`) come from the Metastore's own schema.
+and `docs/superpowers/specs/2026-07-17-keboola-relationship-metrics-design.md`.
 """
 
 from __future__ import annotations
@@ -114,9 +112,6 @@ _PORTABLE_DIALECT = "ANSI_SQL"
 
 
 def backend_dialect(token_info: Optional[Dict[str, Any]]) -> Optional[str]:
-    """The Ossie dialect of a Keboola project's warehouse backend, from a
-    ``GET /v2/storage/tokens/verify`` payload (``owner.defaultBackend``).
-    ``None`` when the backend is missing or has no Ossie counterpart."""
     backend = ((token_info or {}).get("owner") or {}).get("defaultBackend")
     if not isinstance(backend, str):
         return None
@@ -124,20 +119,6 @@ def backend_dialect(token_info: Optional[Dict[str, Any]]) -> Optional[str]:
 
 
 def _resolve_dialect(raw: Optional[str], fallback: Optional[str]) -> Optional[str]:
-    """Normalize a Keboola model's ``sql_dialect`` (``Snowflake`` or
-    ``BigQuery`` on the wire) into the vendored Ossie ``Dialect`` value every
-    expression composed for that model carries.
-
-    Missing -> ``fallback``, the dialect of the source project's backend
-    (:func:`backend_dialect`). ``None`` means the dialect is unknown: no
-    expression is then tagged with a warehouse dialect it may not be in
-    (see :func:`compose_document`).
-
-    Any other declared value (e.g. Redshift, which has no Ossie counterpart)
-    is passed through UPPERCASED rather than substituted, so the document
-    fails schema validation and is recorded ``status='invalid'`` instead of
-    being relabeled as something it is not.
-    """
     if raw is None or not str(raw).strip():
         return fallback
     value = str(raw).strip()
@@ -352,11 +333,6 @@ def compose_document(
     hasn't registered a single ``semantic-dataset`` yet has nothing valid to
     compose, so it is skipped here rather than shipping a document the
     schema is guaranteed to reject.
-
-    With no declared and no backend dialect, a metric is tagged ``ANSI_SQL``
-    only when its SQL passes the local SQL gate as DuckDB as-is. Every other
-    metric is kept, verbatim, under the model's ``unknown_dialect_metrics``
-    extension, which the projection lists as not locally runnable.
     """
     attrs = model_item.get("attributes") or {}
     name = attrs.get("name") or model_item.get("id") or ""
@@ -431,12 +407,11 @@ class KeboolaMetastoreAdapter:
     per ``semantic-model``.
 
     ``config`` carries either the credentials directly (``{"url", "token"}``
-    plus the ``fallback_dialect`` of the project's backend — what
-    ``sync_semantic_layer`` passes for the Keboola-login-triggered sync) or, for a registered ``semantic_sources`` row, only SCOPE:
+    — what ``sync_semantic_layer`` passes for the Keboola-login-triggered
+    sync) or, for a registered ``semantic_sources`` row, only SCOPE:
     ``{"connection_id": ...}`` or ``{"legacy_credentials": true}``, resolved
     per sync by ``connectors.keboola.semantic_layer
-    .resolve_semantic_source_scope``, whose preflight ``tokens/verify``
-    payload also names the backend. A stored source row must never
+    .resolve_semantic_source_credentials``. A stored source row must never
     become a second place a Storage token is kept, which is the same rule the
     Snowflake and Databricks adapters follow.
 

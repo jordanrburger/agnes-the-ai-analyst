@@ -641,6 +641,13 @@ def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]
     return declared + undeclared
 
 
+SERVER_SIDE_NOTE_MARKER = "not locally runnable; run server-side"
+
+
+def runs_server_side(metric_row: dict) -> bool:
+    return any(SERVER_SIDE_NOTE_MARKER in note for note in metric_row.get("notes") or [] if isinstance(note, str))
+
+
 def _translated_note(dialect: str, original: str) -> str:
     return (
         f"Translated from {dialect} to DuckDB for local queries; "
@@ -932,7 +939,7 @@ def project_document(
                 fragment = sql = resolved.original or resolved.sql
                 table_name, tables = None, None
                 notes = [
-                    f"{warehouse_dialect} expression — not locally runnable; run server-side "
+                    f"{warehouse_dialect} expression — {SERVER_SIDE_NOTE_MARKER} "
                     "(remote query or a materialized row) on the source warehouse."
                 ]
                 report.warehouse_only.append({"kind": "metric", "name": metric_name, "dialect": warehouse_dialect})

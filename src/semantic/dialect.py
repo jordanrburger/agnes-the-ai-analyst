@@ -4,10 +4,7 @@ The vendored, pinned Ossie schema's ``$defs.Dialect`` enum only accepts
 ``ANSI_SQL``, ``SNOWFLAKE``, ``MDX``, ``TABLEAU``, ``DATABRICKS``, ``MAQL``,
 ``BIGQUERY`` — there is no ``DUCKDB`` value, so no document can actually
 declare ``dialect: DUCKDB`` today (it would fail schema validation). ANSI_SQL
-is therefore the only dialect that is both authorable and locally runnable
-as written; a SNOWFLAKE or BIGQUERY expression becomes locally runnable only
-through :func:`resolve_local_expression`'s sqlglot translation to DuckDB, and
-only when the translation passes the SQL gate's function rules.
+is therefore the only dialect that is both authorable and locally runnable.
 
 ``_PREFERRED`` still lists DUCKDB ahead of ANSI_SQL as a dormant preference:
 cheap forward-compat for if/when the vendored schema grows a DUCKDB value, at
@@ -134,45 +131,42 @@ def resolve_unknown_dialect_expression(sql: str | None) -> LocalExpression:
     return LocalExpression(sql, UNKNOWN_WAREHOUSE_DIALECT, False)
 
 
+def _warehouse_variants(expression: dict) -> list[tuple[str, str]]:
+    return [
+        (d["dialect"], d["expression"])
+        for d in (expression or {}).get("dialects") or []
+        if isinstance(d, dict) and d.get("expression") and isinstance(d.get("dialect"), str)
+    ]
+
+
 def resolve_local_expression(expression: dict) -> LocalExpression:
     sql, dialect, locally_runnable = resolve_expression_any(expression)
     if sql is None or locally_runnable:
         return LocalExpression(sql, dialect, locally_runnable)
-    translated = translate_to_duckdb(sql, dialect)
-    if translated is None:
-        return LocalExpression(sql, dialect, False)
-    return LocalExpression(translated, "DUCKDB", True, translated_from=dialect, original=sql)
+    for variant_dialect, variant_sql in _warehouse_variants(expression):
+        translated = translate_to_duckdb(variant_sql, variant_dialect)
+        if translated is not None:
+            return LocalExpression(translated, "DUCKDB", True, translated_from=variant_dialect, original=variant_sql)
+    return LocalExpression(sql, dialect, False)
 
 
-def count_warehouse_only_metrics(metrics: list, unknown_dialect_metrics: list | None = None) -> int:
-    """How many of ``metrics`` project into ``metric_definitions``
-    (``src/semantic/projection.py::project_document``, via
-    :func:`resolve_expression_any`) with only a warehouse-specific dialect
-    (SNOWFLAKE, DATABRICKS, ...) rather than DUCKDB/ANSI_SQL.
-
-    These metrics DO appear in the metrics catalog — they are not skipped —
-    they just cannot run through a local DuckDB query and need server-side
-    (remote/materialized) execution instead, per the ``notes`` entry
-    ``project_document`` stamps on their row. Renamed from the earlier
-    ``count_dialect_skipped_metrics``: before the projector learned to
-    project a warehouse-only expression (rather than drop it), this count
-    genuinely meant "silently missing from the catalog"; it no longer does.
-
-    A metric with no expression at all is a different, pre-existing problem
-    (an incomplete document, still a genuine skip — see
-    ``ProjectionReport.skipped``) and is deliberately not counted here.
-    """
-    count = 0
-    for metric in metrics or []:
-        if not isinstance(metric, dict):
-            continue
-        resolved = resolve_local_expression(metric.get("expression") or {})
-        if resolved.sql is not None and not resolved.locally_runnable:
-            count += 1
-    for metric in unknown_dialect_metrics or []:
-        if not isinstance(metric, dict):
-            continue
-        resolved = resolve_unknown_dialect_expression(metric.get("sql"))
-        if resolved.sql is not None and not resolved.locally_runnable:
-            count += 1
-    return count
+def count_warehouse_only_metrics(
+    metrics: list,
+    unknown_dialect_metrics: list | None = None,
+    projected_server_side: dict[str, bool] | None = None,
+) -> int:
+    projected = projected_server_side or {}
+    candidates = [
+        (metric.get("name"), resolve_local_expression(metric.get("expression") or {}))
+        for metric in metrics or []
+        if isinstance(metric, dict)
+    ] + [
+        (metric.get("name"), resolve_unknown_dialect_expression(metric.get("sql")))
+        for metric in unknown_dialect_metrics or []
+        if isinstance(metric, dict)
+    ]
+    return sum(
+        1
+        for name, resolved in candidates
+        if projected.get(name, resolved.sql is not None and not resolved.locally_runnable)
+    )

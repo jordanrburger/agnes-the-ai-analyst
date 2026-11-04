@@ -235,23 +235,35 @@ def model_glossary(model: dict) -> list[dict]:
     return entries
 
 
-def warehouse_only_metric_count(model: dict) -> int:
-    """How many of the model's metrics project into ``metric_definitions``
-    with only a warehouse-specific dialect (SNOWFLAKE-only, DATABRICKS-only,
-    etc.) rather than DUCKDB/ANSI_SQL — the same check
-    ``src/semantic/projection.py`` makes at write time, recomputed here since
-    a stored ``semantic_models`` row carries no column of its own to persist
-    it in.
+def _projected_server_side(model: dict, source: str | None, source_ref: str | None) -> dict[str, bool]:
+    from src.repositories import metric_repo
+    from src.semantic.projection import projected_metric_id, runs_server_side, unknown_dialect_metrics
 
-    These metrics ARE in the catalog (unlike a genuinely skipped metric —
-    e.g. one with no expression at all); they just cannot run through a
-    local DuckDB query and need server-side (remote/materialized) execution
-    instead.
-    """
+    if not source:
+        return {}
+    names = [
+        m.get("name") for m in (model.get("metrics") or []) + unknown_dialect_metrics(model) if isinstance(m, dict)
+    ]
+    repo = metric_repo()
+    verdicts: dict[str, bool] = {}
+    for name in names:
+        if not isinstance(name, str) or not name:
+            continue
+        row = repo.get(projected_metric_id(source, source_ref, model, name))
+        if row is not None:
+            verdicts[name] = runs_server_side(row)
+    return verdicts
+
+
+def warehouse_only_metric_count(model: dict, source: str | None = None, source_ref: str | None = None) -> int:
     from src.semantic.dialect import count_warehouse_only_metrics
     from src.semantic.projection import unknown_dialect_metrics
 
-    return count_warehouse_only_metrics(model.get("metrics") or [], unknown_dialect_metrics(model))
+    return count_warehouse_only_metrics(
+        model.get("metrics") or [],
+        unknown_dialect_metrics(model),
+        _projected_server_side(model, source, source_ref),
+    )
 
 
 def object_counts(model: dict) -> dict[str, int]:

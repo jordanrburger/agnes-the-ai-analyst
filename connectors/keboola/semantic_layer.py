@@ -1425,9 +1425,6 @@ def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
 
 
 def resolve_semantic_source_scope(config: dict) -> tuple[str, str, dict]:
-    """:func:`resolve_semantic_source_credentials` plus the preflight's
-    ``tokens/verify`` payload, so a caller reads the project's backend
-    without a second Storage API call."""
     url, token, expected = _semantic_source_credentials(config)
     return url, token, _semantic_preflight(url, token, expected)
 

@@ -231,7 +231,7 @@ def overview_header_context(view: OverviewView, slug: str) -> dict[str, Any]:
         "validation_errors": row.get("validation_errors") or [],
         "pg_backend": use_pg(),
         "counts": object_counts(model),
-        "warehouse_only_metric_count": warehouse_only_metric_count(model),
+        "warehouse_only_metric_count": warehouse_only_metric_count(model, row.get("source"), row.get("source_ref")),
         "resolved_model_id": row.get("id"),
     }
 
