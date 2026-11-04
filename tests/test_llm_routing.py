@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from connectors.llm.cascade import CascadeExtractor
-from connectors.llm.exceptions import LLMFormatError
+from connectors.llm.exceptions import LLMFormatError, LLMUpstreamError
 from connectors.llm.factory import (
     DEFAULT_MODEL,
     MODEL_TIERS,
@@ -124,7 +124,6 @@ def test_routed_extractor_switch_off_matches_overlay():
     assert routed.decision.source == "legacy"
 
 
-
 def test_routed_extractor_switch_on_builds_the_cascade():
     ai = {
         "provider": "anthropic",
@@ -175,6 +174,7 @@ def test_routed_extractor_keeps_a_missing_model_unset():
     assert str(routed.value) == str(expected.value)
     assert "ai.model is required" in str(routed.value)
 
+
 def test_cascade_call_keeps_purpose():
     first = _Recorder(raises=LLMFormatError("bad"))
     second = _Recorder()
@@ -187,3 +187,47 @@ def test_cascade_call_keeps_purpose():
 
 def test_route_source_reaches_the_span():
     assert LlmCallContext(route_source="route:x").span_attributes()["agnes.route_source"] == "route:x"
+
+
+def test_fallbacks_resolve_in_order_without_the_route_model():
+    cfg = {
+        "routes": {"builder": "light"},
+        "fallbacks": {"builder": "standard, light, gemini-2.5-flash, standard"},
+        "tiers": {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+    }
+    d = resolve_route("builder", "agent_builder_turn", ai_config=cfg, enabled=True)
+    assert d.fallback_models == ("claude-sonnet-5-5", "gemini-2.5-flash")
+    assert resolve_route("builder", ai_config=cfg, enabled=False).fallback_models == ()
+    assert resolve_route("builder", ai_config=cfg, agent_model="claude-opus-5-5", enabled=True).fallback_models == ()
+    assert resolve_route("builder", ai_config={**cfg, "routes": {}}, enabled=True).fallback_models == ()
+
+
+def test_a_failed_cascade_call_falls_back(monkeypatch):
+    answers = {"m-light": LLMFormatError("bad"), "m-heavy": LLMUpstreamError("500"), "m-spare": {"ok": True}}
+    seen = []
+
+    class Hop:
+        def __init__(self, model):
+            self._model = model
+
+        def extract_json(self, *args, **kwargs):
+            seen.append((self._model, current_llm_context().route_hop))
+            answer = answers[self._model]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(
+        "connectors.llm.factory.create_extractor_from_env_or_config", lambda settings, model=None: Hop(model)
+    )
+    ai = {
+        "provider": "anthropic",
+        "routes": {"builder": "m-light"},
+        "cascades": {"builder": "m-heavy"},
+        "fallbacks": {"builder": "m-spare"},
+    }
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        routed = create_routed_extractor("builder", purpose="agent_builder_turn", ai_config=ai)
+    assert routed.extract_json("p", 10, {}, "s") == {"ok": True}
+    assert seen == [("m-light", None), ("m-heavy", "cascade"), ("m-spare", "fallback")]
+    assert routed.model == "m-spare"

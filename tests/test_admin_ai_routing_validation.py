@@ -36,6 +36,25 @@ def _refused(seeded_app, ai: dict, code: str, field: str, *, runtime: bool = Fal
         ({"routes": {"builder": "gemini-2.5-flash"}}, "ai_route_not_claude_runtime_off", "ai.routes.builder", False),
         ({"routes": {"ocr": "gemini-2.5-flash"}}, "ai_route_claude_only_workload", "ai.routes.ocr", True),
         ({"cascades": {"builder": "heavy"}}, "ai_cascade_without_route", "ai.cascades.builder", False),
+        ({"fallbacks": {"builder": "heavy"}}, "ai_fallback_without_route", "ai.fallbacks.builder", False),
+        (
+            {"routes": {"builder": "light"}, "fallbacks": {"builder": "standard, "}},
+            "ai_route_empty_target",
+            "ai.fallbacks.builder",
+            False,
+        ),
+        (
+            {"routes": {"ocr": "light"}, "fallbacks": {"ocr": "heavy, gemini-2.5-flash"}},
+            "ai_route_claude_only_workload",
+            "ai.fallbacks.ocr",
+            True,
+        ),
+        (
+            {"fallbacks": {"store_guardrails/llm_review_second_opinion": "heavy"}},
+            "ai_route_bad_key",
+            "ai.fallbacks.store_guardrails/llm_review_second_opinion",
+            False,
+        ),
         (
             {"provider": "openai_compat", "routes": {"builder": "light"}},
             "ai_route_tier_unset_on_gateway",
@@ -88,6 +107,18 @@ def test_a_cascade_onto_an_unpriced_model_is_refused_only_with_routing_on(seeded
     )
 
 
+def test_a_fallback_onto_an_unpriced_model_is_refused_with_routing_on(seeded_app):
+    ai = {"routes": {"builder": "light"}, "fallbacks": {"builder": "standard, claude-sonnet-4-5"}}
+    resp = _save_routed(seeded_app, ai)
+    assert resp.status_code == 422, resp.text
+    assert (resp.json()["detail"]["error"], resp.json()["detail"]["field"]) == (
+        "ai_fallback_unpriced",
+        "ai.fallbacks.builder",
+    )
+    priced = {**ai, "prices": {"claude-sonnet-4-5": "input=3 output=15"}}
+    assert _save_routed(seeded_app, priced).status_code == 200
+
+
 @pytest.mark.parametrize(
     ("removal", "field"),
     [
@@ -135,6 +166,7 @@ def test_valid_routing_config_saves(seeded_app):
         "tiers": {"light": "claude-haiku-4-5", "heavy": "claude-opus-4-5"},
         "routes": {"builder": "heavy", "chat/summary": "claude-sonnet-4-5", "ocr": "light"},
         "cascades": {"builder": "opus"},
+        "fallbacks": {"builder": "standard, claude-sonnet-4-5"},
     }
     with patch(RUNTIME, return_value=False):
         resp = _save(seeded_app, ai)
@@ -146,6 +178,7 @@ def test_valid_routing_config_saves(seeded_app):
     assert stored["tiers"] == ai["tiers"]
     assert stored["routes"] == ai["routes"]
     assert stored["cascades"] == ai["cascades"]
+    assert stored["fallbacks"] == ai["fallbacks"]
 
 
 @pytest.mark.parametrize(
@@ -162,7 +195,7 @@ def test_unrelated_save_is_not_checked(seeded_app):
     assert resp.status_code == 200, resp.text
 
 
-@pytest.mark.parametrize("key", ["tiers", "routes", "cascades"])
+@pytest.mark.parametrize("key", ["tiers", "routes", "cascades", "fallbacks"])
 def test_non_mapping_is_refused(seeded_app, key):
     code = "ai_tier_unknown" if key == "tiers" else "ai_route_bad_key"
     _refused(seeded_app, {key: ["x"]}, code, f"ai.{key}")

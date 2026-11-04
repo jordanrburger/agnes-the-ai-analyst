@@ -245,9 +245,8 @@ def approver_route_models(agent: Mapping[str, Any], ai_config: Mapping[str, Any]
         agent_model=model if agent.get("model") else None,
         enabled=True,
     )
-    if not decision.cascade_model:
-        return (decision.model,)
-    return decision.model, decision.cascade_model
+    cascade = (decision.cascade_model,) if decision.cascade_model else ()
+    return decision.model, *cascade, *decision.fallback_models
 
 
 def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:

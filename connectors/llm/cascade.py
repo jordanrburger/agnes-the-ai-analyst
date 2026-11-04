@@ -4,15 +4,16 @@ from typing import Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMFormatError, LLMRefusalError, LLMTimeoutError
+from src.observability.llm_context import llm_context
 from src.session_analysis.llm_model import extractor_model
 
 
-def _snapshot(extractor: Any) -> dict[str, int] | None:
+def usage_snapshot(extractor: Any) -> dict[str, int] | None:
     usage = getattr(extractor, "last_usage", None)
     return dict(usage) if usage else None
 
 
-def _sum_usage(first: dict[str, int] | None, second: dict[str, int] | None) -> dict[str, int] | None:
+def sum_usage(first: dict[str, int] | None, second: dict[str, int] | None) -> dict[str, int] | None:
     if first is None and second is None:
         return None
     first = first or {}
@@ -69,12 +70,12 @@ class CascadeExtractor:
                 before_attempt=before_attempt,
             )
         except (LLMFormatError, LLMRefusalError):
-            primary_usage = _snapshot(self._primary)
+            primary_usage = usage_snapshot(self._primary)
         except Exception:
-            self.last_usage = _snapshot(self._primary)
+            self.last_usage = usage_snapshot(self._primary)
             raise
         else:
-            self.last_usage = _snapshot(self._primary)
+            self.last_usage = usage_snapshot(self._primary)
             return result
 
         self.last_usage = primary_usage
@@ -84,17 +85,18 @@ class CascadeExtractor:
             if remaining <= 0:
                 raise LLMTimeoutError("deadline spent before the stronger model could run")
         try:
-            answer = self._secondary.extract_json(
-                prompt,
-                max_tokens,
-                json_schema,
-                schema_name,
-                system,
-                timeout_s=remaining,
-                max_attempts=max_attempts,
-                before_attempt=before_attempt,
-            )
+            with llm_context(route_hop="cascade"):
+                answer = self._secondary.extract_json(
+                    prompt,
+                    max_tokens,
+                    json_schema,
+                    schema_name,
+                    system,
+                    timeout_s=remaining,
+                    max_attempts=max_attempts,
+                    before_attempt=before_attempt,
+                )
             self._answered = self._secondary
             return answer
         finally:
-            self.last_usage = _sum_usage(primary_usage, _snapshot(self._secondary))
+            self.last_usage = sum_usage(primary_usage, usage_snapshot(self._secondary))

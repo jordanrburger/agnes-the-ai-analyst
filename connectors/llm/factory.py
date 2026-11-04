@@ -6,6 +6,7 @@ and creates the appropriate StructuredExtractor implementation.
 
 import logging
 import os
+from functools import partial
 from urllib.parse import urlparse
 
 from .anthropic_provider import AnthropicExtractor
@@ -301,7 +302,7 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
-ROUTING_KEYS = ("tiers", "routes", "cascades", "prices")
+ROUTING_KEYS = ("tiers", "routes", "cascades", "fallbacks", "prices")
 
 
 def provider_settings(ai_config: dict | None) -> dict | None:
@@ -386,6 +387,7 @@ def create_routed_extractor(
     ai_config: dict | None | _Unset = UNSET,
 ) -> StructuredExtractor:
     from .cascade import CascadeExtractor
+    from .fallback import FallbackExtractor
     from .routing import LabelledExtractor, resolve_route, routing_enabled
 
     ai = _load_ai_config_or_none() if isinstance(ai_config, _Unset) else ai_config
@@ -409,6 +411,8 @@ def create_routed_extractor(
     extractor = build(None if decision.source == "default" else decision.model)
     if decision.cascade_model:
         extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+    if decision.fallback_models:
+        extractor = FallbackExtractor(extractor, [(model, partial(build, model)) for model in decision.fallback_models])
     return LabelledExtractor(extractor, decision, workload, purpose)
 
 

@@ -489,7 +489,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     features_patch = sections.get("features")
     features_patch = features_patch if isinstance(features_patch, dict) else {}
     switch_patched = "llm_model_routing_enabled" in features_patch
-    touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
+    touched = [key for key in ("tiers", "routes", "cascades", "fallbacks", "prices") if key in patch_ai]
     if not touched and not switch_patched:
         return
     from app.instance_config import coerce_flag_value
@@ -497,6 +497,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
         CLAUDE_ONLY_WORKLOADS,
         TIER_ALIASES,
         TIERS,
+        fallback_targets,
         resolve_target,
         route_key,
         routing_enabled,
@@ -558,8 +559,14 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     tier_config = {"tiers": effective_tier_models}
     effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
     effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
+    effective_fallbacks = _effective_ai_map(current_ai, patch_ai, "fallbacks")
 
-    for kind in ("routes", "cascades"):
+    def targets_of(kind: str, value: object) -> list[str]:
+        if kind == "fallbacks":
+            return fallback_targets(value)
+        return [value.strip()] if isinstance(value, str) and value.strip() else []
+
+    for kind in ("routes", "cascades", "fallbacks"):
         entries = patch_ai.get(kind)
         if kind not in patch_ai or entries is None:
             continue
@@ -596,46 +603,61 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 )
             if not (isinstance(value, str) and value.strip()):
                 raise _ai_routing_refusal("ai_route_empty_target", field, "a route needs a tier or a model id")
-            target = value.strip().lower()
-            canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
-            if gateway:
-                if canonical_tier is not None and canonical_tier not in effective_tiers:
+            items = [part.strip() for part in value.split(",")] if kind == "fallbacks" else [value.strip()]
+            if not all(items):
+                raise _ai_routing_refusal(
+                    "ai_route_empty_target", field, "each model in a fallback list needs a tier or a model id"
+                )
+            for item in items:
+                target = item.lower()
+                canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
+                if gateway and canonical_tier is not None and canonical_tier not in effective_tiers:
                     raise _ai_routing_refusal(
                         "ai_route_tier_unset_on_gateway",
                         field,
                         f"the {canonical_tier} tier has no model set in ai.tiers, and a gateway cannot use "
                         "the default Claude ids; set it or name the gateway's model here",
                     )
-            if workload in CLAUDE_ONLY_WORKLOADS:
-                effective_model = resolve_target(value, tier_config)
-                if not effective_model.startswith("claude-"):
-                    raise _ai_routing_refusal(
-                        "ai_route_claude_only_workload",
-                        field,
-                        f"{workload} accepts only a Claude model, or a tier whose model is Claude "
-                        f"({value.strip()} resolves to {effective_model})",
-                    )
-            if not gateway:
-                is_claude = canonical_tier is not None or target.startswith("claude-")
-                if not is_claude and not runtime_enabled():
-                    raise _ai_routing_refusal(
-                        "ai_route_not_claude_runtime_off",
-                        field,
-                        "a non-Claude model needs the inprocess_llm_runtime switch on",
-                    )
+                if workload in CLAUDE_ONLY_WORKLOADS:
+                    effective_model = resolve_target(item, tier_config)
+                    if not effective_model.startswith("claude-"):
+                        raise _ai_routing_refusal(
+                            "ai_route_claude_only_workload",
+                            field,
+                            f"{workload} accepts only a Claude model, or a tier whose model is Claude "
+                            f"({item} resolves to {effective_model})",
+                        )
+                if not gateway:
+                    is_claude = canonical_tier is not None or target.startswith("claude-")
+                    if not is_claude and not runtime_enabled():
+                        raise _ai_routing_refusal(
+                            "ai_route_not_claude_runtime_off",
+                            field,
+                            "a non-Claude model needs the inprocess_llm_runtime switch on",
+                        )
             if kind == "cascades" and entry not in effective_routes:
                 raise _ai_routing_refusal(
                     "ai_cascade_without_route", field, f"{entry!r} has a cascade but no route in ai.routes"
+                )
+            if kind == "fallbacks" and entry not in effective_routes:
+                raise _ai_routing_refusal(
+                    "ai_fallback_without_route", field, f"{entry!r} has fallbacks but no route in ai.routes"
                 )
 
     for entry, value in (tiers_patch or {}).items():
         if not isinstance(value, str) or value.strip().lower().startswith("claude-"):
             continue
         tier = str(entry).strip().lower()
-        for kind, mapping in (("routes", effective_routes), ("cascades", effective_cascades)):
+        for kind, mapping in (
+            ("routes", effective_routes),
+            ("cascades", effective_cascades),
+            ("fallbacks", effective_fallbacks),
+        ):
             for key, target in mapping.items():
                 workload = str(key).split("/")[0].strip()
-                if workload in CLAUDE_ONLY_WORKLOADS and isinstance(target, str) and tier_of(target) == tier:
+                if workload in CLAUDE_ONLY_WORKLOADS and any(
+                    tier_of(item) == tier for item in targets_of(kind, target)
+                ):
                     raise _ai_routing_refusal(
                         "ai_route_claude_only_workload",
                         f"ai.tiers.{entry}",
@@ -659,36 +681,40 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
         except ValueError:
             continue
         priced_models.add(str(entry).strip().lower())
-    cascades_patch = patch_ai.get("cascades")
-    patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
     patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
     patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
     prices_cleared = "prices" in patch_ai and prices_patch is None
-    for key, value in effective_cascades.items():
-        if not (isinstance(value, str) and value.strip()):
-            continue
-        model = resolve_target(value, tier_config)
-        if price_table_key(model) is not None or model.lower() in priced_models:
-            continue
-        cascade_tier = tier_of(value)
-        if key in patched_cascades:
-            field = f"ai.cascades.{key}"
-        elif cascade_tier is not None and cascade_tier in patched_tiers:
-            field = f"ai.tiers.{patched_tiers[cascade_tier]}"
-        elif model.lower() in patched_prices:
-            field = f"ai.prices.{patched_prices[model.lower()]}"
-        elif prices_cleared:
-            field = "ai.prices"
-        elif not routing_was_on:
-            field = "features.llm_model_routing_enabled"
-        else:
-            continue
-        message = (
-            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
-        )
-        if field == "features.llm_model_routing_enabled":
-            message += " in the same save that turns on Route AI calls by task"
-        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
+    for kind, mapping in (("cascades", effective_cascades), ("fallbacks", effective_fallbacks)):
+        kind_patch = patch_ai.get(kind)
+        patched_keys = set(kind_patch) if isinstance(kind_patch, dict) else set()
+        for key, value in mapping.items():
+            for item in targets_of(kind, value):
+                model = resolve_target(item, tier_config)
+                if price_table_key(model) is not None or model.lower() in priced_models:
+                    continue
+                item_tier = tier_of(item)
+                if key in patched_keys:
+                    field = f"ai.{kind}.{key}"
+                elif item_tier is not None and item_tier in patched_tiers:
+                    field = f"ai.tiers.{patched_tiers[item_tier]}"
+                elif model.lower() in patched_prices:
+                    field = f"ai.prices.{patched_prices[model.lower()]}"
+                elif prices_cleared:
+                    field = "ai.prices"
+                elif not routing_was_on:
+                    field = "features.llm_model_routing_enabled"
+                else:
+                    continue
+                if kind == "cascades":
+                    code = "ai_cascade_unpriced"
+                    message = f"the cascade for {key} sends escalations to {model}, which has no price"
+                else:
+                    code = "ai_fallback_unpriced"
+                    message = f"the fallbacks for {key} send failed calls to {model}, which has no price"
+                message += f"; add {model} to Admin-set prices"
+                if field == "features.llm_model_routing_enabled":
+                    message += " in the same save that turns on Route AI calls by task"
+                raise _ai_routing_refusal(code, field, message)
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -9492,6 +9518,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
                 "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
                 "switch is on, a model with a price."
+            ),
+        },
+        "fallbacks": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "For a route key, the tiers or models, comma-separated and tried in order, that a call moves to "
+                "when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+                "route under the same key in ai.routes and, while the llm_model_routing switch is on, models "
+                "with a price."
             ),
         },
         "prices": {
