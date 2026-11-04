@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { DetailPage } from '../../../patterns'
 import {
@@ -23,6 +24,7 @@ function DefinitionRoute() {
   return (
     <DetailPage<DefinitionRow>
       query={query}
+      nav={knowledgeNav(api, bootstrap)}
       header={(r) => definitionHeader(r, bootstrap.user.is_admin, report.open)}
       sections={(r) => definitionSections(r, ctx(r, report.open))}
       aside={(r) => definitionAsideSections(r, bootstrap.user.id)}

@@ -140,7 +140,7 @@ describe('Report or ask', () => {
     expect(screen.queryByRole('radio', { name: /Nobody has decided this/ })).toBeNull()
   })
 
-  it('asks for an area when the item has none and waits for it before it shows who gets it', async () => {
+  it('asks for a subject when the item has none and waits for it before it shows who gets it', async () => {
     routes['GET /api/knowledge/reports/route'] = (s) =>
       s.query.get('intent') === 'undecided' && !s.query.get('area_id')
         ? json(route({ needs_area: true, recipients: [] }))
@@ -157,13 +157,13 @@ describe('Report or ask', () => {
       json({ sent_to: ['Head of Finance'], stored_as: { type: 'decision_request', id: 'r1' } }, 201)
     mount(METRIC)
     await screen.findByText(/Goes to Olga Petrova/)
-    expect(screen.queryByText('Area')).toBeNull()
+    expect(screen.queryByText('Subject')).toBeNull()
     await userEvent.click(screen.getByRole('radio', { name: /Nobody has decided this/ }))
-    expect(await screen.findByText('Choose an area to see who it goes to.')).toBeInTheDocument()
+    expect(await screen.findByText('Choose a subject to see who it goes to.')).toBeInTheDocument()
     expect(screen.getByLabelText(/What should be decided\?/)).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText(/What should be decided\?/), 'Is ARR gross or net?')
     expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(screen.getByRole('combobox', { name: 'Area' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Subject' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     expect(await screen.findByText('Goes to Head of Finance, Finance deciders')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Send to Head of Finance' }))
@@ -251,7 +251,7 @@ describe('report helpers', () => {
 
   it('turns a refusal code into a sentence', () => {
     expect(reportErrorText({ detail: { error: 'report_limit' } })).toMatch(/today/)
-    expect(reportErrorText({ detail: { code: 'needs_area' } })).toMatch(/area/)
+    expect(reportErrorText({ detail: { code: 'needs_area' } })).toMatch(/subject/)
     expect(reportErrorText(new Error('x'))).toMatch(/could not be sent/)
   })
 })

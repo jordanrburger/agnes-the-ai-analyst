@@ -509,6 +509,13 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
 _KNOWLEDGE_CARRIED: Final = ("q", "sel", "entity", "from_chat")
 
 
+KNOWLEDGE_SIDEBAR_PATHS = ("/semantic-layer/{slug}",)
+
+
+def full_width_under_knowledge(path: str) -> bool:
+    return get_knowledge_enabled() and path.startswith(KNOWLEDGE_SIDEBAR_PATHS)
+
+
 def knowledge_tab_target(tab: str, query_params: Mapping[str, str]) -> str:
     params = {key: query_params[key] for key in _KNOWLEDGE_CARRIED if query_params.get(key)}
     return f"/knowledge/{tab}" + (f"?{urlencode(params)}" if params else "")
@@ -2310,7 +2317,7 @@ def render_shell(
             spa_title=route.title or route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
-            spa_full_width=route.full_width or chrome != route.chrome,
+            spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
             spa_app_screen=route.app_screen,
             spa_bootstrap_json=bootstrap_json(
                 build_bootstrap(

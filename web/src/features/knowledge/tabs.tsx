@@ -130,15 +130,21 @@ export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {
   }
 }
 
+const BACK_TARGETS = {
+  decisions: { href: knowledgePath('decisions'), label: 'Decisions' },
+  definitions: { href: knowledgePath('definitions'), label: 'Definitions' },
+  models: { href: `${knowledgePath('definitions')}?kind=Model`, label: 'Semantic models' },
+} as const
+
 export function useKnowledgeBack(
-  tab: 'decisions' | 'definitions',
+  tab: keyof typeof BACK_TARGETS,
   fallback: string,
   fallbackLabel?: string,
 ) {
   const on = useKnowledge()
-  const label = tab === 'decisions' ? 'Decisions' : 'Definitions'
+  const { href, label } = BACK_TARGETS[tab]
   return {
-    href: on ? knowledgePath(tab) : fallback,
+    href: on ? href : fallback,
     label: on ? label : (fallbackLabel ?? label),
   }
 }

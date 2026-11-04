@@ -14,7 +14,7 @@ import type { OpenQuestion } from '../../../features/improvement/types'
 import { StateView } from '../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
-import { useKnowledgeBack } from '../../../features/knowledge/tabs'
+import { knowledgeOn, useKnowledgeBack } from '../../../features/knowledge/tabs'
 
 const NO_DOMAIN = '__none__'
 const MAX_READINGS = 5
@@ -63,7 +63,8 @@ const OUTCOME_TEXT: Record<DecisionRequestFiled['outcome'], string> = {
 
 function NewDecisionRequestRoute() {
   const requestsBack = useKnowledgeBack('decisions', REQUESTS_PATH, 'Decision requests')
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const area = knowledgeOn(bootstrap) ? 'subject' : 'area'
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
@@ -158,12 +159,12 @@ function NewDecisionRequestRoute() {
       {
         kind: 'select',
         name: 'domain_id',
-        label: 'Area',
+        label: area === 'subject' ? 'Subject' : 'Area',
         options: [
           { value: NO_DOMAIN, label: 'Not sure (admins route it)' },
           ...data.domains.map((domain) => ({ value: domain.id, label: domain.name })),
         ],
-        help: 'The people with decision rights on this area are asked. Without one, admins are.',
+        help: `The people with decision rights on this ${area} are asked. Without one, admins are.`,
       },
     ],
     values: {
@@ -182,7 +183,7 @@ function NewDecisionRequestRoute() {
       header={() => ({
         eyebrow: 'Decisions',
         title: 'Ask for a decision',
-        subtitle: 'Ask the people who decide for an area to make a decision nobody has made yet.',
+        subtitle: `Ask the people who decide for a ${area} to make a decision nobody has made yet.`,
         back: requestsBack,
       })}
       sections={(data) => [section(data)]}

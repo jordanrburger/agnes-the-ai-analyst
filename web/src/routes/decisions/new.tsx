@@ -7,6 +7,7 @@ import { decisionsApi } from '../../features/decisions/api'
 import { deciderField } from '../../features/decisions/decider'
 import {
   type DecisionDomain,
+  areaWords,
   domainOptions,
   domainRequired,
   emptyDecisionForm,
@@ -26,7 +27,7 @@ import {
 } from '../../features/decisions/requests'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { useKnowledgeBack } from '../../features/knowledge/tabs'
+import { knowledgeOn, useKnowledgeBack } from '../../features/knowledge/tabs'
 
 interface NewDecisionSearch {
   supersedes?: string
@@ -110,6 +111,7 @@ function NewDecisionRoute() {
   const decisionsBack = useKnowledgeBack('decisions', DECISIONS_PATH)
   const { api, bootstrap } = Route.useRouteContext()
   const isAdmin = bootstrap.user.is_admin
+  const words = areaWords(knowledgeOn(bootstrap))
   const client = useMemo(() => decisionsApi(api), [api])
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
@@ -140,8 +142,8 @@ function NewDecisionRoute() {
   const submit = async (values: FormValues) => {
     const form = readDecisionForm(values)
     if (domainRequired(superseding, isAdmin) && form.domain_id === NO_DOMAIN_CHOSEN) {
-      throw new ApiError('Choose an area.', 422, [
-        { field: 'domain_id', message: 'Choose an area.' },
+      throw new ApiError(`${words.choose}.`, 422, [
+        { field: 'domain_id', message: `${words.choose}.` },
       ])
     }
     const input = toDecisionInput(form, superseding)
@@ -184,9 +186,9 @@ function NewDecisionRoute() {
       {
         kind: 'select',
         name: 'domain_id',
-        label: 'Area',
+        label: words.label,
         required: domainRequired(superseding, isAdmin),
-        options: domainOptions(data.domains, superseding, isAdmin),
+        options: domainOptions(data.domains, superseding, isAdmin, words),
       },
       deciderField(client, bootstrap.user, {
         areaOf: (values) => pickedArea(values, data.predecessor?.domain_id),

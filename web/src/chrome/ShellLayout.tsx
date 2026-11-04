@@ -23,7 +23,12 @@ export function ShellLayout({
     document.title = `${title} — ${bootstrap.instance.name}`
     document.body.classList.toggle('page-sheet', entry.sheet === true)
     const container = document.getElementById('agnes-spa')?.closest('.container')
-    container?.classList.toggle('container--full', admin || entry.full_width === true)
+    container?.classList.toggle(
+      'container--full',
+      admin ||
+        entry.full_width === true ||
+        (bootstrap.switches?.knowledge === true && entry.path.startsWith('/semantic-layer/{slug}')),
+    )
     container?.classList.toggle('container--app-screen', entry.app_screen === true)
     for (const href of entry.stylesheets ?? []) {
       if (document.querySelector(`link[rel="stylesheet"][href="${CSS.escape(href)}"]`)) continue

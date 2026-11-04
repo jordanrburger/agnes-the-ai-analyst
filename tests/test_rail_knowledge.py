@@ -155,3 +155,19 @@ def test_knowledge_is_not_reachable_when_off(seeded_app, _set):
         "/knowledge/definitions", headers=_auth(seeded_app["admin_token"]), follow_redirects=False
     )
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("knowledge", "path", "full"),
+    [
+        (True, "/semantic-layer/{slug}", True),
+        (True, "/semantic-layer/{slug}/{_splat}", True),
+        (True, "/semantic-layer/new", False),
+        (False, "/semantic-layer/{slug}", False),
+    ],
+)
+def test_semantic_model_pages_go_full_width_beside_the_knowledge_sidebar(monkeypatch, knowledge, path, full):
+    from app.web import spa
+
+    monkeypatch.setattr("app.web.spa.get_knowledge_enabled", lambda: knowledge)
+    assert spa.full_width_under_knowledge(path) is full

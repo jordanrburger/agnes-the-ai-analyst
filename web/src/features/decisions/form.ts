@@ -84,15 +84,26 @@ export function domainRequired(superseding: boolean, isAdmin: boolean): boolean 
   return !superseding && !isAdmin
 }
 
+export interface AreaWords {
+  label: string
+  choose: string
+}
+
+export const areaWords = (knowledge: boolean): AreaWords =>
+  knowledge
+    ? { label: 'Subject', choose: 'Choose a subject' }
+    : { label: 'Area', choose: 'Choose an area' }
+
 export function domainOptions(
   domains: DecisionDomain[],
   superseding: boolean,
   isAdmin: boolean,
+  words: AreaWords = areaWords(false),
 ): SelectOption[] {
   return [
     ...(superseding ? [{ value: SAME_DOMAIN, label: 'Same as the decision it replaces' }] : []),
     ...(domainRequired(superseding, isAdmin)
-      ? [{ value: NO_DOMAIN_CHOSEN, label: 'Choose an area' }]
+      ? [{ value: NO_DOMAIN_CHOSEN, label: words.choose }]
       : []),
     ...(isAdmin ? [{ value: ORGANIZATION_WIDE, label: 'Organization-wide (admins only)' }] : []),
     ...domains.map((domain) => ({ value: domain.id, label: domain.name })),

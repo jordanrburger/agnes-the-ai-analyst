@@ -201,14 +201,19 @@ describe('Knowledge definitions', () => {
     expect(screen.queryByText('Approved')).not.toBeInTheDocument()
   })
 
-  it('shows the full page for a definition, with a way back', async () => {
+  it('shows the full page for a definition, with a way back and the Knowledge sidebar', async () => {
     mount('/knowledge/definitions/metric/revenue/arr')
     expect(await screen.findByText('Approved by')).toBeInTheDocument()
     expect(screen.getByText(/^Petra Novak,/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Definitions/ })).toHaveAttribute(
-      'href',
-      '/knowledge/definitions',
+    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
+    const back = screen
+      .getAllByRole('link', { name: /Definitions/ })
+      .filter((a) => !nav.contains(a))
+    expect(back[0]).toHaveAttribute('href', '/knowledge/definitions')
     expect(screen.getByRole('button', { name: 'Report or ask' })).toBeInTheDocument()
   })
 

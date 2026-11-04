@@ -19,6 +19,7 @@ import {
   type OverviewTab,
   type PendingAction,
 } from '../../../features/semantic-model-overview/types'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 import { humanError } from '../../../api/errorMessages'
 
@@ -41,7 +42,7 @@ export const Route = createFileRoute('/semantic-layer/$slug/')({
 })
 
 function SemanticModelOverviewRoute() {
-  const definitionsBack = useKnowledgeBack('definitions', '/semantic-layer')
+  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Definitions')
   const { slug } = Route.useParams()
   const search = validateSearch(Route.useSearch())
   const navigate = Route.useNavigate()
@@ -113,6 +114,7 @@ function SemanticModelOverviewRoute() {
 
   return (
     <IndexPage
+      nav={knowledgeNav(api, bootstrap)}
       header={{
         title: data?.model_name ?? slug,
         subtitle: data?.description ?? undefined,
