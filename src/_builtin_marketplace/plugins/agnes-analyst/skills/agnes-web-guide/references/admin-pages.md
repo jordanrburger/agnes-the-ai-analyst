@@ -53,6 +53,10 @@ who receives it:
 - `/admin/access/resources` — Access by resource: every grantable thing with
   the groups that hold it; open one to change a group's tier, revoke a grant
   or share it with more groups.
+- `/admin/access/people` — Access by person: pick a person to see the groups
+  they are in and everything those groups let them use, with the group each
+  one comes through. **View as them** opens the product read-only as that
+  person; exiting returns to the same person here.
 - `/admin/access` — the groups workspace: members and grants side by side.
   A person's page (`/admin/users/<id>`) answers "what
   exactly does this user see?". The by-resource view now lives at
