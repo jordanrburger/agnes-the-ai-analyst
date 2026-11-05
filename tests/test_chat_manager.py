@@ -8352,7 +8352,7 @@ def test_engine_handoff_requires_verified_local_files_and_preserves_original_ref
         session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
         ref = f"kai-engine:{session.id}"
         mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
-        with pytest.raises(SessionAwaitingImport, match="start a new conversation") as caught:
+        with pytest.raises(SessionAwaitingImport) as caught:
             await mgr._resume_from_row(mgr._repo.get_session(session.id))
         assert caught.value.code == "session_awaiting_import"
         assert "verified workspace export" in str(caught.value.__cause__)

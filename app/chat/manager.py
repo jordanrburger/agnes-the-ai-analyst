@@ -804,6 +804,19 @@ class SessionAwaitingImport(SessionRuntimeUnavailable):
         )
 
 
+def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
+    from app.chat.runtime_workspace import WorkspaceTransferError, prepared
+
+    try:
+        imported = prepared(chat_id)
+    except (WorkspaceTransferError, OSError):
+        imported = True
+    if imported:
+        return SessionRuntimeUnavailable(str(exc))
+    logger.warning("runtime handoff: %s is not imported yet: %s", chat_id, exc)
+    return SessionAwaitingImport(chat_id)
+
+
 class AgentRunCancelled(SessionNotFound):
     def __init__(self, chat_id: str, run_id: str | None = None) -> None:
         super().__init__(f"session {chat_id} belongs to a cancelled agent run {run_id or ''}".rstrip())
@@ -5494,8 +5507,7 @@ class ChatManager:
         try:
             files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            logger.warning("runtime handoff: %s is not imported yet: %s", session.id, exc)
-            raise SessionAwaitingImport(session.id) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return len(files)
 
     def engine_history_seed(self, chat_id: str) -> str | None:
@@ -5550,8 +5562,7 @@ class ChatManager:
         try:
             restore_workspace(session.id, session_dir, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            logger.warning("runtime handoff: %s outputs are not imported yet: %s", session.id, exc)
-            raise SessionAwaitingImport(session.id) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
