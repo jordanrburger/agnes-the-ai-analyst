@@ -1360,14 +1360,16 @@ feeding a collection it would prune.
 A prune does not always clear every claim from excluded files. Byte-identical
 copies in one collection share a document id, and their claims all sit on one
 copy: indexed first, then the lowest file id. When that copy is excluded and
-another copy is not, its claims are the kept copy's only evidence. Deleting them
+another indexed copy is not, its claims are the kept copy's only evidence. Deleting them
 would lose that evidence for good: the kept copy's ledger entry stays `done`,
 later passes skip it, and `reset-no-claims` does not pick it up. So the prune
 leaves such a file in place on purpose and reports it as `files_kept_for_copy`
 and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
 keep citing the excluded path, and a re-extraction of the kept copy after a model
 or prompt change lands on the excluded file again. Once every copy is excluded,
-or the kept copy is gone, the next prune removes the claims.
+or the kept copy is gone or not indexed, the next prune removes the claims,
+because a copy that is not indexed has not been extracted and will be extracted
+on its own once it is.
 
 **Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
 selection, delete and sweep code against a scratch database restored from a
