@@ -10,7 +10,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 
 export type NoteAction =
-  | { label: string; href: string; external?: boolean; onClick?: never }
+  | { label: string; href: string; target?: string; external?: boolean; onClick?: never }
   | { label: string; onClick: () => void; href?: never }
 
 export interface NoteItem {
@@ -69,9 +69,15 @@ function FixButton({ action }: { action: NoteAction }) {
     </Button>
   ) : (
     <Button variant="outline" size="small" className="note__fix" asChild>
-      <AppLink href={action.href} external={action.external}>
-        {action.label}
-      </AppLink>
+      {action.external ? (
+        <AppLink href={action.href} external>
+          {action.label}
+        </AppLink>
+      ) : (
+        <a href={action.href} target={action.target}>
+          {action.label}
+        </a>
+      )}
     </Button>
   )
 }
