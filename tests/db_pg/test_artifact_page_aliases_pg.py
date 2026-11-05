@@ -308,10 +308,10 @@ def test_the_downgrade_refuses_while_alias_rows_exist_and_runs_without_them(pg_e
         )
     cfg = _cfg(str(engine.url))
     with pytest.raises(Exception, match="refusing to drop artifact_page_aliases"):
-        command.downgrade(cfg, "0471_artifact_home_page")
+        command.downgrade(cfg, "0478_artifact_home_page")
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM artifact_page_aliases"))
-    command.downgrade(cfg, "0471_artifact_home_page")
+    command.downgrade(cfg, "0478_artifact_home_page")
     assert "artifact_page_aliases" not in sa.inspect(engine).get_table_names()
     command.upgrade(cfg, "head")
 

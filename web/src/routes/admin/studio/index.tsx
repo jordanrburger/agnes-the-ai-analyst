@@ -7,6 +7,7 @@ import { handoff } from '../../__root'
 import { studioApi } from '../../../features/studio/api'
 import { DOMAIN_COLUMNS, domainCard } from '../../../features/studio/columns'
 import type { StudioDomain } from '../../../features/studio/types'
+import { humanError } from '../../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/studio/')({
   component: StudioIndexRoute,
@@ -20,7 +21,7 @@ function StudioIndexRoute() {
   const domains = useQuery({ queryKey: ['studio-domains'], queryFn: client.listDomains })
 
   useEffect(() => {
-    if (domains.error) toast('Failed to load: ' + domains.error.message, 'error')
+    if (domains.error) toast('Failed to load: ' + humanError(domains.error), 'error')
   }, [domains.error])
 
   return (

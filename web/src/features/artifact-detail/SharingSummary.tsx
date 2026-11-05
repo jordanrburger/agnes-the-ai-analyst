@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { StateView } from '../../patterns'
+import { copyText } from '../../patterns/useCopy'
 import type { UseArtifactSharing } from './useArtifactSharing'
 
 export function SharingSummary({ sharing }: { sharing: UseArtifactSharing }) {
@@ -10,20 +11,14 @@ export function SharingSummary({ sharing }: { sharing: UseArtifactSharing }) {
     dirty: boolean
   } | null>(null)
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(sharing.savedUrl)
-      setCopyMessage({
-        text: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
-        access: sharing.savedSummary,
-        dirty: sharing.dirty,
-      })
-    } catch {
-      setCopyMessage({
-        text: 'Could not copy the link. Try again.',
-        access: sharing.savedSummary,
-        dirty: sharing.dirty,
-      })
-    }
+    const copied = await copyText(sharing.savedUrl, { copied: null })
+    setCopyMessage({
+      text: copied
+        ? `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`
+        : 'Could not copy the link. Try again.',
+      access: sharing.savedSummary,
+      dirty: sharing.dirty,
+    })
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">

@@ -66,12 +66,14 @@ class SessionParticipantsFrame(_Stamped):
     participants: list[SessionParticipant]
 
 
-class HistoryMessageFrame(_Frame):
+class HistoryMessageFrame(_Stamped):
     """A persisted user message replayed to a sink that attached with history."""
 
     type: Literal["user_msg"]
     content: str
     sender_email: str | None = None
+    client_msg_id: str | None = None
+    message_id: str | None = None
 
 
 class UserMessageAckFrame(_Frame):

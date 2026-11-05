@@ -177,7 +177,7 @@ _DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
 _AGENT_CONCURRENCY = 4
-_INGEST_CONCURRENCY = 4
+_INGEST_CONCURRENCY = 8
 #: Extraction lane concurrency (spec §7.5 / §16 step 7) fallback — this
 #: constant is used only as the STATIC placeholder in `_LANE_CONCURRENCY`
 #: below (kept for the `selected_lanes()` valid-token check); the actual

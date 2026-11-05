@@ -1,7 +1,7 @@
 """Artifact visits: measured public-link document loads. POSTGRES-ONLY (A3).
 
 PG-ONLY (A3 PG-first ratchet): no DuckDB sibling; registered ``PG``-only in
-:data:`src.repositories._REGISTRY`. Schema: migration ``0481_artifact_visits``,
+:data:`src.repositories._REGISTRY`. Schema: migration ``0487_artifact_visits``,
 model ``src.models.artifacts.ArtifactVisit``. Rules: ``docs/artifacts.md`` ->
 *Access analytics*.
 

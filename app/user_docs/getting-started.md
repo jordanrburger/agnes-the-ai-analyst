@@ -35,7 +35,8 @@ A few things make it different from a general-purpose chatbot:
 Open your organization's {{ brand }} address and sign in with the method
 your organization set up — for example your work Google, Microsoft or Okta
 account, or a link sent to your email. If you are not sure which to use, ask
-whoever invited you.
+whoever invited you. An emailed link opens a page that shows your address;
+choose **Sign In** there to finish.
 
 Depending on how your instance is configured, your first sign-in lands you
 either in the chat or on [Home](/home), which walks you through the setup. You
@@ -160,7 +161,8 @@ opens the API guide and reference in a new tab. **Exit admin** at the top
 returns you to the page you came from. On a computer the admin navigation
 always stays at full width so every section and page keeps its name; if you
 collapsed the navigation, it is collapsed again when you exit admin. A number
-beside an admin page, such as Submissions or Issue reports, counts the items
+beside an admin page, such as [Submissions](/admin/store/submissions) or
+[Issue reports](/admin/issues), counts the items
 waiting for an admin's decision there, and a closed section shows the total of
 its pages.
 
@@ -170,7 +172,7 @@ The **Help** button (**?**) beside your account opens a menu with everything for
 unstuck. Press `?` anywhere to open it (except while you
 are typing):
 
-- **Report a problem** and **My reports**, if your instance has issue
+- **Report a problem** and [My reports](/me/issues), if your instance has issue
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
@@ -209,8 +211,9 @@ Your account menu (your name or picture) holds your personal pages:
 
 Your password is changed from **Change password** on Settings › Profile,
 shown only for an account that signs in with a password. Your artifact
-watches are on Settings › Notifications (**Manage watches**). **My
-reports**, the problems you reported, is in the Help menu.
+watches are on Settings › Notifications (**Manage watches**).
+[My reports](/me/issues), your issue reports and the ones shared with you, is
+in the Help menu.
 
 The menu also has a **Theme** switch: light, dark, or the system setting.
 Until you pick one, {{ brand }} follows your operating system, so a computer

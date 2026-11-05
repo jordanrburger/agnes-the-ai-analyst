@@ -1,0 +1,16 @@
+{
+  "path": "/admin/app-usage",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Apps",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "open_counts"
+  },
+  "gate": {
+    "skip": "Raises 404 unless the open_counts switch is on; the gate server runs the default config."
+  }
+}

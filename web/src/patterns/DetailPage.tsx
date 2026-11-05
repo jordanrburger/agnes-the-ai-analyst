@@ -7,6 +7,8 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { usePaneTitleTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { StateView } from './StateView'
+import { stateAction } from './IndexBody'
 import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
@@ -210,7 +212,23 @@ export function DetailPage<T>({
   if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
-    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
+    return withSideNav(
+      nav,
+      failed !== undefined ? (
+        <>{failed}</>
+      ) : (
+        <StateView
+          state="failed"
+          message="This page could not be loaded."
+          action={stateAction(
+            'failed',
+            undefined,
+            undefined,
+            query.refetch ? () => void query.refetch?.() : undefined,
+          )}
+        />
+      ),
+    )
   }
   const entity = query.data as T
   const mainSections = sections(entity)

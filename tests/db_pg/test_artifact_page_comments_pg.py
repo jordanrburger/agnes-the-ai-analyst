@@ -399,8 +399,8 @@ def test_deleting_an_artifact_removes_its_page_comments_and_decisions(state_back
         assert _one(f"SELECT count(*) FROM {table} WHERE artifact_id = :id", id=aid) == 0
 
 
-_PREV = "0473_artifact_page_aliases"
-_THIS = "0474_artifact_page_comments"
+_PREV = "0479_artifact_page_aliases"
+_THIS = "0480_artifact_page_comments"
 
 
 def _cfg(db_url: str):

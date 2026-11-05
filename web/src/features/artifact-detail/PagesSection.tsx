@@ -218,7 +218,7 @@ function PageRead({
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
   })
   const content = useQuery({
     queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version, readerEnabled],
@@ -454,6 +454,7 @@ export function PagesSection({
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
     onError: () => toast.error('Could not open the editor. Try again, or edit the page as text.'),
+    meta: { success: { inPlace: true } },
   })
   const pages = useQuery({
     queryKey: ['artifact-detail', artifactId, 'pages', canEdit],

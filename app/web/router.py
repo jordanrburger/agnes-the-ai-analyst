@@ -216,6 +216,12 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _app_usage_nav_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and _data_apps_nav_enabled()
+
+
 def _cant_answer_reports_available() -> bool:
     from app.web.spa import _cant_answer_reports_available as available
 
@@ -228,7 +234,6 @@ def _cant_answer_reports_available() -> bool:
 templates.env.globals["admin_setup_rail"] = admin_setup_rail
 templates.env.globals["journey_rail"] = journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
-templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
@@ -241,6 +246,14 @@ def _look_next_global(ctx) -> bool:
 
 
 templates.env.globals["look_next"] = _look_next_global
+
+
+@jinja2.pass_context
+def _home_dashboard_global(ctx) -> bool:
+    return get_home_dashboard_enabled(ctx.get("request"))
+
+
+templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
@@ -287,9 +300,18 @@ def _view_as_state(ctx) -> dict | None:
     csrf_token = ""
     if isinstance(request, Request):
         csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
+    target_name = ""
+    try:
+        from src.repositories import users_repo
+
+        target = users_repo().get_by_id(ticket.target_user_id) or {}
+        target_name = str(target.get("name") or "")
+    except Exception:
+        logger.debug("view-as banner: target name unresolved", exc_info=True)
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
+        "target_name": target_name if target_name and target_name != ticket.target_email else "",
         "target_user_id": ticket.target_user_id,
         "csrf_token": csrf_token,
     }
@@ -831,6 +853,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        "can_app_usage": _app_usage_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),

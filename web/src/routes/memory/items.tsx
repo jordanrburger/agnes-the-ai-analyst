@@ -13,6 +13,7 @@ import {
   type ReceivedView,
 } from '../../features/received-memory/columns'
 import { ReportDialog } from '../../features/received-memory/ReportDialog'
+import { humanError } from '../../api/errorMessages'
 
 const PATH = '/memory/items'
 const QUERY_KEY = ['memory', 'received'] as const
@@ -81,7 +82,7 @@ function ReceivedItemsRoute() {
       )
       return queryClient.invalidateQueries({ queryKey: QUERY_KEY })
     },
-    onError: (e: Error) => toast('That did not work: ' + e.message, 'error'),
+    onError: (e: Error) => toast('That did not work: ' + humanError(e), 'error'),
   })
 
   const report = useMutation({
@@ -91,7 +92,7 @@ function ReceivedItemsRoute() {
       setReporting(null)
       toast('Thanks — a reviewer will look at it.', 'success')
     },
-    onError: (e: Error) => toast('The report was not sent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('The report was not sent: ' + humanError(e), 'error'),
   })
 
   const counts = {

@@ -325,6 +325,7 @@ function CurationDraft({
                     label: 'Remove',
                     danger: true,
                     disabled: busy || dirty,
+                    disabledReason: dirty ? 'Save or discard your changes first.' : undefined,
                     onSelect: () => onRemove({ id: member.id, title: member.title }),
                   },
                 ]

@@ -204,7 +204,7 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
    member's PR, and an outside collaborator's needs a human approval.
 4. The merge queue tests `main` + the PR and merges it; never merge `main`
    into a PR because `main` moved.
-5. A PR answering a client report names its tracker ID (`Fixes TEAG-…`).
+5. Before any PR, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement); ask the user and wait if unknown.
 6. After merge, watch the `release.yml` run: success is `smoke-test` green and
    `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
    tracking issue before any further push.

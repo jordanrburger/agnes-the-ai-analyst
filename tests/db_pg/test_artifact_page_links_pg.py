@@ -483,10 +483,10 @@ def test_the_downgrade_refuses_while_link_rows_exist_and_runs_without_them(pg_en
         )
     cfg = _cfg(str(engine.url))
     with pytest.raises(Exception, match="refusing to drop artifact_revision_links"):
-        command.downgrade(cfg, "0475_artifact_page_metadata")
+        command.downgrade(cfg, "0481_artifact_page_metadata")
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM artifact_revision_link_scans"))
-    command.downgrade(cfg, "0475_artifact_page_metadata")
+    command.downgrade(cfg, "0481_artifact_page_metadata")
     assert "artifact_revision_links" not in sa.inspect(engine).get_table_names()
     command.upgrade(cfg, "head")
 

@@ -14,7 +14,7 @@ import {
   type Fact,
 } from '../../patterns'
 import type { FormSection, FormSections, FormValues, SelectOption } from '../../patterns/FormPage'
-import { plural } from '../admin-users/format'
+
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
 import {
   agentState,
@@ -24,6 +24,8 @@ import {
   settingsValues,
   wakeStateText,
 } from './format'
+import { pluralize } from '../../patterns/pluralize'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export function agentHeader(
   status: AgentStatus,
@@ -66,7 +68,7 @@ export function agentNotes(status: AgentStatus) {
 }
 
 function usd(amount: number): string {
-  return amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`
+  return amount > 0 && amount < 0.01 ? 'under $0.01' : formatUsd(amount)
 }
 
 function statusFacts(status: AgentStatus): Fact[] {
@@ -210,7 +212,7 @@ function wakesBody(status: AgentStatus) {
         label: wakeStateText(wake),
         value: (
           <>
-            <Timestamp value={wake.created_at} /> — {plural(wake.events, 'event', 'events')}:{' '}
+            <Timestamp value={wake.created_at} /> — {pluralize(wake.events, 'event', 'events')}:{' '}
             {dispositionText(wake.dispositions)}
           </>
         ),
@@ -285,7 +287,7 @@ function digestDetail(
         })}
       {digest.unavailable_count > 0 && (
         <p>
-          {plural(
+          {pluralize(
             digest.unavailable_count,
             'item no longer available',
             'items no longer available',

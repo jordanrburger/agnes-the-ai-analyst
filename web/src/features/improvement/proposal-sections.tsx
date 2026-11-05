@@ -39,6 +39,7 @@ import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
+import { pluralWord } from '../../patterns/pluralize'
 
 const REEVALUABLE = ['unverified', 'verified']
 
@@ -524,7 +525,7 @@ function teachingSection(proposal: Proposal): DetailSection | null {
 
 function teachingText(finding: ProposalTopicFinding): string {
   const where = finding.level === 'category' ? 'Conversation Category' : 'Conversation Topic'
-  const own = `${finding.conversations} of this proposal's conversation${finding.conversations === 1 ? '' : 's'}`
+  const own = `${finding.conversations} of this proposal's ${pluralWord(finding.conversations, 'conversation')}`
   return `${where}; ${own} sit here.`
 }
 

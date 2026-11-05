@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import type {
   AdminAgentsInventory,
   AdminAgentTokensRevoked,
@@ -14,7 +14,7 @@ export function adminAgentsApi(api: ApiClient) {
   return {
     list: (): Promise<AdminAgentsInventory> => unwrap(api.GET('/api/admin/agents')),
     revokeTokens: (agent_id: string): Promise<AdminAgentTokensRevoked> =>
-      unwrap(
+      irreversible(
         api.POST('/api/admin/agents/{agent_id}/revoke-tokens', {
           params: { path: { agent_id } },
         }),

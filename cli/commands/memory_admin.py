@@ -769,6 +769,9 @@ def memory_pipeline(
         f"budget={body.get('check_budget_state', '—')}  resets={body.get('check_budget_resets_at', '—')}  "
         f"waiting={body.get('checks_waiting', 0)}"
     )
+    outside_groups = body.get("authors_outside_listed_groups", 0)
+    if outside_groups:
+        typer.echo(f"open proposals from people in no listed group: {outside_groups}")
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):

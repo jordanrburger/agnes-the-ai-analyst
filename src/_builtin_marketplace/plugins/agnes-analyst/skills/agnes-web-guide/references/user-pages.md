@@ -222,6 +222,8 @@ user sees there, and when to send them.
   session troubleshooting).
 - `/auth/password/change` — self-serve password change (Settings › Profile →
   *Change password*); only for password accounts, not SSO.
+- `/auth/email/verify` — where an emailed sign-in link opens: it shows the address, and
+  *Sign In* finishes the sign-in. Opening the link alone does not sign anyone in.
 - `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on and Home is off): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own

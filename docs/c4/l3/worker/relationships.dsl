@@ -9,6 +9,7 @@ wkRuntime -> wkMemoryCapture "corporate-memory-improve" "in-process"
 wkRuntime -> wkMemoryChecks "corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat" "in-process"
 wkRuntime -> wkSessionCollector "session-collector" "in-process"
 wkRuntime -> wkKnowledgePackaging "knowledge-packaging" "in-process"
+wkRuntime -> wkGraphRecords "graph-record-reconcile" "in-process"
 wkRuntime -> wkArtifactsJobs "artifacts blob delete, reconcile, summarize, code-review, usage and visit-closing jobs" "in-process"
 wkRuntime -> wkKnowledgeRepositoryIndex "knowledge-repository-index" "in-process"
 wkKnowledgeRepositoryIndex -> stateDisk "Reads each person's bare repository at HEAD" "git"
@@ -188,6 +189,9 @@ wkFacts -> wkAnonymize "Builds its LLM client and retry classification through t
 wkLlmClient -> anthropic "Structured extraction" "HTTPS"
 wkLlmClient -> vertex "Claude on Vertex with application default credentials" "HTTPS"
 wkLlmClient -> openaiCompat "Structured output with progressive fallback" "HTTPS"
+wkLlmClient -> geminiApi "Gemini models on the in-process runtime, with the AI key or a named provider's key" "HTTPS"
+wkLlmClient -> openaiApi "OpenAI models on the in-process runtime, with the AI key or a named provider's key" "HTTPS"
+wkLlmClient -> appState "Reads the AI key and each named provider's key from system_secrets" "SQL"
 wkLlmClient -> apiEgressSafety "Base-URL host allowlist" "in-process"
 wkLlmClient -> apiLlmObservability "One trace per call" "in-process"
 
@@ -212,6 +216,7 @@ wkSessionAnalysis -> apiNotify "Mirrors the issue reports it files for recurring
 
 wkSessionCollector -> stateDisk "Copies home-directory transcripts into /data/user_sessions" "File"
 
+wkGraphRecords -> appState "Tables, metrics and artifacts it reads, and the Claims and source anchors it writes" "SQL"
 wkKnowledgePackaging -> wkLlmClient "Digest regeneration" "in-process"
 wkKnowledgePackaging -> stateDisk "Packaged knowledge files under DATA_DIR/knowledge" "File"
 wkKnowledgePackaging -> appState "Corpus chunks and files, file corpora and knowledge_digests" "SQL"

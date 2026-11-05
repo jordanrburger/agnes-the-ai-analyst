@@ -77,9 +77,12 @@ ask an administrator to enable that setting if your organization wants to
 use the knowledge graph. Signing in again or changing your groups won't
 enable it. Graph tools are not offered to connected AI tools while it is off.
 
-## The CLI says my token expired or I'm not logged in
+## The CLI says my token expired, was revoked, or I'm not logged in
 
-CLI login tokens last 90 days. When one expires:
+CLI login tokens last 90 days. When one expires, or the CLI says your token
+was revoked, your session was revoked, your credential is invalid or expired,
+the server does not recognize your token, or the server refused your
+credential:
 
 ```bash
 agnes auth login        # sign in again in your browser
@@ -266,6 +269,14 @@ See the troubleshooting section of
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
 seconds after signing in before you ask your first question.
 
+## A dialog asks "Discard unsaved changes?"
+
+You typed something into a dialog or a side panel and then pressed Escape, clicked
+beside it or used its close button. Choose **Keep editing** to go back to what you
+typed, or **Discard** to close it without saving. Cancel and Save never ask. If you
+close or reload the browser tab while such a dialog holds what you typed, the
+browser asks the same question. Your admin turns this on for the whole instance.
+
 ## Asking an admin
 
 Some things only an admin can change, including access to data, chat,
@@ -283,8 +294,8 @@ connectors and group membership. To get a quick answer:
 ## Tips
 
 - If your instance has issue reports turned on, see
-  [Reporting a problem](/documentation/reporting-a-problem) to send a problem
-  to support and follow it up.
+  [Reporting a problem](/documentation/reporting-a-problem) to report a
+  problem and follow it up.
 - Search this documentation from the terminal with `agnes docs list <term>`
   (a search can be up to 2,000 characters long), or just ask {{ brand }}
   "How do I…?". It reads these same pages.

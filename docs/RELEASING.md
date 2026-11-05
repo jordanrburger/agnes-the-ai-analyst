@@ -320,6 +320,16 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### Ticket before PR creation
+
+Before an agent opens any PR, including a draft or a manual release-cut,
+follow [the PR ticket requirement](../CONTRIBUTING.md#pr-ticket-requirement).
+If the task does not establish its ticket, explicitly ask the user and wait
+for the answer. The PR body's `## Ticket` section contains the Linear ticket
+link or, in place of the link, `No ticket — <specific reason for the
+exception>`. Without a concrete exception, a missing ticket must be created
+before the PR is opened.
+
 ### Landing PRs through the merge queue
 
 Since 2026-09-07 `main` has a GitHub **merge queue** (ruleset *Merge queue on
@@ -1333,69 +1343,159 @@ run reads it. Run it now with
 `gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
-### RC acceptance suite: `rc-acceptance.yml`
+### Release regression: `rc-regression.yml`
 
-The deterministic acceptance test of a release candidate. It has no
-schedule: the `agnes-release` skill in keboola/agnes-fleet dispatches it once
-the fleet has deployed the candidate to rc-qa, after
-`rc-acceptance-baseline.yml` has passed on qa-baseline (the instance that runs
-the release customers run now).
+The deterministic regression of a release candidate. It has no schedule: the
+`agnes-release` skill in keboola/agnes-fleet dispatches it once the fleet has
+deployed the candidate to rc-qa. One dispatch runs everything, including the
+comparison with qa-baseline (the instance that runs the release customers run
+now); there is no separate baseline run to start first. The only Slack output
+is one verdict message per candidate, posted at the end.
 
-- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`. The
-  run refuses to start unless rc-qa's `/api/version` names that build tag;
-  the digest is recorded with the results as handed over, not checked
-  against the instance.
-- **What it runs.** `tests/remote` from the candidate's commit, against
-  rc-qa, as an admin, marker `remote and not codex`. The suite covers REST,
-  MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
-  chat, and UI pages in Chromium, Firefox and WebKit at 768 and 1440 px.
-  Phone widths are out of scope until the mobile interface is supported.
-  Afterwards the run removes what it created, best effort: resolved issue
-  reports cannot be deleted and stay, and a failed cleanup only warns in the
-  run's log.
-- **Verdict.** The semaphore compares the run with the newest successful
-  baseline run on `main` from the last 24 hours:
-  - **RED**: the suite did not finish, or a test fails on the candidate,
-    passes on the baseline, and its test file and the shared test code are
-    the same in both test commits. A known issue that passes on the baseline
-    counts here too, and so does a known test that fails outside its
-    `match` while the baseline failed it only the known way (unless
-    `known_issues.yaml` itself differs between the two test commits).
-  - **AMBER**: otherwise, when any other test fails (it fails on the baseline
-    too, its test file or the shared test code differs, the baseline skipped
-    or lacks it), when a known issue now passes, or when there is no usable
-    baseline, even if nothing fails.
-  - **GREEN**: none of the above: the suite finished, was compared with a
-    baseline, nothing fails outside the known issues and no known issue
-    passes.
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
+  One run at a time owns rc-qa and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+  serialise the shards of one run). A running run is never cancelled, but GitHub
+  keeps one queued run per group: a second dispatch while one is running and
+  another is queued replaces the queued one.
+- **Stages.** Progress of each stage is in the run's step summary, not in Slack.
+  - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
+    name the candidate's build tag (the digest is recorded as handed over, not
+    checked against the instance), reads qa-baseline's version to learn the
+    previous release `<prev>` (refusing a qa-baseline that runs the candidate),
+    and lists the test ids of qa-baseline's build into `prev_release_nodes.txt`
+    so a test that did not exist there is "new coverage". The build is the
+    commit of the Release run named by the last field of the version's local
+    segment, or the `v<prev>` tag when the version names no build. It takes `tests/remote/shards.yaml` from the candidate's tree and
+    checks that every test file of the candidate is in exactly one shard; a
+    mismatch is "no verdict (S0)". A candidate whose tree has no
+    `tests/remote/shards.yaml` was cut before the release regression reached
+    its release branch (the 2026.45 hotfixes are such candidates); S0 names
+    that and the tests do not run. It also fetches the newest `l2-culprits` artifact, when one exists.
+  - **S1 align.** Removes what earlier attempts of the run left, applies
+    `tests/remote/profiles/regression.yaml` to both instances
+    (`apply_profile.py --apply --check`), fingerprints them and compares the
+    fingerprints. Instances that differ stop the run with no verdict: the
+    comparison would be meaningless. So does a profile that was applied but
+    needs a restart (`apply_profile.py` exit 3): the record says "restart
+    pending on <instance>" and nothing is restarted.
+  - **S2 upgrade.** Not part of the run yet: it is tracked in
+    [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
+    called with `--no-upgrade-check`, so a missing upgrade record is not "no
+    verdict" and the summary says the upgrade check is not enabled.
+  - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
+    split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
+    `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
+    then the exclusive shards (`instance`: anything that changes server
+    configuration or concurrency) alone on each instance after the parallel
+    ones. Every shard has its own run id
+    `gh-<run>-<attempt>-<cand|base>-<shard>`, purges what it seeded even when it
+    failed and redacts its report before it is uploaded (deleting it when the
+    redaction cannot clear it).
+  - **S4 rerun.** Every test that failed on the candidate is run twice more on
+    both instances.
+  - **S6 semaphore.** Reads every stage's artifact (`rc-regression-s0` …
+    `rc-regression-s4-*`) and posts the verdict.
+- **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`
+  and `AGNES_RC_VOLUME=heavy` (the `heavy` tests), plus `codex and not llm`
+  (a fake model). `sadpath` stays out: it is an unconfirmed hypothesis.
+  `disposable` tests run only on the ephemeral stack (S2), never on rc-qa or
+  qa-baseline. Phone widths are out of scope until the mobile interface is
+  supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
+  Resolved issue reports cannot be deleted and stay.
+- **Classes of a failure**, in the order they are tried: `flaky` (failed, then
+  passed on the re-run: listed, no effect on the colour), `known` (matches
+  `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
+  qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
+  failed UI page variant of one test is one finding.
+- **Verdict.**
+  - **RED**: any `regression` or `upgrade`.
+  - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
+    passes (remove it from `known_issues.yaml`).
+  - **GREEN**: none of the above.
+  - **No verdict**, naming the stage: a stage did not finish (a missing or
+    unreadable artifact, a failed install, a shard that timed out, an
+    unredactable report, instances whose fingerprints differ). It is never RED:
+    a run that did not finish says nothing about the candidate. The message
+    says "the tests did not run" when S0 or S1 stopped the run and "the tests
+    did not finish" when a later stage did, lists only the first stage that
+    did not finish (the later ones never started) and shows no finding counts.
 
-  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
-  listed separately with the failure each one hit. Every entry names its open
-  tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`) and a `note`, and
-  usually a `match` regular expression: a failure of that test that the
-  expression does not find is reported as an ordinary failure. PR CI checks
-  the format (`tests/test_rc_known_issues.py`); whether the tracker is still
-  open is checked when an entry is added, and an XPASS turning the night AMBER
-  shows when a fix landed.
+  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
+  entry names its open tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`)
+  and a `note`, and usually a `match` regular expression: a failure that the
+  expression does not find is an ordinary failure. PR CI checks the format
+  (`tests/test_rc_known_issues.py`).
 - **Where it goes.** Slack #agnes-release-semafor (secret
   `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
-  `rc-acceptance-semaphore` artifact, and test telemetry
-  (`service:agnes-rc-regression`, `suite:rc-acceptance`). keboola/agnes-fleet
-  draws the telemetry on a Datadog dashboard.
-- **It never blocks a release.** It is input for the release owner. The
-  exploratory half of release testing is the `agnes-rc-regression` skill,
-  which reuses this run's results.
+  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN, and test
+  telemetry (`service:agnes-rc-regression`, `suite:rc-regression`).
+  keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+- **It never blocks a release.** The verdict is input for the person who
+  starts the release: no required check, no gate, no waiver. The exploratory
+  half of release testing is the `agnes-rc-regression` skill; it starts after
+  the semaphore has posted and reads this run's `rc-regression-*` artifacts.
 
-Dispatch by hand only when the release skill is not driving the release.
-Start the baseline, find its run with `gh run list --workflow
-rc-acceptance-baseline.yml`, wait with `gh run watch --exit-status <run id>`
-until it has succeeded, and only then start the acceptance run; a run started earlier compares with an older baseline or with
-none:
+Dispatch by hand only when the release skill is not driving the release:
 
 ```bash
-gh workflow run rc-acceptance-baseline.yml --ref main
-gh workflow run rc-acceptance.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
+gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
+
+#### Adding a test to the suite
+
+A test here is written with the fix of the defect it replays; the regression
+skill files issues and writes no tests. It asserts the intended behaviour and
+names the issue in its assertion message, using `brief(response)` from
+`tests/remote/_client.py`, never a response body. Test data comes from `seeder`
+fixtures or the run prefix (`remote_config.prefix`) with its cleanup registered,
+and a test that changes state restores it in `finally`. A size-dependent test is
+a standard-size case plus a `heavy`-marked case with the heavy size fixed in it;
+`AGNES_RC_VOLUME=heavy` only lets the `heavy` cases run. A test that leaves state
+cleanup cannot remove runs only with `AGNES_RC_DISPOSABLE=1`, on a throwaway instance.
+
+A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
+`<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+The list only shrinks: the fix PR removes its entry.
+
+**Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
+predicts but no run has reproduced yet. Until a run confirms it, it carries
+`@pytest.mark.sadpath` and stays out of the acceptance run: `_config.py` reads
+`AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
+skips every `sadpath` test without it. A `disposable` test also needs
+`AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
+only. No test module reads either variable itself.
+
+1. Confirmation run, alone, against `the test instance`:
+   `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
+   Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
+   throwaway instance.
+2. A test that fails reproduces the hypothesis: file the issue, move the test
+   to an ordinary module of its area without its `sadpath` marker, and add the
+   `known_issues.yaml` entry for its new node id, all in the same change. It then
+   runs in the acceptance run as a known issue, unless another marker such as
+   `disposable` still gates it. Every test left in a `test_sadpath_*.py` module
+   must carry `sadpath` (`tests/test_rc_sadpath.py`).
+   `known_issues.yaml` holds confirmed bugs only; an entry for a test that
+   still carries `sadpath` fails `tests/test_rc_sadpath.py`.
+3. A test that passes disproves it: move it to an ordinary module the same way,
+   and it becomes an ordinary regression test. A moved test that keeps
+   `disposable` also has its old node id replaced with the new one in
+   `DISPOSABLE_NODES` of `tests/test_rc_sadpath.py`; this applies to step 2 too.
+4. A test that skips (the race window was not entered, the delete won)
+   proves nothing either way: it keeps `sadpath` until a run reaches it.
+
+A race test waits for the observable state the race needs (for example a
+file in `processing`, or an upload and a delete whose requests overlapped)
+and skips when it cannot reach it, never passes without it. Every table a
+sad-path test can leave behind is removed at teardown through
+`_sadpath.track_tables`. A collection-owned table cannot be unregistered
+(`409 collection_owned_table`), and one orphaned under a deleted collection
+has no file left to delete, so it enqueues the `collections-purge` job for
+each collection the test created that still owns a table, waits until those
+rows are gone, and reports a matching row registered under any other
+collection instead of touching it.
 
 ### Module versioning
 
@@ -1436,11 +1536,9 @@ starts no workflow run at all. Propagation is therefore asked for by name:
 dispatches it after the push, and the script does the same when `gh` is
 available (otherwise it prints the command).
 
-The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
-PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
-would work for neither half: GitHub starts no workflow run from an event a
-`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
-the secret the workflow refuses and the local script remains the way to publish.
+The workflow runs on the built-in `GITHUB_TOKEN` and needs no secret: GitHub starts
+no run from a tag that token pushes, but it does start one from its
+`workflow_dispatch`, which is what the propagation uses.
 
 ### Replacing a VM after a startup-script change
 
@@ -1524,6 +1622,5 @@ The scripts below sit on top of the stored results and feed the work on predicti
 - **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
 - **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, and tests whose file no longer exists are not counted. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when any selector missed a real failure and green otherwise, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
 - **`scripts/ci/mq_incidents.py` and `scripts/ci/mq_log_history.py`.** Group merge-queue failures into incidents. An entry's `base_sha` is the `head_sha` of the entry ahead of it, so a failure the entry ahead already had is a cascade of that entry; the first entry to fail a test is the culprit and every later entry that inherits the failure is counted under it. The dataset (`mq-incidents.json` and `.csv`) holds, per incident, the culprit run and PR, the failing tests and files, the cascade size a flaky verdict with its reasons and two more marks: `mass` (the culprit broke at least `--mass-files`, default 50, test files at once, so any test would have caught it) and `requeue_of` (the same PR failing the same test again after it was re-queued is the same defect, not a new incident). The flaky reasons are: `rerun_green` (a later attempt of the run passed the failing job without the test), `passed_elsewhere` (another run of the same head commit passed that job without the test) or `multi_culprit` (the test is a new failure under at least `--multi-culprits`, default 3, different PRs that did not change its file). `--replay` adds whether the PR-lane selectors (impacted, and coverage with `--coverage-map`) would have run a failing test, so an incident none of them catch is marked `full_suite_only`. `--from-dir` reads CSV exports instead of Keboola; `--history-dir` adds exports built by `mq_log_history.py` from the job logs of `ci.yml` merge-queue runs (read through the `gh` CLI), for the days before the tables existed; runs Keboola already has win.
-- **`scripts/ci/canary_set.py`.** Builds the canary set, the test files a merge-queue entry would always run, from that dataset: first the whole-surface sweeps, then, by greedy set cover over the real incidents, the files that catch the most not yet covered incidents per recorded second, until the budget (`--budget`, default 5% of the suite's test files priced from `.test_durations`, a file without a recorded duration at the median file cost) is spent. By default it learns only from incidents with a `full_suite_only` verdict of true, so the dataset must be built with `mq_incidents.py --replay`; without any verdict it stops with an error. A whole-surface sweep is a test file whose name states a property of the whole product (`guard`, `ratchet`, `parity`, `catalog`, `registry`, `posture`, `invariant`, `contract`, `sweep`, `coverage`, `every`, `frozen`, `all_`) and whose body enumerates a registry, route table or tree of repository files; both lists live in `scripts/ci/canary_rules.json`. `--missed-by impacted|coverage` limits the learning to incidents that PR-lane selector would have missed (needs the dataset built with `--replay`). `--validate` prints the leave-one-week-out recall: the set is rebuilt without one ISO week of incidents and scored on that week.
 
 To read the weekly message: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

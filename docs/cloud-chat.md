@@ -325,6 +325,21 @@ receives a `server_restarting` notice plus a `done` frame, so the composer
 unwedges and the user can resend instead of watching the answer stop
 mid-generation with no explanation.
 
+A runner exit while the manager is shutting down is a restart, not a crash:
+the interrupted answer is saved with reason `server_restarting` (the next turn
+still gets the continuation note) and `crash_count` is not incremented. When
+the sandbox runner sidecar becomes unreachable while the gateway stays up
+(`DockerSandboxHandle.wait()` returns `RUNNER_UNREACHABLE_RC`), the session
+takes the ordinary crash respawn, including durable-turn recovery, with two
+differences: the persisted reason and the broadcast kind are
+`server_restarting`, and the exit counts toward a separate `restart_count`
+capped at three, like `crash_count`. The third such exit gives up exactly as a
+third crash does and broadcasts `subprocess_crashed`, which replaces the
+"restarting" notice in the browser. The web client shows an info notice and,
+after a socket drop, keeps reconnecting for up to two minutes. `app` depends on
+`apps-runner` (`required: false`, since the service is profile-gated) so a
+compose recreate stops the app first.
+
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
 drains): pausing N sandboxes is N round-trips, and overrunning the
@@ -2176,6 +2191,12 @@ How it works:
   (renaming where its spelling differs), logs what it drops, and omits the
   header when nothing survives — an unknown future beta degrades one
   optional feature instead of 400-ing every turn.
+- **No session-title call:** the runner starts the CLI with a session name
+  (`--name`), so the CLI never asks a model for a session title of its own;
+  Agnes titles chats itself. Without a name, the CLI makes that call on its
+  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
+  `chat.vertex_background_model` names another, and a project that has not
+  enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
 

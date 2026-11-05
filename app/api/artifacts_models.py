@@ -729,6 +729,11 @@ class ArtifactContentResponse(_Out):
     )
 
 
+class ArtifactErrorConnection(_Out):
+    key: str = Field(description="The source connection to connect, as Settings → Connections names it.")
+    label: str = Field(description="The connection's display name.")
+
+
 class ArtifactQueryResult(_Out):
     artifact_id: str | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
@@ -743,6 +748,13 @@ class ArtifactQueryResult(_Out):
     refreshed_at: str | None = None
     description: str | None = None
     error: str | None = None
+    error_connection: ArtifactErrorConnection | None = Field(
+        default=None,
+        description=(
+            "Viewer mode only: the caller's own source connection that refused the query "
+            "(credential_missing or credential_expired)."
+        ),
+    )
     stale_seconds: int | None = None
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
@@ -931,6 +943,10 @@ class WatchChannelsResponse(_Out):
     surfaces: WatchSurfaces
     surface_status: WatchSurfaceStatus
     max_channels: int
+    manager_events: bool = Field(
+        default=False,
+        description="Read and Expiry may be added to a watch on an artifact the caller can manage.",
+    )
 
 
 class ArtifactWatch(_Out):

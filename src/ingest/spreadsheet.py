@@ -38,13 +38,15 @@ def is_legacy_xls(ext: str | None) -> bool:
 
 def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None, empty_as_varchar: bool = False) -> str:
     quoted = str(path).replace("'", "''")
-    options = ", all_varchar=true" if all_varchar else ""
+    options = ", stop_at_empty=false"
+    if all_varchar:
+        options += ", all_varchar=true"
     if empty_as_varchar:
         options += ", empty_as_varchar=true"
     if sheet is not None:
         quoted_sheet = sheet.replace("'", "''")
         options += f", sheet='{quoted_sheet}'"
-    return f"read_xlsx('{quoted}'{options})"
+    return f"(SELECT * FROM read_xlsx('{quoted}'{options}) WHERE list_count([COLUMNS(*)::VARCHAR]) > 0)"
 
 
 def _scan_completes(conn, relation: str) -> None:

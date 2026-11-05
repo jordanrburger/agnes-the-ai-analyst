@@ -169,6 +169,7 @@ __all__ = [
     "ontology_drafts_repo",
     "share_requests_repo",
     "graph_ingest_runs_repo",
+    "source_anchors_repo",
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
@@ -312,6 +313,7 @@ __all__ = [
     "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
+    "data_app_user_tags_repo",
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
@@ -759,6 +761,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # transaction.
     "graph_ingest_runs": {
         PG: ("src.repositories.graph_ingest_runs_pg", "GraphIngestRunsPgRepository"),
+    },
+    "source_anchors": {
+        PG: ("src.repositories.source_anchors_pg", "SourceAnchorsPgRepository"),
     },
     # The admin override for the fact-extraction prompt — PG-only, A3
     # ratchet: no DuckDB backend. Storage is a row in the SHARED
@@ -1239,6 +1244,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
+    },
+    "data_app_user_tags": {
+        PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
     },
     # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
@@ -1851,6 +1859,13 @@ def graph_ingest_runs_repo() -> Any:
     return _build("graph_ingest_runs")
 
 
+def source_anchors_repo() -> Any:
+    """Hidden evidence rows a graph Claim cites when its source is a Source
+    Record rather than a Document. PG-only — raises
+    ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
+    return _build("source_anchors")
+
+
 def facts_prompt_repo() -> Any:
     """The admin override for the fact-extraction prompt (stored in the
     shared ``instance_templates`` table, key ``facts_extraction``). PG-only
@@ -2356,6 +2371,10 @@ def artifact_webhooks_repo() -> Any:
 def artifact_user_tags_repo() -> Any:
     """Private per-user artifact tags (PG-only)."""
     return _build("artifact_user_tags")
+
+
+def data_app_user_tags_repo() -> Any:
+    return _build("data_app_user_tags")
 
 
 def artifact_watches_repo() -> Any:

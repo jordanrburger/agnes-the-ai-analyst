@@ -1,4 +1,5 @@
 import type { TablePolicyRow } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const BLIND_REASONS = new Set([
   'empty_slice',
@@ -20,8 +21,6 @@ export interface PolicyReadout {
   rows: TablePolicyRow[]
   hiddenText: string | null
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export function policyRank(row: TablePolicyRow): number {
   const { policy } = row
@@ -74,11 +73,11 @@ export function policyVerdict(row: TablePolicyRow): PolicyVerdict {
       text: 'Filtered — rows not counted',
       detail: policy.note || 'A row filter applies; the count was skipped.',
     }
-  return { text: plural(policy.rows_visible, 'row', 'rows'), detail: null }
+  return { text: pluralize(policy.rows_visible, 'row', 'rows'), detail: null }
 }
 
 function summaryText(total: number, blind: number, uncounted: number): string {
-  const tail = uncounted ? ` ${plural(uncounted, 'table', 'tables')} could not be counted.` : ''
+  const tail = uncounted ? ` ${pluralize(uncounted, 'table', 'tables')} could not be counted.` : ''
   if (blind === 0 && uncounted === 0) return `Every one of ${total} tables shows you rows.`
   if (blind === 0) return `None of ${total} tables is known to show you nothing.${tail}`
   return `${blind} of ${total} tables show you nothing.${tail}`

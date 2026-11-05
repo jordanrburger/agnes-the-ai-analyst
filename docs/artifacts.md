@@ -460,7 +460,10 @@ given (REST `levels`, `agnes artifact share --level`, MCP `artifact_share`):
 | **Commenter** | `contribute` | read and comment, always |
 | **Editor** | `manage` | publish new versions, change settings, moderate comments |
 
-The owner and Admins are full Editors. A `public` artifact is reachable by
+The owner and Admins are full Editors. An Admin here is a person on a browser
+session or a full-surface token: on a `surface='stack'` credential (the default
+`agnes login` token, the chat sandbox, an MCP connector) an admin is treated
+like any other person ([`RBAC.md`](RBAC.md#admin-elevation-consent-gate)). A `public` artifact is reachable by
 anyone with the link (and its password, if set); an `instance` artifact
 requires a signed-in Agnes account with a grant (and never a password),
 resolved through the one-time handoff (below) since the reader host cannot
@@ -1583,8 +1586,9 @@ views:
   reader host's `reader_level` does. Give the caller a grant, or make the
   artifact instance-wide, for it to appear.
 - **All on instance** — every artifact, admins only (`403 admin_required`
-  for anyone else on the API). With super admin mode on it is for super
-  admins only, and a Content admin gets `403 super_admin_required`.
+  for anyone else on the API, an admin on a `surface='stack'` credential
+  included). With super admin mode on it is for super admins only, and a
+  Content admin gets `403 super_admin_required`.
 
 The page keeps its layout (Grid or List), each tab's display choices and
 saved views per browser (localStorage).
@@ -1933,7 +1937,7 @@ Postgres-only, migration `0157_artifact_summaries`).
   create|update`; MCP `summary`/`keywords` on
   `artifact_create`/`artifact_update`.
 - Page versions carry the same three columns on `artifact_page_versions`
-  (migration `0475_artifact_page_metadata`), set at publish only: `summary` /
+  (migration `0481_artifact_page_metadata`), set at publish only: `summary` /
   `keywords` on `POST /api/artifacts/{id}/pages` and `.../pages/{page}/versions`,
   `--summary`/`--keywords` on `agnes artifact page create|update`, MCP
   `artifact_page_create`/`artifact_page_publish`, and the editor's Publish
@@ -2287,9 +2291,9 @@ has one notifications section, and what it is depends on who you are there:
   asks *Send to: a URL · my agent*. A URL is an owner webhook (this section);
   *my agent* is your own watch on the artifact through one of your agent
   channels (see [Watches](#watches)), so it gets the same digest, agent run
-  and answer delivery as any watch (version and comment events; reads go
-  to URL webhooks only). A muted line points to the artifacts list for
-  watching others.
+  and answer delivery as any watch. With `artifact_watch_manager_events` on,
+  that watch may also carry reads and expiry reminders (see *What a watch
+  carries*). A muted line points to the artifacts list for watching others.
 - **Anyone else who can read it — *Watch this artifact*.** See
   [Watches](#watches); a reader can also watch straight from the artifacts
   list.
@@ -2409,11 +2413,21 @@ who can read an artifact — something a colleague shared with you, or an
 artifact open to the whole company — can follow its changes and decide what
 happens. The owner never sees who watches or how.
 
-**What a watch carries.** *New version* and *New comment* — nothing else
-(`read` is for the owner's URL webhooks only; asking for it is `400
-invalid_content`). A comment change reaches a watcher only for a comment they
-may see: always while comments are visible to everyone; otherwise only
-Editors and the comment's own author are told.
+**What a watch carries.** *New version* and *New comment* for anyone who can
+read the artifact. *Read* and *Expiry* only for those who can manage it (its
+owner, its Editors and admins), and only while the rollout switch `artifact_watch_manager_events` is on: who read
+an artifact and when it expires is not a reader's business, so a reader asking
+for either gets `400 invalid_content`, and both are checked again before every
+delivery. A watcher whose Editor role is removed keeps versions and comments
+and silently stops getting reads and expiry. A read arrives in the channel's
+digest like any change. An expiry reminder reaches a URL channel as its own
+signed POST with the owner webhook's body (`kinds: ["expiry.<phase>"]`,
+`expires_at`, `expiry_revision`) and runs an agent channel's agent once with
+the reminder. Agent channels take both kinds, so a read digest runs the agent
+once per window; an Editor's watch follows the Editor's own subscription, not
+the artifact's *remind Editors* setting. A comment change reaches a watcher only for a comment they may see:
+always while comments are visible to everyone; otherwise only Editors and the
+comment's own author are told.
 
 **Watch from the list.** On `/artifacts` every row, your own included, has a
 **Watch** eye, and several selected rows can be watched at once. The
@@ -2463,7 +2477,8 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `active: true` does. An agent channel refuses one (`422
     invalid_auth_header`). The channels page lists the header name only.
 - A **watch** routes one artifact into one channel for a subset of the change
-  kinds (`version`, `comment`; default `version`). One watch per
+  kinds (`version`, `comment`, and for the owner and Editors `read` and
+  `expiry`; default `version`). One watch per
   (artifact, channel).
 
 **Digest — the *Send* setting.** Changes for one channel are coalesced for
@@ -3534,7 +3549,7 @@ cannot be edited, cited or superseded; a decision is its own record:
 ## Imported artifacts: schema, visibility barrier and provenance
 
 Groundwork for moving a whole artifact between instances (migration
-`0466_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+`0473_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
 switch).
 
 - **Operation record on the artifact row.** `import_state` (`NULL` for every
@@ -4697,7 +4712,8 @@ last assistant row on the unpaged messages route (see
 newest 500 messages, which the strip label's tooltip says — so it updates as
 turns complete and is the same after a reload with no new store; `/chat`
 draws it as a strip
-under the subject line, folded behind "N artifacts" past two. The companion
+under the subject line, folded behind "N artifacts" past two (in the new look,
+as the Artifacts section of the Files side panel, or of the agent panel's Files tab on the Agents page). The companion
 page has a fixed subject and shows an answer's own sources instead.
 
 **"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
@@ -6196,7 +6212,7 @@ agnes artifact webhook remove <id> <webhook_id>
 agnes artifact channel add "Policy watcher" --agent my-assistant --instruction-file brief.md [--deliver-to telegram] [--digest-minutes 60]
 agnes artifact channel add hook --url https://example.com/hook      # prints the signing secret once
 agnes artifact channel list | update <name> [--inactive|--active] | test <name> | remove <name>
-agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment]
+agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
 agnes artifact watch remove <id|link> <watch_id>
 
@@ -6521,6 +6537,13 @@ owner switches to `instance` but is **inert** there (every gate asks
 the same password. The detail page says so: an inert password shows a muted
 note in the *Who sees what* card, and "Set password" is offered only on a
 public artifact.
+
+**A new password has at least 8 characters.** `ArtifactsService` refuses a
+shorter one with `400 invalid_content`, at create time, on `PUT …/visibility`
+and on `PUT …/password` alike, using the local sign-in minimum
+(`src.password_policy.MIN_PASSWORD_LEN`). Surrounding whitespace does not count.
+The check covers setting a password only: a shorter password stored before the
+minimum existed keeps unlocking, and rotating the link keeps it.
 
 **Password unlock.** `POST /unlock` checks `password_hash` and sets
 `pub_unlock_<share_id>` (signed JWT, `epoch=

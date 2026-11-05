@@ -24,6 +24,7 @@ import {
   TRANSPORT_OPTIONS,
 } from './settings'
 import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { listerCandidates } from '../linked-apps/lister'
 import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
@@ -49,6 +50,7 @@ import type {
   MySecretStatus,
   PerUserSecretCoverage,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
@@ -219,7 +221,7 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'per-user-coverage',
     title: 'Per-user secret coverage',
-    meta: `${count} user${count === 1 ? '' : 's'}`,
+    meta: pluralize(count, 'user'),
     body: (
       <IndexBody
         columns={COVERAGE_COLUMNS}
@@ -547,6 +549,7 @@ function toolActions(tool: MCPToolSummary, ctx: SourceSectionsContext): RowActio
     actions.push({
       label: ctx.tools.busyToolId === tool.tool_id ? 'Materializing…' : 'Materialize now',
       disabled: !tool.enabled || ctx.tools.busyToolId === tool.tool_id,
+      disabledReason: tool.enabled ? undefined : 'Enable the tool first.',
       onClick: () => ctx.tools.onMaterialize(tool),
     })
   }
@@ -572,6 +575,29 @@ function registeredToolsSection(
         messages={{ loading: null, empty: 'No tools registered for this source yet.' }}
         rowActions={(t) => <RowActions actions={toolActions(t, ctx)} />}
       />
+    ),
+  }
+}
+
+function linkedAppsSection(source: MCPSourceDetail): DetailSection {
+  return {
+    id: 'linked-apps',
+    title: 'Apps this server lists',
+    actions: (
+      <RowActions
+        actions={[
+          {
+            label: 'Publish its apps',
+            href: `/admin/linked-apps?source=${encodeURIComponent(source.id)}`,
+          },
+        ]}
+      />
+    ),
+    body: (
+      <Muted>
+        This server lists apps. Read its list and choose the apps and the groups that get them on
+        Publish apps.
+      </Muted>
     ),
   }
 }
@@ -648,6 +674,7 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
   sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  if (listerCandidates(source.tools).length > 0) sections.push(linkedAppsSection(source))
   if (source.instructions) {
     sections.push(instructionsSection(source, source.instructions, ctx.instructions))
   }

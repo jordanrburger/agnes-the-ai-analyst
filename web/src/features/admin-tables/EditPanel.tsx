@@ -13,6 +13,7 @@ import {
 } from '../../patterns'
 import {
   useFormSections,
+  type FieldSuggest,
   type FormField,
   type FormSection,
   type FormValues,
@@ -45,6 +46,7 @@ import {
 } from './editForm'
 import { errorText } from './register'
 import type { RegistryRow } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export interface EditPanelProps {
   row: RegistryRow
@@ -80,7 +82,38 @@ function idFields(row: RegistryRow): FormField[] {
   ]
 }
 
-function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormField[] {
+function datasetSuggest(client: EditClient): FieldSuggest {
+  return {
+    label: 'Discover',
+    busyLabel: 'Discovering…',
+    load: async () => (await client.bigqueryDatasets()).map((value) => ({ value })),
+    loaded: (count) => `Loaded ${pluralize(count, 'dataset')} from the configured BigQuery project`,
+    empty: () => 'The configured BigQuery project has no datasets. Type the dataset name instead.',
+  }
+}
+
+function tableSuggest(client: EditClient): FieldSuggest {
+  return {
+    label: 'List tables',
+    busyLabel: 'Listing…',
+    unavailable: (v) => (val(v, 'dataset').trim() ? null : 'Fill in the dataset first.'),
+    load: async (v) =>
+      (await client.bigqueryTables(val(v, 'dataset').trim())).map((t) => ({
+        value: t.name,
+        label: t.tableType ? `${t.name} (${t.tableType})` : t.name,
+      })),
+    loaded: (count) => `Loaded ${pluralize(count, 'table')} from the configured BigQuery project`,
+    empty: (v) =>
+      `No tables or views in ${val(v, 'dataset').trim()} in the configured BigQuery project. Check the dataset name, or type the table name.`,
+    dependsOn: ['dataset'],
+  }
+}
+
+function bqFields(
+  row: RegistryRow,
+  client: EditClient,
+  onBase: () => Promise<string | null>,
+): FormField[] {
   const synced = (v: FormValues) => val(v, 'access') === 'synced'
   const customSql = (v: FormValues) => synced(v) && val(v, 'sync') === 'custom'
   return [
@@ -117,6 +150,7 @@ function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormF
       name: 'dataset',
       label: 'Dataset',
       placeholder: 'e.g. analytics',
+      suggest: datasetSuggest(client),
       visibleWhen: (v) => !customSql(v),
     },
     {
@@ -132,6 +166,7 @@ function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormF
       name: 'source_table',
       label: 'Source table / view',
       placeholder: 'e.g. orders',
+      suggest: tableSuggest(client),
       help: 'Table or view name within the dataset. Live access reads a base table through the Storage Read API and a view through the BigQuery jobs API (cost-guarded). Synced access handles both: the scheduler runs SELECT * and writes a parquet.',
       visibleWhen: (v) => !customSql(v),
     },
@@ -221,7 +256,7 @@ function kbFields(row: RegistryRow): FormField[] {
       name: 'schedule',
       label: 'Schedule',
       placeholder: 'every 6h',
-      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *. Leave it empty to refresh on every sync cycle.',
+      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *.',
       visibleWhen: (v) => synced(v) && val(v, 'refresh') === 'scheduled',
     },
     {
@@ -336,6 +371,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const name = row.display_name || row.name
   const [saved, setSaved] = useState(false)
   const [pending, setPending] = useState<PendingWiden | null>(null)
+  const [leaving, setLeaving] = useState<{ id: string; name: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin-tables'] })
 
   const context = useQuery({
@@ -359,6 +395,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const remove = useMutation({
     mutationFn: (pkgId: string) => client.removeFromPackage(pkgId, row.id),
     onSuccess: () => {
+      setLeaving(null)
       toast.success('Removed from the data package')
       void context.refetch()
       void refresh()
@@ -436,7 +473,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
     title: SUBTITLE[kind],
     fields:
       kind === 'bigquery'
-        ? bqFields(row, useAsBase)
+        ? bqFields(row, client, useAsBase)
         : kind === 'keboola'
           ? kbFields(row)
           : genericFields(row),
@@ -516,9 +553,9 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
                   type="button"
                   variant="danger"
                   disabled={remove.isPending}
-                  onClick={() => remove.mutate(pkg.id)}
+                  onClick={() => setLeaving({ id: pkg.id, name: pkg.name })}
                 >
-                  Remove
+                  Remove…
                 </Button>
               }
             />
@@ -530,7 +567,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
         title="Widen BigQuery access?"
         body={
           pending
-            ? `${pending.tables.length} BigQuery table${pending.tables.length === 1 ? '' : 's'} would stop reading as each person and read with the connection's service identity instead. People may then see rows and columns BigQuery denies them.${pending.tables.length > 0 ? ` Tables: ${pending.tables.join(', ')}.` : ''}`
+            ? `${pending.tables.length} BigQuery ${pluralWord(pending.tables.length, 'table')} would stop reading as each person and read with the connection's service identity instead. People may then see rows and columns BigQuery denies them.${pending.tables.length > 0 ? ` Tables: ${pending.tables.join(', ')}.` : ''}`
             : undefined
         }
         confirmLabel="Yes, widen access"
@@ -539,6 +576,18 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
         onCancel={() => setPending(null)}
         onConfirm={() => {
           if (pending) widen.mutate(pending.payload)
+        }}
+      />
+      <ConfirmAction
+        open={leaving !== null}
+        title={leaving ? `Remove ${name} from ${leaving.name}?` : ''}
+        body={`People who reach ${name} only through ${leaving?.name ?? 'this package'} lose access to it. Adding it back restores their access.`}
+        confirmLabel="Remove from package"
+        busyLabel="Removing…"
+        busy={remove.isPending}
+        onCancel={() => setLeaving(null)}
+        onConfirm={() => {
+          if (leaving) remove.mutate(leaving.id)
         }}
       />
     </>

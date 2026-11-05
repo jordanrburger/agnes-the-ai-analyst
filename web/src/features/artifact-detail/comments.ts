@@ -1,5 +1,6 @@
 import { shortDate, toDate } from '../../patterns/moment'
 import type { CommentThread } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const COMMENT_TITLE_MAX = 200
 export const COMMENT_BODY_MAX = 204800
@@ -53,7 +54,7 @@ export const commentMeta = (row: CommentThread) => {
     row.author_name || 'a reader',
     ...(originallyLabel(row) ? [originallyLabel(row) as string] : []),
     `on v${row.version_number ?? '?'}`,
-    ...(replies ? [`${replies} ${replies === 1 ? 'reply' : 'replies'}`] : []),
+    ...(replies ? [pluralize(replies, 'reply', 'replies')] : []),
   ].join(' · ')
 }
 

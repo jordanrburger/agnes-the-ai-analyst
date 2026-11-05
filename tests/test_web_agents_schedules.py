@@ -379,6 +379,7 @@ class TestTheRailBadge:
     def test_no_badge_when_nothing_needs_you(self, web_client, admin_cookie):
         assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
 
+    @pytest.mark.usefixtures("server_rail")
     def test_the_count_is_shown_not_a_dot(self, web_client, admin_cookie, monkeypatch):
         """ "Three things broke" and "one thing broke" are different mornings,
         and a dot makes them look the same."""
@@ -392,6 +393,7 @@ class TestTheRailBadge:
         assert "rail-i-attn" in html
         assert ">3<" in html
 
+    @pytest.mark.usefixtures("server_rail")
     def test_a_big_count_does_not_stretch_the_row(self, web_client, admin_cookie, monkeypatch):
         import app.web.router as wr
 
@@ -399,6 +401,7 @@ class TestTheRailBadge:
 
         assert ">9+<" in self._rail(web_client, admin_cookie)
 
+    @pytest.mark.usefixtures("server_rail")
     def test_the_rail_row_goes_to_the_same_place_either_way(self, web_client, admin_cookie, monkeypatch):
         """A rail row whose target moves with state is a row you cannot learn.
         The badge's promise is kept one step in, by the notice on /agents.
@@ -422,6 +425,7 @@ class TestTheRailBadge:
 
 
 
+    @pytest.mark.usefixtures("server_rail")
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —
         so the row's own label has to carry it."""

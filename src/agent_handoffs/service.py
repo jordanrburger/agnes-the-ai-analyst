@@ -222,6 +222,23 @@ def _hold_unattended(opened: dict[str, Any], caller_user_id: str, handoff_id: st
     return _held_task(str(opened["run"]["id"]))
 
 
+def _release_hold(run_id: str, task: dict[str, Any]) -> None:
+    from src.agent_tasks.commands import _conversations
+    from src.repositories import agent_tasks_pg as store
+    from src.repositories.agent_pauses_pg import lock_agent_shared_on
+
+    with _engine().begin() as conn:
+        lock_agent_shared_on(conn, str(task["agent_id"]))
+        store.lock_agent_tasks_on(conn, str(task["agent_id"]))
+        if not store.unbind_run_on(conn, run_id=run_id, task_id=str(task["id"])):
+            return
+        store.finish_on(conn, str(task["id"]), state="cancelled", end_code="handoff_failed", now=_now())
+    try:
+        _conversations().close_topic(str(task["topic_session_id"]), turn_in_flight=lambda: False)
+    except Exception:
+        logger.warning("agent handoff: closing the waiting topic of task %s failed", task["id"], exc_info=True)
+
+
 def _held_task(run_id: str) -> dict[str, Any] | None:
     from src.repositories import agent_tasks_pg as store
 
@@ -275,50 +292,56 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     waiting_task = None
     if origin == "unattended" and opened is not None:
         waiting_task = _hold_unattended(opened, caller_user_id, handoff_id, f"Waiting for {label}")
+    bound_here = waiting_task is not None and opened is not None and opened.get("link") is None
     parent_hint = str(waiting_task["topic_session_id"]) if waiting_task else (session_id if origin == "chat" else None)
     now = _now()
-    with _engine().begin() as conn:
-        parent = _parent_session(conn, owner=owner, agent_id=str(from_agent["id"]), session_id=parent_hint)
-        lock_agent_shared_on(conn, str(target["id"]))
-        store.lock_agent_tasks_on(conn, str(target["id"]))
-        _conversations().lock_thread_on(conn, parent)
-        task = store.create_on(
-            conn,
-            task_id=f"task_{uuid.uuid4().hex[:16]}",
-            agent_id=str(target["id"]),
-            owner_user_id=owner_id,
-            subject_id=f"{settings.SUBJECT_PREFIX}{handoff_id}",
-            subject_label=label,
-            topic_session_id=parent,
-            origin_prompt=prompts.HANDOFF_ORIGIN.format(
-                from_agent=prompts.quoted(from_name),
-                goal=prompts.quoted(goal_text),
-                context=prompts.quoted(context_text or "(none)"),
-            ),
-            state="queued",
-            now=now,
-        )
-        _conversations().append_agent_post(
-            conn,
-            session_id=parent,
-            content=texts.t(person_language(owner_id), "handoff_start", agent=to_name, goal=goal_text),
-            client_msg_id=f"{AGENT_POST_KEY_PREFIX}handoff_start:{handoff_id}",
-        )
-        row = AgentHandoffsPgRepository.insert_on(
-            conn,
-            id=handoff_id,
-            owner_user_id=owner_id,
-            from_agent_id=str(from_agent["id"]),
-            to_agent_id=str(target["id"]),
-            origin=origin,
-            goal=goal_text,
-            context=context_text,
-            parent_session_id=parent,
-            from_run_id=str(run["id"]) if run else None,
-            from_task_id=str(waiting_task["id"]) if waiting_task else None,
-            to_task_id=str(task["id"]),
-            topic_session_id=parent,
-        )
+    try:
+        with _engine().begin() as conn:
+            parent = _parent_session(conn, owner=owner, agent_id=str(from_agent["id"]), session_id=parent_hint)
+            lock_agent_shared_on(conn, str(target["id"]))
+            store.lock_agent_tasks_on(conn, str(target["id"]))
+            _conversations().lock_thread_on(conn, parent)
+            task = store.create_on(
+                conn,
+                task_id=f"task_{uuid.uuid4().hex[:16]}",
+                agent_id=str(target["id"]),
+                owner_user_id=owner_id,
+                subject_id=f"{settings.SUBJECT_PREFIX}{handoff_id}",
+                subject_label=label,
+                topic_session_id=parent,
+                origin_prompt=prompts.HANDOFF_ORIGIN.format(
+                    from_agent=prompts.quoted(from_name),
+                    goal=prompts.quoted(goal_text),
+                    context=prompts.quoted(context_text or "(none)"),
+                ),
+                state="queued",
+                now=now,
+            )
+            _conversations().append_agent_post(
+                conn,
+                session_id=parent,
+                content=texts.t(person_language(owner_id), "handoff_start", agent=to_name, goal=goal_text),
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}handoff_start:{handoff_id}",
+            )
+            row = AgentHandoffsPgRepository.insert_on(
+                conn,
+                id=handoff_id,
+                owner_user_id=owner_id,
+                from_agent_id=str(from_agent["id"]),
+                to_agent_id=str(target["id"]),
+                origin=origin,
+                goal=goal_text,
+                context=context_text,
+                parent_session_id=parent,
+                from_run_id=str(run["id"]) if run else None,
+                from_task_id=str(waiting_task["id"]) if waiting_task else None,
+                to_task_id=str(task["id"]),
+                topic_session_id=parent,
+            )
+    except Exception:
+        if bound_here and waiting_task is not None and run is not None:
+            _release_hold(str(run["id"]), waiting_task)
+        raise
     kick_sweep()
     _audit(
         str(caller_user_id),

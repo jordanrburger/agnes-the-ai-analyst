@@ -12,8 +12,8 @@ from sqlalchemy.exc import DBAPIError
 pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0470_artifact_search_sections"
-_THIS = "0471_artifact_home_page"
+_PREV = "0477_artifact_search_sections"
+_THIS = "0478_artifact_home_page"
 
 
 def _home_id(artifact_id: str) -> str:
@@ -83,7 +83,7 @@ def _run_migration_triggers(engine) -> None:
     from alembic.runtime.migration import MigrationContext
 
     spec = importlib.util.spec_from_file_location(
-        "_home_page_migration", REPO_ROOT / "migrations" / "versions" / "0471_artifact_home_page.py"
+        "_home_page_migration", REPO_ROOT / "migrations" / "versions" / "0478_artifact_home_page.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

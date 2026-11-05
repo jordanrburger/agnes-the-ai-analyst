@@ -63,12 +63,14 @@ const IN_PROGRESS = new RegExp(
     'granting',
     'importing',
     'installing',
+    'introspecting',
     'inviting',
     'joining',
     'launching',
     'leaving',
     'linking',
     'loading',
+    'materializing',
     'merging',
     'moving',
     'muting',
@@ -88,6 +90,7 @@ const IN_PROGRESS = new RegExp(
     'recounting',
     'refreshing',
     'refunding',
+    'registering',
     'regenerating',
     'reindexing',
     'rejecting',
@@ -118,6 +121,7 @@ const IN_PROGRESS = new RegExp(
     'subscribing',
     'summarising',
     'summarizing',
+    'switching',
     'syncing',
     'tagging',
     'testing',
@@ -163,15 +167,25 @@ function inProgressOnly(expr: ts.Expression): boolean {
   if (ts.isBinaryExpression(expr)) {
     if (expr.operatorToken.kind === ts.SyntaxKind.BarBarToken)
       return inProgressOnly(expr.left) && inProgressOnly(expr.right)
+    if (expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return inProgressOnly(expr.left) || inProgressOnly(expr.right)
     if (
       expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
+      expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+      expr.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+      expr.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken
     )
       return (
         inProgressOnly(expr.left) ||
         (ts.isStringLiteral(expr.right) && IN_PROGRESS.test(expr.right.text))
       )
     return false
+  }
+  if (ts.isCallExpression(expr)) {
+    const callee = expr.expression
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'includes')
+      return inProgressOnly(callee.expression)
+    return inProgressOnly(callee)
   }
   if (ts.isIdentifier(expr)) return IN_PROGRESS.test(expr.text)
   if (ts.isPropertyAccessExpression(expr)) return IN_PROGRESS.test(expr.name.text)
@@ -220,6 +234,55 @@ export function disabledWithoutReason(source: string): Offender[] {
   return offenders
 }
 
+const ACTION_KEYS = ['onClick', 'onSelect', 'href']
+
+function propertyName(prop: ts.ObjectLiteralElementLike, sf: ts.SourceFile): string | undefined {
+  if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop))
+    return prop.name.getText(sf)
+  if (ts.isMethodDeclaration(prop)) return prop.name.getText(sf)
+  return undefined
+}
+
+export function disabledActionObjectsWithoutReason(source: string): Offender[] {
+  const sf = ts.createSourceFile(
+    'file.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+  const offenders: Offender[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const props = new Map(
+        node.properties.flatMap((p) => {
+          const name = propertyName(p, sf)
+          return name ? [[name, p] as const] : []
+        }),
+      )
+      const disabled = props.get('disabled')
+      const isAction = props.has('label') && ACTION_KEYS.some((key) => props.has(key))
+      const explained = props.has('disabledReason') || props.has('title')
+      if (disabled && isAction && !explained) {
+        const expr = ts.isPropertyAssignment(disabled)
+          ? disabled.initializer
+          : ts.isShorthandPropertyAssignment(disabled)
+            ? disabled.name
+            : undefined
+        const literalFalse = expr?.kind === ts.SyntaxKind.FalseKeyword
+        if (!literalFalse && !(expr && inProgressOnly(expr)))
+          offenders.push({
+            tag: 'action object',
+            line: sf.getLineAndCharacterOfPosition(disabled.getStart(sf)).line + 1,
+          })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return offenders
+}
+
 let scanned: Map<string, Offender[]> | undefined
 
 function offendingFiles(): Map<string, Offender[]> {
@@ -228,8 +291,11 @@ function offendingFiles(): Map<string, Offender[]> {
   for (const dir of SCANNED)
     for (const file of sourceFiles(join(SRC, dir))) {
       const source = readFileSync(file, 'utf8')
-      if (!source.includes('disabled=')) continue
-      const offenders = disabledWithoutReason(source)
+      if (!source.includes('disabled')) continue
+      const offenders = [
+        ...disabledWithoutReason(source),
+        ...disabledActionObjectsWithoutReason(source),
+      ]
       if (offenders.length > 0) found.set(relative(SRC, file), offenders)
     }
   scanned = found
@@ -296,6 +362,36 @@ describe('disabled-says-why: detector', () => {
   <Button disabled={false}>Go</Button>
 </>`
     expect(disabledWithoutReason(source)).toEqual([])
+  })
+})
+
+describe('disabled-says-why: action objects', () => {
+  it('flags a row action or menu item disabled for a state with no reason', () => {
+    const source = `const items = [
+  { label: 'Transfer', disabled: row.kind === 'linked', onSelect: () => go(row) },
+  { label: 'Compare', disabled: same, onClick: compare },
+]`
+    expect(disabledActionObjectsWithoutReason(source)).toEqual([
+      { tag: 'action object', line: 2 },
+      { tag: 'action object', line: 3 },
+    ])
+  })
+
+  it('accepts an in-progress flag, a disabledReason or a title', () => {
+    const source = `const items = [
+  { label: 'Run now', disabled: runPending(s), onSelect: run },
+  { label: 'Pause', disabled: state.switching.includes(row.id), onClick: pause },
+  { label: 'Restore', disabled: restoring !== null, onClick: restore },
+  { label: 'Run', disabled: runNow.isPending && runNow.variables?.id === s.id, onClick: run },
+  { label: 'Remove', disabled: dirty, disabledReason: dirty ? 'Save first' : undefined, onSelect: remove },
+  { label: 'Bind', disabled: !configured, title: 'Link a repository first', onClick: bind },
+]`
+    expect(disabledActionObjectsWithoutReason(source)).toEqual([])
+  })
+
+  it('ignores objects that are not actions', () => {
+    const source = `const options = [{ value: 'loading', label: 'Loading…', disabled: true }]`
+    expect(disabledActionObjectsWithoutReason(source)).toEqual([])
   })
 })
 

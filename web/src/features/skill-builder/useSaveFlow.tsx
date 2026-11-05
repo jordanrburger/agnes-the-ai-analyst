@@ -21,6 +21,7 @@ import {
 } from './problems'
 import { TYPES, type BuilderType, type Home } from './types'
 import type { Editing, Saved } from './useSkillBuilder'
+import { pluralize } from '../../patterns/pluralize'
 
 export type BannerKind = 'ok' | 'err' | 'pending'
 
@@ -172,7 +173,7 @@ export function useSaveFlow(options: SaveFlowOptions) {
       const notes = notesIn(checkRows(result, String))
       const pre = filled.length ? `Filled in ${listWords(filled)} from the bundle. ` : ''
       const text = notes
-        ? `${pre}Checked — ${notes} note${notes === 1 ? '' : 's'} in the panel.`
+        ? `${pre}Checked — ${pluralize(notes, 'note')} in the panel.`
         : `${pre}Checked — no findings.`
       if (notes) toast.info(text)
       else toast.success(text)

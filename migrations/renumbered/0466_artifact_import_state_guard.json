@@ -1,7 +1,17 @@
 {
   "apply": [
     "0463_agent_exchanges",
-    "0464_ops_turn_outcomes"
+    "0464_ops_turn_outcomes",
+    "0460_personal_agent_about",
+    "0461_agent_task_wait",
+    "0462_agent_settings_versions",
+    "0465_agent_exchange_approval",
+    "0466_artifact_space_rename",
+    "0467_home_pin_kind",
+    "0468_data_app_user_tags",
+    "0469_llm_calls_route_hop",
+    "0470_issue_comment_author_team",
+    "0471_ops_turn_outcomes_daily"
   ],
-  "stamp": "0468_artifact_import_state_guard"
+  "stamp": "0475_artifact_import_state_guard"
 }

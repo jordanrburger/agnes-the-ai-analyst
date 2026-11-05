@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 MARK = (
     '<svg viewBox="0 0 28 28"><defs><linearGradient id="g"><stop offset="0"/></linearGradient>'
     "<filter id='soft'/></defs>"
@@ -41,6 +43,7 @@ def test_unreferenced_ids_keep_their_name():
     assert 'id="root"' in out and 'id="g--x"' in out
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_chat_page_renders_each_copy_with_its_own_ids(seeded_app, monkeypatch):
     from types import SimpleNamespace
 

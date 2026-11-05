@@ -10,7 +10,5 @@
     "admin": true,
     "guard": "data_apps"
   },
-  "gate": {
-    "skip": "Raises 404 unless data_apps.enabled is on; the gate server runs the default config."
-  }
+  "gate": {}
 }

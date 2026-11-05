@@ -21,6 +21,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
@@ -54,11 +55,11 @@ import {
   spaceViewHints,
   listHref,
   metaLine,
-  plural,
   retainedSectionOpen,
   shareLinks,
   topicHref,
 } from './model'
+import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { ReachCard } from './ReachCard'
 import { SharingEditor } from './SharingEditor'
 import { SharingSummary } from './SharingSummary'
@@ -73,6 +74,8 @@ import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -97,10 +100,10 @@ export interface ArtifactDetailSearch {
 type Prompt = 'rename' | 'password' | null
 
 const copy = (text: string) =>
-  navigator.clipboard.writeText(text).then(
-    () => toast.success('Link copied'),
-    () => toast('Could not copy — select and copy manually', 'error'),
-  )
+  copyText(text, {
+    copied: 'Link copied',
+    failed: 'Could not copy — select and copy manually',
+  })
 
 const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
   'pd-reach': 'artifact-reach',
@@ -127,7 +130,9 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
 }
 
 const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
+  hooks.length + watching.length > 0
+    ? pluralize(hooks.length + watching.length, 'webhook')
+    : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 const CONNECTION_SECTIONS = new Set([
@@ -371,14 +376,10 @@ export function useArtifactDetailPage(
   }
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
-    try {
-      await navigator.clipboard.writeText(url)
-      toast.success(
-        `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
-      )
-    } catch {
-      toast('Could not copy — select and copy manually', 'error')
-    }
+    await copyText(url, {
+      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      failed: 'Could not copy — select and copy manually',
+    })
   }
 
   const run = useMutation({
@@ -422,7 +423,7 @@ export function useArtifactDetailPage(
       setPrompt(null)
       refresh()
     },
-    onError: (error) => setProblem(`Could not set the password: ${error.message}`),
+    onError: (error) => setProblem(`Could not set the password: ${serverMessage(error)}`),
   })
 
   const editor = useMutation({
@@ -430,7 +431,7 @@ export function useArtifactDetailPage(
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
-    onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
+    onError: (error) => toast(`Could not open the editor: ${humanError(error)}`, 'error'),
   })
 
   const context = page.data?.context
@@ -836,7 +837,9 @@ export function useArtifactDetailPage(
                 />
                 <ListRow
                   title={
-                    versions.data ? plural(versions.data.data.length, 'version') : 'Version history'
+                    versions.data
+                      ? pluralize(versions.data.data.length, 'version')
+                      : 'Version history'
                   }
                   sub={
                     artifact.head_version ? `Current version v${artifact.head_version}` : undefined
@@ -849,7 +852,7 @@ export function useArtifactDetailPage(
                 />
                 <ListRow
                   title={
-                    decisions.data ? plural(decisions.data.data.length, 'decision') : 'Decisions'
+                    decisions.data ? pluralize(decisions.data.data.length, 'decision') : 'Decisions'
                   }
                   href="#pd-decisions"
                   onClick={(event) => {
@@ -1043,7 +1046,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-tags',
           title: 'My labels',
-          meta: context.my_tags ? plural(context.my_tags.length, 'label') : 'not available',
+          meta: context.my_tags ? pluralize(context.my_tags.length, 'label') : 'not available',
           collapsible: 'open',
           body: (
             <LabelsSection
@@ -1221,7 +1224,7 @@ export function useArtifactDetailPage(
               {
                 id: 'access-requests',
                 title: 'Access requests',
-                meta: plural((requests.data ?? []).length, 'pending request'),
+                meta: pluralize((requests.data ?? []).length, 'pending request'),
                 collapsible: 'open' as const,
                 body: (
                   <AccessRequestsSection
@@ -1240,7 +1243,7 @@ export function useArtifactDetailPage(
                 title: context.settings_redesign_enabled ? 'Analytics' : 'Access analytics',
                 meta: [
                   artifact.readership_enabled ? 'recording on' : 'recording off',
-                  ...(reads.data ? [plural(reads.data.summary.total, 'open')] : []),
+                  ...(reads.data ? [pluralize(reads.data.summary.total, 'open')] : []),
                 ].join(' · '),
                 collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
                 body: (
@@ -1286,6 +1289,7 @@ export function useArtifactDetailPage(
                       client={client}
                       apiClient={api}
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                      canManage={can.manage}
                     />
                   ),
                 },
@@ -1455,7 +1459,7 @@ export function useArtifactDetailPage(
             open
             secret
             title="Set a password"
-            body="Readers must enter this to open the link."
+            body={`Readers must enter this to open the link. Use at least ${MIN_LINK_PASSWORD_LENGTH} characters.`}
             label="Password"
             confirmLabel="Save"
             busy={password.isPending}

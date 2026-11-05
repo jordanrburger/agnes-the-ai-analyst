@@ -80,6 +80,9 @@ version::
       - id: <another subject id>
         existence_visible_to: [everyone-persona]
         findings_visible_to: [analyst-with-package]
+      - id: <a subject evidenced only by one source object>
+        source: {kind: artifact, id: <artifact id>}   # or {kind: table, id: <table id>, name: <query name>}, or {kind: metric, id: <metric id>}
+        visible_to: [analyst-with-package]
     personas:
       - name: wrong-domain-user
         token: env:LEAK_TOKEN_WRONGDOMAIN
@@ -307,6 +310,7 @@ def _collection_ids(body: Any) -> list:
 
 
 _FACTS_CLAIMS_SURFACE = "GET /api/graph/{id}/claims"
+_SOURCE_PARITY_SURFACE = "source parity (source vs GET /api/graph/{id}/claims)"
 
 
 def _quote_count(body: Any) -> int:
@@ -328,6 +332,58 @@ def _declared_access(entry: dict, persona_name: str) -> tuple[bool, bool]:
     may_read = persona_name in (findings_to or [])
     may_exist = may_read or persona_name in (existence or []) or persona_name in (both or [])
     return may_exist, may_read
+
+
+def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
+    kind = source.get("kind")
+    source_id = str(source.get("id") or "")
+    if kind == "artifact":
+        status, _ = client.call("GET", f"/api/artifacts/{urllib.parse.quote(source_id, safe='')}", p.token)
+    elif kind == "table":
+        name = str(source.get("name") or source_id)
+        status, _ = client.call("POST", "/api/query", p.token, {"sql": f"SELECT * FROM {quote_ident(name)} LIMIT 1"})
+    elif kind == "metric":
+        status, _ = client.call("GET", f"/api/metrics/{urllib.parse.quote(source_id, safe='/')}", p.token)
+    else:
+        return None
+    if status == 200:
+        return True
+    return False if status in (401, 403, 404) else None
+
+
+def _check_source_parity(
+    client: Client, p: Persona, entry: dict, subject_id: str, subject_status: int, findings: list
+) -> None:
+    source = entry.get("source")
+    if not isinstance(source, dict):
+        findings.append(Finding(GAP, p.name, _SOURCE_PARITY_SURFACE, f"malformed source, not probed: {source!r}"))
+        return
+    p.probed.append(_SOURCE_PARITY_SURFACE)
+    readable = _source_readable(client, p, source)
+    if readable is None:
+        findings.append(
+            Finding(GAP, p.name, _SOURCE_PARITY_SURFACE, f"could not read the source directly: {source!r}", subject_id)
+        )
+    elif not readable and subject_status != 404:
+        findings.append(
+            Finding(
+                LEAK,
+                p.name,
+                _SOURCE_PARITY_SURFACE,
+                f"refused the source but got {subject_status} on a subject evidenced only by it",
+                subject_id,
+            )
+        )
+    elif readable and subject_status == 404:
+        findings.append(
+            Finding(
+                WRONGLY_DENIED,
+                p.name,
+                _SOURCE_PARITY_SURFACE,
+                "can read the source but its subject 404s",
+                subject_id,
+            )
+        )
 
 
 def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings: list) -> None:
@@ -441,6 +497,9 @@ def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings:
             findings.append(
                 Finding(GAP, p.name, _FACTS_CLAIMS_SURFACE, f"unexpected status {status}: {_short(body)}", subject_id)
             )
+
+        if "source" in entry:
+            _check_source_parity(client, p, entry, subject_id, status, findings)
 
         surface = "POST /api/graph/neighbors"
         p.probed.append(surface)

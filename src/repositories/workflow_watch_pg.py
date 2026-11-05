@@ -131,7 +131,7 @@ class WorkflowWatchPgRepository:
 
     _ITEMS = (
         "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, i.batch_key, i.generation, r.state AS run_state, r.error, "
-        "w.paused_reason, a.title FROM workflow_watch_items i "
+        "w.paused_reason, a.title, a.status AS artifact_status FROM workflow_watch_items i "
         "JOIN workflows w ON w.artifact_id = i.artifact_id "
         "JOIN workflow_runs r ON r.id = i.run_id "
         "JOIN artifacts a ON a.id = i.artifact_id AND a.import_state IS NULL "

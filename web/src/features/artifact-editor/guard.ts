@@ -170,7 +170,7 @@ export function tidyProse(markdown: string): string {
     void to
   }
   let at = 0
-  const flags = new Array<boolean>(lines.length).fill(false)
+  const flags = Array.from({ length: lines.length }, () => false)
   for (const { from, prose } of segmentsOf(lines)) flags[from] = prose
   while (at < lines.length) {
     if (!flags[at] || BLANK.test(lines[at] ?? '')) {

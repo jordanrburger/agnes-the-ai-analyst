@@ -72,6 +72,14 @@ def test_list_json_without_envelope_stays_the_bare_array(monkeypatch):
     assert "include_trashed" not in seen[0]
 
 
+def test_space_curate_unreadable_file_is_a_clean_error(tmp_path):
+    bad = tmp_path / "notjson.txt"
+    bad.write_text("not json")
+    result = CliRunner().invoke(app, ["artifact", "space", "curate", "abc123", "--file", str(bad)])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+
+
 def test_list_shows_search_mode_in_footer_and_envelope(monkeypatch):
     page = {**LIST_PAGE, "search_mode": "semantic", "reranked": True, "partial": False}
     monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))

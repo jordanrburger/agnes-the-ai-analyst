@@ -105,6 +105,17 @@ export function issuesApi(api: ApiClient) {
           body: { resolution_note: note === '' ? null : note, version },
         }),
       ) as Promise<IssueMutationResult>,
+    awaitingReporterAssigned: (
+      id: string,
+      waiting: boolean,
+      version: number,
+    ): Promise<IssueMutationResult> =>
+      unwrap(
+        api.POST('/api/issues/{issue_id}/awaiting-reporter', {
+          params: { path: { issue_id: id } },
+          body: { waiting, version },
+        }),
+      ) as Promise<IssueMutationResult>,
     reassign: (
       id: string,
       to: string,
@@ -136,6 +147,13 @@ export function issuesApi(api: ApiClient) {
         api.POST('/api/admin/issues/{issue_id}/resolve', {
           params: { path: { issue_id: id } },
           body: { resolution_note: note === '' ? null : note },
+        }),
+      ) as Promise<IssueMutationResult>,
+    awaitingReporter: (id: string, waiting: boolean): Promise<IssueMutationResult> =>
+      unwrap(
+        api.POST('/api/admin/issues/{issue_id}/awaiting-reporter', {
+          params: { path: { issue_id: id } },
+          body: { waiting },
         }),
       ) as Promise<IssueMutationResult>,
     unlinkExternal: (id: string, reason: string): Promise<IssueMutationResult> =>

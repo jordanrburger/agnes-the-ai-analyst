@@ -597,7 +597,8 @@ Then choose **who can open the link**:
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
   **password**: tick **Require a password to open the link** under this
-  choice, type the password and save. Untick it to remove the password.
+  choice, type a password of at least 8 characters and save. Untick it to
+  remove the password.
   Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
@@ -1231,6 +1232,13 @@ only a super admin can open it). Each starts from its own,
 empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
 can open; those are in **All I can see**.
 
+An admin's extra reach over other people's artifacts belongs to the browser and
+to a full-surface personal token. A chat agent, an MCP connector and the token
+`agnes auth login` stores see artifacts as any other person would, so someone
+else's private artifact is not found there and **All on instance** is refused. A
+chat cannot be opened about an artifact that is not shared with you, even from
+the browser, because its agent could not read it.
+
 At the end of the tabs, **Design systems** lists the design systems your
 artifacts can use, with a link to each one's style guide; **New design system**
 creates one there, and admins can add the starter set that ships with
@@ -1281,7 +1289,8 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **My labels** (your own, private),
+lists the things you can filter by: **My labels** (your own, private; they
+can be put on apps too, see [data apps](/documentation/data-apps)),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
@@ -1412,6 +1421,13 @@ own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+
+When your admin has turned it on, a watch on an artifact you own or edit can
+also tell you about **Read** and **Expiry** through one of your saved channels,
+so you don't paste the same URL into every artifact's webhooks. The watch
+dialog offers the two only on artifacts you can manage. If someone removes
+your Editor role, that watch keeps telling you about new versions and comments
+and stops telling you about reads and expiry.
 
 ### Time and scroll on a public link
 

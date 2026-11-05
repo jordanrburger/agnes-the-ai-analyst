@@ -11,8 +11,9 @@ import { DEFINITION_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
 import { CollectionName, RunOverlayDiagram } from './RunOverlay'
-import { countSteps, plural, summarizeSteps, triggerText, type StepSummary } from './present'
+import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -166,10 +167,10 @@ export function DiagramTab({
       {
         label: 'Made of',
         value: [
-          plural(counts.steps, 'step'),
-          plural(counts.agents, 'agent step'),
-          plural(counts.actions, 'action'),
-          plural(counts.people, 'person step'),
+          pluralize(counts.steps, 'step'),
+          pluralize(counts.agents, 'agent step'),
+          pluralize(counts.actions, 'action'),
+          pluralize(counts.people, 'person step'),
         ].join(', '),
       },
     ]

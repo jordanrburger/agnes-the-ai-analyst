@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { pluralWord } from '../../patterns/pluralize'
 import type { Published, WorkingCopy } from './api'
 
 export interface PanelPreference {
@@ -134,7 +135,7 @@ export function receiptForOpenCopy(
 }
 
 export function pagesNoun(count: number): string {
-  return count === 1 ? 'page' : 'pages'
+  return pluralWord(count, 'page')
 }
 
 export function isAlreadyPublished(target: {

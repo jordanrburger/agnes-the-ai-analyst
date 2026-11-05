@@ -1,6 +1,7 @@
 import { ApiError } from '../../api/errors'
 import { errorCode } from './autonomyModel'
 import type { VoiceBody, VoiceSettings } from './moreApi'
+import { pluralize } from '../../patterns/pluralize'
 
 export const VOICE_MESSAGES: Record<string, string> = {
   twilio_number_taken: 'Another agent already answers this phone number.',
@@ -89,7 +90,7 @@ export function voiceSummary(settings: VoiceSettings | null | undefined): string
 export function usageLines(settings: VoiceSettings): [string, string] {
   const { usage, limits } = settings
   return [
-    `This month: ${usage.calls_this_month} call${usage.calls_this_month === 1 ? '' : 's'}, ${usage.minutes_this_month} of ${limits.monthly_minutes} minutes.${usage.active_calls ? ` On a call now: ${usage.active_calls}.` : ''}`,
+    `This month: ${pluralize(usage.calls_this_month, 'call')}, ${usage.minutes_this_month} of ${limits.monthly_minutes} minutes.${usage.active_calls ? ` On a call now: ${usage.active_calls}.` : ''}`,
     `Up to ${limits.max_concurrent_calls} calls at once, each up to ${limits.max_call_minutes} minutes.`,
   ]
 }

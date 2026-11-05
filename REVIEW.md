@@ -6,10 +6,11 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8 below as a **bug**, with the `file:line`
-of the added line. Each one blocks the merge. Section 7 is advice: post it as a
-suggestion, never as a bug. Judge only lines the pull request adds or
-changes — never flag code the diff does not touch.
+Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
+of the added line (for section 9, cite the PR body's `Ticket` section).
+Each one blocks the merge. Section 7 is advice: post it as a
+suggestion, never as a bug. For code findings, judge only lines the pull
+request adds or changes — never flag code the diff does not touch.
 
 ## How to run a review: everything in the first pass
 
@@ -214,8 +215,9 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
 agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change) is
-gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
+not a bug or security fix, copy, refactor, tooling, test or docs change, nor
+an additive low-risk improvement whose PR description says why it needs no
+switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
 `default=False`, an `issue` and an `introduced` date, and its code path is
 unreachable while the switch is off. When in doubt, it is a feature.
 Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
@@ -303,3 +305,27 @@ details: [`docs/container-images.md`](docs/container-images.md).
   overrides at their own registry;
 - a reference listed in `docs/container-images.md` → *References that still
   break the rule* that the diff does not touch.
+
+## 9. An agent-created PR identifies its ticket or explains the exception
+
+**Rule.** Before creating a PR, including a draft, an agent resolves its
+ticket with the user when the task does not establish it. An agent-created
+PR's `## Ticket` section contains the full Linear ticket link or, in place
+of that link, `No ticket — <specific reason for the exception>`.
+Full text: [PR ticket requirement](CONTRIBUTING.md#pr-ticket-requirement).
+
+**Flag:**
+
+- a missing or empty `Ticket` section, or one still containing template
+  instructions;
+- `N/A`, a bare "no ticket" or "hotfix" label, or a reason that only says
+  no ticket exists instead of explaining why the PR must proceed without it;
+- a ticket or exception reason present only elsewhere in the body, a
+  comment, the branch name or the chat;
+- a GitHub issue reference used in place of the required Linear link or
+  exception reason.
+
+Cite the PR body's `Ticket` section for these metadata findings. Judge the
+explanation using the available task and PR context; do not invent urgency
+or claim the agent skipped asking the user without evidence. An agent
+opening a PR through a bot account still follows this rule.

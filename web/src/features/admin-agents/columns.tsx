@@ -21,6 +21,7 @@ import { adminAvatarState } from './avatarState'
 import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { statusFromFacts, statusWordsFor } from '../agents-list/model'
 import type { AdminAgentRow } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
   active: 'Active',
@@ -41,10 +42,6 @@ export function agentSharingLevel(row: AdminAgentRow): SharingLevel | null {
   if (!row.shares_known) return null
   if (row.shares.some((s) => s.is_everyone)) return 'everyone'
   return row.shares.length > 0 ? 'groups' : 'private'
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 export function isLeftBehind(row: AdminAgentRow): boolean {
@@ -273,14 +270,14 @@ function listWords(parts: string[]): string {
 function attachedParts(reach: AdminAgentRow['reach']): string[] {
   const data = (reach.packages ?? 0) + (reach.collections ?? 0)
   const typed = [
-    data ? plural(data, 'data source', 'data sources') : '',
-    reach.memory_domains ? plural(reach.memory_domains, 'memory domain', 'memory domains') : '',
-    reach.skills ? plural(reach.skills, 'skill', 'skills') : '',
-    reach.connections ? plural(reach.connections, 'connection', 'connections') : '',
+    data ? pluralize(data, 'data source', 'data sources') : '',
+    reach.memory_domains ? pluralize(reach.memory_domains, 'memory domain', 'memory domains') : '',
+    reach.skills ? pluralize(reach.skills, 'skill', 'skills') : '',
+    reach.connections ? pluralize(reach.connections, 'connection', 'connections') : '',
   ].filter(Boolean)
   if (typed.length) return typed
   const total = reach.knowledge + reach.plugins
-  return total ? [plural(total, 'item', 'items')] : []
+  return total ? [pluralize(total, 'item', 'items')] : []
 }
 
 type ReachBranch = 'all' | 'attached' | 'areas' | 'none'
@@ -347,7 +344,7 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
     <div className="tw:mt-1">
       <a
         href={`/admin/agents/requests#request-${first.request_id}`}
-        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
+        title={`${pluralize(n, 'request')} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${pluralWord(n, 'is', 'are')} waiting on the Requests tab`}
       >
         <StatusMark tone="needs-you" label={SHARING_PENDING} />
       </a>
@@ -514,17 +511,17 @@ export function agentRowClassName(row: AdminAgentRow, targetId: string): string 
 }
 
 export function headCount(total: number, owners: number): string {
-  return `${plural(total, 'agent', 'agents')} · ${plural(owners, 'owner', 'owners')}`
+  return `${pluralize(total, 'agent', 'agents')} · ${pluralize(owners, 'owner', 'owners')}`
 }
 
 export function leaverText(count: number, tokens: number) {
   return (
     <>
-      <strong>{plural(count, 'agent belongs', 'agents belong')} to people who have left</strong> —
-      deactivating an account does not touch its agents. Transfer each one to someone else or delete
-      it from its row menu.{' '}
+      <strong>{pluralize(count, 'agent belongs', 'agents belong')} to people who have left</strong>{' '}
+      — deactivating an account does not touch its agents. Transfer each one to someone else or
+      delete it from its row menu.{' '}
       {tokens > 0
-        ? `${plural(tokens, 'agent token', 'agent tokens')} minted for them ${tokens === 1 ? 'is' : 'are'} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.`
+        ? `${pluralize(tokens, 'agent token', 'agent tokens')} minted for them ${pluralWord(tokens, 'is', 'are')} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.`
         : 'None of them holds a live token.'}
     </>
   )

@@ -35,7 +35,7 @@ import {
   SetPasswordDialog,
 } from '../../features/admin-users/dialogs'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
-import { plural } from '../../features/admin-users/format'
+
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
 import { refusalText } from '../../features/admin-users/refusals'
 import type {
@@ -45,6 +45,7 @@ import type {
   ServiceAccount,
   TokenKind,
 } from '../../features/admin-users/types'
+import { pluralize } from '../../patterns/pluralize'
 
 const SEARCH_DEBOUNCE_MS = 250
 const NO_GROUPS: string[] = []
@@ -57,12 +58,12 @@ function countText(shown: number, total: number | undefined, narrowed: boolean):
   if (narrowed) {
     return shown >= PAGE_SIZE
       ? `${PAGE_SIZE}+ matches — narrow the search to see fewer`
-      : plural(shown, 'person matches', 'people match')
+      : pluralize(shown, 'person matches', 'people match')
   }
   if (total !== undefined && shown < total) {
-    return `${plural(shown, 'person', 'people')} of ${total} — most recent first; search to find the rest`
+    return `${pluralize(shown, 'person', 'people')} of ${total} — most recent first; search to find the rest`
   }
-  return plural(shown, 'person', 'people')
+  return pluralize(shown, 'person', 'people')
 }
 
 function AdminUsersRoute() {
@@ -220,7 +221,7 @@ function AdminUsersRoute() {
       const joined = form.groupIds.length - missed.length
       toast(
         joined > 0
-          ? `${form.email} invited — in ${plural(joined, 'group', 'groups')}`
+          ? `${form.email} invited — in ${pluralize(joined, 'group', 'groups')}`
           : `${form.email} invited`,
         'success',
       )
@@ -359,7 +360,7 @@ function AdminUsersRoute() {
             Google Workspace is the identity provider — people sign in with{' '}
             {domains.map((d) => `@${d}`).join(', ')}, and{' '}
             {googleGroups > 0
-              ? `${plural(googleGroups, 'group is', 'groups are')} synced from it.`
+              ? `${pluralize(googleGroups, 'group is', 'groups are')} synced from it.`
               : 'no groups are synced from it yet.'}{' '}
             <a href="/admin/datasource-credentials">Credentials →</a>{' '}
             <a href="/admin/access">Groups →</a>
@@ -425,7 +426,7 @@ function AdminUsersRoute() {
           />
           <IndexSection
             title="Service accounts"
-            meta={plural((accounts.data ?? []).length, 'service account', 'service accounts')}
+            meta={pluralize((accounts.data ?? []).length, 'service account', 'service accounts')}
             actions={
               <AddButton
                 label="+ New service account"

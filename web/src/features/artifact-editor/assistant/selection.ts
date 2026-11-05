@@ -4,10 +4,11 @@ import { TextSelection } from '@tiptap/pm/state'
 import { serializeContent } from '../document'
 import { locateQuote, type QuoteSelector } from '../highlight'
 import type { TargetKind } from './proposal'
+import { formatNumber } from '../../../patterns/numberFormat'
 
 export const MAX_SELECTION_CHARS = 6000
 export const CONTEXT_SIDE_CHARS = 1400
-const TOO_LONG = `The selection is too long. Select up to ${MAX_SELECTION_CHARS.toLocaleString()} characters.`
+const TOO_LONG = `The selection is too long. Select up to ${formatNumber(MAX_SELECTION_CHARS)} characters.`
 
 export type SelectionReading =
   | { ok: false; reason: string }

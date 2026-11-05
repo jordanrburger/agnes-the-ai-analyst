@@ -14,9 +14,12 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { Note } from '../../patterns'
 import type { FormField, FormSection, FormValues } from '../../patterns/FormPage'
+import { hostedIn } from '../../patterns/leaveGuard'
 import type { ReaderMenuItem } from './api'
 import { MENU_FIELD } from './settings'
 import { useChoiceOrientation } from './useChoiceOrientation'
+
+hostedIn('FormPage')
 
 const MENU_GROUP_TITLES: Record<string, string> = {
   Primary: 'Sharing and feedback',

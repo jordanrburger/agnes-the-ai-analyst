@@ -22,6 +22,8 @@ export type KindGlyphName =
   | 'metric'
   | 'flag'
   | 'bulb'
+  | 'chat'
+  | 'wallet'
   | 'fallback'
 
 export interface KindGlyphProps {
@@ -112,6 +114,8 @@ const SET: Partial<Record<KindGlyphName, AgnesIconName>> = {
   app: 'app',
   collection: 'folder',
   folder: 'folder',
+  chat: 'chat',
+  wallet: 'wallet',
 }
 
 function AgentTemplateShape({ size }: ShapeProps) {

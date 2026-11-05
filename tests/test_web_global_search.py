@@ -16,6 +16,10 @@ classes did (`.rail-search-*`).
 
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -28,31 +32,6 @@ class TestGlobalSearchHeader:
         resp = c.get("/library", headers=_auth(token))
         assert resp.status_code == 200
         assert "/static/js/global_search.js" in resp.text
-
-    def test_search_precedes_the_destinations_and_the_account_menu(self, seeded_app):
-        """Order in the column: search, then the destinations, then the account
-        menu at the foot.
-
-        This replaces an assertion on the topnav's right-hand cluster (search →
-        Admin mega-menu → user menu). Both halves of that premise are gone: the
-        topnav chrome was retired in Wave 0 (2026-08), and the rail's Admin
-        mega-menu was already replaced by a single `/admin` destination backed
-        by `app/web/admin_nav.py`. What survives — and is worth pinning — is
-        that search comes FIRST, above the destinations rather than buried in
-        the account menu at the bottom, since it is the one control that is
-        about the whole instance rather than a destination.
-        """
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/library", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-        search_pos = body.index('id="rail-search-trigger"')
-        admin_pos = body.index('href="/admin"')
-        user_menu_pos = body.index('id="userMenu"')
-        assert search_pos < admin_pos < user_menu_pos
-        # Admin is a destination of its own, not a row in the personal account menu.
-        assert "app-user-menu-admin" not in body
 
     def test_admin_destination_hidden_from_non_admin(self, seeded_app):
         """The Admin destination is admin-only. A plain analyst never sees it

@@ -32,6 +32,7 @@ import {
   PACKAGE_FACETS,
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
+import { pluralize } from '../../../patterns/pluralize'
 
 const FACET_KEYS = ['shared', 'contents', 'tier', 'cat'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
@@ -140,11 +141,9 @@ function DataPackagesIndexRoute() {
               href: '/admin/tables?unpackaged=1',
             }}
           >
-            <strong>
-              {unpackaged.length} {unpackaged.length === 1 ? 'table' : 'tables'} in no package
-            </strong>{' '}
-            — tables reach analysts only through a data package, so these are registered and syncing
-            but nobody can pull them.
+            <strong>{pluralize(unpackaged.length, 'table')} in no package</strong> — tables reach
+            analysts only through a data package, so these are registered and syncing but nobody can
+            pull them.
           </Note>
         )
       }
@@ -210,6 +209,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.packages,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatPackage,
             facets: PACKAGE_FACETS,
             searchText: packageSearchText,
@@ -221,6 +221,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.domains,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatDomain,
             facets: DOMAIN_FACETS,
             searchText: domainSearchText,
