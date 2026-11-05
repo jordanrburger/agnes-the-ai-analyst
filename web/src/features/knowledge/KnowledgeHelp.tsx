@@ -283,13 +283,13 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
   const step = STEPS.find((s) => s.value === picked) ?? STEPS[0]!
   const stage = (
     <section aria-label={step.title} className="brain-stage" data-concept={step.value}>
-      <div className="brain-stage__art" key={step.value}>
-        {step.scene}
-      </div>
       <div className="brain-stage__caption" key={`${step.value}-caption`}>
         <span className="brain-stage__eyebrow">{step.tag}</span>
         <h3 className="brain-stage__title">{step.title}</h3>
         <p className="brain-stage__text">{step.explain}</p>
+      </div>
+      <div className="brain-stage__art" key={step.value}>
+        {step.scene}
       </div>
     </section>
   )
@@ -313,7 +313,6 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
         open={open}
         title="How Brain works"
         size="wide"
-        body="Where your company’s knowledge lives, and how agents use it."
         onDismiss={() => setOpen(false)}
         actions={
           <>
