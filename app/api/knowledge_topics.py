@@ -140,11 +140,9 @@ def _memory(user: dict, names: dict[str, str]) -> tuple[list[Memory], set[str]]:
     if not delivery_enabled():
         return [], set()
     reader = MemoryReader.organisation()
-    items = [
-        i
-        for i in memory_items_repo().page_items(ItemFilter(visible_domain_ids=None), limit=MAX_ROWS, reader=reader)
-        if i.get("status", "active") == "active"
-    ]
+    items = memory_items_repo().page_items(
+        ItemFilter(status="active", visible_domain_ids=None), limit=MAX_ROWS, reader=reader
+    )
     ids = [i["id"] for i in items]
     pairs: dict[str, set[str]] = {}
     for proposal in open_memory_proposals(include_admin_only=True):
