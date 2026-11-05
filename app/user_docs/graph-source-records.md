@@ -11,7 +11,7 @@ A claim in the knowledge graph normally cites a document. A Source Record is
 something else a claim can cite: so far, an artifact, a table, a metric, a skill or an
 organisational memory item.
 
-Three settings under **Node graph** in [Server configuration](/admin/server-config)
+Three settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
 control this:
 
 - **Use artifacts and tables as graph evidence** turns on the permission rule these
