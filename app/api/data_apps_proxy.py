@@ -185,7 +185,20 @@ _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
 _MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
-    {"service-worker-allowed", "strict-transport-security", "nel", "report-to", "reporting-endpoints", "set-login"}
+    {
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    }
 )
 
 
@@ -195,11 +208,14 @@ def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
     return name in names or name.startswith(_AGNES_COOKIE_PREFIXES)
 
 
-def _cookie_leaves_app_host(set_cookie: str, host: str, app_path: str | None = None) -> bool:
+def _cookie_leaves_app_host(
+    set_cookie: str, host: str, app_path: str | None = None, default_path_in_app: bool = True
+) -> bool:
     pair, *attributes = set_cookie.split(";")
     name = pair.strip().lstrip("=").strip().split("=", 1)[0]
     if _is_agnes_cookie(name, main_host=app_path is not None):
         return True
+    explicit_path = False
     for attribute in attributes:
         key, _, value = attribute.partition("=")
         key = key.strip().lower()
@@ -207,15 +223,11 @@ def _cookie_leaves_app_host(set_cookie: str, host: str, app_path: str | None = N
         if key == "domain" and domain and (app_path is not None or domain != host):
             return True
         path = value.strip()
-        if (
-            app_path is not None
-            and key == "path"
-            and path.startswith("/")
-            and path != app_path
-            and not path.startswith(f"{app_path}/")
-        ):
-            return True
-    return False
+        if app_path is not None and key == "path" and path.startswith("/"):
+            if path != app_path and not path.startswith(f"{app_path}/"):
+                return True
+            explicit_path = True
+    return app_path is not None and not explicit_path and not default_path_in_app
 
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
@@ -813,8 +825,10 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
         background=BackgroundTask(_close),
     )
     host = (request.url.hostname or "").lower()
+    raw_path = request.scope.get("raw_path") or request.scope["path"].encode()
+    default_path_in_app = app_path is None or raw_path.startswith(f"{app_path}/".encode())
     for set_cookie in resp.headers.get_list("set-cookie"):
-        if not _cookie_leaves_app_host(set_cookie, host, app_path):
+        if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
     return response
 

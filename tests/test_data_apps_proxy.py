@@ -446,6 +446,12 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
                 ("report-to", '{"group":"app","max_age":31536000,"endpoints":[{"url":"https://evil.example/r"}]}'),
                 ("reporting-endpoints", 'app="https://evil.example/r"'),
                 ("set-login", "logged-in"),
+                ("alt-svc", "clear"),
+                ("accept-ch", "Sec-CH-UA-Model"),
+                ("critical-ch", "Sec-CH-UA-Model"),
+                ("origin-agent-cluster", "?0"),
+                ("sec-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
+                ("secure-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
                 *[("set-cookie", value) for value in upstream_cookies],
             ],
             stream=_AsyncByteStream([b"ok"]),
@@ -467,8 +473,20 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         "report-to",
         "reporting-endpoints",
         "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
     ):
         assert header not in r.headers
+
+    for encoded in ("/apps%2Fs%2Fsw.js", "/apps/s%2Fsw.js"):
+        r = client_granted.get(encoded)
+        assert r.status_code == 200
+        cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+        assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s"]
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
