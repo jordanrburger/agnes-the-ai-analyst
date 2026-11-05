@@ -551,6 +551,12 @@ def protect_graph_content(payload: dict) -> dict:
             protected[field] = [_fence_graph_subject(subject) for subject in payload[field]]
     if isinstance(payload.get("claims"), list):
         protected["claims"] = [_fence_graph_claim(claim) for claim in payload["claims"]]
+    for field in ("rows", "groups"):
+        if isinstance(payload.get(field), list):
+            protected[field] = [
+                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                for entry in payload[field]
+            ]
     if isinstance(payload.get("facets"), dict):
         protected["facets"] = {
             facet: [
@@ -559,6 +565,77 @@ def protect_graph_content(payload: dict) -> dict:
             for facet, rows in payload["facets"].items()
         }
     return protected
+
+
+_LONG_LIST_PAGES = 3
+
+
+def _with_long_list_note(result: dict) -> dict:
+    kept = len(result.get("rows") or [])
+    counted = result.get("counted") or 0
+    pages = -(-counted // kept) if kept else 0
+    if not result.get("rows_truncated") or pages <= _LONG_LIST_PAGES:
+        return result
+    return {
+        **result,
+        "rows_note": (
+            f"{counted} rows in all. Reading them here would take about {pages} calls and more context than you "
+            "have. Report the number and this page, and say the full list comes from `agnes graph aggregate`."
+        ),
+    }
+
+
+def compact_aggregate_result(
+    payload: dict,
+    *,
+    next_step: str,
+    budget: int | None = None,
+    finalize: Callable[[dict], dict] | None = None,
+) -> dict:
+    """Fit an exact-answer response into the tool output budget by cutting
+    ``rows`` and then ``groups`` from the tail. Nothing else can be cut: the
+    number, its counts and the flags travel in every candidate, and the paging
+    cursors are moved back to the last entry that survived."""
+    from src.sharepoint_access.graph_aggregate import group_cursor, row_cursor
+
+    effective = search_max_chars() if budget is None else budget
+    protect = finalize or (lambda result: result)
+
+    def finish(result: dict) -> dict:
+        return protect(_with_long_list_note(result))
+
+    candidate = {key: value for key, value in payload.items() if key not in ("rows_after", "groups_after")}
+    if effective <= 0 or wire_size(finish(candidate)) <= effective:
+        return finish(candidate)
+    rows = list(payload.get("rows") or [])
+    groups = list(payload.get("groups") or [])
+    total_rows, total_groups = len(rows), len(groups)
+
+    def fits() -> bool:
+        note = (
+            f"The output limit cut this page to {len(rows)} of {total_rows} rows and {len(groups)} of "
+            f"{total_groups} groups. The number and its counts are complete. {next_step}"
+        )
+        candidate.update(rows=rows, truncated_note=note)
+        if rows != payload.get("rows"):
+            candidate.update(
+                rows_truncated=True,
+                next_rows_after=row_cursor(rows[-1]) if rows else payload.get("rows_after"),
+            )
+        if "groups" in payload:
+            candidate["groups"] = groups
+            if groups != payload.get("groups"):
+                candidate.update(
+                    groups_truncated=True,
+                    next_groups_after=group_cursor(groups[-1]) if groups else payload.get("groups_after"),
+                )
+        return wire_size(finish(candidate)) <= effective
+
+    while not fits() and rows:
+        rows.pop()
+    while not fits() and groups:
+        groups.pop()
+    return finish(candidate)
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
@@ -1216,6 +1293,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_deployment_unapprove": "Remove Data App Deployment Approval",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
+    "graph_aggregate": "Get Exact Number From Node Graph",
     "graph_claims": "Get Node Claims",
     "activity": "Get Activity Timeline",
     "effective_access": "Check Table Access Policy",

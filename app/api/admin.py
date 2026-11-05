@@ -61,6 +61,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
     LibraryReadTimeoutMisconfigured,
@@ -7628,6 +7629,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
+        "exact_answers": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers", False),
+            "hint": (
+                "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
+                "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
+                "sharepoint.read_model is document."
+            ),
+        },
+        "aggregate_max_concurrent": {
+            "kind": "int",
+            "default": MAX_CONCURRENT_DEFAULT,
+            "hint": (
+                "How many exact-answer reads one server process runs at once. Past this a caller gets a busy answer "
+                "at once, with no queue. Each read holds one database connection for up to 20 seconds."
+            ),
+        },
         "record_skills_memory": {
             "kind": "bool",
             "default": _flag_default("graph", "record_skills_memory", False),
@@ -8700,6 +8718,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "can be marked private in any folder. OFF by default: the command stays in "
                 "the workspace folder only. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
+        "telemetry_honours_content_export": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_honours_content_export", False),
+            "hint": (
+                "Apply session_content_export: false to live session telemetry: a session started in such a "
+                "workspace is marked private as it starts, so its content is erased and its usage kept. OFF by "
+                "default: the policy governs agnes push only. The CLI learns the value from the X-Agnes-Accepts "
+                "header on its next agnes update."
             ),
         },
         "mcp_fast_start_windows": {

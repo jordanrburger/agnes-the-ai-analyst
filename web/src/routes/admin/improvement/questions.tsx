@@ -28,7 +28,7 @@ import {
   useListState,
   viewHref,
   type ListSearch,
-} from '../../../features/improvement/listState'
+} from '../../../patterns/listState'
 import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'

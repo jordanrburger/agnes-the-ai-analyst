@@ -3813,6 +3813,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_honours_content_export",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-05",
+        config_keys=("features", "telemetry_honours_content_export"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Make `session_content_export: false` reach live session telemetry: a session started in a workspace "
+            "with that policy is marked private as it starts, so the server erases its content and keeps its usage, "
+            "and a group's telemetry requirement is still met. Sessions in other folders are unaffected, and content "
+            "sent in the seconds before the mark is erased by it, not prevented. Off: the policy governs `agnes push` "
+            "only, as before. Advertised to the CLI as the `telemetry-honours-content-export` token of the "
+            "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
+        ),
+    ),
+    Switch(
         name="admin_pause_covers_reads",
         purpose="rollout",
         issue=5288,
@@ -4336,6 +4357,25 @@ SWITCHES: tuple[Switch, ...] = (
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_exact_answers",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "exact_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Exact counts, sums, averages, medians, minimums and maximums over the graph, computed only over what the "
+            "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
+            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
+            "because that mode's timing hasn't been measured."
         ),
     ),
     Switch(

@@ -24,12 +24,7 @@ import {
   itemPath,
   ITEMS_PATH,
 } from '../../../../features/improvement/paths'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../../features/improvement/listState'
+import { listSearch, useListState, viewHref, type ListSearch } from '../../../../patterns/listState'
 import type {
   Domain,
   Item,

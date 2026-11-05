@@ -398,6 +398,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "get_semantic_schema",
         "glossary_get",
         "glossary_search",
+        "graph_aggregate",
         "graph_claims",
         "graph_edges",
         "graph_facets",

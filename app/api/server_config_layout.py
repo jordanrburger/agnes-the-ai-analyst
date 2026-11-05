@@ -1901,6 +1901,24 @@ FIELDS: dict[str, _Field] = {
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.exact_answers": {
+        "label": "Exact answers from the graph",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
+        "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
+        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "control": "toggle",
+    },
+    "graph.aggregate_max_concurrent": {
+        "label": "Exact answers running at once",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "How many exact-answer reads one server process runs at once. Past this, a caller is told it's busy "
+        "straight away, with no queue. Each read holds one database connection for up to 20 seconds.",
+    },
     "graph.record_skills_memory": {
         "label": "Add skills and organisational memory to the graph",
         "area": "knowledge",
@@ -2965,6 +2983,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
         "so people can keep any session's content out of live telemetry. Applied on each person's next "
         "agnes update.",
+        "control": "toggle",
+    },
+    "features.telemetry_honours_content_export": {
+        "label": "Apply the workspace export policy to telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "A session started in a workspace whose session_content_export is false is marked private as it "
+        "starts: its content is erased and its usage still counts. Sessions in other folders are unaffected. Applied "
+        "on each person's next agnes update.",
         "control": "toggle",
     },
     "features.otlp_store_first": {

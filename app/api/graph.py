@@ -74,7 +74,7 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
-from src.sharepoint_access import turn_marks
+from src.sharepoint_access import graph_aggregate, turn_marks
 from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
 from src.sharepoint_access.scope import ReadScope
 
@@ -151,6 +151,89 @@ class GraphEdgesRequest(BaseModel):
     extend_edge_type: Optional[str] = Field(default=None, max_length=200)
     extend_from: str = Field(default="dst", pattern="^(src|dst)$")
     include_claims: int = Field(default=0, ge=0, le=3)
+
+
+class GraphAggregatePeriod(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attribute: str = Field(min_length=1, max_length=200)
+    value: str = Field(min_length=1, max_length=200)
+
+
+class GraphAggregateFilter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attribute: str = Field(min_length=1, max_length=200)
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    op: str = Field(pattern="^(eq|gt|gte|lt|lte)$")
+    value: Any
+    period: Optional[GraphAggregatePeriod] = None
+
+
+class GraphAggregateGroupBy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    period: Optional[GraphAggregatePeriod] = None
+    node: Optional[str] = Field(default=None, pattern="^(src|dst)$")
+
+
+class GraphAggregateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    metric: str = Field(pattern="^(count|sum|avg|median|min|max)$")
+    type: Optional[str] = Field(default=None, max_length=200)
+    edge_type: Optional[str] = Field(default=None, max_length=200)
+    src_type: Optional[str] = Field(default=None, max_length=200)
+    dst_type: Optional[str] = Field(default=None, max_length=200)
+    src_id: Optional[str] = Field(default=None, max_length=200)
+    dst_id: Optional[str] = Field(default=None, max_length=200)
+    of: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    divided_by: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    period: Optional[GraphAggregatePeriod] = None
+    filters: List[GraphAggregateFilter] = Field(default_factory=list, max_length=graph_aggregate.MAX_FILTERS)
+    group_by: Optional[GraphAggregateGroupBy] = None
+    limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
+    rows_after: Optional[str] = Field(default=None, max_length=2000)
+    groups_after: Optional[str] = Field(default=None, max_length=2000)
+
+
+class GraphAggregateRow(BaseModel):
+    id: str
+    value: Optional[int | float | str] = None
+    group: Optional[str] = None
+    src: Optional[str] = None
+    dst: Optional[str] = None
+    aliases: Optional[List[str]] = None
+
+
+class GraphAggregateGroup(BaseModel):
+    group: Optional[str] = None
+    value: Optional[int | float | str] = None
+    counted: int
+    conflicted: int
+    unparsed: int
+    no_value: int
+
+
+class GraphAggregateOut(BaseModel):
+    metric: str
+    value: Optional[int | float | str] = None
+    counted: int
+    conflicted: int
+    unparsed: int
+    no_value: int
+    exact_over: str
+    scope_note: str
+    rows: List[GraphAggregateRow]
+    rows_truncated: bool
+    next_rows_after: Optional[str] = None
+    group_count: Optional[int] = None
+    groups: Optional[List[GraphAggregateGroup]] = None
+    groups_truncated: Optional[bool] = None
+    next_groups_after: Optional[str] = None
 
 
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
@@ -380,6 +463,49 @@ def facts_edges(
         },
     )
     turn_marks.note_graph_result(scope, result)
+    return result
+
+
+@router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
+def facts_aggregate(
+    body: GraphAggregateRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
+) -> Dict[str, Any]:
+    """An exact number over what the caller can read, with the counts of what
+    was left out and a page of the rows behind it. Same posture as
+    :func:`facts_edges`: any authenticated caller, all of the gate in SQL
+    before any arithmetic. Answers ``404`` while ``graph.exact_answers`` is
+    off, ``409`` while the SharePoint read model is ``document``, ``429`` with
+    no queue past ``graph.aggregate_max_concurrent``, and ``504`` with no
+    partial total when the read can't finish in time."""
+    if not graph_aggregate.enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump()))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except graph_aggregate.AggregateBusy as exc:
+        raise HTTPException(
+            status_code=429, detail={"reason": exc.reason, "hint": str(exc)}, headers={"Retry-After": "5"}
+        )
+    except graph_aggregate.AggregateUnavailable as exc:
+        raise HTTPException(status_code=409, detail={"reason": exc.reason, "hint": str(exc)})
+    except GraphQueryTimeout as exc:
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="graph.aggregate",
+        params={
+            "metric": body.metric,
+            "type": body.type,
+            "edge_type": body.edge_type,
+            "filter_count": len(body.filters),
+            "grouped": body.group_by is not None,
+            "counted": result["counted"],
+            "conflicted": result["conflicted"],
+            "unparsed": result["unparsed"],
+        },
+    )
     return result
 
 

@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { receivedMemoryApi, type ReceivedItem } from '../../features/received-memory/api'
@@ -14,6 +14,7 @@ import {
 } from '../../features/received-memory/columns'
 import { ReportDialog } from '../../features/received-memory/ReportDialog'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const PATH = '/memory/items'
 const QUERY_KEY = ['memory', 'received'] as const
@@ -46,25 +47,9 @@ function ReceivedItemsRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const view: ReceivedView = search.view === 'dismissed' ? 'dismissed' : 'used'
-  const [term, setTerm] = useState(search.q ?? '')
+  const { term, setTerm } = useUrlSearchTerm()
   const [reporting, setReporting] = useState<ReceivedItem | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
 
   const items = useQuery({ queryKey: QUERY_KEY, queryFn: () => client.list() })
   const rows = useMemo(() => items.data?.filter((item) => inView(item, view)), [items.data, view])

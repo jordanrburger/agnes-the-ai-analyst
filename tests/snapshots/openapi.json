@@ -55362,6 +55362,579 @@
         "title": "GrantResponse",
         "type": "object"
       },
+      "GraphAggregateFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Attribute",
+            "type": "string"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "pattern": "^(node|src|dst|edge)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
+          },
+          "op": {
+            "pattern": "^(eq|gt|gte|lt|lte)$",
+            "title": "Op",
+            "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregatePeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "attribute",
+          "op",
+          "value"
+        ],
+        "title": "GraphAggregateFilter",
+        "type": "object"
+      },
+      "GraphAggregateGroup": {
+        "properties": {
+          "conflicted": {
+            "title": "Conflicted",
+            "type": "integer"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "integer"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "no_value": {
+            "title": "No Value",
+            "type": "integer"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "counted",
+          "conflicted",
+          "unparsed",
+          "no_value"
+        ],
+        "title": "GraphAggregateGroup",
+        "type": "object"
+      },
+      "GraphAggregateGroupBy": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "node": {
+            "anyOf": [
+              {
+                "pattern": "^(src|dst)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "pattern": "^(node|src|dst|edge)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregatePeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "GraphAggregateGroupBy",
+        "type": "object"
+      },
+      "GraphAggregateOut": {
+        "properties": {
+          "conflicted": {
+            "title": "Conflicted",
+            "type": "integer"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "integer"
+          },
+          "exact_over": {
+            "title": "Exact Over",
+            "type": "string"
+          },
+          "group_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Count"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GraphAggregateGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "groups_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups Truncated"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "next_groups_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Groups After"
+          },
+          "next_rows_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Rows After"
+          },
+          "no_value": {
+            "title": "No Value",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/GraphAggregateRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "rows_truncated": {
+            "title": "Rows Truncated",
+            "type": "boolean"
+          },
+          "scope_note": {
+            "title": "Scope Note",
+            "type": "string"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "counted",
+          "conflicted",
+          "unparsed",
+          "no_value",
+          "exact_over",
+          "scope_note",
+          "rows",
+          "rows_truncated"
+        ],
+        "title": "GraphAggregateOut",
+        "type": "object"
+      },
+      "GraphAggregatePeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Attribute",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attribute",
+          "value"
+        ],
+        "title": "GraphAggregatePeriod",
+        "type": "object"
+      },
+      "GraphAggregateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "divided_by": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Divided By"
+          },
+          "dst_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst Id"
+          },
+          "dst_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst Type"
+          },
+          "edge_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Type"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/GraphAggregateFilter"
+            },
+            "maxItems": 5,
+            "title": "Filters",
+            "type": "array"
+          },
+          "group_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregateGroupBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups_after": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups After"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "metric": {
+            "pattern": "^(count|sum|avg|median|min|max)$",
+            "title": "Metric",
+            "type": "string"
+          },
+          "of": {
+            "anyOf": [
+              {
+                "pattern": "^(node|src|dst|edge)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregatePeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows_after": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows After"
+          },
+          "src_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src Id"
+          },
+          "src_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src Type"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "metric"
+        ],
+        "title": "GraphAggregateRequest",
+        "type": "object"
+      },
+      "GraphAggregateRow": {
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "dst": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "src": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "GraphAggregateRow",
+        "type": "object"
+      },
       "GraphCorrectionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -195207,6 +195780,72 @@
         "summary": "Get Glossary Term",
         "tags": [
           "glossary"
+        ]
+      }
+    },
+    "/api/graph/aggregate": {
+      "post": {
+        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
+        "operationId": "facts_aggregate_api_graph_aggregate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphAggregateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphAggregateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Facts Aggregate",
+        "tags": [
+          "graph"
         ]
       }
     },

@@ -67,7 +67,7 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 When your admin has turned metrics on Home on, **Add a number** also has a **Metrics** group: the metrics your organization has defined, such as revenue or active customers, limited to those whose data you can read. Pick one and it shows on Home as a live number, computed from the metric's own definition with your access, so it never shows rows you couldn't query yourself.
 
 - A metric that gives one number per period (per month, for example) shows the latest period, the change against the period before, and a small trend line.
-- A metric that can't be shown as a single number, such as one broken down by plan, says so instead of a number and can't be pinned.
+- A metric that can't be a number on Home, such as one broken down by plan, one that takes too long or one that reads data you can't query, moves out of the group into one line under it, "N metrics can't be numbers on Home · Show why". **Show why** lists each with its reason. It comes back as a card once the metric works again.
 - A metric's value is worked out again each time Home loads it. If the metric is deleted, metrics on Home are turned off, or you lose access to its data, the tile says so instead of a number.
 
 ## Usage numbers
