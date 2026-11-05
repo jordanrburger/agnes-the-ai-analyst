@@ -35,9 +35,13 @@ const Row = ({
     }
   >
     <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-      <span className="tw:truncate">{choice.label}</span>
+      <span className="tw:truncate" title={choice.label}>
+        {choice.label}
+      </span>
       {choice.hint && (
-        <span className="tw:truncate tw:text-xs tw:text-muted-foreground">{choice.hint}</span>
+        <span className="tw:truncate tw:text-xs tw:text-muted-foreground" title={choice.hint}>
+          {choice.hint}
+        </span>
       )}
     </span>
     {current && <Check aria-hidden size={16} />}

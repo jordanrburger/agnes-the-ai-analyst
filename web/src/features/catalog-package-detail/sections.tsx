@@ -80,7 +80,10 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         {gotchaBadge(table)}
       </span>
       {table.description && (
-        <span className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground">
+        <span
+          className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
+          title={table.description}
+        >
           {table.description}
         </span>
       )}

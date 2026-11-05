@@ -100,6 +100,7 @@ function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boo
         {large && (
           <span
             className="tw:truncate"
+            title="The quick brown fox jumps over the lazy dog"
             style={{
               fontFamily: swatch(swatches, 'font_body'),
               fontSize: 14,
@@ -249,7 +250,11 @@ export function DesignSystemCard({
         <VersionCell row={row} />
       </div>
       {row.description && (
-        <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+        <p
+          className="tw:line-clamp-2 tw:text-sm"
+          title={row.description}
+          style={{ color: T.textSecondary, margin: 0 }}
+        >
           {row.description}
         </p>
       )}
