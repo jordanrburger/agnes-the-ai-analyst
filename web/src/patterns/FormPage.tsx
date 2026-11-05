@@ -817,9 +817,24 @@ function FieldControl({
   )
 }
 
+function sameValues(a: FormValues, b: FormValues): boolean {
+  const names = Object.keys(a)
+  return (
+    names.length === Object.keys(b).length &&
+    names.every((name) => Object.hasOwn(b, name) && Object.is(a[name], b[name]))
+  )
+}
+
 function useSectionForm(section: FormSection, scope: SectionScope) {
+  const incoming = scope.scoped(initialValues(section))
+  const seen = useRef(incoming)
+  const defaults = useRef(incoming)
+  if (!sameValues(seen.current, incoming)) {
+    seen.current = incoming
+    defaults.current = incoming
+  }
   return useAppForm({
-    defaultValues: scope.scoped(initialValues(section)),
+    defaultValues: defaults.current,
     canSubmitWhenInvalid: true,
     listeners: {
       onChange: ({ formApi }) => section.onValuesChange?.(scope.plain(formApi.state.values)),
@@ -833,7 +848,8 @@ function useSectionForm(section: FormSection, scope: SectionScope) {
         const baseline = Object.fromEntries(
           Object.entries(value).map(([name, v]) => [name, clearedValue(specs.get(name), v)]),
         )
-        formApi.reset(scope.scoped(baseline))
+        defaults.current = scope.scoped(baseline)
+        formApi.reset(defaults.current)
         for (const [name, newer] of Object.entries(current)) {
           if (newer !== value[name]) formApi.setFieldValue(scope.field(name), newer)
         }
