@@ -804,6 +804,7 @@ export function useArtifactDetailPage(
                       client={client}
                       apiClient={api}
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                      canManage={can.manage}
                     />
                   ),
                 },

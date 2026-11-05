@@ -9032,6 +9032,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_watch_manager_events": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_watch_manager_events", False),
+            "hint": (
+                "Let an artifact's owner and Editors get Read and Expiry events through a saved watch channel, "
+                "not only through a per-artifact webhook. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_space_reader": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_space_reader", False),

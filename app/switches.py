@@ -3405,6 +3405,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_watch_manager_events",
+        purpose="rollout",
+        issue=6602,
+        introduced="2026-11-05",
+        config_keys=("features", "artifact_watch_manager_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read and Expiry events on a saved watch channel: whoever can manage the artifact (owner, Editors, admins) "
+            "can subscribe "
+            "a watch to `read` and `expiry` as well as `version` and `comment`, so one channel replaces a "
+            "per-artifact owner webhook. Both are checked again at delivery: a watcher who no longer manages "
+            "the artifact silently stops getting them. A URL channel gets an expiry reminder with the owner "
+            "webhook's body and an agent channel runs its agent once with the reminder; reads arrive in the digest. "
+            "Off: a watch takes `version` and `comment` only (`400 invalid_content` otherwise) and no read or "
+            "expiry reaches a watch. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,

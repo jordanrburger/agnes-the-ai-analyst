@@ -1436,6 +1436,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     the webhook row fresh — a row deleted or deactivated between enqueue and
     this claim is a clean no-op, exactly like ``webhook-deliver``.
     """
+    if payload.get("watch_id"):
+        from app.artifacts.watch_delivery import deliver_expiry
+
+        deliver_expiry(payload)
+        return
     webhook_id = payload.get("webhook_id")
     if not webhook_id:
         raise RuntimeError("artifact-webhook-deliver: payload missing webhook_id")

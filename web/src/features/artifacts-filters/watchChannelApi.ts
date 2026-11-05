@@ -5,7 +5,7 @@ import type { components } from '../../api/schema'
 export type WatchChannel = components['schemas']['WatchChannel']
 export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse']
 export type WatchChannelCreate = components['schemas']['WatchChannelCreate']
-export type WatchEvent = 'version' | 'comment'
+export type WatchEvent = 'version' | 'comment' | 'read' | 'expiry'
 export type ChannelKind = 'agent' | 'url'
 export type Surface = 'agnes' | 'telegram' | 'slack'
 export type SurfaceState = 'ready' | 'not_linked' | 'not_configured'
@@ -89,7 +89,19 @@ const DIGEST_LABELS: Record<number, string> = {
 export const WATCH_EVENTS: { value: WatchEvent; title: string; description: string }[] = [
   { value: 'version', title: 'New version', description: 'The owner published a new version.' },
   { value: 'comment', title: 'New comment', description: 'Someone left a note on a passage.' },
+  { value: 'read', title: 'Read', description: 'Someone opened it.' },
+  {
+    value: 'expiry',
+    title: 'Expiry',
+    description: 'It is about to expire, or has expired — timed by the reminder under Lifecycle.',
+  },
 ]
+
+const MANAGER_EVENTS: readonly WatchEvent[] = ['read', 'expiry']
+
+export function watchEventsFor(canManage: boolean): typeof WATCH_EVENTS {
+  return canManage ? WATCH_EVENTS : WATCH_EVENTS.filter((e) => !MANAGER_EVENTS.includes(e.value))
+}
 
 export function digestLabel(minutes: number | null | undefined): string {
   return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`

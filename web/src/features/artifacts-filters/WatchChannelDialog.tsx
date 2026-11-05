@@ -23,8 +23,8 @@ import {
   initialChannel,
   NEW_CHANNEL,
   WATCH_CHANNEL_KEYS,
-  WATCH_EVENTS,
   watchChannelApi,
+  watchEventsFor,
   watchErrorText,
   type WatchChannel,
   type WatchChannelsResponse,
@@ -36,6 +36,7 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
+  canManage?: boolean
   onWatched: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
 }
 
@@ -47,6 +48,7 @@ export function WatchChannelDialog({
   onOpenChange,
   client,
   artifact,
+  canManage = false,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -84,6 +86,7 @@ export function WatchChannelDialog({
             <WatchForm
               api={api}
               artifactId={artifact.id}
+              canManage={canManage}
               channels={channels.data}
               channelsError={channels.error}
               agents={agents.data}
@@ -112,6 +115,7 @@ export function WatchChannelDialog({
 interface WatchFormProps {
   api: ReturnType<typeof watchChannelApi>
   artifactId: string
+  canManage: boolean
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   agents: { id: string; name: string }[] | undefined
@@ -126,6 +130,7 @@ interface WatchFormProps {
 function WatchForm({
   api,
   artifactId,
+  canManage,
   channels,
   channelsError,
   agents,
@@ -142,7 +147,10 @@ function WatchForm({
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
     version: true,
     comment: true,
+    read: false,
+    expiry: false,
   })
+  const offered = watchEventsFor(canManage && channels?.manager_events === true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const draft = useChannelDraft({
@@ -175,7 +183,7 @@ function WatchForm({
 
   const submit = async () => {
     setError(null)
-    const chosen = WATCH_EVENTS.filter((e) => events[e.value]).map((e) => e.value)
+    const chosen = offered.filter((e) => events[e.value]).map((e) => e.value)
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
@@ -227,7 +235,7 @@ function WatchForm({
             <p id={ids.events} className={SECTION_TITLE}>
               Tell me about
             </p>
-            {WATCH_EVENTS.map((e) => (
+            {offered.map((e) => (
               <Checkbox
                 key={e.value}
                 variant="boxed"
