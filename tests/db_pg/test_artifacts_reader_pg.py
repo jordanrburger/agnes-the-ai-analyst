@@ -1002,7 +1002,7 @@ def test_menu_counts_open_comments(client, published, monkeypatch):
     published["service"].set_comment_status(
         actor={"id": OWNER, "level": "owner"},
         artifact_id=published["artifact"]["id"],
-        comment_id=closed,
+        thread_id=closed,
         status="dismissed",
     )
     assert client.get(f"/p/{share}/comments").status_code == 200
