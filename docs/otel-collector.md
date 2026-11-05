@@ -34,7 +34,7 @@ startup script, so a running VM picks it up only on recreate.
 |---|---|
 | Host CPU, memory, disk, filesystem, network, load | `hostmetrics` |
 | Container CPU, memory, I/O, network, uptime | `docker_stats` (the short-lived migrate/extract containers are dropped) |
-| App metrics | the app's `/metrics` on `127.0.0.1:8000` every 30 seconds, every family except `*_created`; the other receivers collect every 60 seconds or slower |
+| App metrics | the app's `/metrics` on `127.0.0.1:8000` every 30 seconds, every family except `*_created` |
 | Readiness, health body (`status == "ok"`), plain-HTTP listener | `httpcheck`, the same three probes as the Datadog `http_check` |
 | Certificate expiry of the domain and its alias | `tlscheck` (TLS VMs only) |
 | Postgres side-car, database level, plus transactions left before XID wraparound | `postgresql` and one `sqlquery` query, through the monitoring role `agnes-datadog-pg-role.sh` maintains (only with `enable_datadog`) |
