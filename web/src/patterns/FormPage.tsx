@@ -826,39 +826,46 @@ function sameValues(a: FormValues, b: FormValues): boolean {
   )
 }
 
-function usePinnedDefaults(section: FormSection, scope: SectionScope): RefObject<FormValues> {
-  const incoming = scope.scoped(initialValues(section))
-  const seen = useRef(incoming)
-  const defaults = useRef(incoming)
-  if (!sameValues(seen.current, incoming)) {
-    seen.current = incoming
-    defaults.current = incoming
-  }
-  return defaults
+interface PinnedDefaults {
+  seen: FormValues
+  defaults: FormValues
 }
 
-function useSectionForm(
-  section: FormSection,
-  scope: SectionScope,
-  defaults: RefObject<FormValues>,
-) {
+function usePinnedDefaults(section: FormSection, scope: SectionScope): RefObject<PinnedDefaults> {
+  const incoming = scope.scoped(initialValues(section))
+  const pin = useRef({ seen: incoming, defaults: incoming })
+  if (!sameValues(pin.current.seen, incoming)) pin.current = { seen: incoming, defaults: incoming }
+  return pin
+}
+
+function useSectionForm(section: FormSection, scope: SectionScope, pin: RefObject<PinnedDefaults>) {
   return useAppForm({
-    defaultValues: defaults.current,
+    defaultValues: pin.current.defaults,
     canSubmitWhenInvalid: true,
     listeners: {
       onChange: ({ formApi }) => section.onValuesChange?.(scope.plain(formApi.state.values)),
     },
     onSubmit: async ({ value: scopedValue, formApi }) => {
       const value = scope.plain(scopedValue)
+      const before = pin.current.seen
       try {
-        await section.onSubmit(submittedValues(section.fields, value))
+        const sent = submittedValues(section.fields, value)
+        await section.onSubmit(sent)
         const specs = new Map(section.fields.map((spec) => [spec.name, spec]))
         const current = scope.plain(formApi.state.values)
+        const previous = scope.plain(pin.current.defaults)
         const baseline = Object.fromEntries(
-          Object.entries(value).map(([name, v]) => [name, clearedValue(specs.get(name), v)]),
+          Object.entries(value).map(([name, v]) => [
+            name,
+            Object.hasOwn(sent, name) ? clearedValue(specs.get(name), v) : (previous[name] ?? null),
+          ]),
         )
-        defaults.current = scope.scoped(baseline)
-        formApi.reset(defaults.current)
+        const arrived = pin.current.seen !== before
+        pin.current = {
+          seen: pin.current.seen,
+          defaults: arrived ? pin.current.seen : scope.scoped(baseline),
+        }
+        formApi.reset(pin.current.defaults)
         for (const [name, newer] of Object.entries(current)) {
           if (newer !== value[name]) formApi.setFieldValue(scope.field(name), newer)
         }
@@ -884,22 +891,23 @@ function RevisionSync({
   form,
   section,
   scope,
-  defaults,
+  pin,
   dirty,
 }: {
   form: SectionForm
   section: FormSection
   scope: SectionScope
-  defaults: RefObject<FormValues>
+  pin: RefObject<PinnedDefaults>
   dirty: boolean
 }) {
   const synced = useRef(section.revision)
   useEffect(() => {
     if (dirty || synced.current === section.revision) return
     synced.current = section.revision
-    defaults.current = scope.scoped(initialValues(section))
-    form.reset(defaults.current)
-  }, [form, section, scope, defaults, dirty])
+    const incoming = scope.scoped(initialValues(section))
+    pin.current = { seen: incoming, defaults: incoming }
+    form.reset(incoming)
+  }, [form, section, scope, pin, dirty])
   return null
 }
 
@@ -1021,8 +1029,8 @@ function SectionForm({
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
   const scope = useMemo(() => sectionScope(section.id), [section.id])
-  const defaults = usePinnedDefaults(section, scope)
-  const form = useSectionForm(section, scope, defaults)
+  const pin = usePinnedDefaults(section, scope)
+  const form = useSectionForm(section, scope, pin)
   const formId = `${section.id}-form`
   const greyUntilDirty =
     section.disableSubmitUntilDirty === true &&
@@ -1049,13 +1057,7 @@ function SectionForm({
         {(dirty) => (
           <>
             <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
-            <RevisionSync
-              form={form}
-              section={section}
-              scope={scope}
-              defaults={defaults}
-              dirty={dirty}
-            />
+            <RevisionSync form={form} section={section} scope={scope} pin={pin} dirty={dirty} />
           </>
         )}
       </form.Subscribe>

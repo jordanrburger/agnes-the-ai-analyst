@@ -180,6 +180,31 @@ describe('FormPage — sections', () => {
     expect(screen.getByLabelText(/Name/)).toHaveValue('Acme')
   })
 
+  it('shows the value the server stored when it arrives before the save resolves', async () => {
+    const user = userEvent.setup()
+    function Normalizing() {
+      const [data, setData] = useState(SETTINGS)
+      return (
+        <FormPage
+          {...props({
+            sections: () => [
+              section(async (values) => {
+                setData({ ...data, name: String(values.name).toUpperCase() })
+                await new Promise((resolve) => setTimeout(resolve, 0))
+              }, data),
+            ],
+          })}
+        />
+      )
+    }
+    renderRoute(() => <Normalizing />)
+    const name = await screen.findByLabelText(/Name/)
+    await user.type(name, ' Ltd')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText(/Name/)).toHaveValue('ACME LTD')
+  })
+
   it('keeps edits made while a save is in flight, still marked unsaved', async () => {
     const user = userEvent.setup()
     let finish: () => void = () => {}
