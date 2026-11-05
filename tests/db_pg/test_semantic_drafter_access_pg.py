@@ -159,3 +159,17 @@ def test_grants_to_the_drafter_group_are_not_sharing_in_the_setup_chain(
     client.post("/api/admin/semantic-coverage/drafter-access", json={"table_ids": ["orders"]}, headers=_auth(token))
 
     assert _area_access()["shared"] == 0
+
+
+def test_an_ordinary_group_named_like_the_drafter_group_still_counts_as_sharing(
+    state_backend, seeded_app_both, drafter_access_on
+):
+    from app.services.admin_dashboard import _area_access
+    from src.repositories import resource_grants_repo, user_groups_repo
+    from src.semantic_drafter_access import DRAFTER_GROUP
+
+    package_id = _package_holding(slug="orders-only")
+    group = user_groups_repo().create(name=DRAFTER_GROUP, description=None, created_by="admin")
+    resource_grants_repo().create(group["id"], "data_package", package_id)
+
+    assert _area_access()["shared"] == 1

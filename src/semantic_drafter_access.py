@@ -64,6 +64,13 @@ def unreadable_uncovered_tables() -> list[dict[str, Any]]:
     ]
 
 
+def drafter_system_group_id() -> str | None:
+    from src.repositories import user_groups_repo
+
+    group = user_groups_repo().get_by_name(DRAFTER_GROUP)
+    return str(group["id"]) if group and group.get("is_system") else None
+
+
 class DrafterGroupNotExclusive(Exception):
     pass
 
