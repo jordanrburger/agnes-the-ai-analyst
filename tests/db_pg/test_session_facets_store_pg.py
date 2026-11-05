@@ -331,3 +331,30 @@ def test_a_slash_command_in_a_marked_session_costs_no_analysis_call(store, tmp_p
     held = _what_the_server_holds(store, session_id)
     assert extractor.calls == 0
     assert held["facets"] == 0 and held["signals"] == 0
+
+
+def _correction(session_id: str) -> list[tuple[str, bytes]]:
+    return [
+        ("logs", claude_prompt_batch(session_id, "how many on bench?", attrs={"prompt.id": f"{session_id}-1"})),
+        (
+            "logs",
+            claude_prompt_batch(
+                session_id,
+                "No - bench is the is_bench flag.",
+                attrs={"prompt.id": f"{session_id}-2", "event.timestamp": "2026-10-04T08:05:00Z"},
+            ),
+        ),
+    ]
+
+
+def test_the_same_correction_becomes_a_memory_signal_only_outside_a_marked_session(store, tmp_path, monkeypatch):
+    _mark_private("sess-export-off")
+    _store_session(store, _correction("sess-export-off"))
+    _store_session(store, _correction("sess-export-on"))
+    _settle(store)
+
+    _analyse_with_signals(tmp_path, monkeypatch)
+
+    with store.connect() as conn:
+        threads = conn.execute(sa.text("select thread_id from memory_signals")).scalars().all()
+    assert threads == ["sess-export-on"]

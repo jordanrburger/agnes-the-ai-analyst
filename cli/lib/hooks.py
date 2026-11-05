@@ -44,9 +44,9 @@ Design notes:
 - SessionStart gets a third entry only while the server advertises the
   `telemetry-honours-content-export` capability: `agnes hook content-policy`.
   It reads the SessionStart payload and, when the workspace's export policy is
-  off, starts a detached `agnes mark-private --session <id>`. It stays in the
-  foreground only as long as a local file read takes, keeps stdin for the
-  payload, and goes away on the next update once the capability does.
+  off, starts a detached `agnes mark-private --session <id>`. It never calls the
+  server in the foreground, keeps stdin for the payload, and goes away on the
+  next update once the capability does.
 
 - SessionEnd gets one entry: `agnes push --quiet` wrapped to detach into
   the background.
