@@ -1,5 +1,6 @@
 import './patterns.css'
 import './agents.css'
+import './knowledge.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -242,7 +243,12 @@ export {
   selectColumn,
   type SelectColumnOptions,
 } from './IndexBody'
-export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
+export {
+  buildGroups,
+  type IndexDisplay,
+  type IndexGrouping,
+  type IndexOrdering,
+} from './indexDisplay'
 export {
   type IndexSavedView,
   type IndexViewPlace,

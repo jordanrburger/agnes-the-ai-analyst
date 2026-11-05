@@ -114,6 +114,10 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
+    "features/knowledge/memoryActions.tsx": {
+      "kind": "reversible",
+      "reason": "Hide and show for a learned item; showing it again undoes hiding."
+    },
     "features/marketplace-detail/page.tsx": {
       "kind": "reversible",
       "reason": "Remove from my agents is undone by Add to my agents on the same page."

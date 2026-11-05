@@ -8991,6 +8991,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "knowledge_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_enabled", False),
+            "hint": (
+                "Knowledge in the menu: definitions, decisions and company memory in one place, with "
+                "the Library slimmed to data and files. OFF by default: nothing changes."
+            ),
+        },
         "agents_inbox_next_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
