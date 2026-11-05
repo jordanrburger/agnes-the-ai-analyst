@@ -124,6 +124,7 @@ from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
+from app.switches import switch_value
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -9178,6 +9179,29 @@ class ChatManager:
             # covers, arriving through the other door.
             await self._renotify_unattended_approvals(live)
 
+    async def announce_user_message(
+        self,
+        chat_id: str,
+        *,
+        text: str,
+        sender_email: str | None,
+        message_id: str,
+        client_msg_id: str | None,
+    ) -> None:
+        """Show a persisted user message to every socket attached to the session,
+        so a second tab sees the question beside the answer it is about to get.
+        The tab that sent it already echoes it and matches this frame by
+        ``client_msg_id`` / ``message_id``."""
+        if not switch_value("chat_user_message_echo"):
+            return
+        live = self._live.get(chat_id)
+        if live is None or getattr(live, "channel_seat", False):
+            return
+        frame: dict = {"type": "user_msg", "content": text, "sender_email": sender_email, "message_id": message_id}
+        if client_msg_id:
+            frame["client_msg_id"] = client_msg_id
+        await self._broadcast(live, frame)
+
     @staticmethod
     async def _safe_close(sink) -> None:
         try:
@@ -9481,6 +9505,18 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _sync_native_uploads(self, live: LiveSession) -> None:
+        if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
+            return
+        try:
+            await asyncio.to_thread(
+                self._workdir_mgr.sync_session_uploads, live.session_dir, live.user_email, live.chat_id
+            )
+        except OSError:
+            logger.warning(
+                "chat uploads: could not refresh uploads for %s before the turn", live.chat_id, exc_info=True
+            )
+
     async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
         """Kill and replace this session's native sandbox because its
         agent's execution profile changed since it was spawned, so the turn
@@ -9772,6 +9808,7 @@ class ChatManager:
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
+        await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         mark_delivery("freshness_complete")
         artifact_states = await self._artifact_states(live)

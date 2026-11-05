@@ -20,10 +20,11 @@ from typing import Any
 
 from src.repositories import column_metadata_repo, glossary_repo, metric_repo
 from src.semantic.dialect import (
-    UNKNOWN_DIALECT_METRICS_KEY,
+    SERVER_SIDE_NOTE_MARKER,
     LocalExpression,
     resolve_local_expression,
     resolve_unknown_dialect_expression,
+    unknown_dialect_metrics,
 )
 
 logger = logging.getLogger(__name__)
@@ -624,11 +625,6 @@ class ProjectionReport:
     warehouse_only: list[dict] = field(default_factory=list)
 
 
-def unknown_dialect_metrics(model: dict) -> list[dict]:
-    entries = _agnes_payload(model).get(UNKNOWN_DIALECT_METRICS_KEY) or []
-    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
-
-
 def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]:
     declared = [
         (metric, _agnes_payload(metric), resolve_local_expression(metric.get("expression") or {}))
@@ -639,9 +635,6 @@ def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]
         (entry, entry, resolve_unknown_dialect_expression(entry.get("sql"))) for entry in unknown_dialect_metrics(model)
     ]
     return declared + undeclared
-
-
-SERVER_SIDE_NOTE_MARKER = "not locally runnable; run server-side"
 
 
 def runs_server_side(metric_row: dict) -> bool:

@@ -14,15 +14,17 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
   channelItems,
+  describeChannel,
   initialChannel,
   NEW_CHANNEL,
   WATCH_CHANNEL_KEYS,
-  WATCH_EVENTS,
   watchChannelApi,
+  watchEventsFor,
   watchErrorText,
   type WatchChannel,
   type WatchChannelsResponse,
@@ -34,6 +36,7 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
+  canManage?: boolean
   onWatched: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
 }
 
@@ -45,6 +48,7 @@ export function WatchChannelDialog({
   onOpenChange,
   client,
   artifact,
+  canManage = false,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -62,10 +66,12 @@ export function WatchChannelDialog({
     retry: false,
   })
 
+  const dialogFocus = useDialogOpenerFocus()
+
   return (
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
-        <Modal.Content size="medium" data-agnes-spa-portal="">
+        <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
           <Modal.Header
             description={
               <>
@@ -80,6 +86,7 @@ export function WatchChannelDialog({
             <WatchForm
               api={api}
               artifactId={artifact.id}
+              canManage={canManage}
               channels={channels.data}
               channelsError={channels.error}
               agents={agents.data}
@@ -108,6 +115,7 @@ export function WatchChannelDialog({
 interface WatchFormProps {
   api: ReturnType<typeof watchChannelApi>
   artifactId: string
+  canManage: boolean
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   agents: { id: string; name: string }[] | undefined
@@ -122,6 +130,7 @@ interface WatchFormProps {
 function WatchForm({
   api,
   artifactId,
+  canManage,
   channels,
   channelsError,
   agents,
@@ -132,13 +141,16 @@ function WatchForm({
   onSecret,
   onDone,
 }: WatchFormProps) {
-  const ids = { channel: useId(), events: useId() }
+  const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
     version: true,
     comment: true,
+    read: false,
+    expiry: false,
   })
+  const offered = watchEventsFor(canManage && channels?.manager_events === true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const draft = useChannelDraft({
@@ -152,6 +164,10 @@ function WatchForm({
 
   const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
   const isNew = picked === NEW_CHANNEL
+  const pickedChannel = known.find((c) => c.id === picked)
+  const target =
+    pickedChannel &&
+    describeChannel(pickedChannel, Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])))
 
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
@@ -167,7 +183,7 @@ function WatchForm({
 
   const submit = async () => {
     setError(null)
-    const chosen = WATCH_EVENTS.filter((e) => events[e.value]).map((e) => e.value)
+    const chosen = offered.filter((e) => events[e.value]).map((e) => e.value)
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
@@ -191,17 +207,26 @@ function WatchForm({
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FormGroup>
             <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select
-              id={ids.channel}
-              items={
-                channels
-                  ? channelItems(known, channels.default_channel_id)
-                  : [{ value: '', label: 'Loading your channels…' }]
-              }
-              value={picked ?? ''}
-              disabled={!channels}
-              onValueChange={setChannel}
-            />
+            <Select.Root value={picked ?? ''} disabled={!channels} onValueChange={setChannel}>
+              <Select.Trigger
+                id={ids.channel}
+                placeholder="Loading your channels…"
+                aria-describedby={target ? ids.target : undefined}
+              />
+              <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                {channels &&
+                  channelItems(known, channels.default_channel_id).map((item) => (
+                    <Select.Item key={item.value} value={item.value} title={item.label}>
+                      {item.label}
+                    </Select.Item>
+                  ))}
+              </Select.Content>
+            </Select.Root>
+            {target && (
+              <FormGroup.Help id={ids.target}>
+                <span className="tw:wrap-anywhere">{target}</span>
+              </FormGroup.Help>
+            )}
           </FormGroup>
 
           {isNew && <ChannelFields draft={draft} />}
@@ -210,7 +235,7 @@ function WatchForm({
             <p id={ids.events} className={SECTION_TITLE}>
               Tell me about
             </p>
-            {WATCH_EVENTS.map((e) => (
+            {offered.map((e) => (
               <Checkbox
                 key={e.value}
                 variant="boxed"
@@ -299,9 +324,10 @@ export interface WebhookGuideDialogProps {
 
 export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuideDialogProps) {
   const [language, setLanguage] = useState<Language>('python')
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={secret !== null} onOpenChange={onOpenChange}>
-      <Modal.Content size="medium" data-agnes-spa-portal="">
+      <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
         <Modal.Header>{title}</Modal.Header>
         <Modal.Body>
           <TooltipProvider>

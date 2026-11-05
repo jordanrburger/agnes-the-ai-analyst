@@ -1060,8 +1060,13 @@ class WorkdirManager:
         claude_md_path.write_text(claude_md, encoding="utf-8")
         marker.write_text("", encoding="utf-8")
 
+    def sync_session_uploads(self, session_dir: Path, user_email: str, chat_id: str) -> None:
+        if session_dir != self.user_sessions_root(user_email) / chat_id:
+            return
+        self._sync_visible_uploads(session_dir, self.user_workspace(user_email), user_email, chat_id, prune=False)
+
     @staticmethod
-    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str, *, prune: bool = True) -> None:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
         HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
         the whole shared pool the old wholesale directory symlink exposed
@@ -1117,7 +1122,7 @@ class WorkdirManager:
             uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
         visible = visible_upload_paths(user_email, chat_id)
-        for existing in uploads_dir.iterdir():
+        for existing in uploads_dir.iterdir() if prune else ():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
             # Any type, not just a link this method itself planted: this

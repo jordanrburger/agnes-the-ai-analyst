@@ -52,7 +52,7 @@ receivers:
     config:
       scrape_configs:
         - job_name: agnes-app
-          scrape_interval: 60s
+          scrape_interval: 30s
           static_configs:
             - targets: ["127.0.0.1:8000"]
           metric_relabel_configs:

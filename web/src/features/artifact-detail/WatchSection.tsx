@@ -13,9 +13,10 @@ export interface WatchSectionProps {
   client: ArtifactDetailApi
   apiClient: ApiClient
   artifact: { id: string; title: string }
+  canManage?: boolean
 }
 
-export function WatchSection({ client, apiClient, artifact }: WatchSectionProps) {
+export function WatchSection({ client, apiClient, artifact, canManage }: WatchSectionProps) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const watches = useQuery({
@@ -67,6 +68,7 @@ export function WatchSection({ client, apiClient, artifact }: WatchSectionProps)
         onOpenChange={setOpen}
         client={apiClient}
         artifact={artifact}
+        canManage={canManage}
         onWatched={() => {
           setOpen(false)
           toast.success('You are watching this artifact')

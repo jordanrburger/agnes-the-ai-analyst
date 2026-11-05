@@ -2371,7 +2371,7 @@ async def list_data_apps(
         try:
             wanted_label = normalize_tag(label)
         except InvalidTag as exc:
-            raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
+            raise _invalid_label(exc) from exc
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
     if view not in (None, "", "mine", "shared", "all", "instance"):
@@ -3110,6 +3110,11 @@ def _feature_enabled_for_library() -> bool:
     return True
 
 
+def _invalid_label(exc: InvalidTag) -> HTTPException:
+    message = _re.sub(r"\btags\b", "labels", _re.sub(r"\btag\b", "label", str(exc)))
+    return HTTPException(status_code=400, detail={"error": "invalid_label", "message": message})
+
+
 @router.put("/{slug}/labels", response_model=DataAppLabelsUpdateOut)
 async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = Depends(get_current_user)):
     _feature_gate()
@@ -3125,7 +3130,7 @@ async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = D
             )
         )
     except InvalidTag as exc:
-        raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
+        raise _invalid_label(exc) from exc
     return {"slug": slug, "labels": labels}
 
 

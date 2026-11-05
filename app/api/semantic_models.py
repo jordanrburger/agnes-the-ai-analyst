@@ -669,11 +669,105 @@ def get_semantic_coverage(user: dict = Depends(require_admin)):
     datasets at all. See ``src.semantic_coverage.tables_without_semantic_
     coverage`` for the resolution rules.
 
-    Returns ``{"tables": [...]}`` — full ``table_registry`` rows.
+    Returns ``{"tables": [...]}`` — full ``table_registry`` rows. With the
+    ``semantic_drafter_access`` switch on, each row also carries
+    ``drafter_access``: ``null`` when the semantic-drafter identity can read
+    the table, else its ``reason`` and the ``package`` a grant would add.
     """
+    from app.switches import switch_value
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    return {"tables": tables_without_semantic_coverage()}
+    tables = tables_without_semantic_coverage()
+    if not switch_value("semantic_drafter_access"):
+        return {"tables": tables}
+
+    from src.semantic_drafter_access import drafter_access
+
+    access = drafter_access(table["id"] for table in tables)
+    return {"tables": [{**table, "drafter_access": access.get(table["id"])} for table in tables]}
+
+
+class DrafterAccessRequest(BaseModel):
+    table_ids: list[str]
+
+
+class DrafterPackageGrant(BaseModel):
+    package_id: str
+    package_name: str
+    table_ids: list[str]
+
+
+class DrafterAccessResponse(BaseModel):
+    granted: list[DrafterPackageGrant]
+    not_in_a_data_package: list[str]
+
+
+class DrafterAccessPackage(BaseModel):
+    id: str
+    name: str
+    table_count: int
+
+
+class UnreadableTable(BaseModel):
+    table_id: str
+    name: str
+    reason: Literal["package_not_granted", "not_in_a_data_package"]
+    package: DrafterAccessPackage | None
+
+
+class UnreadableTablesResponse(BaseModel):
+    tables: list[UnreadableTable]
+
+
+@router.get("/api/admin/semantic-coverage/drafter-access", response_model=UnreadableTablesResponse)
+def list_semantic_drafter_unreadable_tables(user: dict = Depends(require_admin)):
+    """Uncovered tables the semantic-drafter identity cannot read, with why.
+
+    The auto-draft sweep skips these. ``package`` is the smallest Data
+    Package holding the table, which ``POST`` on this path would grant.
+    """
+    from app.switches import switch_value
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return {"tables": unreadable_uncovered_tables()}
+
+
+@router.post("/api/admin/semantic-coverage/drafter-access", response_model=DrafterAccessResponse)
+def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depends(require_admin)):
+    """Let the semantic-drafter identity read the given uncovered tables.
+
+    Grants the ``Semantic drafter`` system group, whose only member is that
+    identity, the smallest Data Package holding each table. A table in no
+    Data Package cannot be fixed here and is returned under
+    ``not_in_a_data_package``.
+    """
+    from app.switches import switch_value
+    from src.audit_helpers import log_safe
+    from src.semantic_drafter_access import DrafterGroupNotExclusive, grant_drafter_access
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    table_ids = sorted({table_id for table_id in body.table_ids if table_id})
+    if not table_ids:
+        raise HTTPException(status_code=422, detail="table_ids is empty")
+    try:
+        result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
+    except DrafterGroupNotExclusive as exc:
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
+    log_safe(
+        user_id=user.get("id"),
+        action="semantic_drafter.access_grant",
+        resource="semantic_drafter",
+        params={
+            "table_ids": table_ids,
+            "package_ids": [entry["package_id"] for entry in result["granted"]],
+            "not_in_a_data_package": result["not_in_a_data_package"],
+        },
+        client_kind=client_kind_from_user(user),
+    )
+    return result
 
 
 @router.post("/api/admin/semantic-auto-draft-sweep")
@@ -725,7 +819,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     is the right trade.
 
     Returns ``{"triggered": N, "applied": A, "no_apply_call": X,
-    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R}``.
+    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R,
+    "unreadable": U}``.
     ``applied`` counts a table whose session produced a NEW
     ``authoring_suggestions`` row before this call's wait ended, detected
     by diffing the semantic-drafter's pending suggestion count immediately
@@ -738,7 +833,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     a suggestion may still arrive. ``no_apply_call`` is a session that
     genuinely finished and chose to file nothing; it keeps its stamp too
     and comes back via the TTL. ``remaining`` is how many eligible tables
-    were left over after this tick's batch.
+    were left over after this tick's batch. ``unreadable`` counts uncovered
+    tables the semantic-drafter identity cannot read: they are never drafted,
+    since every ``schema``/``query`` call of such a session is refused.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -755,11 +852,16 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    candidates = _sweep_candidates(tables_without_semantic_coverage())
+    drafter = ensure_semantic_drafter_user()
+    uncovered = tables_without_semantic_coverage()
+    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+    unreadable = len(uncovered) - len(readable)
+    candidates = _sweep_candidates(readable)
 
     manager = get_current_chat_manager()
     if manager is None:
@@ -773,6 +875,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "skipped_cap": 0,
             "errored": 0,
             "remaining": len(candidates),
+            "unreadable": unreadable,
         }
         audit_repo().log(
             user_id=user.get("id"),
@@ -782,8 +885,6 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             params=result,
         )
         return result
-
-    ensure_semantic_drafter_user()
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -896,6 +997,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "skipped_cap": skipped_cap,
         "errored": errored,
         "remaining": remaining,
+        "unreadable": unreadable,
     }
     audit_repo().log(
         user_id=user.get("id"),

@@ -33,12 +33,14 @@ parsed once per process. Only the feature gates are read per call.
 from __future__ import annotations
 
 import functools
+import html
 import logging
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import yaml
 from markdown_it import MarkdownIt
@@ -85,6 +87,24 @@ def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
     return issue_reporting_available()
+
+
+def _gate_issue_triage() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
+def _gate_issue_participants() -> bool:
+    from src.issue_participants import participants_on
+
+    return participants_on()
+
+
+def _gate_issue_responders() -> bool:
+    from src.issue_responders import active_rubric
+
+    return active_rubric() is not None
 
 
 def _gate_agent_profiles() -> bool:
@@ -312,12 +332,22 @@ def _gate_graph_source_anchors() -> bool:
     return bool(switch_value("graph_source_anchors"))
 
 
+def _gate_semantic_drafter_access() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_drafter_access"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
+    "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
+    "issue_triage": _gate_issue_triage,
+    "issue_participants": _gate_issue_participants,
+    "issue_responders": _gate_issue_responders,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
@@ -460,10 +490,16 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 #: every key is a live route and every gate is in FEATURE_GATES.
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
+    "/apps": "data_apps",
+    "/certified-queries": "metric_governance",
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
+    "/me/issues?scope=shared": "issue_participants",
+    "/me/issues?scope=assigned": "issue_responders",
+    "/admin/issues": "issue_reports",
+    "/admin/issues/triage": "issue_triage",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
     "/features": "agnes_features",
@@ -476,7 +512,8 @@ GATED_PATHS: dict[str, str] = {
 }
 
 LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
+LINK_TEXT = r"((?:[^\[\]]|\[[^\[\]]*\])+)"
+_LINK_RE = re.compile(r"\[" + LINK_TEXT + r"\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
 _CODE_SPAN_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)", re.DOTALL)
 _BLOCK_PARSER = MarkdownIt("commonmark")
 
@@ -515,12 +552,43 @@ def live_slugs() -> set[str]:
 
 def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path, _, anchor = target.partition("#")
-    path = path.split("?", 1)[0].rstrip("/") or "/"
+    path, _, query = path.partition("?")
+    path = path.rstrip("/") or "/"
     if path.startswith("/documentation/"):
         return path.removeprefix("/documentation/") in visible_slugs
-    gate = GATED_PATHS.get(f"{path}#{anchor}") if anchor else None
-    gate = gate or GATED_PATHS.get(path)
-    return gate is None or _feature_on(gate)
+    pairs = [f"{path}?{name}={value}" for name, value in parse_qsl(query.replace("&amp;", "&"))]
+    keys = [path, *pairs, *([f"{path}#{anchor}"] if anchor else [])]
+    return all(_feature_on(GATED_PATHS[key]) for key in keys if key in GATED_PATHS)
+
+
+ANCHOR_RE = re.compile(r'<a\b[^>]*?\bhref="(?P<href>[^"]*)"[^>]*>(?P<text>.*?)</a>', re.DOTALL)
+_SCHEME_OR_FRAGMENT_RE = re.compile(r"^(?:#|[a-z][a-z0-9+.-]*:)", re.IGNORECASE)
+
+
+def unlink_html(rendered: str, keep: Callable[[str], bool]) -> str:
+    return ANCHOR_RE.sub(lambda m: m.group(0) if keep(html.unescape(m["href"])) else m["text"], rendered)
+
+
+def render_curated(markdown: str | None, *, html_source: bool = False) -> str:
+    """:func:`app.markdown_render.render_safe` for text an author wrote for
+    this instance, with every link that would answer 404 here reduced to its
+    text: a relative path (a repository file), a switched-off in-app page or a
+    hidden docs page."""
+    from app.markdown_render import render_safe
+
+    rendered = render_safe(markdown, html_source=html_source)
+    if "href=" not in rendered:
+        return rendered
+    slugs = live_slugs()
+
+    def keep(href: str) -> bool:
+        if href.startswith("//"):
+            return True
+        if href.startswith("/"):
+            return link_is_live(href, slugs)
+        return _SCHEME_OR_FRAGMENT_RE.match(href) is not None
+
+    return unlink_html(rendered, keep)
 
 
 def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:

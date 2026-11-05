@@ -271,7 +271,9 @@ def watch_add(
     artifact_id: str = _ARTIFACT,
     channel: str = typer.Option(..., "--channel", help="Your channel's name or id"),
     events: str | None = typer.Option(
-        None, "--events", help="Comma-separated subset of version,comment (default: version)"
+        None,
+        "--events",
+        help="Comma-separated subset of version,comment,read,expiry (default: version); read and expiry only on an artifact you can manage",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

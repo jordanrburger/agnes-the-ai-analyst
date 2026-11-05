@@ -288,6 +288,67 @@ const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
 
 const messageItem = (message: ChatMessage): TranscriptItem => ({ kind: 'message', message })
 
+const isCancelMarker = (row: HistoryMessage): boolean =>
+  row.role === 'assistant' && (row.tool_calls ?? []).some((c) => c.cancelled === true)
+
+const stoppedNotice = (row: HistoryMessage): TranscriptItem =>
+  noticeItem({ id: `stopped-${row.id}`, tone: 'info', text: 'This answer was stopped.' })
+
+const splitHistoryRows = (
+  rows: readonly HistoryMessage[],
+  brand: string,
+  holdTrailing: boolean,
+): { items: TranscriptItem[]; held: TranscriptItem | null } => {
+  const items: TranscriptItem[] = []
+  let pending: TranscriptItem | null = null
+  const flush = () => {
+    if (pending) items.push(pending)
+    pending = null
+  }
+  for (const row of rows) {
+    if (isCancelMarker(row)) {
+      flush()
+      pending = stoppedNotice(row)
+      continue
+    }
+    if (pending && row.role === 'user') flush()
+    items.push(...historyItems(row, brand))
+    if (pending && row.role === 'assistant' && ((row.content ?? '').trim() || row.parts?.length)) {
+      flush()
+    }
+  }
+  const held = holdTrailing ? pending : null
+  if (!held) flush()
+  return { items, held }
+}
+
+const historyRowItems = (rows: readonly HistoryMessage[], brand: string): TranscriptItem[] =>
+  splitHistoryRows(rows, brand, false).items
+
+const placeHeldNotice = (
+  items: readonly TranscriptItem[],
+  held: TranscriptItem | null,
+): TranscriptItem[] => {
+  if (!held) return [...items]
+  const answer = items.findIndex(
+    (i) =>
+      i.kind === 'message' &&
+      i.message.role === 'assistant' &&
+      i.message.persistedId !== undefined &&
+      i.message.parts.length > 0,
+  )
+  const user = items.findIndex((i) => i.kind === 'message' && i.message.role === 'user')
+  const at =
+    answer === -1
+      ? user === -1
+        ? items.length
+        : user
+      : user !== -1 && user < answer
+        ? user
+        : answer + 1
+  return [...items.slice(0, at), held, ...items.slice(at)]
+}
+
 const openAssistantIndex = (items: readonly TranscriptItem[]): number => {
   const last = items.length - 1
   const item = items[last]
@@ -1118,13 +1179,23 @@ const onFrame = (
     }
     case 'session_renamed':
       return { ...state, title: frame.title }
-    case 'user_msg':
+    case 'user_msg': {
+      const known = state.items.some(
+        (i) =>
+          i.kind === 'message' &&
+          i.message.role === 'user' &&
+          ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
+            (frame.message_id && i.message.persistedId === frame.message_id)),
+      )
+      if (known) return state
       return {
         ...state,
         items: [
           ...state.items,
           messageItem({
             id: `echo-${state.items.length}`,
+            persistedId: frame.message_id ?? undefined,
+            clientMsgId: frame.client_msg_id ?? undefined,
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
@@ -1132,6 +1203,7 @@ const onFrame = (
           }),
         ],
       }
+    }
     default:
       return state
   }
@@ -1171,8 +1243,36 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         .filter((i) =>
           i.kind === 'message'
             ? i.message.persistedId !== undefined
-            : i.notice.id.startsWith('interrupted-'),
+            : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
         )
+}
+
+const carryStoppedNotices = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const regenerated = new Set(rows.flatMap((i) => (i.kind === 'notice' ? [i.notice.id] : [])))
+  const carried = new Map<string, TranscriptItem[]>()
+  previous.forEach((item, index) => {
+    const before = previous[index - 1]
+    if (
+      item.kind === 'notice' &&
+      item.notice.id.startsWith('stopped-') &&
+      !regenerated.has(item.notice.id) &&
+      before?.kind === 'message' &&
+      before.message.persistedId !== undefined
+    ) {
+      const key = before.message.persistedId
+      carried.set(key, [...(carried.get(key) ?? []), item])
+    }
+  })
+  if (carried.size === 0) return [...rows]
+  return rows.flatMap((item) => [
+    item,
+    ...(item.kind === 'message' && item.message.persistedId !== undefined
+      ? (carried.get(item.message.persistedId) ?? [])
+      : []),
+  ])
 }
 
 const standingAction = (value: string): 'add' | 'update' | 'remove' | null =>
@@ -1419,10 +1519,7 @@ export const transcriptReducer = (
         : state
     }
     case 'history': {
-      const rows = keepKeys(
-        state.items,
-        action.messages.flatMap((row) => historyItems(row, action.brand)),
-      )
+      const rows = keepKeys(state.items, historyRowItems(action.messages, action.brand))
       const withDecisions = keepDecisionParts(state.items, rows)
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return projectConfirmedStops({
@@ -1430,7 +1527,7 @@ export const transcriptReducer = (
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
           ...keepOlder(state.items, loaded),
-          ...withDecisions,
+          ...carryStoppedNotices(state.items, withDecisions),
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
           ...keepRestartNotice(state.items),
@@ -1565,10 +1662,15 @@ export const transcriptReducer = (
       if (action.inFlight) return { ...state, turnInFlight: true }
       return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
-      const rows = action.messages
-        .filter((row) => !knownMessage(state.items, row.id))
-        .flatMap((row) => historyItems(row, action.brand))
-      return projectConfirmedStops({ ...state, items: [...rows, ...state.items] })
+      const { items: rows, held } = splitHistoryRows(
+        action.messages.filter((row) => !knownMessage(state.items, row.id)),
+        action.brand,
+        true,
+      )
+      return projectConfirmedStops({
+        ...state,
+        items: [...rows, ...placeHeldNotice(state.items, held)],
+      })
     }
     case 'restoreUnsent': {
       const known = new Set(

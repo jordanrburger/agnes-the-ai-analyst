@@ -44160,6 +44160,95 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DrafterAccessPackage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table_count"
+        ],
+        "title": "DrafterAccessPackage",
+        "type": "object"
+      },
+      "DrafterAccessRequest": {
+        "properties": {
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "table_ids"
+        ],
+        "title": "DrafterAccessRequest",
+        "type": "object"
+      },
+      "DrafterAccessResponse": {
+        "properties": {
+          "granted": {
+            "items": {
+              "$ref": "#/components/schemas/DrafterPackageGrant"
+            },
+            "title": "Granted",
+            "type": "array"
+          },
+          "not_in_a_data_package": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not In A Data Package",
+            "type": "array"
+          }
+        },
+        "required": [
+          "granted",
+          "not_in_a_data_package"
+        ],
+        "title": "DrafterAccessResponse",
+        "type": "object"
+      },
+      "DrafterPackageGrant": {
+        "properties": {
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package_id",
+          "package_name",
+          "table_ids"
+        ],
+        "title": "DrafterPackageGrant",
+        "type": "object"
+      },
       "DriftOut": {
         "properties": {
           "code": {
@@ -115067,6 +115156,60 @@
         "title": "UnreadCount",
         "type": "object"
       },
+      "UnreadableTable": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrafterAccessPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "package_not_granted",
+              "not_in_a_data_package"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "name",
+          "reason",
+          "package"
+        ],
+        "title": "UnreadableTable",
+        "type": "object"
+      },
+      "UnreadableTablesResponse": {
+        "properties": {
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/UnreadableTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables"
+        ],
+        "title": "UnreadableTablesResponse",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "action_policy": {
@@ -120937,6 +121080,12 @@
             ],
             "title": "Default Channel Id"
           },
+          "manager_events": {
+            "default": false,
+            "description": "Read and Expiry may be added to a watch on an artifact the caller can manage.",
+            "title": "Manager Events",
+            "type": "boolean"
+          },
           "max_channels": {
             "title": "Max Channels",
             "type": "integer"
@@ -120978,7 +121127,9 @@
                 "items": {
                   "enum": [
                     "version",
-                    "comment"
+                    "comment",
+                    "read",
+                    "expiry"
                   ],
                   "type": "string"
                 },
@@ -120988,7 +121139,7 @@
                 "type": "null"
               }
             ],
-            "description": "Change kinds to deliver \u2014 version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+            "description": "Change kinds to deliver \u2014 version, comment, read, expiry; default new versions. A comment change reaches you only for comments you may see. read and expiry only while you can manage the artifact (owner or Editor).",
             "title": "Events"
           }
         },
@@ -147428,7 +147579,7 @@
     },
     "/api/admin/semantic-auto-draft-sweep": {
       "post": {
-        "description": "Draft a semantic model for tables with zero semantic-layer coverage.\n\nScheduler-triggered every 55 minutes (``services/scheduler/__main__.py``)\n\u2014 admins can also fire it on demand. For up to ``_SWEEP_BATCH_SIZE``\nuncovered, eligible tables (``tables_without_semantic_coverage`` narrowed\nand ordered by :func:`_sweep_candidates`), runs a headless\n``semantic-model-builder`` chat session (``app.chat.headless.\nrun_one_shot``) authenticated as the non-admin ``semantic-drafter``\nsystem identity (``app.auth.system_users``) \u2014 so every draft it\nproduces lands in the ``authoring_suggestions`` moderation queue\nexactly like a human-submitted proposal, never applied directly.\n\nDedup: each selected table's ``semantic_draft_pending_at`` is stamped\nBEFORE its session is invoked, not after \u2014 a concurrent or overlapping\nsweep tick can then never pick up the same table twice. The flag\nclears when an admin resolves the resulting suggestion, approve or\nreject alike (``app/api/authoring_suggestions.py``).\n\nRe-eligibility is by stamp AGE, not by clearing the stamp on the way\nout of a tick that filed nothing: a stamp older than\n``_SWEEP_STAMP_RETRY_AFTER_S`` (7 days) makes the table a candidate\nagain, and never-stamped tables sort ahead of stale-stamped ones. That\nis what keeps two things true at once \u2014 a slow session's table is not\nre-drafted while its sandbox is still working on the turn, and a table\nthe drafter keeps declining does not sit at the head of every batch\nforever. See the constant's own comment for the two bugs an immediate\nclear caused.\n\nA session hitting the chat manager's per-user concurrency cap\n(``ConcurrencyCapHit``) is counted and skipped, never raised as a\n500 \u2014 and its dedup flag IS cleared again on the way out, so the\ntable is eligible on the very next tick rather than in a week. That\nun-stamping is safe here and nowhere else: the cap is enforced inside\n``ChatManager.create_session``, before the prompt is ever sent, so a\ncapped table's session provably never started and cannot file anything\nin the background.\n\nANY other failure from a table's session is treated the same way\n(counted in ``errored``): the table is un-stamped, logged, and the\nsweep moves on rather than letting one transient broker/LLM/spawn\nerror 500 the whole tick and abandon the rest of the batch. Un-stamping\non an error the session may have survived can at worst cost a duplicate\ndraft \u2014 one extra queued suggestion an admin rejects \u2014 and unlike the\ntimeout case it is not the routine outcome, so paying for a fast retry\nis the right trade.\n\nReturns ``{\"triggered\": N, \"applied\": A, \"no_apply_call\": X,\n\"timed_out\": T, \"skipped_cap\": M, \"errored\": E, \"remaining\": R}``.\n``applied`` counts a table whose session produced a NEW\n``authoring_suggestions`` row before this call's wait ended, detected\nby diffing the semantic-drafter's pending suggestion count immediately\nbefore and after each session (sessions run strictly in order, one at a\ntime, so the diff cannot be confused by another table's suggestion).\n``timed_out`` counts a session whose wait hit ``_SWEEP_SESSION_TIMEOUT_S``\nwith nothing filed yet \u2014 ``run_one_shot`` reports that by RETURNING\n``timed_out=True`` rather than raising, and the sandbox keeps\nprocessing the turn after it returns, so the table keeps its stamp and\na suggestion may still arrive. ``no_apply_call`` is a session that\ngenuinely finished and chose to file nothing; it keeps its stamp too\nand comes back via the TTL. ``remaining`` is how many eligible tables\nwere left over after this tick's batch.\n\nA3 PG-first ratchet: the dedup flag this sweep relies on\n(``table_registry.mark_semantic_draft_pending`` /\n``clear_semantic_draft_pending``) is a Postgres-only capability \u2014 the\nDuckDB app-state ladder is frozen at v124 and never gained the backing\ncolumn. On a DuckDB-backend instance this raises\n:class:`~src.repositories.RequiresPostgresBackend`, translated by the\napp-wide handler in ``app/main.py`` into a clean ``501`` naming the\nfeature, before any real work (no chat session, no table scan) runs.",
+        "description": "Draft a semantic model for tables with zero semantic-layer coverage.\n\nScheduler-triggered every 55 minutes (``services/scheduler/__main__.py``)\n\u2014 admins can also fire it on demand. For up to ``_SWEEP_BATCH_SIZE``\nuncovered, eligible tables (``tables_without_semantic_coverage`` narrowed\nand ordered by :func:`_sweep_candidates`), runs a headless\n``semantic-model-builder`` chat session (``app.chat.headless.\nrun_one_shot``) authenticated as the non-admin ``semantic-drafter``\nsystem identity (``app.auth.system_users``) \u2014 so every draft it\nproduces lands in the ``authoring_suggestions`` moderation queue\nexactly like a human-submitted proposal, never applied directly.\n\nDedup: each selected table's ``semantic_draft_pending_at`` is stamped\nBEFORE its session is invoked, not after \u2014 a concurrent or overlapping\nsweep tick can then never pick up the same table twice. The flag\nclears when an admin resolves the resulting suggestion, approve or\nreject alike (``app/api/authoring_suggestions.py``).\n\nRe-eligibility is by stamp AGE, not by clearing the stamp on the way\nout of a tick that filed nothing: a stamp older than\n``_SWEEP_STAMP_RETRY_AFTER_S`` (7 days) makes the table a candidate\nagain, and never-stamped tables sort ahead of stale-stamped ones. That\nis what keeps two things true at once \u2014 a slow session's table is not\nre-drafted while its sandbox is still working on the turn, and a table\nthe drafter keeps declining does not sit at the head of every batch\nforever. See the constant's own comment for the two bugs an immediate\nclear caused.\n\nA session hitting the chat manager's per-user concurrency cap\n(``ConcurrencyCapHit``) is counted and skipped, never raised as a\n500 \u2014 and its dedup flag IS cleared again on the way out, so the\ntable is eligible on the very next tick rather than in a week. That\nun-stamping is safe here and nowhere else: the cap is enforced inside\n``ChatManager.create_session``, before the prompt is ever sent, so a\ncapped table's session provably never started and cannot file anything\nin the background.\n\nANY other failure from a table's session is treated the same way\n(counted in ``errored``): the table is un-stamped, logged, and the\nsweep moves on rather than letting one transient broker/LLM/spawn\nerror 500 the whole tick and abandon the rest of the batch. Un-stamping\non an error the session may have survived can at worst cost a duplicate\ndraft \u2014 one extra queued suggestion an admin rejects \u2014 and unlike the\ntimeout case it is not the routine outcome, so paying for a fast retry\nis the right trade.\n\nReturns ``{\"triggered\": N, \"applied\": A, \"no_apply_call\": X,\n\"timed_out\": T, \"skipped_cap\": M, \"errored\": E, \"remaining\": R,\n\"unreadable\": U}``.\n``applied`` counts a table whose session produced a NEW\n``authoring_suggestions`` row before this call's wait ended, detected\nby diffing the semantic-drafter's pending suggestion count immediately\nbefore and after each session (sessions run strictly in order, one at a\ntime, so the diff cannot be confused by another table's suggestion).\n``timed_out`` counts a session whose wait hit ``_SWEEP_SESSION_TIMEOUT_S``\nwith nothing filed yet \u2014 ``run_one_shot`` reports that by RETURNING\n``timed_out=True`` rather than raising, and the sandbox keeps\nprocessing the turn after it returns, so the table keeps its stamp and\na suggestion may still arrive. ``no_apply_call`` is a session that\ngenuinely finished and chose to file nothing; it keeps its stamp too\nand comes back via the TTL. ``remaining`` is how many eligible tables\nwere left over after this tick's batch. ``unreadable`` counts uncovered\ntables the semantic-drafter identity cannot read: they are never drafted,\nsince every ``schema``/``query`` call of such a session is refused.\n\nA3 PG-first ratchet: the dedup flag this sweep relies on\n(``table_registry.mark_semantic_draft_pending`` /\n``clear_semantic_draft_pending``) is a Postgres-only capability \u2014 the\nDuckDB app-state ladder is frozen at v124 and never gained the backing\ncolumn. On a DuckDB-backend instance this raises\n:class:`~src.repositories.RequiresPostgresBackend`, translated by the\napp-wide handler in ``app/main.py`` into a clean ``501`` naming the\nfeature, before any real work (no chat session, no table scan) runs.",
         "operationId": "semantic_auto_draft_sweep_api_admin_semantic_auto_draft_sweep_post",
         "parameters": [
           {
@@ -147482,7 +147633,7 @@
     },
     "/api/admin/semantic-coverage": {
       "get": {
-        "description": "Registered tables with NO valid semantic model describing them.\n\nSource-agnostic \u2014 unlike ``GET /api/admin/semantic-layer/coverage``\n(Keboola-only, predicts live against one connected project's Metastore),\nthis reads what is already stored in ``semantic_models`` regardless of\nsource (Keboola, git, manual, upload, connection) and answers a\nnarrower question: does a registered table appear in ANY valid model's\ndatasets at all. See ``src.semantic_coverage.tables_without_semantic_\ncoverage`` for the resolution rules.\n\nReturns ``{\"tables\": [...]}`` \u2014 full ``table_registry`` rows.",
+        "description": "Registered tables with NO valid semantic model describing them.\n\nSource-agnostic \u2014 unlike ``GET /api/admin/semantic-layer/coverage``\n(Keboola-only, predicts live against one connected project's Metastore),\nthis reads what is already stored in ``semantic_models`` regardless of\nsource (Keboola, git, manual, upload, connection) and answers a\nnarrower question: does a registered table appear in ANY valid model's\ndatasets at all. See ``src.semantic_coverage.tables_without_semantic_\ncoverage`` for the resolution rules.\n\nReturns ``{\"tables\": [...]}`` \u2014 full ``table_registry`` rows. With the\n``semantic_drafter_access`` switch on, each row also carries\n``drafter_access``: ``null`` when the semantic-drafter identity can read\nthe table, else its ``reason`` and the ``package`` a grant would add.",
         "operationId": "get_semantic_coverage_api_admin_semantic_coverage_get",
         "parameters": [
           {
@@ -147529,6 +147680,126 @@
           }
         },
         "summary": "Get Semantic Coverage",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/admin/semantic-coverage/drafter-access": {
+      "get": {
+        "description": "Uncovered tables the semantic-drafter identity cannot read, with why.\n\nThe auto-draft sweep skips these. ``package`` is the smallest Data\nPackage holding the table, which ``POST`` on this path would grant.",
+        "operationId": "list_semantic_drafter_unreadable_tables_api_admin_semantic_coverage_drafter_access_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadableTablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Semantic Drafter Unreadable Tables",
+        "tags": [
+          "semantic-models"
+        ]
+      },
+      "post": {
+        "description": "Let the semantic-drafter identity read the given uncovered tables.\n\nGrants the ``Semantic drafter`` system group, whose only member is that\nidentity, the smallest Data Package holding each table. A table in no\nData Package cannot be fixed here and is returned under\n``not_in_a_data_package``.",
+        "operationId": "grant_semantic_drafter_access_api_admin_semantic_coverage_drafter_access_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DrafterAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrafterAccessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Semantic Drafter Access",
         "tags": [
           "semantic-models"
         ]

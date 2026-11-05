@@ -1445,6 +1445,10 @@ _EXCHANGE_POLICY_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/semantic-coverage/drafter-access": (
+        "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
+        "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"
+    ),
     "/api/data-apps/labels": (
         "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app labels` "
         "and an agent reads its own labels as `my_labels` on `data_apps_list`"
