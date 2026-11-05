@@ -1049,6 +1049,26 @@ class ReadScope:
             merge_params(readable, membership, audience),
         )
 
+    def ranked_facets(self, visible: Sql) -> Sql:
+        claims = self.claim_visible("c")
+        alias = self.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        return Sql(
+            f"WITH {visible},"
+            " readable_claims AS (SELECT c.fact_id, c.corpus_file_id FROM claims c"
+            f" JOIN visible v ON v.subject_id = c.fact_id WHERE {claims.text}),"
+            " counted AS (SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n"
+            " FROM visible v JOIN nodes f ON f.id = v.subject_id LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id"
+            " WHERE f.type = ANY(:types) GROUP BY f.type, v.subject_id),"
+            " top AS MATERIALIZED (SELECT type, subject_id, n FROM (SELECT counted.*,"
+            " row_number() OVER (PARTITION BY type ORDER BY n DESC, subject_id) AS rk FROM counted) ranked"
+            " WHERE rk <= :limit_per_type),"
+            " labels AS (SELECT fa.fact_id, MIN(fa.natural_key) AS label FROM node_aliases fa"
+            f" WHERE fa.fact_id IN (SELECT subject_id FROM top) AND {alias.text} GROUP BY fa.fact_id)"
+            " SELECT t.type, t.subject_id, l.label, t.n FROM top t LEFT JOIN labels l ON l.fact_id = t.subject_id"
+            " ORDER BY t.type, t.n DESC, t.subject_id",
+            merge_params(visible, claims, alias),
+        )
+
     def audience_claims_visible(self, alias: str) -> Sql:
         corpora = sorted((self.accessible_collection_ids or frozenset()) & self._audience_corpora)
         if not corpora:

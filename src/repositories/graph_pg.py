@@ -3492,49 +3492,9 @@ class GraphPgRepository:
             if scope.counts_set_based
             else self._visible_nodes_for_corpus_cte(scope, all_collections=True)
         )
-        vis_claims = scope.claim_visible("c")
-        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
-        params: Dict[str, Any] = {
-            "types": list(types),
-            "limit_per_type": limit_per_type,
-            **merge_params(cte, vis_claims, alias_readable),
-        }
-        sql = sa.text(
-            f"""
-            WITH {cte},
-            readable_claims AS (
-                SELECT c.fact_id, c.corpus_file_id
-                FROM claims c
-                JOIN visible v ON v.subject_id = c.fact_id
-                WHERE {vis_claims}
-            ),
-            counted AS (
-                SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n
-                FROM visible v
-                JOIN nodes f ON f.id = v.subject_id
-                LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id
-                WHERE f.type = ANY(:types)
-                GROUP BY f.type, v.subject_id
-            ),
-            top AS MATERIALIZED (
-                SELECT type, subject_id, n FROM (
-                    SELECT counted.*, row_number() OVER (PARTITION BY type ORDER BY n DESC, subject_id) AS rk
-                    FROM counted
-                ) ranked
-                WHERE rk <= :limit_per_type
-            ),
-            labels AS (
-                SELECT fa.fact_id, MIN(fa.natural_key) AS label
-                FROM node_aliases fa
-                WHERE fa.fact_id IN (SELECT subject_id FROM top)
-                  AND {alias_readable}
-                GROUP BY fa.fact_id
-            )
-            SELECT t.type, t.subject_id, l.label, t.n
-            FROM top t LEFT JOIN labels l ON l.fact_id = t.subject_id
-            ORDER BY t.type, t.n DESC, t.subject_id
-            """
-        )
+        ranked = scope.ranked_facets(cte)
+        sql = sa.text(ranked.text)
+        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type, **ranked.params}
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
         with library_read_bound("facets"), self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
