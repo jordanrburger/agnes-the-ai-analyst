@@ -1155,6 +1155,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
+  Turn off **Analyse telemetry sessions** under Session analysis in
+  [Instance settings](/admin/server-config) to stop analysing sessions received as
+  telemetry, with no restart: they cost no AI call and give no facets or memory
+  signals, and the page shows **Telemetry sessions: Not analysed**. Uploaded
+  sessions and chat conversations are still analysed, and a session with an uploaded
+  file is analysed from the file alone. This stops new analysis only and erases
+  nothing: to remove a session's analysis, mark it private or purge it. Turned back
+  on, sessions that waited are analysed.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your

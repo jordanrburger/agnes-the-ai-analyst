@@ -102249,12 +102249,17 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "telemetry_sessions": {
+            "title": "Telemetry Sessions",
+            "type": "boolean"
           }
         },
         "required": [
           "enabled",
           "clustering",
           "corpora",
+          "telemetry_sessions",
           "interval_minutes",
           "interval_label",
           "max_conversations_per_run",

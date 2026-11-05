@@ -6734,6 +6734,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "telemetry_sessions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "telemetry_sessions_enabled", True),
+            "hint": (
+                "Analyse telemetry sessions. Off: they cost no AI call and give no facets or memory signals, while "
+                "uploaded sessions and chat conversations are still analysed. Existing facets and signals stay."
+            ),
+        },
         "quiet_window_enabled": {
             "kind": "bool",
             "default": _flag_default("session_analysis", "quiet_window_enabled", False),

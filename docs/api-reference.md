@@ -1946,7 +1946,8 @@ carries the Category as `category` (its name) and `category_id`.
 
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
-the cadence, and the current row count. `run` processes one batch now
+whether telemetry sessions are analysed (`telemetry_sessions`, the
+`session_analysis_telemetry_sessions` switch), the cadence, and the current row count. `run` processes one batch now
 instead of waiting for the schedule — it takes the same per-processor lock
 as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
@@ -1967,7 +1968,9 @@ since this row was extracted — no prompt is rendered, since this row never
 saw today's version), or `gone` (transcript no longer locatable, facets only).
 `facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
 and upserts its `session_facets` row — the per-row counterpart to `run`
-above, for a single `stale` row rather than a batch. It costs one LLM call.
+above, for a single `stale` row rather than a batch. It costs one LLM call. With
+`session_analysis_telemetry_sessions` off it answers `409` for an analyst session
+that has telemetry.
 
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
