@@ -128,6 +128,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         rows={items}
         rowKey={(item) => item.key}
         groups={mode === 'change' ? byKind(items) : undefined}
+        groupHeadingLevel={4}
         tableExtraClassName="data-table--stack"
         state={items.length === 0 ? 'empty' : 'ready'}
         messages={{ loading: 'Loading grants', empty: `${name} is granted nothing here yet.` }}
