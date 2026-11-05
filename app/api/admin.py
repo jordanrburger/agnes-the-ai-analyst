@@ -8102,16 +8102,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "page, command and tool. Needs a Postgres-backed instance."
             ),
         },
-        "app_opens_telemetry": {
-            "kind": "bool",
-            "default": _flag_default("features", "app_opens_telemetry", False),
-            "hint": (
-                "An Apps page in the Activity center: opens, different people and last opened per app for the "
-                "chosen window. OFF hides the page and its menu entry and ignores the period of the usage API, CLI and MCP "
-                "tool. Counts exist only for apps counted by "
-                "the open_counts switch."
-            ),
-        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),
@@ -8141,13 +8131,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
+        "chat_user_message_echo": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_user_message_echo", False),
+            "hint": (
+                "Show a question typed in one browser tab of a web chat to every other tab attached to the "
+                "same conversation. OFF shows it only in the tab that sent it until the conversation is reloaded."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
             "hint": (
                 "Count opens of every artifact and hosted app and show the counts to everyone who can see "
-                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
-                "only where the owner turned tracking on. Needs a Postgres-backed instance."
+                "the item, and adds an Apps page to the Activity center with opens, different people and last "
+                "opened per app for a chosen window. Names of readers stay limited to items whose owner turned "
+                "tracking on. OFF counts only where the owner turned tracking on, hides the Apps page and "
+                "ignores the period of the usage API, CLI and MCP tool. Needs a Postgres-backed instance."
             ),
         },
         "telemetry_session_download": {
@@ -8707,6 +8707,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "point. OFF by default. Takes effect on the next page load."
             ),
         },
+        "semantic_drafter_access": {
+            "kind": "bool",
+            "default": _flag_default("features", "semantic_drafter_access", False),
+            "hint": (
+                "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
+                "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "native_table_definition_push": {
             "kind": "bool",
             "default": _flag_default("features", "native_table_definition_push", False),
@@ -9016,6 +9024,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_watch_manager_events": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_watch_manager_events", False),
+            "hint": (
+                "Let an artifact's owner and Editors get Read and Expiry events through a saved watch channel, "
+                "not only through a per-artifact webhook. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_space_reader": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_space_reader", False),
@@ -9073,8 +9089,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Record each web chat turn and which server runs each conversation, so a restart "
                 "or a lost server ends a running answer as interrupted instead of leaving it "
-                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
-                "running answers instead of pausing them."
+                "spinning. ON by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them. Turn it off to keep pausing them."
             ),
         },
         "chat_user_memory": {

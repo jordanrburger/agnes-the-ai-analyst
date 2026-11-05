@@ -14,6 +14,12 @@ while to start, the waiting dots carry a short word saying what {{ brand }} is
 doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
 or the kind of step it is preparing.
 
+An answer you stop keeps what {{ brand }} had written so far and ends with the
+note **This answer was stopped.** The note stays in place when you reload the
+page. When the same conversation is open in two browser tabs, an admin can
+turn on showing a question you type in one tab in the other tab as well; until
+then the other tab shows only the answer.
+
 A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
@@ -204,8 +210,8 @@ tries again by itself after each answer finishes.
 
 ### If the server restarts while an answer is being written
 
-When your administrator has turned on durable answers, an answer that is being
-written when {{ brand }} restarts, or when the server running it is lost, ends
+On an instance with durable answers on, which is the default when {{ brand }} runs on
+Postgres, an answer that is being written when {{ brand }} restarts, or when the server running it is lost, ends
 as interrupted. You keep the part that had been written, and the conversation
 shows it marked as interrupted. Your question is not sent again by itself, so
 ask it again if you still need the answer. Work the answer had already done in
@@ -227,13 +233,13 @@ third time, the answer ends there and you can ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
 
 ### Stopping an answer
 
-Press **Stop** while an answer is being written. When your administrator has
-turned on durable answers, Stop also works after you reload the page or lose the
-connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+Press **Stop** while an answer is being written. With durable answers on (the
+default when {{ brand }} runs on Postgres), Stop also works after you reload the page
+or lose the connection. {{ brand }} first says "Stop requested" and keeps checking; it says
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind

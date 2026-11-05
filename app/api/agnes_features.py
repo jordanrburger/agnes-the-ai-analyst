@@ -16,7 +16,11 @@ from app.instance_config import get_agnes_features_enabled
 
 HIGHLIGHT_LIMIT = 5
 _UNROUTABLE_LINK_RE = re.compile(
-    r"(?<!!)\[([^\[\]]+)\]\((?!/|#|[A-Za-z][A-Za-z0-9+.-]*:)[^)\s]*" + documentation.LINK_TITLE + r"\)"
+    r"(?<!!)\["
+    + documentation.LINK_TEXT
+    + r"\]\((?!/|#|[A-Za-z][A-Za-z0-9+.-]*:)[^)\s]*"
+    + documentation.LINK_TITLE
+    + r"\)"
 )
 
 
@@ -199,6 +203,10 @@ class _Resolver:
         return documentation.live_slugs()
 
 
+def _live_href(href: str | None, resolve: _Resolver) -> str | None:
+    return href if href is not None and documentation.link_is_live(href, resolve.live_slugs) else None
+
+
 def _block(block: content.Block, resolve: _Resolver):
     if isinstance(block, content.Prose):
         markdown = documentation.outside_code(block.markdown, lambda part: _UNROUTABLE_LINK_RE.sub(r"\1", part))
@@ -208,7 +216,7 @@ def _block(block: content.Block, resolve: _Resolver):
             cards=[
                 FeatureCapabilityCardModel(
                     title=c.title,
-                    href=c.href,
+                    href=_live_href(c.href, resolve),
                     text=c.text,
                     requires=c.requires,
                     status=c.status,
@@ -249,7 +257,12 @@ def _page_model(page: content.PageContent, resolve: _Resolver) -> FeaturePageMod
             outcome=page.outcome,
         ),
         trust_points=[
-            FeatureTrustPointModel(title=t.title, text=t.text, href=t.href, link_label=t.link_label)
+            FeatureTrustPointModel(
+                title=t.title,
+                text=t.text,
+                href=_live_href(t.href, resolve),
+                link_label=t.link_label if _live_href(t.href, resolve) else None,
+            )
             for t in page.trust_points
         ],
         intro=[_block(b, resolve) for b in page.intro],

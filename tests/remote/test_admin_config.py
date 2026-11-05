@@ -244,6 +244,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "activity_skills": SweptFlag(("features", "activity_skills")),
+    "chat_user_message_echo": SweptFlag(("features", "chat_user_message_echo")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -374,6 +375,10 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
+    "semantic_drafter_access": SweptFlag(
+        ("features", "semantic_drafter_access"),
+        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (422,), method="POST"),),
+    ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
@@ -439,7 +444,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
-    "app_opens_telemetry": SweptFlag(("features", "app_opens_telemetry")),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
@@ -487,6 +491,7 @@ SWEEP: dict[str, SweptFlag] = {
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
     "graph_record_route": SweptFlag(("graph", "record_route")),
+    "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
 }
 
 

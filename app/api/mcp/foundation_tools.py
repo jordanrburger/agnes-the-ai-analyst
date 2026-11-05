@@ -14593,7 +14593,7 @@ def register_foundation_tools(
     async def artifact_watch_add(
         artifact_id: str,
         channel: str,
-        events: list[Literal["version", "comment"]] | None = None,
+        events: list[Literal["version", "comment", "read", "expiry"]] | None = None,
     ) -> dict:
         """Watch an artifact you can read through one of your channels — e.g. a travel policy shared with you.
 
@@ -14604,10 +14604,12 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             channel:        One of your watch channels, by name or id
                              (``artifact_watch_channel_list``).
-            events:         Change kinds to deliver — ``version`` and/or
-                             ``comment``; defaults to ``["version"]``. A
-                             comment change reaches you only for comments you
-                             may see. (Reads go to the owner's webhooks only.)
+            events:         Change kinds to deliver — ``version``,
+                             ``comment``, ``read``, ``expiry``; defaults to
+                             ``["version"]``. A comment change reaches you
+                             only for comments you may see. ``read`` and
+                             ``expiry`` only while you can manage the artifact
+                             (owner or Editor).
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """

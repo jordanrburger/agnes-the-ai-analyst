@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
@@ -37,7 +38,7 @@ function AdminSyncRoute() {
         subtitle: (
           <>
             {SUBTITLE_PREFIX}
-            Registration lives at <a href="/admin/tables">Tables</a>.
+            Registration lives at <AppLink href="/admin/tables">Tables</AppLink>.
           </>
         ),
       }}

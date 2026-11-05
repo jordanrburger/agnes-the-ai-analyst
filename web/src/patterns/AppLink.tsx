@@ -10,9 +10,10 @@ export type AppLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' 
 }
 
 export function AppLink({ href, children, onClick: onClickProp, ...rest }: AppLinkProps) {
-  const router = useRouter()
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     onClickProp?.(e)
+    if (!router) return
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
       return
     if (rest.download !== undefined || (rest.target && rest.target !== '_self')) return

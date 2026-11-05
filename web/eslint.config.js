@@ -306,7 +306,7 @@ const designSystemInstead = {
   button: 'Button or ButtonInline from @keboola/design',
   table: 'Table from @keboola/design, or the IndexBody pattern',
   textarea: 'Textarea from @keboola/design',
-  a: 'Link from @tanstack/react-router for an in-app path, Link from @keboola/design for an external URL (it opens a new tab)',
+  a: 'AppLink from web/src/patterns (an in-app path navigates without a reload; an external URL, mailto, a download or a new-tab link falls through to the browser)',
   label: 'Label from @keboola/design',
   details: 'Collapsible or CollapsiblePanel from @keboola/design',
   kbd: 'Kbd from @keboola/design',

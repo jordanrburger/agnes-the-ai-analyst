@@ -219,7 +219,7 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
 def _app_usage_nav_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("app_opens_telemetry")) and _data_apps_nav_enabled()
+    return bool(switch_value("open_counts")) and _data_apps_nav_enabled()
 
 
 def _cant_answer_reports_available() -> bool:

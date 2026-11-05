@@ -1,9 +1,10 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 
 export function FormatGuideLink() {
   return (
     <Button asChild variant="secondary">
-      <a
+      <AppLink
         href="/marketplace/format-guide"
         target="_blank"
         rel="noopener"
@@ -11,7 +12,7 @@ export function FormatGuideLink() {
         aria-label="Format guide (opens in a new tab)"
       >
         Format guide →
-      </a>
+      </AppLink>
     </Button>
   )
 }

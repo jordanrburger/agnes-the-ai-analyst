@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
@@ -35,9 +36,9 @@ export function transcriptHeader(d: SessionTranscript): DetailHeader {
     back: { href: '/admin/sessions', label: 'Analyst sessions' },
     secondaryAction: (
       <Button asChild variant="secondary">
-        <a href={downloadHref(d)} download>
+        <AppLink href={downloadHref(d)} download>
           Download .jsonl
-        </a>
+        </AppLink>
       </Button>
     ),
   }
@@ -106,7 +107,7 @@ export function transcriptAside(d: SessionTranscript): DetailSection[] {
       title: 'Session',
       actions: activity ? (
         <Button asChild size="small" variant="secondary">
-          <a href={activity}>Activity timeline</a>
+          <AppLink href={activity}>Activity timeline</AppLink>
         </Button>
       ) : undefined,
       body: <FactList facts={summaryFacts(d)} />,

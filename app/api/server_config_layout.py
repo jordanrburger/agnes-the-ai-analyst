@@ -2880,6 +2880,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.chat_user_message_echo": {
+        "label": "Show a question in every open tab of a chat",
+        "area": "chat",
+        "group": "Web chat",
+        "tier": "advanced",
+        "help": "Shows a question typed in one browser tab to every other tab attached to the same "
+        "conversation. Off, only the tab that sent it shows it until the conversation is reloaded.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
@@ -2964,15 +2973,6 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
-    "features.app_opens_telemetry": {
-        "label": "Show app usage in the Activity center",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Adds an Apps page to the Activity center: opens, different people and last opened per app "
-        "for the chosen window. Counts exist only for apps counted by the open counts switch.",
-        "control": "toggle",
-    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",
@@ -2997,7 +2997,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
-        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on. "
+        "Adds an Apps page to the Activity center with opens, different people and last opened per app.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3537,6 +3538,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.semantic_drafter_access": {
+        "label": "Show tables the auto-draft sweep cannot read",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
+        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
+        "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
@@ -4262,6 +4272,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
         "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.artifact_watch_manager_events": {
+        "label": "Read and Expiry on watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An artifact's owner and Editors can get Read and Expiry events through one of their saved watch "
+        "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
     "features.artifact_space_reader": {

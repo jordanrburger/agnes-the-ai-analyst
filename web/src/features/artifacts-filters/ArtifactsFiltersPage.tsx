@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
@@ -841,7 +842,11 @@ export function ArtifactsFiltersPage({
     setNewSpaceOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)
-  const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
+  const [watchTarget, setWatchTarget] = useState<{
+    id: string
+    title: string
+    canManage: boolean
+  } | null>(null)
   const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
@@ -864,7 +869,11 @@ export function ArtifactsFiltersPage({
       }
       if (isNoDefaultChannel(error) && !row.i_watch) {
         setPendingWatches([])
-        setWatchTarget({ id: row.id, title: row.title || 'Untitled artifact' })
+        setWatchTarget({
+          id: row.id,
+          title: row.title || 'Untitled artifact',
+          canManage: row.capabilities?.edit === true,
+        })
         setWatchDialogOpen(true)
         return
       }
@@ -883,9 +892,12 @@ export function ArtifactsFiltersPage({
           description: (
             <span>
               New versions and comments go to your default notification channel.{' '}
-              <a href={WATCHES_PATH} style={{ color: 'inherit', textDecoration: 'underline' }}>
+              <AppLink
+                href={WATCHES_PATH}
+                style={{ color: 'inherit', textDecoration: 'underline' }}
+              >
                 Change
-              </a>
+              </AppLink>
             </span>
           ),
           action: { label: 'Undo', onClick: () => watch.mutate({ ...row, i_watch: true }) },
@@ -999,7 +1011,11 @@ export function ArtifactsFiltersPage({
       const [first, ...rest] = noChannel
       if (first) {
         setPendingWatches(rest)
-        setWatchTarget({ id: first.id, title: first.title || 'Untitled artifact' })
+        setWatchTarget({
+          id: first.id,
+          title: first.title || 'Untitled artifact',
+          canManage: noChannel.every((row) => row.capabilities?.edit === true),
+        })
         setWatchDialogOpen(true)
         if (done.length === 0 && failed === 0) return refresh()
       }
@@ -1831,11 +1847,11 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
         {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
-      </a>
+      </AppLink>
     </Button>
   )
   const examplesBusy = importExamples.isPending || importWorkedExamples.isPending
@@ -2231,9 +2247,9 @@ export function ArtifactsFiltersPage({
             {needsChannel && (
               <p className="tw:mb-3 tw:text-sm">
                 To watch an artifact, first choose where notifications go on your{' '}
-                <a href={WATCHES_PATH} style={{ color: T.link }}>
+                <AppLink href={WATCHES_PATH} style={{ color: T.link }}>
                   watches page
-                </a>
+                </AppLink>
                 .
               </p>
             )}
@@ -2304,7 +2320,8 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
-            onWatched={(channelId, madeDefault, events) => {
+            canManage={watchTarget.canManage}
+            onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
               setPendingWatches([])
@@ -2323,15 +2340,15 @@ export function ArtifactsFiltersPage({
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
-                    {madeDefault
+                    {isDefault
                       ? 'Later watches go to the same place.'
-                      : 'It could not be made your default, so the next watch asks again.'}{' '}
-                    <a
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
+                    <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
                       My watches
-                    </a>
+                    </AppLink>
                   </span>
                 ),
               })

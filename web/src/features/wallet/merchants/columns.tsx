@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { ExternalLink } from '@keboola/design/icons'
 import type { Column } from '../../../patterns'
 import type { Merchant } from '../api/merchants'
@@ -17,7 +18,7 @@ function MerchantCell({ m }: { m: Merchant }) {
           {name}
         </SpaLink>
         {href && (
-          <a
+          <AppLink
             href={href}
             target="_blank"
             rel="noopener noreferrer"
@@ -26,7 +27,7 @@ function MerchantCell({ m }: { m: Merchant }) {
             className={`${MUTED} tw:inline-flex`}
           >
             <ExternalLink aria-hidden size={13} />
-          </a>
+          </AppLink>
         )}
       </span>
       {m.origin && name !== m.origin && (
