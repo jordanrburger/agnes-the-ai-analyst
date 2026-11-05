@@ -238,11 +238,38 @@ describe('transcript reducer', () => {
 
   it('replaces the restart notice when the server gives up', () => {
     const state = run([
+      frame({ type: 'token', text: 'Looking' }),
       frame({ type: 'error', kind: 'server_restarting' }),
       frame({ type: 'error', kind: 'subprocess_crashed' }),
     ])
     expect(notices(state).some((n) => n.id === 'restarting')).toBe(false)
     expect(notices(state)).toHaveLength(1)
+  })
+
+  it('reports no failed answer when the sandbox stops while nothing is running', () => {
+    const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state)).toHaveLength(0)
+  })
+
+  it('keeps the restart notice when an idle chat restarts and the server gives up', () => {
+    const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting', auto_respawn: true }),
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state).map((n) => n.id)).toEqual(['restarting'])
+  })
+
+  it('reports a failed answer when the sandbox stops while a question is being sent', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'Revenue by region?', at: '2026-11-05T09:00:00Z' },
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state)).toHaveLength(1)
+    expect(state.turnInFlight).toBe(false)
   })
 
   it('turns interrupted and cancelled marker rows into a note, never an empty step', () => {

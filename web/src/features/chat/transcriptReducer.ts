@@ -589,6 +589,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       companionClosed: frame.reason ?? '',
     }
   }
+  if (isIdleCrash(state, kind)) return state
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -617,7 +618,11 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
     },
   )
-  return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }
+  return {
+    ...endTurn(state, items),
+    readOnly: state.readOnly || isReadOnlyKind(kind),
+    restartInterruptedTurn: restarting && answerUnderway(state),
+  }
 }
 
 const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
@@ -641,13 +646,13 @@ const onFrame = (
   switch (frame.type) {
     case 'runner_ready':
       return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
-        ? { ...state, items: restartedItems(state.items, brand) }
+        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
         : state
     case 'ready': {
       const current = state.items.some(
         (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
       )
-        ? { ...state, items: restartedItems(state.items, brand) }
+        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
         : state
       if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
       if (frame.turn_in_flight === false && !hasSending(current))
@@ -845,6 +850,12 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+const answerUnderway = (state: TranscriptState) =>
+  state.turnInFlight || hasSending(state) || state.restartInterruptedTurn
+
+const isIdleCrash = (state: TranscriptState, kind: ErrorFrame['kind']) =>
+  kind === 'subprocess_crashed' && !answerUnderway(state)
 
 const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
   const known = new Set(loaded.flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])))
