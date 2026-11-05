@@ -21,6 +21,7 @@ import {
   chatErrorCopy,
   forbiddenCopy,
   HISTORY_COPY,
+  isReadOnlyKind,
   OFFLINE_ANSWER_COPY,
   OFFLINE_APPROVAL_COPY,
   HISTORY_RETRY_WAIT,
@@ -1072,10 +1073,11 @@ export const useChatSession = ({
     if (Date.now() - last < PREWARM_GAP_MS) return
     prewarmed.current.set(id, Date.now())
     live.current.client.prepare(id).catch((error: unknown) => {
-      if (errorCode(error) === 'session_plugins_changed') {
+      const code = errorCode(error)
+      if (isReadOnlyKind(code)) {
         dispatch({
           type: 'readOnly',
-          text: chatErrorCopy(live.current.brand, '', 'session_plugins_changed'),
+          text: chatErrorCopy(live.current.brand, '', code),
         })
         return
       }
