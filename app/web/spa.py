@@ -59,6 +59,7 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -74,6 +75,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
     get_knowledge_enabled,
@@ -82,7 +84,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
-    get_mutation_success_toast_enabled,
     get_watch_channel_edit_enabled,
 )
 from app.library_page import data_apps_nav_enabled
@@ -2098,6 +2099,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
     }
     if any(switches.values()):

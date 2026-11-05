@@ -166,6 +166,7 @@ SWEEP: dict[str, SweptFlag] = {
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
+    "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -328,6 +329,9 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
     ),
     "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
+    "channel_shared_context": SweptFlag(
+        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
+    ),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (
@@ -351,6 +355,10 @@ SWEEP: dict[str, SweptFlag] = {
     "home_dashboard": SweptFlag(
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
+    ),
+    "home_semantic_metric_numbers": SweptFlag(
+        ("features", "home_semantic_metric_numbers"),
+        surface_needs_on=("home_dashboard", "artifacts"),
     ),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),

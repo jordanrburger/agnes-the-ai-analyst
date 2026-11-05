@@ -189,18 +189,29 @@ relationships between them) into a queryable graph. For a question about
 these two people connect", "which clients per industry" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
 `graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
-calls as `agnes graph search|neighbors|edges|claims` on the CLI). For a
-question about ALL relationships of one type ("which organizations own
-which companies", "which industries are our clients in"), read the
-relationship names from `graph_type_map` and call `graph_edges` ONCE with
+calls as `agnes graph search|neighbors|edges|claims` on the CLI). To list
+one relationship type across entities ("which organizations own which
+companies", "which industries are our clients in"), read the relationship
+names from `graph_type_map` and call `graph_edges` ONCE with
 `include_claims=1` — not `graph_neighbors` once per entity.
 
 ```
 agnes graph search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
 agnes graph neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
-agnes graph edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
+agnes graph edges <edge_type> [--extend <type>] [--claims 1]  # up to 100 relationships of one type, both ends, cited
 agnes graph claims <subject_id>                           # the evidencing quotes (newest first) for one subject
 ```
+
+**These tools list; they don't total.** `graph_search` and `graph_edges` return
+at most 100 rows, with no paging and no count or sum. The list is cut when
+`graph_search` sets `limit_applied`, `candidates_capped` or `truncated`, or
+`graph_edges` sets `truncated.result`, `.extension` or `.output` (the CLI prints
+a note on stderr); never present a cut list as a total. For "how many",
+`graph_type_map` has the exact count per whole type. For anything finer,
+calculate only over a result with no cut flag and say you did. If narrowing
+can't get you one, give a count as "at least N" and say a sum or average can't
+be worked out. An attribute keeps one value per key, the latest by document date, so a sum can
+miss other periods, and a `conflicted` value has no single number.
 
 The graph is also the fastest way to find WHERE a client's documents live:
 `graph_search` on a person or organization names the folder its documents sit

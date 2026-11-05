@@ -313,6 +313,10 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/services/home_metric_numbers.py::_allowed": (
+        "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
+        "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
+    ),
     "app/api/semantic_models.py::semantic_auto_draft_sweep": (
         "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
         "it reads no row, column or value, and the drafting session it starts queries through the policied paths"

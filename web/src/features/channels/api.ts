@@ -46,7 +46,7 @@ export function channelsApi(api: ApiClient) {
         }),
       ),
     create: (body: NewChannelInput): Promise<Channel> =>
-      unwrap(api.POST('/api/v1/chat-channels', { body })),
+      unwrap(api.POST('/api/v1/chat-channels', { body: { ...body, context_mode: 'floor' } })),
     get: (id: string): Promise<Channel> =>
       unwrap(api.GET('/api/v1/chat-channels/{channel_id}', path(id))),
     members: async (id: string): Promise<ChannelMember[]> =>

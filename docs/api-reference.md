@@ -1654,6 +1654,8 @@ window, use `GET /export`.
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
+- /api/admin/telemetry/route-compare
+- /api/admin/telemetry/route-compare/{job_id}
 - /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
 - /api/admin/telemetry/web-journeys
@@ -1709,6 +1711,35 @@ window, use `GET /export`.
   `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
   `404 llm_model_routing_disabled` while the switch is off, mirrored by
   `agnes admin telemetry llm-route-preview`.
+
+  `POST /api/admin/telemetry/route-compare` compares one purpose's stored
+  answers with the same purpose on another model, before routing it there.
+  Body: `purpose` (`session_facets`), `model`, `sample` (1 to 500, default 50)
+  and `confirm` (default `false`). Without `confirm` it answers 200 with the
+  estimate and `started: false`, and makes no model call. With `confirm: true`
+  it queues a `route-compare` job and answers 202 with `job_id`, `deduped`
+  (`true` when the same purpose, model and sample is already queued or
+  running) and the estimate. The `estimate` carries `stored`, `comparable`,
+  `skipped`, `billed_models` (the models the run calls: the candidate only),
+  `recorded_calls_30d`, `recorded_cost_30d_usd`, `recorded_per_call_usd`,
+  `estimated_per_call_usd`, `estimated_cost_usd`, `unpriced` and `notes`.
+  `422 unknown_purpose` for any purpose other than `session_facets`;
+  `409 nothing_to_compare` when `confirm` is
+  set and no stored answer can be compared; `422` for a `sample` outside 1 to
+  500. Super admin only, Postgres-backed only, `404 llm_model_routing_disabled`
+  while the switch is off. The job is never retried, and `POST /api/jobs`
+  refuses its kind. Its calls are recorded in the LLM ledger under the
+  purpose's workload with purpose `shadow_compare`, pinned to `model`.
+  `GET /api/admin/telemetry/route-compare/{job_id}` reads the run: `status`
+  (`queued`, `running`, `done`, `failed`), `purpose`, `model`, `sample`, the
+  timestamps, `error` and, once done, `result`: `compared`, `skipped` by
+  reason, `stored_models`, `fields` (`agreed`, `compared` and `agreement` per
+  compared field), `disagreements` (`count`, and the `id` of each record with
+  the `fields` that differed), and `cost` (the run's measured cost on the
+  candidate, what the purpose recorded in the last 30 days, and
+  `projected_30d_usd`). It holds no conversation text. `404
+  route_compare_run_not_found` for an id that is not a comparison run. Both
+  are mirrored by `agnes admin telemetry route-compare`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,
@@ -7718,9 +7749,9 @@ and notice to `--json`.
 
 **Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
-extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists every
-visible edge of ONE type with both endpoints as full subjects, optionally
-following a second type one hop from each edge's `extend_from` endpoint —
+extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists up to
+`limit` visible edges of ONE type, with no paging and no total, each with both
+endpoints as full subjects, optionally following a second type one hop from each edge's `extend_from` endpoint —
 "which X relate to which Y" in one request instead of one `neighbors` call
 per root. Same gate as `neighbors`, all in SQL before `LIMIT`: the edge needs
 its own readable claim (or a `revealed` correction), BOTH endpoints must be
@@ -9327,7 +9358,7 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `GET /api/me/home/layout` — `200 {layout, updated_at}`: the caller's saved arrangement of Home, or `layout: null` when nothing is saved (the client uses its default). `PUT /api/me/home/layout` — body `{layout, if_updated_at?}`. `layout` is an opaque JSON object with an integer `version` and optional `sections` (object), `widths` (object) and `order` (array), at most 16 KiB; a wrong shape is `422 {"error": "invalid_layout"}`, too large is `413 {"error": "layout_too_large"}`. When `if_updated_at` is sent and a newer arrangement was saved since, the write is refused with `409 {"error": "layout_conflict"}` instead of overwriting the other tab's change. `DELETE /api/me/home/layout` — `204`, back to the default. Audited as `home.layout.save` and `home.layout.reset`.
 
-`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, kind, usage_scope, artifact_title, query_description, available, unavailable_reason, last_value}`; `kind` is `artifact` or `usage` (a built-in usage number, whose `query_name` is the number's key and whose `artifact_id` is empty); a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
+`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, kind, usage_scope, artifact_title, query_description, available, unavailable_reason, last_value}`; `kind` is `artifact`, `usage` (a built-in usage number, whose `query_name` is the number's key and whose `artifact_id` is empty) or `metric` (a semantic-layer metric, whose `query_name` is the metric id and whose `artifact_id` is empty); a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
 
 `POST /api/me/home/pins` — body `{artifact_id, query_name}`: pin one named query of a live-data artifact the caller can open. `201` with the pin, or `200` with the existing pin when it was already pinned. `404 artifact_not_found` (missing, trashed or not readable), `400 no_live_data`, `400 unknown_query`, `409 pin_limit`. Audited as `home.pin.add`.
 
@@ -9338,6 +9369,10 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 `GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`, and `usage`: the counted usage numbers the caller may pin, each `{key, label, description, scope, period_days, pinned}`. `scope` is `personal` (counts only the caller) or `instance`; instance numbers are offered only to a caller who passes the admin check the usage KPIs use. `usage` is empty while the `home_usage_numbers` switch is off.
 
 `POST /api/me/home/pins/usage` — body `{key}`: pin one usage number. `201` with the pin, `200` when it was already pinned, `404 usage_number_not_found` (unknown key, switch off, or an instance number for a non-admin), `409 pin_limit`. Audited as `home.pin.add`. `GET /api/me/home/usage/{key}` — `200` the number in the live-data result shape: one row `{value, note, previous}` counting the last 30 calendar days, `previous` the 30 days before (left out for active people, which can't be split by subtraction); `404 usage_number_not_found` as above. A pinned usage number whose key is gone shows `unavailable_reason: removed`, one whose switch was turned off `usage_off`, and an instance number after the caller lost admin `no_access`.
+
+`tile-candidates` also carries `metrics`: the semantic-layer metrics the caller may read, each `{metric_id, label, description, category, unit, pinned}`, sorted by label. A metric is offered when it has SQL and the caller can read every table it names (the same check as `GET /api/metrics/{id}`). `metrics` is empty while the `home_semantic_metric_numbers` switch is off.
+
+`POST /api/me/home/pins/metric` — body `{metric_id}`: pin one metric. `201` with the pin, `200` when it was already pinned, `404 metric_not_found` (unknown id, switch off, or a table the caller can't read), `422 metric_not_a_number` (its current result is not one number or a `(period, number)` series; the reason is in `message`), `409 pin_limit`. Audited as `home.pin.add`. `GET /api/me/home/metrics/{metric_id}` — `200` the metric's value in the live-data result shape, computed by running the metric's own SQL as the caller through the same path as `POST /api/query`, so catalog access and table access policies apply. One row with one number becomes `{value, unit}`; rows of `(period, number)` become up to the 12 latest `{period, value, unit}`, in date order when the periods are ISO dates and in the query's order otherwise; a series whose latest period has no value comes back with `error` set rather than showing an older period as current. Any other result, more than 1,000 rows, or a refused query comes back `200` with `error` set and no rows. A value is computed on every read with the caller's own credential and is not shared between credentials. `404 metric_not_found` as above. Audited as `home.metric.read`. A pinned metric that was deleted shows `unavailable_reason: metric_gone`, one whose switch was turned off `metrics_off`, and one the caller can no longer read `no_access`.
 
 `GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (UTC when omitted, `422 unknown_time_zone` when not recognised); a successful answer that isn't a readable list is reported as `error`, Linear results are followed across up to four pages, and access is rechecked before a kept answer is served; answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, organizer, location, attendees, description, status, status_name, stage, priority, updated_at, labels, due, project}`: `attendees` are the other people invited (by name or email, up to 20), `description` is the agenda or issue text as plain text (up to 1,500 characters), `status` is `todo`, `in_progress` or `blocked` (a Linear status or label named Blocked), `stage` is `backlog`, `triage`, `todo`, `in_progress`, `in_review` (a started status named like review, QA or verify) or `blocked`, and `priority` is 1 (urgent) to 4 (low) or `null`; for tasks the answer also carries `backlog_count`, Backlog issues being listed last for meeting matching; all-day events start and end at local midnight. `404` while Home is off.
 
@@ -9350,8 +9385,10 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/day/{kind}
 - /api/me/home/day/tasks/{key}
 - /api/me/home/layout
+- /api/me/home/metrics/{metric_id}
 - /api/me/home/pins
 - /api/me/home/pins/from-query
+- /api/me/home/pins/metric
 - /api/me/home/pins/order
 - /api/me/home/pins/usage
 - /api/me/home/pins/{pin_id}
@@ -11674,6 +11711,49 @@ Covered by the path list:
 - /api/admin/chat-channels
 - /api/admin/chat-channels/{channel_id}
 - /api/admin/chat-channels/{channel_id}/archive
+
+### `/api/v1/collaborative-sessions` and contributed channels — Collaborative Sessions
+
+Behind the switch `channel_shared_context` (default off, Postgres only; `501 requires_postgres_backend` on a DuckDB app-state instance). A contributed channel (`context_mode: contributed`) lets each member bring their own items (`/chat-channels/{channel_id}/contributions*`, `/context*`), each running as its contributor and checked at every use. A Collaborative Session is a contributed channel made by promoting a conversation (`POST /api/v1/collaborative-sessions`); invited people accept (`…/invitations/{invitation_id}/accept`, `409 invitation_not_pending` with `current_status` when it was already answered, also when two accepts race) and lend the read-only part of their harness they pick (`scope`; `GET /api/v1/me/harness-options` lists what they could lend). A lent harness never carries memory notes, standing instructions or the Personal Knowledge Repository. Every use of a lent harness is decided before it runs: fixed rules refuse any change and any tool named for deleting, granting, sending or administering, then the decision function reads the lender's guard rails on the instance's own model; when it cannot answer, the use is refused with `403 guard_rail_classifier_unavailable`. `GET /api/v1/me/harness-options` carries `decision_function_ready`. A turn another session started in a member session is decided as that sender's use, and `post-to-main` from such a turn answers `409 post_to_main_needs_member`. `POST /chat-channels/{id}/members` on a session answers `409 collaborative_session_needs_invitation`. A conversation that is private or read a repository or SharePoint files answers `409 conversation_not_promotable`. `GET …/harness-uses` is the lender's list of every use with its decision and reason. On a message, the `arguments` and `result_summary` of a call to another member's item are empty: only that member reads them. Every member reads every member's guard rails. An invitee's `drafted_guard_rails` are shown to the invitee alone and never hold their Sharing Rules. `GET /api/v1/collaborative-sessions` returns the caller's own rules as `my_sharing_rules` while `agent_exchanges` is on, and the web forms start from them; an accept that sends no text stores only the drafted text. Removing a member, archiving and deleting end the editor access a session gave to its artifact. When that fails, removing someone else, archiving and deleting answer `503 artifact_access_not_revoked` and the session or member stays (a removed member's harness has already stopped); retrying finishes the job. A person leaving themselves always leaves, and the audit row records `artifact_access_revoke_failed: true`. The `/api/v1/channel-seat/*` routes answer only the channel's agent (a seat token). Detail per route is in the OpenAPI descriptions; user guide: `app/user_docs/collaborative-sessions.md`.
+
+Covered by the path list:
+
+- /api/v1/channel-seat/collab/artifact
+- /api/v1/channel-seat/collab/changes
+- /api/v1/channel-seat/collab/events
+- /api/v1/channel-seat/collab/message-session
+- /api/v1/channel-seat/collab/post-to-main
+- /api/v1/channel-seat/collab/requests
+- /api/v1/channel-seat/collab/requests/{request_id}/done
+- /api/v1/channel-seat/context
+- /api/v1/channel-seat/context/{contribution_id}
+- /api/v1/channel-seat/context/{contribution_id}/call
+- /api/v1/chat-channels/{channel_id}/context
+- /api/v1/chat-channels/{channel_id}/context-blocks
+- /api/v1/chat-channels/{channel_id}/context-blocks/{kind}/{ref_id}
+- /api/v1/chat-channels/{channel_id}/context-policy
+- /api/v1/chat-channels/{channel_id}/contribution-options
+- /api/v1/chat-channels/{channel_id}/contributions
+- /api/v1/chat-channels/{channel_id}/contributions/batch
+- /api/v1/chat-channels/{channel_id}/contributions/copy
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject
+- /api/v1/collaborative-sessions
+- /api/v1/collaborative-sessions/{session_id}
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer
+- /api/v1/collaborative-sessions/{session_id}/guard-rails/me
+- /api/v1/collaborative-sessions/{session_id}/harness-uses
+- /api/v1/collaborative-sessions/{session_id}/invitations
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline
+- /api/v1/me/guard-rails
+- /api/v1/me/guard-rails/suggest
+- /api/v1/me/guard-rails/{rail_id}
+- /api/v1/me/harness-options
 ### `/api/v1/agents/{agent_id}/instruction-revisions` — Instruction history
 
 Every change to an agent's own instructions (the `system_prompt` the builder calls *Instructions*) records an Instruction Revision in the same transaction: an edit in the builder, through `PUT /api/v1/agents/{agent_id}` or the CLI, a new agent, a template preview, a Personal agent's built-in rules, and a restore. A save that leaves the text as it was records nothing. The first revision of each agent was copied from its text when the history began (`source: import`). Revisions are never deleted. Postgres only (`501 requires_postgres_backend` on a DuckDB app-state instance); recorded whether or not the `agent_instruction_history` switch is on, which opens these routes (`409 agent_instruction_history_disabled` while off). The agent's owner reads and restores. An admin reads any agent they reach and restores only the system agents they may manage (`403 agent_not_owned` otherwise). Anyone else, including a person the agent is shared with, gets `404 agent_not_found`.

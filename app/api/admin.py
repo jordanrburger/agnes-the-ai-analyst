@@ -5597,6 +5597,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 500,
             "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
         },
+        "max_contributions": {
+            "kind": "int",
+            "default": 100,
+            "hint": "Most live contributions one contributed channel may hold. Read on every call.",
+        },
+        "contribution_text_max_chars": {
+            "kind": "int",
+            "default": 20000,
+            "hint": "Longest instructions text a member can contribute to a channel. Read on every call.",
+        },
+        "contribution_kinds": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Kinds of contributions any contributed channel may accept (mcp_connection, skill, plugin, "
+                "data_package, table, collection, file, memory_note, instructions). Empty means every kind. "
+                "Read on every use."
+            ),
+        },
+        "guard_rail_classifier_model": {
+            "kind": "string",
+            "default": None,
+            "hint": (
+                "The model the llm decision function calls, on the instance's configured provider: a tier "
+                "(haiku, sonnet, opus) or a model id. Empty means the instance's configured model. A smaller "
+                "model answers faster and cheaper; measure it with scripts/dev/guard_rail_eval.py first. "
+                "Read on every call."
+            ),
+        },
     },
     "standing_instructions": {
         "max_count": {
@@ -8262,6 +8292,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "gateway, API process and worker runs a release that carries it."
             ),
         },
+        "channel_shared_context_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "channel_shared_context_enabled", False),
+            "hint": (
+                "Contributed channels and Collaborative Sessions: members bring their own items to a channel, and "
+                "a chat can be promoted into a session where invited people lend a read-only part of their "
+                "harness under their own guard rails. Needs Chat Channels. Postgres only. OFF answers 404 on the "
+                "routes and refuses new turns; nothing is deleted."
+            ),
+        },
         "agent_exchanges_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_exchanges_enabled", False),
@@ -8684,6 +8724,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "admin_apps_status_marks": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_apps_status_marks", False),
+            "hint": (
+                "Admin -> Apps shows app states with the shared status marks; a running app stays "
+                "unmarked. OFF: the coloured state badges."
+            ),
+        },
         "mutation_success_toast": {
             "kind": "bool",
             "default": _flag_default("features", "mutation_success_toast", False),
@@ -8885,6 +8933,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
                 "(questions asked, agent runs finished, active people) that need no artifact. "
                 "Admins can also pin the instance-wide ones. Needs Home on."
+            ),
+        },
+        "home_semantic_metric_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "hint": (
+                "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
+                "may read, and a pinned one shows as a live number computed with their access. "
+                "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
         "library_knowledge_map": {

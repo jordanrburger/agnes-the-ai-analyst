@@ -40,8 +40,9 @@ function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
 
 export const Route = createFileRoute('/admin/improvement/conflicts')({
   validateSearch,
-  beforeLoad: ({ context, search }) => {
+  beforeLoad: ({ context, search: routed }) => {
     if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
     throw redirect({
       to: '/admin/improvement',
       search: {
@@ -59,7 +60,8 @@ function ConflictsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'open'
   const update = useCallback(
     (patch: ListSearch) =>

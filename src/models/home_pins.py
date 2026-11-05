@@ -27,5 +27,5 @@ class HomePin(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "artifact_id", "query_name", name="uq_home_pins_user_artifact_query"),
         Index("ix_home_pins_user_id", "user_id"),
-        CheckConstraint("kind IN ('artifact', 'usage')", name="ck_home_pins_kind"),
+        CheckConstraint("kind IN ('artifact', 'usage', 'metric')", name="ck_home_pins_kind"),
     )
