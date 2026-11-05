@@ -7,7 +7,7 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 | Step | State |
 |---|---|
 | Design | Checked against the code on 5 Nov, which changed the bar and the build cost. All three rulings accepted on 5 Nov |
-| Stage 0, build the test | In progress |
+| Stage 0, build the test | In progress: [#6655](https://github.com/keboola/agnes-the-ai-analyst/pull/6655) (the company) and [#6653](https://github.com/keboola/agnes-the-ai-analyst/pull/6653) (safe stops) are drafts, and scoring is being built |
 | Stage 1, build the graph | Approved in principle; the extraction run needs an OK on its exact command |
 | Stage 2, room check | Not started; needs its own OK |
 | Stages 3 and 4, the comparison | Not started; each needs its own OK. Arm C waits on ticket 14 |
@@ -76,6 +76,8 @@ say so.
   tokens, and one 20k character search result could hold about 70 of them, so a 50-document question would be one call.
   Length decides whether reading can finish, more than document count does.
 - **Not committed:** the generator, seed and a hash are committed, and the documents are rebuilt from them.
+- **One chunk each:** almost every document indexes as one chunk (5,033 chunks for 5,000 documents), so a 10-hit search returns about 10 whole documents. That makes reading easier than on long real files, and the room check will show whether it matters.
+- **Long tables stay long:** a price list can state up to 642 facts, more than extraction's 16,000 output tokens can hold. Long tables are real, so these stay, and the build reports how many replies were cut.
 - **Truth first:** generate a world in tables, then write documents from it, as the exact-answer test did. Every answer
   comes from the tables, never from the graph.
 - **Real mess, each kept in the truth tables:** one entity written several ways, values superseded over years, the same
@@ -101,7 +103,7 @@ more on a graph. Arm C against arm A is the headline comparison, so those two ge
 **What arm C can do depends on ticket 14.** Its slice 1 covers one type or one hop, which fits 7 of the 16 shapes. Slices 2 and
 3 aren't decided. Shapes stay as people ask them, not trimmed to what the tool covers, so each case is labelled by whether
 slice 1 can answer it. The result reports C against A on all cases, which is the headline, and on the covered cases alone.
-The covered read has about half the cases, so it only shows large gaps. If slice 2 ships before stage 4, arm C uses it and
+The covered read has 12 of the 30 medium and wide cases, so it only shows very large gaps. If slice 2 ships before stage 4, arm C uses it and
 the labels change.
 
 **Every arm gets the same time.** The harness stops an answer at 5 minutes (`ASK_TIMEOUT_S`) and treats it as an error. At the
@@ -173,14 +175,14 @@ can't decide how the graph does on a customer's documents, which is what stage 5
 ## Stages, with a stop after each
 
 Each paid stage needs Jordan's OK on the command, count and cost. Costs are estimates from one measured baseline: $0.0932
-to build 200 documents of 273 characters and a median of $0.116 per graph-off answer. The build estimate assumes 2,000
-character documents and more facts in each, at Haiku 5.5 prices. The earlier $3 only held at today's length. Wide questions
+to build 200 documents of 273 characters and a median of $0.116 per graph-off answer. The build estimate uses the generated
+documents themselves (10.2M characters and about 27,000 claims) at Haiku 5.5 prices, and is still an estimate until the run. The earlier $3 only held at today's length. Wide questions
 will cost more per answer, which is why stage 2 runs first.
 
 | Stage | What | Answers | Cost estimate | Stops if |
 |---|---|---|---|---|
 | 0. Build the test | World generator, cases, code scoring, harness fixes; proved on the free stub stack; a scripted check that every case can be answered from the truth tables | 0 | Free | A case can't be answered, or the upload and search stack can't take 5,000 documents |
-| 1. Build the graph | Real extraction of 5,000 documents | 0 | About $4 to $6, cap $12 | Extraction recall under 70%, against 95.5% on the clean company |
+| 1. Build the graph | Real extraction of 5,000 documents | 0 | About $4.25 from the generated documents, cap $12 | Extraction recall under 70%, against 95.5% on the clean company |
 | 2. **Room check** | Arm A only, once, on the 30 medium and wide cases | 30 | $4 to $15, cap $20 | **Arm A passes 70% or more: stop, go bigger or harder before paying for anything else** |
 | 3. Graph with today's tools | Arm B, all cases, once | 40 | $5 to $20 | Graph rarely used: fix before stage 4 |
 | 4. The comparison | Arms A and C at 3 runs; D and E once | 290 more, 360 in all | $35 to $145 | Waits on the ticket 14 prototype; external spend guard on |
@@ -228,6 +230,8 @@ to test on a real instance, not the final answer.
 - How a real corpus behaves, until stage 5. Generated mess isn't real mess.
 - How other agents or models would do. The arms hold this agent and model fixed.
 - Permission costs in document mode, unless stage 0 adds it; ticket 14's rerun covers those.
+- How agents cope with real prose. The filler between facts comes from 30 sentence templates, which are easier to skip than real writing.
+- Search in any mode but the one it runs in. The free stack searches by keyword only, because it has no embeddings, and the mode on the paid stack has to be checked before the room check.
 - Small gaps between arms. A 10-point gain could be real and worth having, and this test can't separate it from nothing.
 
 ## Rulings
@@ -237,7 +241,7 @@ to test on a real instance, not the final answer.
 2. **Accepted, 5 Nov: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.** It
    replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time. Jordan accepted that this size
    of test can't separate a 10-point gain from nothing.
-3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12.** The extraction run still comes
+3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12** (since re-estimated at about $4.25). The extraction run still comes
    back for an OK on its exact command, and everything after stage 1 comes back for its own OK.
 
 Stage 5 is not a ruling yet.
