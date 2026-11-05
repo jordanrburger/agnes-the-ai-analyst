@@ -3810,9 +3810,6 @@ class GraphPgRepository:
         Visibility still resolves entirely in here — callers pass ids, never
         a precomputed readable set, so no route can widen what it sees
         (spec §5).
-
-        The batch shares one ``_AGGREGATE_STATEMENT_TIMEOUT_MS`` budget; a
-        collection it did not count is absent from the result, never a number.
         """
         if not corpus_ids:
             return {}
