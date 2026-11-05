@@ -238,3 +238,18 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
 
     assert not (tmp_path / "semantic").exists()
     assert result.semantic_models_updated == 0
+
+
+def test_refuses_to_write_outside_the_semantic_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "src.semantic.cache_render.render_semantic_cache",
+        lambda *a, **kw: {"retail/_brief.md": "ok", "../outside.md": "x", "retail/../../escape.md": "x"},
+    )
+    _server(monkeypatch, bundle=_bundle([_model_row()]))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    run_pull(server_url="http://x", token="t", workspace=workspace)
+
+    assert (workspace / "semantic" / "retail" / "_brief.md").read_text() == "ok"
+    assert not (workspace / "outside.md").exists()
+    assert not (tmp_path / "escape.md").exists()

@@ -161,6 +161,15 @@ def test_row_with_no_slug_is_skipped():
     assert render_semantic_cache([row], generated_at=GENERATED_AT) == {}
 
 
+def test_names_that_are_not_a_single_path_segment_are_skipped():
+    row = _row()
+    model = row["document_json"]["semantic_model"][0]
+    model["datasets"] += [{"name": "../escape"}, {"name": ".."}, {"name": "a\\b"}]
+    model["metrics"] += [{"name": "../../evil"}, {"name": "x/y"}]
+    files = render_semantic_cache([row], generated_at=GENERATED_AT)
+    assert sorted(files) == ["retail/_brief.md", "retail/metrics/revenue.yml", "retail/tables/orders.yml"]
+
+
 def test_row_with_no_document_json_still_renders_an_empty_brief_not_raised():
     """The caller (``_accessible_valid_rows``) already filters out rows with
     no ``document_json`` before this module ever sees them — but the
