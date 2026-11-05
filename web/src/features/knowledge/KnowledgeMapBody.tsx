@@ -212,48 +212,44 @@ export function KnowledgeMapBody({
     return (
       <StateView state="failed" message="The map couldn’t load. Reload the page to try again." />
     )
+  const summary = pending
+    ? 'Gathering topics'
+    : `${
+        map.shown < topics.length && !prefs.shown.includes('loose')
+          ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
+          : pluralize(map.shown, 'topic')
+      }${map.documents > 0 ? ` · ${pluralize(map.documents, 'thing')} from documents` : ''}`
+  const displayMenu = (
+    <DisplayMenu
+      compact={narrow}
+      grouping={{
+        label: 'Colour by',
+        items: [
+          { value: 'kind', label: 'Type' },
+          { value: 'area', label: 'Subject' },
+          { value: 'status', label: 'Status' },
+        ],
+        value: prefs.colorBy,
+        onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
+      }}
+      fields={{
+        label: 'Show',
+        items: [
+          { key: 'data', label: 'Data packages' },
+          { key: 'loose', label: 'Topics that use no data' },
+          { key: 'documents', label: 'People, clients and projects from documents' },
+        ],
+        shown: prefs.shown,
+        onChange: (shown) => changePrefs({ ...prefs, shown }),
+      }}
+      changed={
+        prefs.colorBy !== MAP_DEFAULT.colorBy || prefs.shown.join() !== MAP_DEFAULT.shown.join()
+      }
+      onReset={() => changePrefs(MAP_DEFAULT)}
+    />
+  )
   return (
-    <div className="khome">
-      <div className="khome__maptools">
-        <span className="khome__tip">
-          {pending
-            ? 'Gathering topics'
-            : map.shown < topics.length && !prefs.shown.includes('loose')
-              ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
-              : `${map.shown} topics`}
-          {map.documents > 0 ? ` · ${pluralize(map.documents, 'thing')} from documents` : ''}
-        </span>
-        <span className="khome__maptools-actions">
-          <DisplayMenu
-            compact={narrow}
-            grouping={{
-              label: 'Colour by',
-              items: [
-                { value: 'kind', label: 'Type' },
-                { value: 'area', label: 'Subject' },
-                { value: 'status', label: 'Status' },
-              ],
-              value: prefs.colorBy,
-              onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
-            }}
-            fields={{
-              label: 'Show',
-              items: [
-                { key: 'data', label: 'Data packages' },
-                { key: 'loose', label: 'Topics that use no data' },
-                { key: 'documents', label: 'People, clients and projects from documents' },
-              ],
-              shown: prefs.shown,
-              onChange: (shown) => changePrefs({ ...prefs, shown }),
-            }}
-            changed={
-              prefs.colorBy !== MAP_DEFAULT.colorBy ||
-              prefs.shown.join() !== MAP_DEFAULT.shown.join()
-            }
-            onReset={() => changePrefs(MAP_DEFAULT)}
-          />
-        </span>
-      </div>
+    <div className="kmap-page">
       <KnowledgeMap
         label="Map of topics and the data they use"
         loading={pending || (prefs.shown.includes('documents') && graph.isLoading)}
@@ -264,7 +260,9 @@ export function KnowledgeMapBody({
         onExplore={() => setFull(true)}
         view={view}
         onViewChange={chooseView}
-        height={narrow ? 360 : 560}
+        height={narrow ? 360 : Math.max(520, Math.round(window.innerHeight - 290))}
+        meta={summary}
+        actions={displayMenu}
         legend
       />
       <KnowledgeMapExplorer

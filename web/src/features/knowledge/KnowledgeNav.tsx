@@ -112,7 +112,7 @@ export function KnowledgeNav({
       label: 'Topics',
       icon: { agnes: 'collection' },
       href: '/knowledge/topics',
-      match: (p) => p === '/knowledge/topics' || p.startsWith('/knowledge/all'),
+      match: (p) => p === '/knowledge/topics',
     },
     {
       id: 'definitions',

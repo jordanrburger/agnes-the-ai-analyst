@@ -10,7 +10,7 @@
   and report forms say Subject where they said Area. A metric's owner approves it on its Brain page. Map shows
   topics, data packages and the people, clients and projects Agnes found in documents on one map, each layer
   switchable in Display, in 2D or 3D, and opens full screen with Explore; picking a person or client opens what
-  Agnes knows about them. Needs review lists conflicts, decisions to confirm, open questions you can
+  Agnes knows about them. Needs review is a list like the others (search, filter, grouped by type) of conflicts, decisions to confirm, open questions you can
   answer, definitions you own that need a look and learned items to review. A topic gathers
   everything about one business concept on one page: what agents use, a side-by-side card when two items
   disagree (curators can settle it there), the definition, decisions, what Agnes learned, ready answers and the

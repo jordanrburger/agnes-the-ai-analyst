@@ -201,12 +201,17 @@ describe('Needs review', () => {
     expect(
       await screen.findByRole('link', { name: /Fiscal year: a learned rule is out of date/ }),
     ).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
-    expect(screen.getByRole('heading', { name: 'Conflicts and out of date' })).toBeInTheDocument()
+    expect(screen.getByText('Conflicts and out of date')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Actions for Fiscal year: a learned rule is out of date',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('says so when nothing needs a member', async () => {
     mount('/knowledge/review')
-    expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing is waiting on you')).toBeInTheDocument()
   })
 })
 

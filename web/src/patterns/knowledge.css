@@ -300,34 +300,6 @@
   color: var(--ds-text-primary);
 }
 
-.knowledge-issue__mark {
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  font-size: 16px;
-  font-weight: var(--fw-700, 700);
-  background: var(--ds-accent-danger-bg, var(--ds-warn-bg));
-  color: var(--ds-accent-danger-ink);
-}
-
-.knowledge-issue__mark[data-why='settled'] {
-  background: var(--ds-warn-bg);
-  color: var(--ds-warn-ink);
-}
-
-.knowledge-issue__who {
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-muted);
-  white-space: nowrap;
-}
-
-.knowledge-issue__who[data-you] {
-  font-weight: var(--fw-500, 500);
-  color: var(--ds-text-link, var(--ds-ai-blue));
-}
-
 [data-part='agreed'] {
   --part: var(--ds-accent-success-ink);
 }
@@ -348,119 +320,10 @@
   --part: transparent;
 }
 
-@media (max-width: 640px) {
-  .knowledge-issue__who {
-    display: none;
-  }
-}
-
-.knowledge-issue__mark[data-why='you'] {
-  background: var(--ds-warn-bg);
-  color: var(--ds-warn-ink);
-  font-weight: var(--fw-700, 700);
-}
-
 .topic-uses__bind {
   margin: 8px 0 0;
   font-size: 12.5px;
   color: var(--ds-text-secondary);
-}
-
-.kreview {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.kreview__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.kreview__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: 999px;
-  background: var(--ds-surface);
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-secondary);
-  cursor: pointer;
-}
-
-.kreview__chip[aria-pressed='true'] {
-  border-color: var(--ds-text-primary);
-  background: var(--ds-text-primary);
-  color: var(--ds-surface);
-}
-
-.kreview__group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.kreview__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-}
-
-.kreview__head h2 {
-  margin: 0;
-  font-size: var(--fs-16, 16px);
-  font-weight: var(--fw-600, 600);
-}
-
-.kreview__head > span {
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-muted);
-}
-
-.kreview__list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--ds-border-light);
-  border-radius: var(--ds-radius-card);
-  padding: 4px;
-}
-
-.kreview__list > .list-row[class] {
-  margin-inline: 0;
-}
-
-.knowledge-issue__mark[data-why='question'] {
-  background: var(--ds-accent-info-bg, var(--ds-surface-sunken));
-  color: var(--ds-accent-info-ink);
-}
-
-.khome {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
-
-.khome__tip {
-  margin: 0;
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-muted);
-}
-
-.khome__maptools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-}
-
-.khome__maptools-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .knav,
 .knav-body {
@@ -562,4 +425,25 @@
   :root .sidenav-page:has(.knav) > .sidenav-page__main > .index-page-frame:not(.is-docked) {
     max-width: 1120px;
   }
+}
+
+.kmap-page .knowledge-map {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.kmap-page .knowledge-map__head {
+  align-items: center;
+}
+
+.kmap-page .knowledge-map__meta {
+  margin: 0;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.detail-page__open-body > .topic-rows {
+  max-width: none;
 }
