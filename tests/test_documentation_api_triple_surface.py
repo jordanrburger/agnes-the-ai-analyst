@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
     "/api/me/knowledge-repository/files/{path}": ("knowledge-repo read", "knowledge_repository_read"),
     "/api/me/knowledge-repository/links": ("knowledge-repo links", "knowledge_repository_links"),
+    "/api/v1/me/shared-knowledge": ("knowledge-repo shared", "shared_with_me"),
+    "/api/v1/me/shared-knowledge/search": ("knowledge-repo shared search", "shared_knowledge_search"),
+    "/api/v1/me/shared-knowledge/{owner}/files/{path}": ("knowledge-repo shared read", "shared_knowledge_read"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to

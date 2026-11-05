@@ -57695,11 +57695,16 @@
           "artifacts": {
             "title": "Artifacts",
             "type": "boolean"
+          },
+          "guided_add": {
+            "title": "Guided Add",
+            "type": "boolean"
           }
         },
         "required": [
           "artifacts",
-          "agents"
+          "agents",
+          "guided_add"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -105430,6 +105435,349 @@
           "level"
         ],
         "title": "ShareUserOut",
+        "type": "object"
+      },
+      "SharedFileResponse": {
+        "description": "One note shared with you, at its owner's latest commit, 20,000 characters from `offset`. Links to notes you cannot see show their text only.",
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "frontmatter": {
+            "additionalProperties": true,
+            "title": "Frontmatter",
+            "type": "object"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "owner_name": {
+            "title": "Owner Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "frontmatter",
+          "offset",
+          "text",
+          "total_chars",
+          "origin",
+          "origin_label",
+          "owner_email",
+          "owner_name",
+          "shared_with"
+        ],
+        "title": "SharedFileResponse",
+        "type": "object"
+      },
+      "SharedFolder": {
+        "properties": {
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "notes",
+          "shared_with",
+          "origin_label"
+        ],
+        "title": "SharedFolder",
+        "type": "object"
+      },
+      "SharedOwner": {
+        "properties": {
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/SharedFolder"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "owner_name": {
+            "title": "Owner Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_email",
+          "owner_name",
+          "notes",
+          "folders"
+        ],
+        "title": "SharedOwner",
+        "type": "object"
+      },
+      "SharedSearchHit": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "owner_name": {
+            "title": "Owner Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "path",
+          "snippet",
+          "score",
+          "origin",
+          "origin_label",
+          "owner_email",
+          "owner_name",
+          "shared_with"
+        ],
+        "title": "SharedSearchHit",
+        "type": "object"
+      },
+      "SharedSearchResponse": {
+        "description": "Notes shared with you that match the query, best first, each labelled with whose repository it is and who else it is shared with.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "index_pending": {
+            "default": false,
+            "title": "Index Pending",
+            "type": "boolean"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SharedSearchHit"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "retrieval_mode": {
+            "title": "Retrieval Mode",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "scope",
+          "query",
+          "retrieval_mode",
+          "confidence",
+          "results"
+        ],
+        "title": "SharedSearchResponse",
+        "type": "object"
+      },
+      "SharedWithMeResponse": {
+        "description": "The people whose Personal Knowledge Repositories share notes with you, the folders those notes sit in and how many there are. Never a note that is not shared with you.",
+        "properties": {
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/SharedOwner"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "scope",
+          "origin",
+          "owners"
+        ],
+        "title": "SharedWithMeResponse",
         "type": "object"
       },
       "SharedWithYouOut": {
@@ -233230,6 +233578,290 @@
         "summary": "Remove Push Device",
         "tags": [
           "push-devices"
+        ]
+      }
+    },
+    "/api/v1/me/shared-knowledge": {
+      "get": {
+        "description": "The people who share notes of their Personal Knowledge Repository with you, and the folders and counts of what they share.\n\nOnly you, on your own token or in a conversation that is yours alone (your own agent or none, nobody\nelse in it, not a Slack direct message). The first answer that lists something makes that conversation\nprivate to you; anywhere else the answer is `403 session_not_private` and nothing is marked. A person\nwho shares nothing with you answers `404 owner_not_found`, exactly like someone unknown.",
+        "operationId": "shared_with_me_api_v1_me_shared_knowledge_get",
+        "parameters": [
+          {
+            "description": "Only this person: their email or user id",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this person: their email or user id",
+              "title": "Owner"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedWithMeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shared With Me",
+        "tags": [
+          "shared-knowledge"
+        ]
+      }
+    },
+    "/api/v1/me/shared-knowledge/search": {
+      "get": {
+        "description": "Search the notes other people share with you from their Personal Knowledge Repositories.\n\nThe same rule as listing them: only you, on your own token or in a conversation that is yours alone,\nwhich the first hit makes private. Every hit is labelled `<owner>'s repository, shared with you` and\nnames the others it is shared with. Links in a snippet to notes you cannot see show their text only.\nWhich notes you were shown is recorded for the owner, never what you searched for.",
+        "operationId": "search_shared_with_me_api_v1_me_shared_knowledge_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only notes this person shares: email or user id",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes this person shares: email or user id",
+              "title": "Owner"
+            }
+          },
+          {
+            "description": "Only notes under this folder, such as knowledge-base/projects/",
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes under this folder, such as knowledge-base/projects/",
+              "title": "Path Prefix"
+            }
+          },
+          {
+            "description": "How many excerpts to return, best first",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "How many excerpts to return, best first",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Shared With Me",
+        "tags": [
+          "shared-knowledge"
+        ]
+      }
+    },
+    "/api/v1/me/shared-knowledge/{owner}/files/{path}": {
+      "get": {
+        "description": "Read one note another person shares with you, 20,000 characters at a time.\n\n`owner` is their email or user id, `path` the note's path as search returns it. A note that is not\nshared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.",
+        "operationId": "read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Character offset of the page to read; use next_offset to continue",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Character offset of the page to read; use next_offset to continue",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedFileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Shared With Me",
+        "tags": [
+          "shared-knowledge"
         ]
       }
     },

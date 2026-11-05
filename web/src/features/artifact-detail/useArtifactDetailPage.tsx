@@ -442,8 +442,8 @@ export function useArtifactDetailPage(
           <Button onClick={() => openConfirm('restore')}>Restore from trash</Button>
         ) : artifact.url && !contextPending ? (
           <Button asChild>
-            <AppLink href={openUrl ?? artifact.url} target="_blank" rel="noopener">
-              Open ↗
+            <AppLink href={openUrl ?? artifact.url} external>
+              Open
             </AppLink>
           </Button>
         ) : undefined,

@@ -75,7 +75,7 @@ export function StepError({
         actions={
           link ? (
             <Button asChild variant="secondary" size="small">
-              <AppLink href={link.href} target="_blank" rel="noopener noreferrer">
+              <AppLink href={link.href} external>
                 {link.label}
               </AppLink>
             </Button>
@@ -116,7 +116,7 @@ export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
       <StepHeading entry={entry} />
       <p style={NOTE}>
         {hostOf(entry.endpoint)} ·{' '}
-        <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} external>
           {entry.name} docs
         </AppLink>
       </p>
@@ -267,7 +267,7 @@ export function GrantStep({
         message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
         action={
           <Button asChild variant="secondary" size="small">
-            <AppLink href="/admin/access" target="_blank" rel="noopener noreferrer">
+            <AppLink href="/admin/access" external>
               Open Access
             </AppLink>
           </Button>
@@ -325,7 +325,7 @@ export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
           <div className={STACK}>
             <span>
               {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
-              <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+              <AppLink href={entry.docs_url} external>
                 {entry.name} docs
               </AppLink>
             </span>
@@ -378,7 +378,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
     >
       <p style={NOTE}>
         {`${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`}{' '}
-        <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} external>
           {entry.name} docs
         </AppLink>
       </p>

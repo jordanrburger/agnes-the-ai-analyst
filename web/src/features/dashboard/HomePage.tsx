@@ -453,6 +453,7 @@ function StartHereArea({
   onTrack?: (text: string) => void
 }) {
   const [adding, setAdding] = useState(false)
+  if (steps.length === 0) return <>{lead}</>
   const tiles: Record<StartStep, ReactNode> = {
     ask: (
       <CtaTile
@@ -695,27 +696,35 @@ export function HomeBlocks({
       recentArtifacts(artifacts.data ?? []).length > 0,
     ),
   }
+  const numbersEntry = features.guidedAdd
+    ? items.find((item) => item.key === 'numbers' && fill.numbers === 'empty')
+    : undefined
   const steps = startSteps({
     features,
     canAsk: !!onAsk,
-    pinned: (pins.data?.pins.length ?? 0) > 0,
+    pinned: (pins.data?.pins.length ?? 0) > 0 || !!numbersEntry,
     meeting: meetingGroup,
     tasks: tasksShown ? tasks : undefined,
   })
   const kept = items.filter((item) => fill[item.key] !== 'empty')
+  const lead = numbersEntry ? [...kept, numbersEntry] : kept
   const settled = items.every((item) => fill[item.key] !== 'pending')
   if (latch === null && settled) setLatch(kept.length <= 1)
   if (latch === true && kept.length > 1) setLatch(false)
   const quiet =
-    !editing && isDefaultLayout(layout) && steps.length > 0 && latch === true && kept.length <= 1
+    !editing &&
+    isDefaultLayout(layout) &&
+    (steps.length > 0 || !!numbersEntry) &&
+    latch === true &&
+    kept.length <= 1
   if (quiet)
     return (
       <StartHereArea
         lead={
-          kept.length > 0 ? (
+          lead.length > 0 ? (
             <LandingArrange
               label="Home sections"
-              items={kept.map((item) => ({ ...item, width: 'full' as const }))}
+              items={lead.map((item) => ({ ...item, width: 'full' as const }))}
               memory="home"
             />
           ) : undefined

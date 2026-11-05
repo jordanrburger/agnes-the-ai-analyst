@@ -2253,6 +2253,16 @@ FIELDS: dict[str, _Field] = {
         "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
+    "features.home_numbers_guided_add": {
+        "label": "Guided number adding on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Keeps Your numbers on Home with nothing pinned, explains in plain words what a person "
+        "can do when there is nothing to pick, and lets them describe a number to track inside the "
+        "Add numbers dialog.",
+        "control": "toggle",
+    },
     "features.home_usage_numbers": {
         "label": "Usage numbers on Home",
         "area": "look",
@@ -5005,6 +5015,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_sharing": {
+        "label": "Shared Areas",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people read the notes others share with them from their repositories, in their own private "
+        "conversations or on their own token. What is shared is marked in each owner's own vault. Needs repository "
+        "hosting. Off by default.",
+        "control": "toggle",
     },
     "features.knowledge_repository_capture": {
         "label": "Notes from repositories",

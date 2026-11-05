@@ -8654,6 +8654,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
             ),
         },
+        "knowledge_repository_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_sharing", False),
+            "hint": (
+                "Let people read the notes others share with them from their Personal Knowledge Repositories, "
+                "only in their own private conversations or on their own token. Sharing is marked in each owner's "
+                "own vault. Needs repository hosting. OFF by default: nothing is shared with anyone."
+            ),
+        },
         "knowledge_repository_capture": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_repository_capture", False),
@@ -8934,6 +8943,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Unset, it follows the new look: whoever sees the new look gets Home. "
                 "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
+            ),
+        },
+        "home_numbers_guided_add": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "hint": (
+                "A guided way to add a number on Home: Your numbers stays visible with nothing "
+                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
+                "asking Agnes to track a number happens inside the dialog. Needs Home on."
             ),
         },
         "home_usage_numbers": {

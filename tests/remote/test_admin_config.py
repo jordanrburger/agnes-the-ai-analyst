@@ -352,6 +352,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_numbers_guided_add": SweptFlag(
+        ("features", "home_numbers_guided_add"),
+        surface_needs_on=("home_dashboard",),
+    ),
     "home_semantic_metric_numbers": SweptFlag(
         ("features", "home_semantic_metric_numbers"),
         surface_needs_on=("home_dashboard", "artifacts"),
@@ -442,6 +446,9 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "otlp_grouped_drain": SweptFlag(("features", "otlp_grouped_drain")),
+    "knowledge_repository_sharing": SweptFlag(
+        ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
+    ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
     ),
