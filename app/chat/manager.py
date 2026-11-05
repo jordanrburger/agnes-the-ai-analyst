@@ -3488,6 +3488,12 @@ class ChatManager:
             session = await asyncio.to_thread(self._repo.get_session, chat_id)
             if session is None:
                 raise SessionNotFound(chat_id)
+            if client_msg_id and (
+                self._already_accepted(chat_id, client_msg_id)
+                or await asyncio.to_thread(self._repo.get_message_by_client_msg_id, chat_id, client_msg_id)
+                is not None
+            ):
+                return None
             live = self._live.get(chat_id)
             if live is not None and live.turn_in_flight:
                 raise ContextClearRefused("turn_running", TURN_RUNNING_MESSAGE)

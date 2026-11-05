@@ -90,6 +90,24 @@ def test_clear_restarts_the_runtime_and_hides_earlier_messages(manager: ChatMana
     asyncio.run(_run())
 
 
+def test_a_repeated_clear_does_not_restart_the_runtime_again(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        with _switch(True):
+            first = await manager.send_user_message(s.id, "/clear", sender_email="u@x", client_msg_id="c1")
+        handle = manager._live[s.id].handle
+        with _switch(True):
+            again = await manager.clear_context(s.id, sender_email="u@x", client_msg_id="c1")
+        assert first is not None and again is None
+        assert manager._live[s.id].handle is handle and not handle.killed
+        attach.cancel()
+
+    asyncio.run(_run())
+
+
 def test_clear_is_ordinary_text_while_the_switch_is_off(manager: ChatManager):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)

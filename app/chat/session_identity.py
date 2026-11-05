@@ -131,7 +131,7 @@ def session_narrows_the_caller(session: Any, owner: dict[str, Any] | None) -> bo
     try:
         from src.repositories import agents_repo
 
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return True
         return not _rides_owner_identity(session, agent, owner)
