@@ -551,3 +551,43 @@ def test_review_page_ships_the_copy_button_only_with_the_flow_on():
     assert 'id="rv-copy-quote"' in on and 'data-comment-flow="1"' in on
     assert 'id="rv-copy-quote"' not in off and "data-comment-flow" not in off
     assert 'id="rv-retarget"' in on and 'id="rv-retarget"' in off
+
+
+def test_copy_button_copies_the_shown_passage_after_the_selection_is_cleared():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage and more' });
+        frameSays({ type: 'pub-select-clear' });
+        nodes['rv-copy-quote'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ copied }));
+        """
+    )
+    assert result == {"copied": ["whole passage and more"]}
+
+
+def test_copy_button_copies_the_shown_passage_not_the_offered_one():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage', text: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        frameSays({ type: 'pub-select', exact: 'second passage', text: 'second passage' });
+        nodes['rv-copy-quote'].fire('click');
+        const shortcut = chord({});
+        await settle();
+        console.log(JSON.stringify({ copied, shortcut: shortcut.prevented }));
+        """
+    )
+    assert result == {"copied": ["first passage", "second passage"], "shortcut": True}
+
+
+def test_closing_the_composer_forgets_the_passage_for_the_shortcut():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage' });
+        nodes['rv-cancel'].fire('click');
+        const evt = chord({});
+        console.log(JSON.stringify({ prevented: evt.prevented, copied }));
+        """
+    )
+    assert result == {"prevented": False, "copied": []}

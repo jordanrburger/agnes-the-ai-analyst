@@ -274,9 +274,10 @@
     return !(page && !page.isCollapsed);
   }
 
-  function copyPassage() {
+  function copyPassage(text) {
     var node = $("rv-copy-quote");
-    copyText(copyable).then(function () {
+    if (!text) { return; }
+    copyText(text).then(function () {
       if (!node) { return; }
       node.classList.add("is-copied");
       window.setTimeout(function () { node.classList.remove("is-copied"); }, 1500);
@@ -1060,6 +1061,7 @@
   function closeComposer() {
     releaseComposer();
     hideRetarget();
+    copyable = "";
     selection = null;
     passageMentions.reset();
     $("rv-comment").value = "";
@@ -1328,10 +1330,14 @@
     if (event && event.key === "Escape") { dismissView(); }
     if (FLOW && event && copyKeyWanted(event)) {
       event.preventDefault();
-      copyPassage();
+      copyPassage(copyable);
     }
   });
-  if ($("rv-copy-quote")) { $("rv-copy-quote").addEventListener("click", copyPassage); }
+  if ($("rv-copy-quote")) {
+    $("rv-copy-quote").addEventListener("click", function () {
+      copyPassage(selection && selection.text);
+    });
+  }
   $("rv-retarget-go").addEventListener("click", function () {
     if (!retarget) { return; }
     fillComposer(retarget);
