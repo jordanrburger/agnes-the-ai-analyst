@@ -82,6 +82,7 @@ class ChatPageData(BaseModel):
     pin_to_home: bool
     voice: VoiceState
     stream_block_sealing: bool
+    agent_panel: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -174,6 +175,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         web_journey_metrics_enabled,
     )
     from app.switches import switch_value
+    from app.web.chrome_state import agent_panel_nav_enabled
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {
@@ -185,6 +187,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "pin_to_home": chat_pin_to_home_enabled(request) and not _is_view_as(user),
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
+        "agent_panel": agent_panel_nav_enabled(),
     }
 
 
