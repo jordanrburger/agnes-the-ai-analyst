@@ -62,7 +62,12 @@ def test_a_symlink_in_a_skill_is_never_followed(tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("private", encoding="utf-8")
     (market / "plugins" / "data" / "skills" / "query" / "leak.txt").symlink_to(secret)
+    outside = tmp_path / "outside"
+    (outside / "elsewhere").mkdir(parents=True)
+    (outside / "elsewhere" / "SKILL.md").write_text("outside", encoding="utf-8")
+    (market / "plugins" / "data" / "skills" / "elsewhere").symlink_to(outside / "elsewhere")
     sync_skills(market, library)
+    assert not (library / "elsewhere").exists()
     assert (library / "query" / "SKILL.md").exists()
     assert not (library / "query" / "leak.txt").exists()
 

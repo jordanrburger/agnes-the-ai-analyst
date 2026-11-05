@@ -34,9 +34,10 @@ def _digest(folder: Path) -> str:
 
 
 def _wanted(marketplace: Path) -> dict[str, Path]:
+    root = marketplace.resolve()
     owners: dict[str, list[Path]] = {}
     for skill_file in sorted(marketplace.glob("plugins/*/skills/*/SKILL.md")):
-        if not skill_file.is_symlink() and not skill_file.parent.is_symlink():
+        if skill_file.resolve().is_relative_to(root):
             owners.setdefault(skill_file.parent.name, []).append(skill_file.parent)
     return {
         (name if len(folders) == 1 else f"{name}-{folder.parent.parent.name}"): folder
