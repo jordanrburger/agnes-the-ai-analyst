@@ -998,8 +998,7 @@ def _row_search_text(c: dict) -> str:
 #: `query`/`filters`/`sort`/`in_stack` predicates below read the identical
 #: fields the structured blocks and the template already agree on, rather
 #: than a second, possibly-drifting reading of "is this row a member".
-def _row_matches_text(c: dict, text: str) -> bool:
-    terms = _fold_text(text or "").split()
+def _row_matches_text(c: dict, terms: list[str]) -> bool:
     if not terms:
         return True
     haystack = _fold_text(_row_search_text(c))
@@ -2998,10 +2997,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # not only on the flat top-level `rows` — because the spec's own JSON
     # response has no top-level `rows` key at all; the sections are the
     # payload a `--tab`/`--filter`-scoped caller actually reads.
+    _query_terms = _fold_text(query.query or "").split()
     _authorized = [
         c
         for c in items
-        if _row_matches_text(c, query.query)
+        if _row_matches_text(c, _query_terms)
         and (not query.in_stack or c.get("stack_state") == "in_stack")
         and all(_row_matches_filter(c, tok) for tok in query.filters)
     ]
