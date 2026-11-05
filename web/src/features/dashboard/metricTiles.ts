@@ -38,3 +38,9 @@ export const METRIC_UNAVAILABLE: Record<string, { title: string; message: string
     message: 'An admin turned metrics on Home off on this instance.',
   },
 }
+
+export const briefReason = (reason: string) =>
+  reason.replace(
+    /, so (?:it can[’']t be (?:a|one) number|there[’']s no current number)[^.]*\./u,
+    '.',
+  )

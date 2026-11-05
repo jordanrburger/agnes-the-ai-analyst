@@ -181,6 +181,7 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       space_reader_enabled: z.boolean().optional(),
+      confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),

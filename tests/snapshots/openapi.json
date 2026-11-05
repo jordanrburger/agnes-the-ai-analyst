@@ -10423,6 +10423,51 @@
         "title": "ArtifactBackingAccount",
         "type": "object"
       },
+      "ArtifactBestSection": {
+        "description": "The section of the current document, or of one of its Pages, that best matches a semantic search.",
+        "properties": {
+          "heading": {
+            "description": "Heading path of the section, levels joined by ' > '; empty before the first heading.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
+            "title": "Page Id"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of that Page; null for the home document.",
+            "title": "Page Title"
+          },
+          "snippet": {
+            "description": "The start of the section's text, plain text.",
+            "title": "Snippet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "heading",
+          "snippet"
+        ],
+        "title": "ArtifactBestSection",
+        "type": "object"
+      },
       "ArtifactByShareResponse": {
         "properties": {
           "head_version": {
@@ -10892,6 +10937,43 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
           "mentions": {
             "anyOf": [
               {
@@ -11023,6 +11105,54 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "imported_status_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Status By Name"
+          },
           "kind": {
             "anyOf": [
               {
@@ -11069,6 +11199,28 @@
               }
             ],
             "title": "Origin"
+          },
+          "page_canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Canonical Id"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "replies": {
             "anyOf": [
@@ -11228,6 +11380,34 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Page links in the text with what each resolves to; absent when the text links to no page.",
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+            "title": "Links Omitted"
           },
           "next_offset": {
             "anyOf": [
@@ -11605,6 +11785,19 @@
               }
             ],
             "title": "Password"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.",
+            "title": "Properties"
           },
           "queries": {
             "anyOf": [
@@ -12317,6 +12510,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -12327,6 +12536,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -12482,6 +12707,19 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -12492,6 +12730,22 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
           },
           "meta_url": {
             "anyOf": [
@@ -12514,6 +12768,50 @@
               }
             ],
             "title": "Next Version"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_user_id": {
             "anyOf": [
@@ -12973,6 +13271,24 @@
         "title": "ArtifactFacetLabel",
         "type": "object"
       },
+      "ArtifactFacetOrigin": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "count"
+        ],
+        "title": "ArtifactFacetOrigin",
+        "type": "object"
+      },
       "ArtifactFacetOwner": {
         "properties": {
           "count": {
@@ -13070,6 +13386,21 @@
             ],
             "description": "The caller's private labels over the filtered rows; null for an agent credential.",
             "title": "My Labels"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactFacetOrigin"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows per origin, ignoring the origin filter; absent while confluence_import is off.",
+            "title": "Origins"
           },
           "owners": {
             "items": {
@@ -13383,6 +13714,93 @@
         "title": "ArtifactHeadSystem",
         "type": "object"
       },
+      "ArtifactImportAccepted": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "import_state": {
+            "enum": [
+              "importing",
+              "failed",
+              "complete"
+            ],
+            "title": "Import State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "import_state"
+        ],
+        "title": "ArtifactImportAccepted",
+        "type": "object"
+      },
+      "ArtifactImportStatus": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "import_state": {
+            "enum": [
+              "importing",
+              "failed",
+              "complete"
+            ],
+            "title": "Import State",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "progress": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Progress",
+            "type": "object"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "import_state"
+        ],
+        "title": "ArtifactImportStatus",
+        "type": "object"
+      },
       "ArtifactKnowledgeArtifact": {
         "properties": {
           "content_system_ref": {
@@ -13661,6 +14079,17 @@
             ],
             "title": "Origin"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "quote": {
             "anyOf": [
               {
@@ -13817,6 +14246,17 @@
               }
             ],
             "title": "Outcome"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "statement": {
             "anyOf": [
@@ -14032,6 +14472,22 @@
       },
       "ArtifactKnowledgePage": {
         "properties": {
+          "backlink_count": {
+            "default": 0,
+            "title": "Backlink Count",
+            "type": "integer"
+          },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
           "cli": {
             "title": "Cli",
             "type": "string"
@@ -14050,6 +14506,28 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "mcp": {
             "title": "Mcp",
@@ -14075,6 +14553,17 @@
             "title": "Source Type",
             "type": "string"
           },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -14091,6 +14580,11 @@
       },
       "ArtifactKnowledgePages": {
         "properties": {
+          "backlinks_complete": {
+            "default": true,
+            "title": "Backlinks Complete",
+            "type": "boolean"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/ArtifactKnowledgePage"
@@ -14660,6 +15154,17 @@
             "description": "Every normalized topic of the head version's keywords, stoplist removed, no limit.",
             "title": "All Topics"
           },
+          "best_section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactBestSection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With a search term and semantic search on: the section of the current document that matched best."
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -14885,6 +15390,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -14895,6 +15416,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -15076,6 +15613,19 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -15086,6 +15636,22 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
           },
           "meta_url": {
             "anyOf": [
@@ -15166,6 +15732,50 @@
               }
             ],
             "title": "Opens Unique"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_email": {
             "anyOf": [
@@ -15533,6 +16143,46 @@
             "title": "Offset",
             "type": "integer"
           },
+          "partial": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with search_mode set: true when the search deadline skipped or cut a stage (the meaning ranking, re-ranking or the match snippets), so the results are complete but carry less ranking or fewer snippets.",
+            "title": "Partial"
+          },
+          "reranked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with search_mode semantic: true when the re-ranking model reordered the best results, false when it is not configured, failed or ran out of time and the results keep the order of the meaning and word ranking combined.",
+            "title": "Reranked"
+          },
+          "search_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "semantic",
+                  "degraded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with better search on and a search term ranked by relevance: semantic when the results were ranked by meaning, degraded when the instance fell back to word matching.",
+            "title": "Search Mode"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -15779,6 +16429,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -15789,6 +16455,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -15908,6 +16590,19 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -15918,6 +16613,22 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
           },
           "meta_url": {
             "anyOf": [
@@ -15940,6 +16651,50 @@
               }
             ],
             "title": "Next Version"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_user_id": {
             "anyOf": [
@@ -16292,6 +17047,11 @@
             "title": "Chat Switch",
             "type": "boolean"
           },
+          "confluence_import_enabled": {
+            "default": false,
+            "title": "Confluence Import Enabled",
+            "type": "boolean"
+          },
           "data_panel": {
             "anyOf": [
               {
@@ -16351,6 +17111,11 @@
             ],
             "description": "The design system the head version was written with; null when it has none."
           },
+          "imported_first": {
+            "default": false,
+            "title": "Imported First",
+            "type": "boolean"
+          },
           "is_owner": {
             "title": "Is Owner",
             "type": "boolean"
@@ -16399,6 +17164,17 @@
             "title": "Owner Label",
             "type": "string"
           },
+          "page_edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactEditEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The edit entry of the Page named by the page query parameter; null when it cannot be edited."
+          },
           "public_links": {
             "title": "Public Links",
             "type": "boolean"
@@ -16424,6 +17200,11 @@
             ],
             "description": "Editors only: the reminder agent's slug.",
             "title": "Remind Agent Ref"
+          },
+          "settings_redesign_enabled": {
+            "default": false,
+            "title": "Settings Redesign Enabled",
+            "type": "boolean"
           },
           "shared_groups": {
             "items": {
@@ -16477,6 +17258,52 @@
           "reach"
         ],
         "title": "ArtifactPageContext",
+        "type": "object"
+      },
+      "ArtifactPageLink": {
+        "properties": {
+          "resolved_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Page Id"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "trashed",
+              "unpublished",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "title": "ArtifactPageLink",
         "type": "object"
       },
       "ArtifactPeopleSearchResponse": {
@@ -18127,6 +18954,43 @@
             ],
             "title": "Html Sha256"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
           "keywords": {
             "anyOf": [
               {
@@ -18155,6 +19019,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "queries_hash": {
             "anyOf": [
@@ -18300,7 +19169,7 @@
         "type": "object"
       },
       "ArtifactVersionPublished": {
-        "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.",
+        "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.\n\n``head_version`` is the version readers see now and ``head_pinned`` says\nwhether the head is pinned, in which case it is not the new version.",
         "properties": {
           "actions": {
             "anyOf": [
@@ -18531,6 +19400,22 @@
             ],
             "title": "Finalized At"
           },
+          "head_pinned": {
+            "default": false,
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
           "html_bytes": {
             "anyOf": [
               {
@@ -18563,6 +19448,43 @@
               }
             ],
             "title": "Html Sha256"
+          },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
           },
           "keywords": {
             "anyOf": [
@@ -18603,6 +19525,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "queries_hash": {
             "anyOf": [
@@ -18850,6 +19777,213 @@
           "group"
         ],
         "title": "ArtifactViewerAuthors",
+        "type": "object"
+      },
+      "ArtifactVisit": {
+        "description": "One measured document load. ``utm`` holds the short\nnames (``source``, ``medium``, ``campaign``, ``term``, ``content``) that\nthe link carried; ``scroll_mode`` ``none`` means scroll was not measurable.",
+        "properties": {
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "interacted": {
+            "title": "Interacted",
+            "type": "boolean"
+          },
+          "last_report_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Last Report At"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "reader": {
+            "$ref": "#/components/schemas/ArtifactVisitReader"
+          },
+          "scroll_max_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Max Pct"
+          },
+          "scroll_mode": {
+            "enum": [
+              "document",
+              "element",
+              "none"
+            ],
+            "title": "Scroll Mode",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Started At"
+          },
+          "utm": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Utm",
+            "type": "object"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "utm",
+          "active_seconds",
+          "scroll_mode",
+          "interacted",
+          "started_at",
+          "last_report_at",
+          "reader"
+        ],
+        "title": "ArtifactVisit",
+        "type": "object"
+      },
+      "ArtifactVisitReader": {
+        "description": "Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "anonymous"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ArtifactVisitReader",
+        "type": "object"
+      },
+      "ArtifactVisitsResponse": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "visits": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactVisit"
+            },
+            "title": "Visits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "visits",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ArtifactVisitsResponse",
         "type": "object"
       },
       "ArtifactWatch": {
@@ -19309,6 +20443,11 @@
             "title": "Apps",
             "type": "boolean"
           },
+          "confluence_import_enabled": {
+            "default": false,
+            "title": "Confluence Import Enabled",
+            "type": "boolean"
+          },
           "default_visibility": {
             "enum": [
               "instance",
@@ -19453,6 +20592,200 @@
           "message"
         ],
         "title": "AskOut",
+        "type": "object"
+      },
+      "AssetItem": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "delete_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete After"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "marker": {
+            "title": "Marker",
+            "type": "string"
+          },
+          "media_class": {
+            "enum": [
+              "image",
+              "video",
+              "audio",
+              "file"
+            ],
+            "title": "Media Class",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "references": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "References"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "ready",
+              "deleting"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "unused_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unused Since"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "sha256",
+          "marker",
+          "size",
+          "media_type",
+          "media_class",
+          "state"
+        ],
+        "title": "AssetItem",
+        "type": "object"
+      },
+      "AssetList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AssetItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AssetUsage"
+          }
+        },
+        "required": [
+          "data",
+          "usage"
+        ],
+        "title": "AssetList",
+        "type": "object"
+      },
+      "AssetUsage": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_count": {
+            "title": "Max Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "bytes",
+          "max_count",
+          "max_bytes"
+        ],
+        "title": "AssetUsage",
         "type": "object"
       },
       "AssignIdentityRequest": {
@@ -20508,6 +21841,54 @@
           "estimated_usd"
         ],
         "title": "BackfillEstimate",
+        "type": "object"
+      },
+      "Backlink": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page_id",
+          "canonical_id",
+          "kind",
+          "title",
+          "revision"
+        ],
+        "title": "Backlink",
         "type": "object"
       },
       "BalanceCheck": {
@@ -42049,6 +43430,18 @@
             "title": "Outcome",
             "type": "string"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page it is about: 'home' or a page id. With a version and no page it is the home page; with neither it stays about the whole artifact.",
+            "title": "Page Id"
+          },
           "rationale": {
             "default": "",
             "description": "Markdown: why.",
@@ -42989,6 +44382,17 @@
               }
             ],
             "title": "Outcome"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "rationale": {
             "anyOf": [
@@ -45644,6 +47048,45 @@
           "headings"
         ],
         "title": "DocumentationPage",
+        "type": "object"
+      },
+      "DraftPage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "planned_page_id": {
+            "title": "Planned Page Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "position",
+          "updated_at",
+          "planned_page_id",
+          "revision"
+        ],
+        "title": "DraftPage",
         "type": "object"
       },
       "DrafterAccessPackage": {
@@ -59344,6 +60787,26 @@
         "title": "InitialWorkspaceSummary",
         "type": "object"
       },
+      "InitiatingPage": {
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "working_copy_id": {
+            "maxLength": 200,
+            "title": "Working Copy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "working_copy_id",
+          "revision"
+        ],
+        "title": "InitiatingPage",
+        "type": "object"
+      },
       "InnerDetailResponse": {
         "properties": {
           "body": {
@@ -70458,6 +71921,125 @@
           "slots"
         ],
         "title": "McpTurnResponse",
+        "type": "object"
+      },
+      "MediaConvert": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "base_version",
+          "idempotency_key"
+        ],
+        "title": "MediaConvert",
+        "type": "object"
+      },
+      "MediaConverted": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "converted": {
+            "title": "Converted",
+            "type": "integer"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "inline_bytes_removed": {
+            "title": "Inline Bytes Removed",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped",
+            "type": "object"
+          },
+          "uploaded": {
+            "title": "Uploaded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "converted",
+          "uploaded",
+          "skipped",
+          "inline_bytes_removed",
+          "head_pinned",
+          "replayed"
+        ],
+        "title": "MediaConverted",
         "type": "object"
       },
       "MediaUpload": {
@@ -82211,6 +83793,88 @@
         "title": "OutcomeCount",
         "type": "object"
       },
+      "OutgoingLink": {
+        "properties": {
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "trashed",
+              "unresolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target",
+          "state"
+        ],
+        "title": "OutgoingLink",
+        "type": "object"
+      },
       "OutlineBlock": {
         "properties": {
           "label": {
@@ -83336,9 +85000,61 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links Omitted"
           },
           "next_offset": {
             "anyOf": [
@@ -83358,6 +85074,11 @@
           "page_id": {
             "title": "Page Id",
             "type": "string"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "reader_url": {
             "anyOf": [
@@ -83433,6 +85154,21 @@
             ],
             "title": "Html"
           },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
           "markdown": {
             "anyOf": [
               {
@@ -83457,6 +85193,42 @@
             ],
             "title": "Markdown Source"
           },
+          "parent_page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Page Id"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Properties"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
           "title": {
             "maxLength": 500,
             "minLength": 1,
@@ -83468,6 +85240,24 @@
           "title"
         ],
         "title": "PageCreate",
+        "type": "object"
+      },
+      "PageError": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "PageError",
         "type": "object"
       },
       "PageInfo": {
@@ -83499,6 +85289,52 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Created At"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Updated At"
+          },
+          "head_pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Pinned"
+          },
           "head_version": {
             "anyOf": [
               {
@@ -83514,6 +85350,40 @@
             "title": "Id",
             "type": "string"
           },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Edited At"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -83525,10 +85395,61 @@
             ],
             "title": "Latest Version"
           },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Updated At"
+          },
+          "parent_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Page Id"
+          },
           "position": {
             "default": 0,
             "title": "Position",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
           },
           "reader_url": {
             "anyOf": [
@@ -83549,6 +85470,28 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
           },
           "title": {
             "title": "Title",
@@ -83575,6 +85518,95 @@
         "title": "PageItem",
         "type": "object"
       },
+      "PageLinks": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "backlinks": {
+            "items": {
+              "$ref": "#/components/schemas/Backlink"
+            },
+            "title": "Backlinks",
+            "type": "array"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "indexing": {
+            "title": "Indexing",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outgoing": {
+            "items": {
+              "$ref": "#/components/schemas/OutgoingLink"
+            },
+            "title": "Outgoing",
+            "type": "array"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "links",
+                  "budget"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncation"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "complete",
+          "indexing",
+          "truncated",
+          "outgoing",
+          "backlinks"
+        ],
+        "title": "PageLinks",
+        "type": "object"
+      },
       "PageList": {
         "properties": {
           "data": {
@@ -83589,6 +85621,132 @@
           "data"
         ],
         "title": "PageList",
+        "type": "object"
+      },
+      "PageMove": {
+        "properties": {
+          "parent_page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "required": [
+          "parent_page_id"
+        ],
+        "title": "PageMove",
+        "type": "object"
+      },
+      "PageOutline": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "parser_version": {
+            "title": "Parser Version",
+            "type": "integer"
+          },
+          "section_count": {
+            "title": "Section Count",
+            "type": "integer"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionEntry"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "no_source",
+              "too_many"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "version",
+          "head_pinned",
+          "status",
+          "parser_version",
+          "section_count",
+          "sections"
+        ],
+        "title": "PageOutline",
         "type": "object"
       },
       "PagePublish": {
@@ -83609,6 +85767,21 @@
               }
             ],
             "title": "Html"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
           },
           "markdown": {
             "anyOf": [
@@ -83645,6 +85818,30 @@
             ],
             "title": "Note"
           },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Properties"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
           "title": {
             "anyOf": [
               {
@@ -83663,6 +85860,56 @@
           "base_version"
         ],
         "title": "PagePublish",
+        "type": "object"
+      },
+      "PagePublishOutcome": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "published",
+              "reconciled",
+              "failed",
+              "blocked"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyPageReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unpublished_changes": {
+            "description": "True when the page has saved text that is not in its published version; the next publish of that page publishes it.",
+            "title": "Unpublished Changes",
+            "type": "boolean"
+          },
+          "working_copy_id": {
+            "title": "Working Copy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "working_copy_id",
+          "outcome",
+          "unpublished_changes"
+        ],
+        "title": "PagePublishOutcome",
         "type": "object"
       },
       "PageVersion": {
@@ -83701,6 +85948,47 @@
             ],
             "title": "Finalized At"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
           "note": {
             "anyOf": [
               {
@@ -83715,6 +86003,11 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
           },
           "reader_url": {
             "anyOf": [
@@ -83735,6 +86028,28 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
           },
           "title": {
             "title": "Title",
@@ -97935,6 +100250,33 @@
         "title": "ScreenRequest",
         "type": "object"
       },
+      "SearchKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SearchKeyBody",
+        "type": "object"
+      },
+      "SearchKeyStatus": {
+        "description": "Whether the search models' API key is stored. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "SearchKeyStatus",
+        "type": "object"
+      },
       "SeatCallBody": {
         "properties": {
           "arguments": {
@@ -98272,6 +100614,358 @@
           }
         },
         "title": "SecretsRequest",
+        "type": "object"
+      },
+      "SectionContent": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "parser_version": {
+            "title": "Parser Version",
+            "type": "integer"
+          },
+          "section": {
+            "$ref": "#/components/schemas/SectionEntry"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "no_source",
+              "too_many"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "version",
+          "head_pinned",
+          "status",
+          "parser_version",
+          "section",
+          "total_chars",
+          "offset",
+          "truncated",
+          "content"
+        ],
+        "title": "SectionContent",
+        "type": "object"
+      },
+      "SectionEntry": {
+        "properties": {
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "heading": {
+            "title": "Heading",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "level",
+          "heading",
+          "start",
+          "end",
+          "size",
+          "sha256",
+          "content_sha256"
+        ],
+        "title": "SectionEntry",
+        "type": "object"
+      },
+      "SectionReplace": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "expected_sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Expected Sha256",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "markdown": {
+            "minLength": 1,
+            "title": "Markdown",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "expected_sha256",
+          "markdown",
+          "base_version",
+          "idempotency_key"
+        ],
+        "title": "SectionReplace",
+        "type": "object"
+      },
+      "SectionReplaced": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SectionEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "revision",
+          "published_version",
+          "title",
+          "head_pinned",
+          "replayed"
+        ],
+        "title": "SectionReplaced",
         "type": "object"
       },
       "SelfAuditResponse": {
@@ -110499,6 +113193,12 @@
       },
       "SpaceItem": {
         "properties": {
+          "can_edit": {
+            "default": false,
+            "description": "True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
           "group_label": {
             "anyOf": [
               {
@@ -125307,6 +128007,19 @@
             ],
             "title": "Note"
           },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch.",
+            "title": "Properties"
+          },
           "queries": {
             "anyOf": [
               {
@@ -130234,6 +132947,24 @@
         "title": "WorkingCopiesResponse",
         "type": "object"
       },
+      "WorkingCopyBlocked": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WorkingCopyBlocked",
+        "type": "object"
+      },
       "WorkingCopyCreate": {
         "properties": {
           "artifact_id": {
@@ -130263,6 +132994,32 @@
               }
             ],
             "title": "Mode"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.",
+            "title": "Page Id"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Add a draft page to this new document, which is not published yet. Takes only title; the page starts as a heading with that title.",
+            "title": "Parent Working Copy Id"
           },
           "title": {
             "anyOf": [
@@ -130304,10 +133061,29 @@
             ],
             "title": "Base Version"
           },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyBlocked"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "draft_pages": {
+            "description": "The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/DraftPage"
+            },
+            "title": "Draft Pages",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -130325,11 +133101,71 @@
             "title": "Mode",
             "type": "string"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the new document this draft page belongs to; null when this is not a draft page.",
+            "title": "Parent Title"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
           "pinned": {
             "default": false,
             "description": "True when the artifact's link serves a pinned version, so the text was taken from the newest live one.",
             "title": "Pinned",
             "type": "boolean"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [
@@ -130403,10 +133239,29 @@
             ],
             "title": "Base Version"
           },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyBlocked"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "draft_pages": {
+            "description": "The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/DraftPage"
+            },
+            "title": "Draft Pages",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -130423,6 +133278,66 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the new document this draft page belongs to; null when this is not a draft page.",
+            "title": "Parent Title"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [
@@ -130472,6 +133387,73 @@
         "title": "WorkingCopyOut",
         "type": "object"
       },
+      "WorkingCopyPageReceipt": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "pinned"
+        ],
+        "title": "WorkingCopyPageReceipt",
+        "type": "object"
+      },
       "WorkingCopyPreview": {
         "properties": {
           "revision": {
@@ -130506,6 +133488,17 @@
       },
       "WorkingCopyPublish": {
         "properties": {
+          "initiating_page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitiatingPage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft page the person published from and the revision they see; 409 stale_revision if it was saved since."
+          },
           "keywords": {
             "anyOf": [
               {
@@ -130566,6 +133559,35 @@
             ],
             "title": "Head Version"
           },
+          "home": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyPageReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page that was published; null when the home page (the artifact) was.",
+            "title": "Page Id"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PagePublishOutcome"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
           "pinned": {
             "title": "Pinned",
             "type": "boolean"
@@ -130580,6 +133602,16 @@
               }
             ],
             "title": "Share Id"
+          },
+          "status": {
+            "default": "complete",
+            "description": "complete: the document and every draft page are live. partial: the document is live and some pages are not; see pages.",
+            "enum": [
+              "complete",
+              "partial"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "url": {
             "anyOf": [
@@ -130691,6 +133723,54 @@
             "title": "Mode",
             "type": "string"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
+          },
           "published_revision": {
             "anyOf": [
               {
@@ -130757,6 +133837,18 @@
             ],
             "title": "Artifact Id"
           },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the artifact the draft belongs to; null for an unpublished document or when access was lost.",
+            "title": "Artifact Title"
+          },
           "base_version": {
             "anyOf": [
               {
@@ -130784,6 +133876,73 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "pending_pages": {
+            "default": 0,
+            "description": "How many draft pages of this document are not published yet.",
+            "title": "Pending Pages",
+            "type": "integer"
+          },
+          "pending_pages_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest draft page of this document was saved.",
+            "title": "Pending Pages Updated At"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [
@@ -131194,6 +134353,18 @@
             "description": "People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
             "title": "Mentions"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page it is about: 'home' or a page id; omit for the home page. `version` then means a revision of that page.",
+            "title": "Page Id"
+          },
           "selector": {
             "anyOf": [
               {
@@ -131281,6 +134452,51 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "imported_recorder_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Recorder Name"
+          },
           "outcome": {
             "enum": [
               "accepted",
@@ -131289,6 +134505,28 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "page_canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Canonical Id"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "rationale": {
             "title": "Rationale",
@@ -154220,7 +157458,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -154441,6 +157679,173 @@
         "summary": "Run Session Processor",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/search/api-key": {
+      "delete": {
+        "description": "Clear the search models' API key; the models are then called without one.",
+        "operationId": "clear_search_key_api_admin_search_api_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Search Key",
+        "tags": [
+          "admin-search"
+        ]
+      },
+      "get": {
+        "description": "Whether the API key sent to the search embedding and re-ranking models is stored. Never the value.",
+        "operationId": "get_search_key_status_api_admin_search_api_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Search Key Status",
+        "tags": [
+          "admin-search"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the search models' API key in the vault. Write-only; the next call sends it.",
+        "operationId": "set_search_key_api_admin_search_api_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Search Key",
+        "tags": [
+          "admin-search"
         ]
       }
     },
@@ -173185,7 +176590,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -173325,6 +176730,22 @@
                 }
               ],
               "title": "Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
             }
           },
           {
@@ -173932,7 +177353,7 @@
     },
     "/api/artifacts/facets": {
       "get": {
-        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list.",
+        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list. ``origins`` counts each origin over the same\nrows except that it ignores ``origin``; it is absent while the\n``confluence_import`` switch is off.",
         "operationId": "list_facets_api_artifacts_facets_get",
         "parameters": [
           {
@@ -174059,6 +177480,22 @@
           },
           {
             "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
+            }
+          },
+          {
+            "in": "query",
             "name": "made_by_agents",
             "required": false,
             "schema": {
@@ -174159,6 +177596,149 @@
           }
         },
         "summary": "List Facets",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/imports": {
+      "post": {
+        "description": "Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.\n\nThe request body is the ZIP itself (`application/zip`), streamed and capped by\n`artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the\nimport then runs in the background and the new artifact stays invisible until it completes. Answers `202`\nwith the new artifact id, or `200` when this person already imported the identical file. A different file\ncarrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which\nneeds an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a\ntime (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "import_artifact_api_artifacts_imports_post",
+        "parameters": [
+          {
+            "description": "Import again even if this export was imported before.",
+            "in": "query",
+            "name": "as_copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Import again even if this export was imported before.",
+              "title": "As Copy",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactImportAccepted"
+                }
+              }
+            },
+            "description": "The same archive was already imported by this person."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactImportAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/imports/{artifact_id}": {
+      "get": {
+        "description": "State, progress and report of an import the caller started.\n\n`import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was\nnot carried over (unresolved queries, detached design or content systems, dropped references, links to the\nsource instance). Only the person who started the import can read it; for anyone else this is `404`.",
+        "operationId": "get_import_status_api_artifacts_imports__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactImportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Import Status",
         "tags": [
           "artifacts"
         ]
@@ -176295,7 +179875,7 @@
     },
     "/api/artifacts/{artifact_id}/archive": {
       "get": {
-        "description": "Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`\nand one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.\nScope `history` (default) carries every retained revision, every page (trashed ones too), all comments,\nreplies and form responses, decisions, related links, the cover and the settings; scope `current` only the\nrevision each page displays, with all comments and decisions.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "description": "Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`\nand one Markdown file per page) plus the byte-exact history under `.agnes/` that another instance imports.\nScope `history` (default) carries every retained revision, every page (trashed ones too), all comments,\nreplies and form responses, decisions, related links, the cover and the settings; scope `current` only the\nrevision each page displays, with all comments and decisions.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "export_artifact_api_artifacts__artifact_id__archive_get",
         "parameters": [
           {
@@ -176448,6 +180028,407 @@
           }
         },
         "summary": "Get Artifact Ask Context",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/assets": {
+      "get": {
+        "description": "List the artifact's stored assets with the artifact's asset usage and limits.\n\nEditor access or an agent content grant. Continue with `after` set to `next_after`.",
+        "operationId": "list_assets_api_artifacts__artifact_id__assets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Assets",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Store an image, video, audio clip or file as an immutable asset of the artifact.\n\nThe request body is the raw file, streamed and capped by `artifacts.limits.max_asset_bytes`; an optional\n`X-Filename` header (percent-encoded UTF-8) is kept as a label only. The type is decided by the server from the bytes: PNG, JPEG,\nGIF and WebP images, MP4 and WebM video, MP3 and Ogg audio; everything else (SVG, HTML and PDF included)\nis stored as an opaque `file`. The asset is named by the SHA-256 of its bytes, so sending the same bytes\nagain answers `200` with the existing asset. Editor access or an agent content grant; the artifact's\nassets are capped in count and in total size. `409 upload_in_progress` or `409 asset_deleting` mean retry\nthe same upload shortly; `429 too_many_uploads` means the server is busy. An uploaded asset that no page\nuses is kept for `artifacts.limits.asset_delete_grace_days` after its last use and then deleted. Answers\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "upload_asset_api_artifacts__artifact_id__assets_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetItem"
+                }
+              }
+            },
+            "description": "The same bytes were already stored."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Asset",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/assets/{sha256}": {
+      "delete": {
+        "description": "Mark an asset that no page uses as unused now, so it is deleted after `artifacts.limits.asset_delete_grace_days`.\n\nEditor access or an agent content grant. An asset a page still uses answers `409 asset_in_use`. Repeating\nthe call is safe and restarts the grace period; `GET` the asset to see when it is deleted.",
+        "operationId": "delete_asset_api_artifacts__artifact_id__assets__sha256__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Asset",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Show one stored asset: its type, size, label, the marker to write into a page and when it is deleted if unused.\n\nEditor access or an agent content grant.",
+        "operationId": "show_asset_api_artifacts__artifact_id__assets__sha256__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Asset",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/assets/{sha256}/preview": {
+      "get": {
+        "description": "Stream a ready asset to an editor's own page, so the editor can show it before it is published.\n\nEditor access or an agent content grant, the signed-in session of the main origin. Served with the\nlocked-down asset headers, single `Range` requests and `ETag`, from the stored bytes only; a type that is\nnot an inline image, video or audio clip is sent as an attachment. Anyone else, an unknown hash and an\nasset that is still being uploaded get the same empty `404`. Never recorded as a read, and the link is\nnever part of the stored document: the page keeps `agnes-asset:<sha256>`.",
+        "operationId": "preview_asset_api_artifacts__artifact_id__assets__sha256__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The stored bytes."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "No such asset, or the caller may not edit the artifact."
+          },
+          "416": {
+            "description": "The range is outside the file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Asset",
         "tags": [
           "artifacts"
         ]
@@ -176619,7 +180600,7 @@
     },
     "/api/artifacts/{artifact_id}/comments": {
       "get": {
-        "description": "The threads the caller may see (all of them, or only their own while\ncomments are not visible to everyone \u2014 ``scope``), per-status\n``counts``, and ``may_comment``.",
+        "description": "The threads of one page the caller may see (all of them, or only their\nown while comments are not visible to everyone \u2014 ``scope``), per-status\n``counts`` for that page, and ``may_comment``. ``page_id`` omitted means\nthe home page.",
         "operationId": "list_comments_api_artifacts__artifact_id__comments_get",
         "parameters": [
           {
@@ -176706,6 +180687,36 @@
                 }
               ],
               "title": "Origin"
+            }
+          },
+          {
+            "description": "The page; the home page when omitted.",
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page; the home page when omitted.",
+              "title": "Page Id"
+            }
+          },
+          {
+            "description": "Every page the caller may open instead of one.",
+            "in": "query",
+            "name": "all_pages",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Every page the caller may open instead of one.",
+              "title": "All Pages",
+              "type": "boolean"
             }
           },
           {
@@ -178878,6 +182889,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -179339,6 +183367,336 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": {
+      "post": {
+        "description": "Move the inline base64 images and media of one page into stored assets and publish one new revision.\n\nEditor access or an agent content grant. `base_version` must be the newest revision of the page\n(`409 base_not_head` otherwise). Only PNG, JPEG, GIF and WebP images, MP4 and WebM video and MP3 and Ogg\naudio in `img`, `video`, `audio` and `source` attributes and Markdown images are converted; everything\nelse stays inline and is counted in `skipped`. The conversion is all or nothing: a page with more than\n`artifacts.limits.max_media_conversions_per_call` media, or whose result would pass the asset limits, is\nrefused before anything is uploaded. Nothing to convert answers `200` with `published_version: null`.\nRetrying the same `idempotency_key` returns the original counts. Answers `404\nartifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "convert_media_api_artifacts__artifact_id__pages__page_id__convert_media_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaConvert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaConverted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Convert Media",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/links": {
+      "get": {
+        "operationId": "page_links_api_artifacts__artifact_id__pages__page_id__links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageLinks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/move": {
+      "post": {
+        "operationId": "move_page_api_artifacts__artifact_id__pages__page_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/outline": {
+      "get": {
+        "operationId": "page_outline_api_artifacts__artifact_id__pages__page_id__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Outline",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": {
       "post": {
         "operationId": "restore_page_api_artifacts__artifact_id__pages__page_id__restore_post",
@@ -179400,6 +183758,219 @@
           }
         },
         "summary": "Restore Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": {
+      "get": {
+        "operationId": "read_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "section_id",
+            "required": true,
+            "schema": {
+              "title": "Section Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40000,
+              "maximum": 200000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Section",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "replace_section_api_artifacts__artifact_id__pages__page_id__sections__section_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "section_id",
+            "required": true,
+            "schema": {
+              "title": "Section Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectionReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionReplaced"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Section",
         "tags": [
           "artifacts"
         ]
@@ -181468,6 +186039,105 @@
           }
         },
         "summary": "Set Visibility",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/visits": {
+      "get": {
+        "description": "Manage-only: measured visits, newest first.\n\nVisits with no trusted input (a link scanner, an unattended tab) are left\nout unless ``include_uninteracted`` is true; ``total`` counts the same set.",
+        "operationId": "get_visits_api_artifacts__artifact_id__visits_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_uninteracted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Uninteracted",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVisitsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Visits",
         "tags": [
           "artifacts"
         ]

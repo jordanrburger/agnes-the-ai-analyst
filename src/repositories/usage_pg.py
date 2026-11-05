@@ -941,8 +941,8 @@ class UsagePgRepository:
             with self._engine.connect() as conn:
                 with bounded_statements(timeout_ms):
                     conn.begin()
-                result = conn.execute(statement, params, execution_options={"stream_results": True})
-                batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+                    result = conn.execute(statement, params, execution_options={"stream_results": True})
+                    batch = result.fetchmany(_EXPORT_FETCH_ROWS)
                 yield list(result.keys())
                 while batch:
                     for row in batch:

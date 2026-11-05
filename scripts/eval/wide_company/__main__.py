@@ -22,6 +22,20 @@ def _parser() -> argparse.ArgumentParser:
     prove.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")
     prove.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/stub/instance"))
+    score = sub.add_parser("score", help="Score saved answers and write the report. A paid provider calls a model.")
+    score.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    score.add_argument(
+        "--answers",
+        action="append",
+        required=True,
+        help="ARM=PATH to an answers.jsonl or checkpoint.jsonl, or ARM=PATH#baseline to take one arm of a check. Repeatable",
+    )
+    score.add_argument("--out", type=Path, required=True, help="Keeps graded.jsonl, report.md and report.json")
+    score.add_argument("--provider", choices=("anthropic", "vertex", "scripted"), required=True)
+    score.add_argument("--max-usd", type=float, required=True, help="Refuses to start over this estimate")
+    score.add_argument("--api-key-env", default=None)
+    score.add_argument("--vertex-project", default=None)
+    score.add_argument("--vertex-region", default=None)
     return parser
 
 
@@ -38,6 +52,27 @@ def main(argv: list[str] | None = None) -> int:
             report = check_lock(lock.path)
         elif args.command == "check":
             report = check_lock(args.lock)
+        elif args.command == "score":
+            from scripts.eval.credentials import CredentialMissing
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.wide_company.score_run import ScoreRefused, ScoreRequest, run_score
+
+            request = ScoreRequest(
+                lock=args.lock,
+                answers=tuple(args.answers),
+                out=args.out,
+                provider=args.provider,
+                max_usd=args.max_usd,
+                command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
+                api_key_env=args.api_key_env,
+                vertex_project=args.vertex_project,
+                vertex_region=args.vertex_region,
+            )
+            try:
+                report = run_score(request)
+            except (ScoreRefused, LockMismatch, CredentialMissing) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         else:
             from scripts.eval.wide_company.prove import prove_stack
 
