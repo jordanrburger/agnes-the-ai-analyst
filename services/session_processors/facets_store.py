@@ -23,6 +23,7 @@ from src.repositories import (
 )
 from src.service_accounts import is_system_identity
 from src.session_analysis.record import ConversationRecord
+from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
 
 logger = logging.getLogger(__name__)
@@ -56,9 +57,12 @@ def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
     return uploaded_file_path(session["legacy_key"])
 
 
-def _store_holds_more(rows: Sequence[Mapping[str, Any]], record: ConversationRecord) -> bool:
+def _store_holds_more(
+    rows: Sequence[Mapping[str, Any]], record: ConversationRecord, turns: Sequence[Mapping[str, Any]]
+) -> bool:
     roles = {"prompt": "user", "response": "assistant"}
     said = Counter((message.role, message.content) for message in record.messages)
+    linked_prompts = {f"p:{prompt_id}" for turn in turns if (prompt_id := as_id(turn.get("promptId")))}
     telemetry: Counter[tuple[str, str]] = Counter()
     for row in rows:
         role = roles.get(row["kind"])
@@ -66,7 +70,7 @@ def _store_holds_more(rows: Sequence[Mapping[str, Any]], record: ConversationRec
             continue
         if row["source"] == "telemetry":
             telemetry[(role, row["content"])] += 1
-        else:
+        elif row["kind"] == "response" or row["event_key"] in linked_prompts:
             said[(role, row["content"])] -= 1
     return any(count > said[message] for message, count in telemetry.items())
 
@@ -76,11 +80,10 @@ def _analyse_upload(
 ) -> tuple[ProcessorResult, str]:
     key = session["legacy_key"]
     file_hash = compute_file_hash(path)
-    record = record_from_turns(
-        parse_jsonl(path), thread_id=session["client_session_id"], user_id=session["owner_user_id"]
-    )
+    turns = parse_jsonl(path)
+    record = record_from_turns(turns, thread_id=session["client_session_id"], user_id=session["owner_user_id"])
     fingerprint = _fingerprint(session)
-    if _store_holds_more(store.events(session["id"]), record):
+    if _store_holds_more(store.events(session["id"]), record, turns):
         fingerprint = f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"
     stored = session_facets_repo().get_cache_key("analyst", record.thread_id)
     if stored and stored[0] and record.conversation_end and stored[0] > record.conversation_end:
