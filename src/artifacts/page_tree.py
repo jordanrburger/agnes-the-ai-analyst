@@ -161,3 +161,34 @@ def check_archive_links(
             if not trashed[node] and total > MAX_DEPTH:
                 return f"the page tree is deeper than {MAX_DEPTH} levels"
     return None
+
+
+def ancestor_rows(rows: Sequence[Mapping[str, Any]], page_id: str) -> list[Mapping[str, Any]]:
+    by_id = {r["id"]: r for r in rows}
+    chain: list[Mapping[str, Any]] = []
+    seen = {page_id}
+    cursor = by_id.get(page_id, {}).get("parent_page_id")
+    while cursor is not None and cursor in by_id and cursor not in seen:
+        seen.add(cursor)
+        chain.append(by_id[cursor])
+        cursor = by_id[cursor].get("parent_page_id")
+    chain.reverse()
+    return chain
+
+
+def depths(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    by_id = {r["id"]: r for r in rows}
+    out: dict[str, int] = {}
+    for row in rows:
+        out[row["id"]] = len(ancestor_rows(rows, row["id"])) if row.get("parent_page_id") in by_id else 0
+    return out
+
+
+def window(
+    rows: Sequence[Mapping[str, Any]], start: int, size: int
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    chunk = list(rows[start : start + size])
+    if not chunk:
+        return [], []
+    inside = {r["id"] for r in chunk}
+    return [a for a in ancestor_rows(rows, chunk[0]["id"]) if a["id"] not in inside], chunk

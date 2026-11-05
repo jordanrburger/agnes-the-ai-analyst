@@ -382,6 +382,13 @@ check the page list before you try again. If the page was created but its draft 
 Rename a page by editing its first heading and publishing. Moving a page to the bin, restoring
 it and changing the order stay on the artifact page.
 
+Where page trees are turned on, the **Pages** tab and the Pages section of the artifact page show
+nested pages indented under their parent. In the editor, **Move** on a page lets you choose the
+page it sits under (or the top level) and its position among that page's subpages, and **New page**
+asks which page the new one goes under. Readers see the same tree on the reader's page list, and a
+page nested under others shows its trail of parent pages above it. With page trees off, the list
+stays flat.
+
 A new document can have pages before it is first published. Choose **New page** in the **Pages**
 tab of the editor and the page is kept as a draft beside the document, not published. **Publish**
 then publishes the document and its pages together. If some pages could not be published, the

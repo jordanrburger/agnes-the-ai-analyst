@@ -322,10 +322,24 @@ export function editorApi(api: ApiClient) {
         return { rows: await read(false), withTrashed: false }
       }
     },
-    createPage: (artifactId: string, body: { title: string; markdown: string }) =>
+    createPage: (
+      artifactId: string,
+      body: { title: string; markdown: string; parent_page_id?: string | null },
+    ) =>
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/pages', {
           params: { path: { artifact_id: artifactId } },
+          body,
+        }),
+      ),
+    movePage: (
+      artifactId: string,
+      pageId: string,
+      body: { parent_page_id: string | null; position?: number },
+    ) =>
+      unwrap(
+        api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/move', {
+          params: { path: { artifact_id: artifactId, page_id: pageId } },
           body,
         }),
       ),

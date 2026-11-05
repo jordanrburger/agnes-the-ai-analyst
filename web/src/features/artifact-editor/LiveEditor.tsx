@@ -1228,6 +1228,7 @@ export function LiveEditor({
               pages={pagesQuery.data.rows}
               drafts={draftsQuery.data}
               locked={locked}
+              treeEnabled={bootstrap.artifacts?.confluence_import_enabled === true}
               busy={switchBusy}
               refreshPages={refreshPages}
               onOpen={(next) => openDraft(artifactId, next)}

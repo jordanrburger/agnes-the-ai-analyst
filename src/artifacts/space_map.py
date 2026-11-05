@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 from urllib.parse import quote, urlencode
 
+from src.artifacts import page_tree
 from src.artifacts.errors import ArtifactError, InvalidContent, NotFound
 
 MAX_MAP_NODES = 400
@@ -334,7 +335,9 @@ class _Snapshot:
         if len(self.nodes) >= MAX_MAP_NODES:
             self.partial = True
             return []
-        page_rows, page_more = self.pages.navigation_pages(artifact["id"], limit=limit, offset=offset)
+        page_rows, page_more = self.pages.navigation_pages(
+            artifact["id"], limit=limit, offset=offset, tree=page_tree.enabled()
+        )
         clipped = False
         for page in page_rows:
             if len(self.nodes) >= MAX_MAP_NODES:

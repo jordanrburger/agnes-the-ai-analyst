@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState, type ReactNode } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note, StateView } from '../../patterns'
@@ -6,6 +6,8 @@ import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFil
 import { DialogShell } from '../../patterns/DialogShell'
 import { isNetworkError, type EditorApi, type PageItem } from './api'
 import { creationWarning, draftKey, liveSubpages, type SwitchResult } from './pages'
+import { MovePageDialog } from './MovePageDialog'
+import { pageDepths, TREE_INDENT } from './pageTree'
 import { editChatPath } from './RefusedView'
 
 export function PageNavigator({
@@ -15,6 +17,7 @@ export function PageNavigator({
   pages,
   drafts,
   locked,
+  treeEnabled = false,
   busy,
   refreshPages,
   onOpen,
@@ -27,6 +30,7 @@ export function PageNavigator({
   pages: readonly PageItem[]
   drafts: ReadonlySet<string> | undefined
   locked: boolean
+  treeEnabled?: boolean
   busy: boolean
   refreshPages: () => Promise<unknown>
   onOpen: (pageId: string | null) => Promise<SwitchResult>
@@ -41,7 +45,11 @@ export function PageNavigator({
   const [problem, setProblem] = useState<string | null>(null)
   const [openProblem, setOpenProblem] = useState<Extract<SwitchResult, { ok: false }> | null>(null)
   const [term, setTerm] = useState('')
+  const [parentChoice, setParentChoice] = useState('')
+  const [moving, setMoving] = useState<PageItem | null>(null)
   const subpages = liveSubpages(pages)
+  const depths = treeEnabled ? pageDepths(subpages) : null
+  const parentable = treeEnabled ? subpages.filter((page) => page.head_version != null) : []
   const shown = subpages.filter((page) => matchesAllTerms(page.title, term))
   const marked = (pageId: string | null) =>
     pageId === currentPageId || drafts?.has(draftKey(pageId)) === true
@@ -61,7 +69,11 @@ export function PageNavigator({
     setProblem(null)
     let page: PageItem
     try {
-      page = await api.createPage(artifactId, { title: name, markdown: `# ${name}\n` })
+      page = await api.createPage(artifactId, {
+        title: name,
+        markdown: `# ${name}\n`,
+        ...(parentChoice ? { parent_page_id: parentChoice } : {}),
+      })
     } catch (error) {
       if (isNetworkError(error)) await refreshPages().catch(() => undefined)
       setProblem(creationWarning(error))
@@ -70,6 +82,7 @@ export function PageNavigator({
     }
     setCreating(false)
     setTitle('')
+    setParentChoice('')
     setPending(false)
     await onCreated({ id: page.id, title: page.title })
   }
@@ -108,7 +121,7 @@ export function PageNavigator({
       )}
       {shown.map((page) => {
         const markdown = page.source_type === 'markdown'
-        return (
+        const row = (
           <ListRow
             key={page.id}
             title={page.title}
@@ -116,8 +129,31 @@ export function PageNavigator({
             muted={!markdown}
             selected={currentPageId === page.id}
             disabled={busy || !markdown}
+            action={
+              treeEnabled ? (
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  disabled={busy}
+                  aria-label={`Move ${page.title}`}
+                  onClick={() => setMoving(page)}
+                >
+                  Move
+                </Button>
+              ) : undefined
+            }
+            actionReveal="hover"
             onClick={() => currentPageId !== page.id && void open(page.id, page.title)}
           />
+        )
+        const depth = depths?.get(page.id) ?? 0
+        return depth > 0 ? (
+          <div key={page.id} style={{ paddingInlineStart: depth * TREE_INDENT }}>
+            {row}
+          </div>
+        ) : (
+          row
         )
       })}
       {subpages.length === 0 && (
@@ -154,6 +190,16 @@ export function PageNavigator({
           New page
         </Button>
       </div>
+      {moving && (
+        <MovePageDialog
+          api={api}
+          artifactId={artifactId}
+          page={moving}
+          pages={subpages}
+          onDone={refreshPages}
+          onCancel={() => setMoving(null)}
+        />
+      )}
       {creating && (
         <DialogShell
           open
@@ -194,6 +240,21 @@ export function PageNavigator({
               onValueChange={setTitle}
             />
           </FormGroup>
+          {treeEnabled && (
+            <FormGroup>
+              <Label htmlFor={`${titleId}-parent`}>Under</Label>
+              <Select
+                id={`${titleId}-parent`}
+                value={parentChoice || 'top'}
+                disabled={pending}
+                items={[
+                  { value: 'top', label: 'Top level' },
+                  ...parentable.map((page) => ({ value: page.id, label: page.title })),
+                ]}
+                onValueChange={(value) => setParentChoice(value && value !== 'top' ? value : '')}
+              />
+            </FormGroup>
+          )}
         </DialogShell>
       )}
     </div>

@@ -225,6 +225,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         page_entry = page_edit_entry(request.app, user, pub, level, page_id)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,

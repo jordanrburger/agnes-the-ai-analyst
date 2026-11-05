@@ -5682,6 +5682,17 @@ is live and the depth holds, otherwise to the top level. Child pages that were r
 not yet published count in a move, a trash and the depth, so they stay consistent
 without re-checking at finalize.
 
+The UI follows the same switch through `context.confluence_import_enabled` on the artifact page
+context and `bootstrap.artifacts.confluence_import_enabled` for the editor. The Pages section of the
+artifact page and the editor navigator indent a page by its depth in the server's depth-first order;
+the editor's Move dialog calls the move route with a parent and a position among the siblings. The
+reader's `/p/{share}/pages` list is depth-first with a `d1`..`d11` class per row, and a window that
+starts mid-tree is preceded by the ancestors of its first row (not counted in the 50) so a nested
+page keeps its context; a filtered list is flat. A page's breadcrumb inserts its ancestor pages between
+the artifact title and the page title. `navigation_pages(tree=True)` and the space map expansion
+page through the same depth-first order and prepend the ancestors of the first row of a window; the
+map's page-to-artifact edge is unchanged.
+
 **Section editing.** A Markdown revision has an outline: `src/artifacts/sections.py` takes the
 root-level `heading_open` tokens (with source line maps) of the same markdown-it configuration the
 builder renders with, so a fence, an HTML block, a BOM, CRLF, a setext or an empty heading behave as

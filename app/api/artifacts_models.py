@@ -1497,6 +1497,7 @@ class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
+    confluence_import_enabled: bool = False
     is_space: bool = False
     has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]

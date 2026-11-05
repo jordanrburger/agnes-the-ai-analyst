@@ -34,11 +34,15 @@ const pages: PageItem[] = [
 function mount(
   overrides: {
     createPage?: ReturnType<typeof vi.fn>
+    movePage?: ReturnType<typeof vi.fn>
     drafts?: ReadonlySet<string>
+    pages?: PageItem[]
+    treeEnabled?: boolean
   } = {},
 ) {
   const createPage =
     overrides.createPage ?? vi.fn().mockResolvedValue({ id: 'p9', title: 'Roadmap' })
+  const movePage = overrides.movePage ?? vi.fn().mockResolvedValue({})
   const order: string[] = []
   const refreshPages = vi.fn(async () => {
     order.push('refresh')
@@ -49,10 +53,11 @@ function mount(
   const onOpen = vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc9' } as SwitchResult)
   render(
     <PageNavigator
-      api={{ createPage } as unknown as EditorApi}
+      api={{ createPage, movePage } as unknown as EditorApi}
       artifactId="a1"
       currentPageId={null}
-      pages={pages}
+      pages={overrides.pages ?? pages}
+      treeEnabled={overrides.treeEnabled}
       drafts={overrides.drafts ?? new Set(['home'])}
       locked={false}
       busy={false}
@@ -61,7 +66,7 @@ function mount(
       onCreated={onCreated}
     />,
   )
-  return { createPage, onOpen, onCreated, refreshPages, order }
+  return { createPage, movePage, onOpen, onCreated, refreshPages, order }
 }
 
 async function fillAndCreate(title: string) {
@@ -104,5 +109,34 @@ describe('the page navigator', () => {
     expect(createPage).toHaveBeenCalledTimes(1)
     expect(refreshPages).toHaveBeenCalledTimes(1)
     expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('shows nested pages indented and moves a page when the page tree is on', async () => {
+    const tree: PageItem[] = [
+      ...pages.slice(0, 1),
+      {
+        id: 'c1',
+        artifact_id: 'a1',
+        title: 'Enterprise',
+        position: 0,
+        source_type: 'markdown',
+        head_version: 1,
+        parent_page_id: 'p1',
+      },
+    ]
+    const { movePage, refreshPages } = mount({ pages: tree, treeEnabled: true })
+    const indented = screen.getByText('Enterprise').closest<HTMLElement>('[style*="padding"]')
+    expect(indented?.style.paddingInlineStart).toBe('16px')
+    await userEvent.click(screen.getByRole('button', { name: 'Move Enterprise' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Move page' }))
+    await waitFor(() =>
+      expect(movePage).toHaveBeenCalledWith('a1', 'c1', { parent_page_id: 'p1', position: 0 }),
+    )
+    await waitFor(() => expect(refreshPages).toHaveBeenCalledTimes(1))
+  })
+
+  it('offers no move action while the page tree is off', () => {
+    mount()
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull()
   })
 })
