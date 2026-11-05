@@ -800,6 +800,22 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         report.append({"stage": "marketplace", "status": "error", "detail": _with_cause(f"check exit={rc}", cause)})
 
 
+def _step_grok_bot_skills(*, report: list[dict]) -> None:
+    from cli.lib import grok_bot_skills
+    from cli.lib.marketplace import clone_dir
+    from cli.lib.server_features import GROK_BOT_SKILLS, cached_server_features
+
+    library = grok_bot_skills.library_dir()
+    if library is None or GROK_BOT_SKILLS not in cached_server_features() or not (clone_dir() / ".git").is_dir():
+        return
+    result = grok_bot_skills.sync_skills(clone_dir(), library)
+    changed = bool(result.written or result.removed)
+    detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"
+    if result.skipped:
+        detail += f"; {len(result.skipped)} kept because the name is taken by another skill"
+    report.append({"stage": "grok-bot-skills", "status": "updated" if changed else "ok", "detail": detail})
+
+
 # --------------------------------------------------------------------------- #
 # Step 4a½ — user-scope (all-repositories) layer convergence
 # --------------------------------------------------------------------------- #
@@ -1202,6 +1218,7 @@ def update(
                     _run_step("agnes-owned", lambda: _step_agnes_owned(workspace, report=report), report)
                     _run_step("launcher", lambda: _step_launcher(workspace, report=report), report)
                     _run_step("marketplace", lambda: _step_marketplace(report=report, quiet=step_quiet), report)
+                    _run_step("grok-bot-skills", lambda: _step_grok_bot_skills(report=report), report)
                     _run_step("content-export", lambda: _step_content_export_policy(workspace, report=report), report)
                     _run_step("private-removal", lambda: _step_private_removal(workspace, report=report), report)
                     _run_step(

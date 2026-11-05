@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cli.commands.update import _step_grok_bot_skills
+from cli.lib.grok_bot_skills import MANIFEST, sync_skills
+from cli.lib.server_features import GROK_BOT_SKILLS, store_server_features
+
+
+def _marketplace(root, plugins: dict[str, dict[str, str]]):
+    for plugin, skills in plugins.items():
+        for skill, body in skills.items():
+            folder = root / "plugins" / plugin / "skills" / skill
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(body, encoding="utf-8")
+    return root
+
+
+def test_skills_are_copied_refreshed_and_removed_with_the_marketplace(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "v1", "export": "v1"}})
+    first = sync_skills(market, library)
+    assert sorted(first.written) == ["export", "query"]
+    assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"
+    assert not (library / "query").is_symlink()
+
+    assert sync_skills(market, library).written == []
+
+    (market / "plugins" / "data" / "skills" / "query" / "SKILL.md").write_text("v2", encoding="utf-8")
+    (market / "plugins" / "data" / "skills" / "export" / "SKILL.md").unlink()
+    (market / "plugins" / "data" / "skills" / "export").rmdir()
+    third = sync_skills(market, library)
+    assert third.written == ["query"] and third.removed == ["export"]
+    assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "v2"
+    assert not (library / "export").exists()
+    assert json.loads((library / MANIFEST).read_text(encoding="utf-8")).keys() == {"query"}
+
+
+def test_a_skill_folder_agnes_did_not_write_is_left_alone(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "from agnes"}})
+    (library / "query").mkdir(parents=True)
+    (library / "query" / "SKILL.md").write_text("mine", encoding="utf-8")
+    result = sync_skills(market, library)
+    assert result.skipped == ["query"] and result.written == []
+    assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"alpha": {"report": "a"}, "beta": {"report": "b"}})
+    sync_skills(market, library)
+    assert (library / "report-alpha" / "SKILL.md").read_text(encoding="utf-8") == "a"
+    assert (library / "report-beta" / "SKILL.md").read_text(encoding="utf-8") == "b"
+
+
+def test_a_symlink_in_a_skill_is_never_followed(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "ok"}})
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private", encoding="utf-8")
+    (market / "plugins" / "data" / "skills" / "query" / "leak.txt").symlink_to(secret)
+    sync_skills(market, library)
+    assert (library / "query" / "SKILL.md").exists()
+    assert not (library / "query" / "leak.txt").exists()
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example")
+    (tmp_path / ".agnes" / "marketplace" / ".git").mkdir(parents=True)
+    _marketplace(tmp_path / ".agnes" / "marketplace", {"data": {"query": "v1"}})
+    return tmp_path
+
+
+def test_the_update_step_needs_the_bot_folder_and_the_server_switch(box):
+    report: list[dict] = []
+    store_server_features({GROK_BOT_SKILLS})
+    _step_grok_bot_skills(report=report)
+    assert report == []
+
+    (box / "agent-data").mkdir()
+    store_server_features(set())
+    _step_grok_bot_skills(report=report)
+    assert report == [] and not (box / "agent-data" / "workflows").exists()
+
+    store_server_features({GROK_BOT_SKILLS})
+    _step_grok_bot_skills(report=report)
+    assert report[0]["stage"] == "grok-bot-skills" and report[0]["status"] == "updated"
+    assert (box / "agent-data" / "workflows" / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"

@@ -7,6 +7,7 @@ CONFIG_KEY = "server_features"
 CLAUDE_HTTP_MCP = "claude-http-mcp"
 MCP_FAST_START_WINDOWS = "mcp-fast-start-windows"
 AGNES_PRIVATE_EVERYWHERE = "agnes-private-everywhere"
+GROK_BOT_SKILLS = "grok-bot-skills"
 
 
 def _current_server() -> str:
