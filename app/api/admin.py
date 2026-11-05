@@ -7626,7 +7626,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
                 "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
-                "and what it wrote is hidden from everyone."
+                "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
+                "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
+                "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
         "library_read_timeout_s": {

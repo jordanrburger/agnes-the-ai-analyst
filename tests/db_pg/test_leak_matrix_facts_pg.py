@@ -668,3 +668,47 @@ def test_a_skill_reader_sees_a_mention_but_not_the_table_name_over_http(skills_m
     skill = _source_node("skill", "curated/pmk/tools/skill/guide")
     assert skill in {edge["src"] for edge in edges.json()["edges"]}
     assert "parity_secret" not in edges.text
+
+
+def _switch_off_skills_memory() -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    (Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml").write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n  record_route: true\n"
+        "corporate_memory_v2:\n  enabled: true\nartifacts:\n  enabled: true\n"
+    )
+    reset_cache()
+
+
+def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_memory_matrix):
+    import sqlalchemy as sa
+
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+
+    am = skills_memory_matrix
+    url = "/api/admin/graph/records/remove"
+    admin = _bearer(am["admin_token"])
+    assert am["http"].post(url, json={"kind": "skill"}, headers=_bearer(am["analyst_token"])).status_code == 403
+    assert am["http"].post(url, json={"kind": "table"}, headers=admin).status_code == 422
+    on = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert on.status_code == 409 and on.json()["detail"]["code"] == "record_switch_on"
+
+    _switch_off_skills_memory()
+    chat = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "c1"})
+    refused = am["http"].post(url, json={"kind": "skill"}, headers=_bearer(chat))
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+    first = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert first.status_code == 200, first.text
+    assert first.json()["anchors_removed"] >= 1 and first.json()["collection_removed"] is True
+    second = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert second.json()["anchors_removed"] == 0 and second.json()["collection_removed"] is False
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")
+        ).scalars().all()
+    assert "error.switch_on" in rows and "error.agent_credential" in rows
+    assert None in rows

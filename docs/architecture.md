@@ -924,7 +924,11 @@ error, so a failing lookup can't remove its links.
 **Skills and memory (`graph_record_skills_memory`).** Their own switch, because
 `graph_record_route` on an instance would otherwise bring new kinds with no decision. Off, the
 sweep skips both kinds, the writer refuses them, the readers answer nothing and any anchors stay
-stored but hidden, which also ends an admin's fast path until they are deleted. The sweep reads
+stored but hidden. These readers never answer "all", so while either kind has an anchor an admin has no
+`unrestricted`, no fast paths and no `admin_surface_open`, on every graph read: Library counts, type maps, facets and
+summaries take the checked path, and on a large graph that can pass the time limit. An anchor collection with no
+files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
+refuses while the switch is on, and is safe to rerun. The sweep reads
 `SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
 inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it
 restores them. A plugin folder or Store folder that is missing or unreadable, or a `SKILL.md` over

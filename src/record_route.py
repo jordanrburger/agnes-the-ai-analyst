@@ -46,6 +46,10 @@ class RecordReconcileBusy(RuntimeError):
     pass
 
 
+class RecordSwitchOn(RuntimeError):
+    pass
+
+
 def record_route_enabled() -> bool:
     from app.switches import switch_value
 
@@ -420,6 +424,19 @@ def run_reconcile_job(_payload: dict) -> dict[str, Any]:
         return {"status": "off"}
     except RecordReconcileBusy:
         return {"status": "busy"}
+
+
+def remove_records(kind: str) -> dict[str, Any]:
+    from src.repositories import graph_repo, source_anchors_repo
+
+    if skills_and_memory_enabled():
+        raise RecordSwitchOn(kind)
+    with _single_run():
+        if skills_and_memory_enabled():
+            raise RecordSwitchOn(kind)
+        removed = source_anchors_repo().remove_kind(kind=kind)
+        orphans = graph_repo().sweep_orphans() if removed["anchors_removed"] else {"deleted": 0}
+    return {"kind": kind, **removed, "orphans_deleted": orphans["deleted"]}
 
 
 def sweep_skills_after_sync() -> None:

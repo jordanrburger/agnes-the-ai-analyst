@@ -104,6 +104,20 @@ admin mode on, an admin who cannot open the artifact gets "not found".
 - **If you turn it off later.** Claims already written stay stored but are hidden
   from everyone, admins included, until it is on again.
 - **Turning off skills and memory** skips them in the sweep and hides what it wrote from
-  everyone, admins included.
+  everyone, admins included. Admins stay on the slower reads described below until you run
+  `agnes admin graph records remove --kind skill` and `--kind memory`. Those commands refuse
+  while the setting is on, and turning it on again writes the records back with no model call.
+
+## What skills and memory change for admins
+
+Once any skill or memory record exists, every graph read an admin makes checks access claim by
+claim, because an admin has no automatic access to those sources. This applies to all graph reads, not only
+reads of skills and memory:
+
+- Library collection counts, the type map, facets and collection summaries get slower. On a graph
+  of millions of claims they can pass the time limit, so leave this off on a large graph for now.
+- An admin can correct an entity only if they can read its evidence. The corrections list is filtered
+  and leaves out entity names, and ingest reports are redacted.
+- SharePoint connections show their graph counts as unavailable.
 - **Turning off the sweep** stops new writes. What it already wrote stays, and follows
   the first setting.

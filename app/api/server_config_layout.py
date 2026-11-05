@@ -1898,7 +1898,10 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The hourly sweep also records skills and organisational memory items, and which tables and metrics each "
         "one mentions, with no LLM call. Personal memory and chats never enter. Needs the sweep above turned on too. "
-        "Off, the sweep skips them and what it already wrote is hidden from everyone.",
+        "Off, the sweep skips them and what it already wrote is hidden from everyone. Once any such record exists, "
+        "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
+        "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
+        "for skill and for memory.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {

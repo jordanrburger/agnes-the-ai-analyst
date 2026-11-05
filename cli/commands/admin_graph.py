@@ -108,6 +108,33 @@ def records_reconcile(
             )
 
 
+@records_app.command("remove")
+def records_remove(
+    kind: str = typer.Option(..., "--kind", help="The source kind to remove: skill or memory."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Remove every Source Record of one kind, after its switch is turned off.
+
+    While skill or memory records exist, an admin's graph reads stay on the slow path, even with
+    graph.record_skills_memory off. Run this for both kinds to bring the fast path back. It refuses while
+    that switch is on, and running it again changes nothing. The next sweep after the switch goes back on
+    writes the records again, with no LLM call.
+    """
+    resp = api_post("/api/admin/graph/records/remove", json={"kind": kind}, timeout=600.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    typer.echo(
+        f"{data['kind']}: {data['anchors_removed']} records removed, "
+        f"collection {'removed' if data['collection_removed'] else 'already gone'}, "
+        f"{data['orphans_deleted']} empty graph entries cleared"
+    )
+
+
 alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
 admin_graph_app.add_typer(alias_provenance_app, name="alias-provenance")
 

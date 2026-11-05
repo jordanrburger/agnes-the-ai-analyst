@@ -447,7 +447,10 @@ class SourceAnchorGate:
 
 
 def _anchor_collections(conn: Any) -> list[str]:
-    query = sa.text(f"SELECT id FROM file_corpora WHERE starts_with(id, '{ANCHOR_COLLECTION_PREFIX}')")
+    query = sa.text(
+        f"SELECT c.id FROM file_corpora c WHERE starts_with(c.id, '{ANCHOR_COLLECTION_PREFIX}') "
+        "AND EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id)"
+    )
     return [row[0] for row in conn.execute(query).all()]
 
 

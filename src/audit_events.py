@@ -417,6 +417,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The record route's sweep was run by hand, with its counts per source kind and whether a large delete was allowed.",
     ),
+    "graph.records.remove": AuditEvent(
+        "graph.records.remove",
+        "mutation",
+        "Every Source Record of one kind was removed from the graph by hand, with how many went.",
+    ),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),

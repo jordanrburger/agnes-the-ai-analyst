@@ -7941,6 +7941,17 @@ graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not M
 
 - /api/admin/graph/records/reconcile
 
+`POST /api/admin/graph/records/remove` (admin) removes every Source Record of one kind and its
+hidden collection, so an admin's graph reads return to the fast path after
+`graph.record_skills_memory` is turned off. Body: `{"kind": "skill"|"memory"}`. Returns `{"kind",
+"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
+nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
+kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; deliberately not
+MCP-exposed.
+
+- /api/admin/graph/records/remove
+
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for
 aliases written before alias provenance was kept per document. A document

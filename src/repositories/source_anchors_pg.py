@@ -24,6 +24,16 @@ from src.source_anchors import (
 )
 
 
+_COLLECTION_ROLLUPS = (
+    "node_alias_sources",
+    "node_collection_membership",
+    "node_collection_acl_membership",
+    "edge_collection_membership",
+    "node_collection_type_counts",
+    "graph_collection_stats",
+)
+
+
 class SourceAnchorsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -55,6 +65,20 @@ class SourceAnchorsPgRepository:
             graph_repo()._delete_file_evidence(conn, [file_id])
             conn.execute(sa.text("DELETE FROM corpus_files WHERE id = :id"), {"id": file_id})
         return True
+
+    def remove_kind(self, *, kind: str) -> dict[str, Any]:
+        corpus_id = anchor_collection_id(kind)
+        removed = sum(self.delete_source_anchor(kind=kind, source_id=s) for s in self.anchor_hashes(kind))
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text("SELECT id FROM file_corpora WHERE id = :id FOR UPDATE"), {"id": corpus_id}
+            ).first()
+            if found is None:
+                return {"anchors_removed": removed, "collection_removed": False}
+            for table in _COLLECTION_ROLLUPS:
+                conn.execute(sa.text(f"DELETE FROM {table} WHERE corpus_id = :id"), {"id": corpus_id})
+            conn.execute(sa.text("DELETE FROM file_corpora WHERE id = :id"), {"id": corpus_id})
+        return {"anchors_removed": removed, "collection_removed": True}
 
     def ensure_source_node(self, *, kind: str, source_id: str, name: str, corpus_file_id: str) -> str:
         corpus_id = anchor_collection_id(kind)

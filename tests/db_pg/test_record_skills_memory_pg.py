@@ -743,3 +743,73 @@ def test_an_unreadable_or_oversized_store_skill_keeps_its_links_and_reports_an_e
     assert report["status"] == "partial" and report["errors"] == 2 and report["deleted"] == 0
     for entity in (broken, grown):
         assert repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{entity}"))["edges"]
+
+
+def test_removing_a_kind_returns_admins_to_the_fast_path_and_leaves_no_claim_behind(repo):
+    from src.record_route import RecordSwitchOn, remove_records
+    from src.repositories import graph_repo
+
+    off = "  record_route: true\ncorporate_memory_v2:\n  enabled: true\n"
+    _write_config(True, extra=ON)
+    _table("gold_orders")
+    source = _plugin(body="Reads gold_orders.")
+    _item("mem_gone", statement="Reads gold_orders.")
+    _grant_plugin(READER)
+    _sweep()
+    skill_node, item_node = _node("skill", source), _node("memory", "mem_gone")
+    assert _scope(ADMIN).anchors.reads.every_kind_all is False
+
+    with pytest.raises(RecordSwitchOn):
+        remove_records("skill")
+    assert _anchored("skill") == {source}
+
+    _write_config(True, extra=off)
+    assert _scope(ADMIN).anchors.reads.every_kind_all is False
+    assert remove_records("skill")["anchors_removed"] == 1
+    assert _scope(ADMIN).anchors.reads.every_kind_all is False
+    removed = remove_records("memory")
+    assert removed["anchors_removed"] == 1 and removed["collection_removed"] is True
+    admin = _scope(ADMIN)
+    assert admin.anchors.reads.every_kind_all is True and admin.unrestricted
+
+    with _engine().connect() as conn:
+        for table in (
+            "claims",
+            "corpus_files",
+            "corpus_file_sources",
+            "node_alias_sources",
+            "node_collection_membership",
+            "edge_collection_membership",
+            "node_collection_type_counts",
+            "graph_collection_stats",
+        ):
+            left = conn.execute(
+                sa.text(f"SELECT count(*) FROM {table} WHERE corpus_id IN ('anchor_skill', 'anchor_memory')")
+            ).scalar()
+            assert left == 0, table
+    assert not _readable(repo, READER, skill_node)
+    assert not _readable(repo, READER, item_node)
+    assert "mentions" not in str(graph_repo().count_visible_edges_by_type(_scope(READER)))
+
+    assert remove_records("skill") == {
+        "kind": "skill",
+        "anchors_removed": 0,
+        "collection_removed": False,
+        "orphans_deleted": 0,
+    }
+
+    _write_config(True, extra=ON)
+    assert _sweep()["skill"]["created"] == 1
+    assert _readable(repo, READER, _node("skill", source))
+
+
+def test_an_emptied_kind_stops_changing_an_admins_scope_before_the_collection_goes(repo):
+    from src.record_route import forget_source_record
+
+    _on()
+    _item("mem_empty")
+    _sweep()
+    assert _scope(ADMIN).anchors.reads.every_kind_all is False
+    forget_source_record("memory", "mem_empty")
+    assert _anchored("memory") == set()
+    assert _scope(ADMIN).anchors.reads.every_kind_all is True

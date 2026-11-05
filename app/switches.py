@@ -4293,7 +4293,10 @@ SWITCHES: tuple[Switch, ...] = (
             "Add skills and organisational memory to the Record Route: the sweep writes them as claims, with which "
             "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
             "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
-            "Off: the sweep skips both kinds and what it wrote is hidden from everyone."
+            "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
+            "every graph read an admin makes loses its fast path, and corrections and ingest reports narrow to what "
+            "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
+            "until `agnes admin graph records remove` has run for both kinds."
         ),
     ),
 )
