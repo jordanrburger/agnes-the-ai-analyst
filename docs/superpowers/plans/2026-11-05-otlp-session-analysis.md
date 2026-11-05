@@ -1,6 +1,6 @@
 # OTLP sessions in session analysis: finding and plan
 
-**Status:** for decision, nothing built · 2026-11-05 · code read at `origin/main` `4b3ab1dd62`
+**Status:** decisions ruled on 2026-11-05 (section 7), nothing built · code read at `origin/main` `4b3ab1dd62`
 **Refs:** [TEAG-818](https://linear.app/keboola/issue/TEAG-818/session-analysis-v2-instance-specific-task-hierarchy-topic-findings), #4330, #4416 (SA2-16), #5731 (store-first), draft #6639
 
 ## The answer
@@ -23,6 +23,7 @@ Invented sessions went through the real `ingest`, `project_session` and `run_fac
 - **Run:** decode, store, usage projection, facets, memory signals, retention prune, account purge, private mark, upload merge. Each privacy finding marked *probed* has a run behind it.
 - **Read, not run:** topics, embeddings, taxonomy, failure issues, findings and skill drafts. They need the embeddings extra, and they read `session_facets` with no source filter.
 - **Not checked:** real volumes on any instance, and what a real client sends when prompt logging is off.
+- **Scenarios:** the script and its results are in [the probe scenarios](2026-11-05-otlp-session-analysis-probes.md).
 
 ## 1. One session through each stage
 
@@ -154,7 +155,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 
 **Slice 3: a server-side scrub.** Move the JWT redactor from `cli/lib/transcript_redact.py` to shared code and apply it where telemetry events are built, in `make_event`, covering `content` and the `command` attribute.
 *Proves:* the token is absent from events and the extractor prompt. Raw batches keep it for up to seven days (decision 3).
-*Reverses a stated scope line:* the 2026-10-03 ingest spec lists redacting secrets as out of scope, so this needs an explicit yes (decision 7).
+*Reverses a stated scope line:* the 2026-10-03 ingest spec lists redacting secrets as out of scope, which decision 7 approves.
 
 **Slice 4: small trust fixes.**
 - Confirm on a laptop what Claude Code and Codex send with prompt logging off, then treat that placeholder as no text.
@@ -202,15 +203,17 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 | Coupled surfaces | Slice 6 goes through REST, CLI and MCP; each slice updates `docs/session-analysis.md` and the user docs it changes |
 | Changelog | One fragment per user-visible slice |
 | Rollout | Switch for slice 5; the rest are fixes, each saying so in its PR |
-| Tests | Named regression tests for slices 1-3, using the scenarios in section 4 |
+| Tests | Named regression tests for slices 1-3, from [the probe scenarios](2026-11-05-otlp-session-analysis-probes.md) |
 | Nothing customer-specific | None here |
 
-## 7. Decisions for Jordan
+## 7. Decisions, ruled by Jordan on 2026-11-05
 
-1. **How should the export policy reach telemetry?** **Recommended:** the session-start hook marks the session private (slice 5). It needs no server or schema change and reuses tested erasure. The alternatives: a per-folder header from the telemetry helper, which also stops content before it is sent, but needs a new `otlp_inbox` column (a migration, so a brain coordinator slot), conflicts with #6639 and misses Codex and Windows; turning telemetry off for the whole machine, which is too blunt; or changing the docs only, which leaves the gap.
-2. **Who wins when a group requires telemetry but the folder says `false`?** **Recommended:** the folder wins on content, the requirement wins on usage. People still count and their words stay out.
-3. **Is seven days of unscrubbed raw batches acceptable?** **Recommended:** yes for now, because no route reads them and they are short-lived. Scrubbing them means rewriting the body the design keeps "as received".
-4. **Should `user.email` claims feed organization memory?** **Recommended:** no. Facets yes, memory only from a token, an upload, an admin assignment or `agnes.user`.
-5. **Should admins get a switch for OTLP analysis alone?** Today `session_analysis.corpora` turns uploads and OTLP off together. **Recommended:** add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default. An off-by-default rollout switch would stop analysis that has been running since October, so this is a deliberate exception to the usual default.
-6. **Should slice 1's sweep run for existing orphaned rows on every instance?** **Recommended:** yes, through the sweep. It deletes only rows whose source is gone.
-7. **Should telemetry content be scrubbed for secrets at all?** The 2026-10-03 ingest spec left this out of scope, on the premise that uploads weren't scrubbed either, and they now are. **Recommended:** yes, slice 3.
+Jordan accepted all seven as recommended.
+
+1. **How should the export policy reach telemetry?** The session-start hook marks the session private (slice 5). It needs no server or schema change and reuses tested erasure. Not chosen: a per-folder header from the telemetry helper, which also stops content before it is sent, but needs a new `otlp_inbox` column (a migration, so a brain coordinator slot), conflicts with #6639 and misses Codex and Windows; turning telemetry off for the whole machine, which is too blunt; changing the docs only, which leaves the gap.
+2. **Who wins when a group requires telemetry but the folder says `false`?** The folder wins on content, the requirement wins on usage. People still count and their words stay out.
+3. **Is seven days of unscrubbed raw batches acceptable?** Yes for now, because no route reads them and they are short-lived. Scrubbing them means rewriting the body the design keeps "as received".
+4. **Should `user.email` claims feed organization memory?** No. Facets yes, memory only from a token, an upload, an admin assignment or `agnes.user`.
+5. **Should admins get a switch for OTLP analysis alone?** Yes. Today `session_analysis.corpora` turns uploads and OTLP off together. Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default. An off-by-default rollout switch would stop analysis that has been running since October, so this is a deliberate exception to the usual default.
+6. **Should slice 1's sweep run for existing orphaned rows on every instance?** Yes. It deletes only rows whose source is gone.
+7. **Should telemetry content be scrubbed for secrets at all?** Yes, slice 3. The 2026-10-03 ingest spec left this out of scope, on the premise that uploads weren't scrubbed either, and they now are.
