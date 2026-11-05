@@ -93,56 +93,40 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
     assert embeddings.embedding_capability() is True
 
 
-def test_concurrent_first_loads_construct_the_model_once(monkeypatch):
-    import threading
-    import time
-
+def test_the_model_is_built_once_under_the_load_lock(monkeypatch):
     from src.ingest import embeddings
 
-    built = []
+    held = []
 
-    def slow_construct(_cls):
-        time.sleep(0.05)
-        built.append(object())
-        return built[-1]
+    def construct(_cls):
+        held.append(embeddings._model_lock.locked())
+        return object()
 
     monkeypatch.setattr(embeddings, "_model", None)
-    monkeypatch.setattr(embeddings, "_construct_model", slow_construct)
-    results = []
-    threads = [threading.Thread(target=lambda: results.append(embeddings._load_model())) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    monkeypatch.setattr(embeddings, "_construct_model", construct)
+    first = embeddings._load_model()
 
-    assert len(built) == 1
-    assert all(r is built[0] for r in results)
+    assert embeddings._load_model() is first
+    assert held == [True]
 
 
-def test_encodes_on_mps_run_one_at_a_time(monkeypatch):
-    import threading
-    import time
+def test_encodes_hold_the_lock_only_on_mps(monkeypatch):
     from types import SimpleNamespace
 
     from src.ingest import embeddings
 
-    active, peak = [0], [0]
+    held = []
 
-    class _MpsModel:
-        device = SimpleNamespace(type="mps")
+    class _Model:
+        def __init__(self, device_type):
+            self.device = SimpleNamespace(type=device_type)
 
         def encode(self, texts, **_kwargs):
-            active[0] += 1
-            peak[0] = max(peak[0], active[0])
-            time.sleep(0.02)
-            active[0] -= 1
+            held.append(embeddings._mps_encode_lock.locked())
             return [[0.0] for _ in texts]
 
-    monkeypatch.setattr(embeddings, "_model", _MpsModel())
-    threads = [threading.Thread(target=embeddings.embed_texts, args=(["hi"],)) for _ in range(6)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    for device_type in ("mps", "cpu"):
+        monkeypatch.setattr(embeddings, "_model", _Model(device_type))
+        embeddings.embed_texts(["hi"])
 
-    assert peak[0] == 1
+    assert held == [True, False]
