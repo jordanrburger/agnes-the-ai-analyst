@@ -1501,6 +1501,11 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Note action takes a target, not the external mark: an Open artifact button in the validity notice opens a new tab without the arrow."
     }
   }
 }
