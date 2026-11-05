@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
 from app.cursor import MAX_OFFSET
+from app.instance_config import get_knowledge_enabled
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import service
 from src.company_decisions.contradictions import settled_items
@@ -188,7 +189,7 @@ def domain_names(domain_ids: Any) -> dict[str, str]:
 class _Extras:
     def __init__(self, rows: list[dict[str, Any]], owned: set[str] | None, user: Any) -> None:
         self.names = domain_names(r["domain_id"] for r in rows)
-        self.settles = settled_items(user, rows, owned)
+        self.settles = settled_items(user, rows, owned) if get_knowledge_enabled() else {}
 
 
 def _out(

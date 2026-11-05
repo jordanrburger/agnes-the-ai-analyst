@@ -98,18 +98,8 @@ def settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | N
         return {}
 
 
-def _reaches(audience: Any, item: dict[str, Any]) -> bool:
-    if not audience.reader.admits(str(item.get("scope") or "")):
-        return False
-    domains = [str(d) for d in item.get("domain_ids") or []]
-    if not domains:
-        return not audience.restricted
-    return audience.domain_ids is None or any(d in audience.domain_ids for d in domains)
-
-
 def _settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None) -> dict[str, dict[str, Any]]:
-    from src.company_decisions.rights import owns
-    from src.corporate_memory.delivery import audience_for
+    from src.corporate_memory.delivery import ITEM_ACTIVE, admits, audience_for, sharepoint_readable
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
@@ -119,17 +109,16 @@ def _settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | 
         return {}
     found = memory_items_repo().current_many([i for ids in targets.values() for i in ids], reader=reader)
     audience = audience_for(user)
-    domain_of = {row["id"]: row.get("domain_id") for row in rows}
     settled: dict[str, dict[str, Any]] = {}
     for decision_id, item_ids in targets.items():
         items = [found[i] for i in item_ids if i in found]
-        shown = [
-            {"id": item["id"], "title": str(item.get("title") or "")}
-            for item in items
-            if owned is None or _reaches(audience, item) or any(owns(owned, d) for d in item.get("domain_ids") or [])
-        ]
-        manages = owned is None or owns(owned, domain_of.get(decision_id))
-        count = len(items) if manages else len(shown)
-        if count:
-            settled[decision_id] = {"count": count, "items": shown}
+        if owned is not None:
+            items = sharepoint_readable(
+                audience, [i for i in items if admits(audience, {**i, "status": ITEM_ACTIVE}, domain_id=None)]
+            )
+        if items:
+            settled[decision_id] = {
+                "count": len(items),
+                "items": [{"id": item["id"], "title": str(item.get("title") or "")} for item in items],
+            }
     return settled

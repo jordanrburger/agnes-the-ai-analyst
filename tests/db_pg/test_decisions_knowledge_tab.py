@@ -9,6 +9,7 @@ pytestmark = pytest.mark.pg_only
 
 @pytest.fixture
 def env(monkeypatch, seeded_app_both):
+    monkeypatch.setattr("app.api.company_decisions.get_knowledge_enabled", lambda: True)
     return decision_world(monkeypatch, seeded_app_both)
 
 
@@ -174,7 +175,7 @@ def test_an_approved_retirement_still_counts_and_a_rejected_one_does_not(env, mo
     assert [i["id"] for i in after["settles"]] == [gone]
 
 
-def test_a_co_owner_who_cannot_reach_the_item_sees_the_count_but_no_title(env, monkeypatch):
+def test_a_co_owner_who_cannot_reach_the_item_sees_nothing_of_it(env, monkeypatch):
     from src.repositories import memory_domains_repo
 
     _auto_review(monkeypatch)
@@ -187,7 +188,7 @@ def test_a_co_owner_who_cannot_reach_the_item_sees_the_count_but_no_title(env, m
     assert [i["id"] for i in settling["settles"]] == [item_id]
     owner = client.get(f"/api/decisions/{settling['id']}", headers=_h(tokens["owner"])).json()
     assert owner["can_manage"] is True
-    assert owner["settles_count"] == 1
+    assert owner["settles_count"] == 0
     assert owner["settles"] == []
     reader = client.get(f"/api/decisions/{settling['id']}", headers=_h(tokens["reader"])).json()
     assert reader["settles_count"] == 0
@@ -255,3 +256,14 @@ def test_people_search_is_rate_limited(env, monkeypatch):
     client, tokens, finance = env
     codes = [client.get("/api/decisions/people?q=Head", headers=_h(tokens["head"])).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
+
+
+def test_settles_stay_empty_while_knowledge_is_off(env, monkeypatch):
+    _auto_review(monkeypatch)
+    client, tokens, finance = env
+    item_id = _memory_item(finance)
+    settling = _record(client, tokens["owner"], finance, contradicted_item_ids=[item_id]).json()
+    monkeypatch.setattr("app.api.company_decisions.get_knowledge_enabled", lambda: False)
+    off = client.get(f"/api/decisions/{settling['id']}", headers=_h(tokens["owner"])).json()
+    assert off["settles_count"] == 0
+    assert off["settles"] == []

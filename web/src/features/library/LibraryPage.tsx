@@ -742,7 +742,7 @@ export function useLibraryPage({
     const now = historyIndex()
     mapOpenedAt.current = null
     if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
-    else if (knowledgeOn) void router.navigate({ href: '/knowledge/map' })
+    else if (slim) void router.navigate({ href: '/knowledge/map' })
     else change({ map: undefined, entity: undefined, doc: undefined })
   }
   const knowledgeCard =
