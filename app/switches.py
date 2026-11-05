@@ -817,9 +817,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Adds Knowledge to the menu (definitions, decisions and company memory in one place) and "
-            "slims the Library to data and files. Old Decisions, Memory and Semantic layer links open "
-            "the matching Knowledge tab. Off: nothing changes and /knowledge is not reachable."
+            "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
+            "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
+            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
         ),
     ),
     Switch(

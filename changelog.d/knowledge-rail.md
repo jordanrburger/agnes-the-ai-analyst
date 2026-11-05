@@ -38,6 +38,10 @@
 - **How Brain works is a short tour.** Pick a topic on the left to see a small example of it: a topic page, the
   order agents trust things in, statuses, what needs you and who an item applies to, each with a link to the place. The examples move a
   little, like Agnes reading the topic, and stay still when the system asks for reduced motion.
+- **Decisions pages read more plainly, for everyone, with or without Brain.** A decision request shows who asked
+  and how many others want it in one Asked by line instead of From, Asking and Domain, and its dates show the day.
+  Notes say area where they said domain. On a decision, Reaffirm moves into the ⋯ menu. The Decided by picker on
+  the decision form searches people with decision rights through a new `GET /api/decisions/people`.
 - **Settings and other pages with a side menu centre their content.** The side menu sits next to the main menu and the
   page is centred in the space beside it instead of hugging the left.
 - **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.
