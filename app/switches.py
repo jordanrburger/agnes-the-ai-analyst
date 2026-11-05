@@ -2707,6 +2707,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="watch_channel_edit",
         purpose="rollout",
+        issue=6612,
         introduced="2026-11-05",
         config_keys=("features", "watch_channel_edit"),
         env_var="",
