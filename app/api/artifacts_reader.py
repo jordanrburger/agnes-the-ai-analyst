@@ -2654,7 +2654,8 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     )
     parent = resolve_space_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
-    from src.repositories import artifact_spaces_repo
+    from src.artifacts import page_tree
+    from src.repositories import artifact_pages_repo, artifact_spaces_repo
 
     space = artifact_spaces_repo().get(ctx.artifact_id)
     navigation = bool(
@@ -2665,6 +2666,13 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         else ctx.artifact.get("reader_menu")
     )
     space_scope = bool(space)
+    trail: list[dict] = []
+    if page_tree.enabled():
+        every = artifact_pages_repo().list(ctx.artifact_id)
+        trail = [
+            {"title": str(a["title"]), "url": _context_path(_page_path(ctx, a["id"]), parent)}
+            for a in page_tree.ancestor_rows(every, page["id"])
+        ]
     header = pages.space_reader_script_tag(
         ctx.share_id,
         parent=parent,
@@ -2672,6 +2680,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         navigation_enabled=navigation,
         current_title=str(ctx.artifact.get("title") or "Artifact"),
         page_title=str(row["title"]),
+        page_trail=trail,
         space_scope=space_scope,
     ).encode("utf-8")
     menu = _menu_tail(
@@ -2734,6 +2743,7 @@ def reader_map_asset(asset: str) -> Response:
 
 @router.get("/p/{share_id}/pages", dependencies=[Depends(_require_host_scope)])
 def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
+    from src.artifacts import page_tree
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
 
@@ -2766,9 +2776,23 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
         rows = [row for row in rows if all(term in fold(str(row["title"])) for term in terms)]
     start = int(offset)
     items = [{"title": ctx.artifact["title"], "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent)}]
-    for page in rows[start : start + 50]:
+    context_rows: list = []
+    depth_of: dict[str, int] = {}
+    if page_tree.enabled() and not q:
+        rows = [dict(row) for row in page_tree.depth_first(rows)]
+        depth_of = page_tree.depths(rows)
+        context_rows, window = page_tree.window(rows, start, 50)
+    else:
+        window = rows[start : start + 50]
+    for page in (*context_rows, *window):
         if page.get("trashed_at") is None and page.get("head_version") is not None:
-            items.append({"title": page["title"], "url": _context_path(_page_path(ctx, page["id"]), parent)})
+            items.append(
+                {
+                    "title": page["title"],
+                    "url": _context_path(_page_path(ctx, page["id"]), parent),
+                    "depth": depth_of.get(page["id"], 0),
+                }
+            )
     base = "/p/" + quote(ctx.share_id, safe="") + "/pages"
     query = pages.space_context_query(parent) if parent else {}
     filter_url = base + ("?" + urlencode(query) if query else "")

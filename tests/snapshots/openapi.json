@@ -16670,6 +16670,11 @@
             "title": "Chat Switch",
             "type": "boolean"
           },
+          "confluence_import_enabled": {
+            "default": false,
+            "title": "Confluence Import Enabled",
+            "type": "boolean"
+          },
           "data_panel": {
             "anyOf": [
               {
@@ -20005,6 +20010,11 @@
         "properties": {
           "apps": {
             "title": "Apps",
+            "type": "boolean"
+          },
+          "confluence_import_enabled": {
+            "default": false,
+            "title": "Confluence Import Enabled",
             "type": "boolean"
           },
           "default_visibility": {

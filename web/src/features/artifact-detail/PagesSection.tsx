@@ -18,6 +18,8 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import { pageDepths } from '../artifact-editor/pageTree'
+import { TreeIndent } from '../artifact-editor/TreeIndent'
 import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
@@ -425,6 +427,7 @@ export function PagesSection({
   pageId,
   pageVersion,
   readerEnabled,
+  treeEnabled = false,
   readerUrl,
   spacePath,
   viewHints,
@@ -436,6 +439,7 @@ export function PagesSection({
   pageId?: string
   pageVersion?: number
   readerEnabled: boolean
+  treeEnabled?: boolean
   readerUrl?: string | null
   spacePath: string[]
   viewHints: Record<string, string>
@@ -461,6 +465,7 @@ export function PagesSection({
     queryFn: async () =>
       (await client.pages(artifactId, canEdit)).filter((page) => page.id !== 'home'),
   })
+  const depths = treeEnabled ? pageDepths(pages.data ?? []) : null
   const selected = pages.data?.find((page) => page.id === pageId && !page.trashed_at)
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -537,15 +542,19 @@ export function PagesSection({
             {
               id: 'title',
               header: 'Page',
-              cell: (row) =>
-                readerEnabled && !row.trashed_at && row.reader_url ? (
-                  <TitleCell
-                    href={readerHref(row.reader_url) ?? row.reader_url}
-                    title={row.title}
-                  />
-                ) : (
-                  row.title
-                ),
+              cell: (row) => {
+                const title =
+                  readerEnabled && !row.trashed_at && row.reader_url ? (
+                    <TitleCell
+                      href={readerHref(row.reader_url) ?? row.reader_url}
+                      title={row.title}
+                    />
+                  ) : (
+                    row.title
+                  )
+                const depth = depths?.get(row.id) ?? 0
+                return <TreeIndent depth={depth}>{title}</TreeIndent>
+              },
             },
             {
               id: 'version',

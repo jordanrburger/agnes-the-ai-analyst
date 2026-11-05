@@ -1012,6 +1012,7 @@ export function useArtifactDetailPage(
                     pageId={search.page}
                     pageVersion={search.page_version}
                     readerEnabled={context.space_reader_enabled}
+                    treeEnabled={context.confluence_import_enabled}
                     readerUrl={artifact.url}
                     spacePath={activePath}
                     viewHints={viewHints}

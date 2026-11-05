@@ -41969,6 +41969,11 @@ export interface components {
              * @default false
              */
             chat_switch: boolean;
+            /**
+             * Confluence Import Enabled
+             * @default false
+             */
+            confluence_import_enabled: boolean;
             data_panel?: components["schemas"]["ArtifactDataPanel"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /**
@@ -42852,6 +42857,11 @@ export interface components {
         ArtifactsPageData: {
             /** Apps */
             apps: boolean;
+            /**
+             * Confluence Import Enabled
+             * @default false
+             */
+            confluence_import_enabled: boolean;
             /**
              * Default Visibility
              * @enum {string}

@@ -40,6 +40,7 @@ class EditorAssistant(BaseModel):
 
 class ArtifactsPageData(BaseModel):
     space_reader_enabled: bool = False
+    confluence_import_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
     edit_prompt: str
