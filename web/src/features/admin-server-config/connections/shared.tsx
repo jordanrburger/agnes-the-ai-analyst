@@ -1,3 +1,4 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -33,13 +34,28 @@ export const valueOf = (data: SettingsResponse, key: string): unknown =>
 
 export const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 
-export function Loading({ failed, what }: { failed: boolean; what: string }) {
-  return failed ? (
+export function Loading({
+  failed,
+  what,
+  onRetry,
+}: {
+  failed: boolean
+  what: string
+  onRetry?: () => void
+}) {
+  if (!failed) return <StateView state="loading" message={`Loading ${what}…`} />
+  if (onRetry)
+    return (
+      <StateView
+        state="failed"
+        message={`Couldn't load ${what}.`}
+        action={<ButtonInline onClick={onRetry}>Try again</ButtonInline>}
+      />
+    )
+  return (
     <p className="settings__error" role="alert">
       Couldn't load {what}. Reload the page to try again.
     </p>
-  ) : (
-    <StateView state="loading" message={`Loading ${what}…`} />
   )
 }
 

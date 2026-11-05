@@ -1,3 +1,4 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../../../api/errors'
@@ -15,9 +16,9 @@ const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 
 const POSTGRES_ONLY =
   'The address check and where customer data goes are available on servers that use the Postgres database.'
-const UNCHECKED = "Couldn't check where customer data goes. Reload the page to try again."
+const UNCHECKED = "Couldn't check where customer data goes."
 const UNCHECKED_ADDRESS =
-  "Couldn't check where customer data goes or whether the server allows its address. Reload the page to try again."
+  "Couldn't check where customer data goes or whether the server allows its address."
 
 const needsPostgres = (err: unknown) => err instanceof ApiError && err.status === 501
 
@@ -58,7 +59,7 @@ function NamedProviderConnection({
 }: {
   provider: NamedProvider
   status: ProviderStatus | undefined
-  unchecked: string | undefined
+  unchecked: ReactNode
   client: ServerConfigApi
 }) {
   const { name, kind, models } = provider
@@ -73,7 +74,13 @@ function NamedProviderConnection({
     if (stored) setHeld(true)
   }, [stored])
   if (saved.data === undefined)
-    return <Loading failed={saved.isError} what={`the key of ${name}`} />
+    return (
+      <Loading
+        failed={saved.isError}
+        what={`the key of ${name}`}
+        onRetry={() => void saved.refetch()}
+      />
+    )
   const keyless = kind === 'vertex'
   if (keyless && !stored && !held) return null
   const refused = status?.host_allowed === false
@@ -161,14 +168,16 @@ function NamedProviderCards({
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
-  const unchecked = (p: NamedProvider) =>
-    statuses.isPending || statuses.data?.[p.name]
-      ? undefined
-      : statuses.isError && needsPostgres(statuses.error)
-        ? POSTGRES_ONLY
-        : p.kind === 'openai_compat'
-          ? UNCHECKED_ADDRESS
-          : UNCHECKED
+  const unchecked = (p: NamedProvider): ReactNode => {
+    if (statuses.isPending || statuses.data?.[p.name]) return undefined
+    if (statuses.isError && needsPostgres(statuses.error)) return POSTGRES_ONLY
+    return (
+      <>
+        {p.kind === 'openai_compat' ? UNCHECKED_ADDRESS : UNCHECKED}{' '}
+        <ButtonInline onClick={() => void statuses.refetch()}>Try again</ButtonInline>
+      </>
+    )
+  }
   return (
     <>
       {providers.map((p) => (

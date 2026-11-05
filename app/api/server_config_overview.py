@@ -473,7 +473,7 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                     severity="bad",
                     text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
                     f"Connections, or with agnes admin ai-key set --provider {name}.",
-                    action="Set its key",
+                    action="Add its key",
                     area="ai",
                     target=f"card:ai-provider-{name}",
                 )
