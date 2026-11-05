@@ -14,6 +14,7 @@ import {
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -49,7 +50,7 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
   // guarded by the first's — React Query's own `isPending` reports only the

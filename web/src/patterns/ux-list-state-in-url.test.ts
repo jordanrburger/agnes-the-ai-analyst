@@ -8,7 +8,7 @@ const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-state-in-url'
 const NOT_DEBT = new Set(['not-a-page', 'url-backed'])
-const DEBT_CEILING = 80
+const DEBT_CEILING = 67
 
 interface Exemption {
   kind: string
