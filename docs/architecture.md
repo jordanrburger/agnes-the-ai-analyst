@@ -1078,7 +1078,8 @@ app's own host, and drops `Clear-Site-Data`. On the main host (path-prefix
 serving at `/apps/<slug>/`) it also drops a `Set-Cookie` for Starlette's
 `session` cookie (OAuth state and `login_next`), one whose `Path` lies outside
 `/apps/<slug>/` or that carries a `Domain`, one whose last `Path` is missing,
-empty or relative when the request URL does not literally start with
+empty or relative (a `Path` longer than 1024 bytes does not count, as browsers
+ignore it) when the request URL does not literally start with
 `/apps/<slug>/` (a percent-encoded `/apps%2F<slug>%2F...` gives it a default
 path of `/`), and the origin-wide
 `Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,

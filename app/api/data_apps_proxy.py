@@ -184,6 +184,7 @@ _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_MAX_COOKIE_ATTRIBUTE_BYTES = 1024
 _MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
     {
         "service-worker-allowed",
@@ -226,7 +227,8 @@ def _cookie_leaves_app_host(
         if app_path is not None and key == "path":
             if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
                 return True
-            explicit_path = path.startswith("/")
+            if len(value.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES:
+                explicit_path = path.startswith("/")
     return app_path is not None and not explicit_path and not default_path_in_app
 
 

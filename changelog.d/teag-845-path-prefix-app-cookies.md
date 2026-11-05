@@ -5,7 +5,8 @@
   Agnes, widen a service worker's scope over the whole site, or change
   site-wide browser policies.** The proxy now drops an app's `Set-Cookie` for
   `session`, for a `Path` outside `/apps/<slug>/`, with a `Domain`, or whose
-  last `Path` is missing or relative on a percent-encoded
+  last `Path` is missing or relative (a `Path` over 1024 bytes, which browsers
+  ignore, does not count) on a percent-encoded
   `/apps%2F<slug>%2F...` request, and its
   `Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,
   `Reporting-Endpoints`, `Set-Login`, `Alt-Svc`, `Accept-CH`, `Critical-CH`,

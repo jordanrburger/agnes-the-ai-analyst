@@ -420,6 +420,7 @@ def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, ru
 def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake_runner, running_app, monkeypatch):
     import app.api.data_apps_proxy as proxy_api
 
+    long_path = "/apps/s/" + "A" * 1100
     upstream_cookies = [
         "session=planted; Path=/; HttpOnly",
         "Session=planted; Path=/apps/s/",
@@ -435,6 +436,8 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         "relative=1; Path=x",
         "tail=1; Path=/apps/s/; Path=",
         "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -474,6 +477,8 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         "relative=1; Path=x",
         "tail=1; Path=/apps/s/; Path=",
         "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
     ]
     for header in (
         "service-worker-allowed",
@@ -495,7 +500,11 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         r = client_granted.get(encoded)
         assert r.status_code == 200
         cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
-        assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s"]
+        assert cookies == [
+            "inside=1; Path=/apps/s/",
+            "bare=1; Path=/apps/s",
+            f"longtail=1; Path=/apps/s/; Path={long_path}",
+        ]
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
