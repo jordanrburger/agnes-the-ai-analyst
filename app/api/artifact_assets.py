@@ -220,6 +220,7 @@ _BINARY = {"application/octet-stream": {"schema": {"type": "string", "format": "
 @router.get(
     "/{artifact_id}/assets/{sha256}/preview",
     response_model=None,
+    response_class=Response,
     responses={
         200: {"description": "The stored bytes.", "content": _BINARY},
         206: {"description": "The requested byte range.", "content": _BINARY},
