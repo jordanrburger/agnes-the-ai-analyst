@@ -137,8 +137,8 @@ function LinkRow({
         {...dataAttributes(row)}
         ref={ref}
         href={href}
-        target={newTab ? '_blank' : undefined}
-        rel={newTab ? 'noopener noreferrer' : undefined}
+        external={newTab}
+        externalMark={false}
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}

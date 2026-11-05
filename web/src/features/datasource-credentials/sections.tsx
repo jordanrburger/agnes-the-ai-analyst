@@ -115,11 +115,7 @@ function GwsIntro({ brand }: { brand: string }) {
           <li>
             <strong>Pick or create a GCP project</strong>
             <br />
-            <AppLink
-              href="https://console.cloud.google.com/projectselector2/home"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/projectselector2/home" external>
               Open GCP project selector →
             </AppLink>
           </li>
@@ -129,11 +125,7 @@ function GwsIntro({ brand }: { brand: string }) {
             User type: <em>Internal</em>. App name: <em>{brand}</em>. Support email: your admin
             email.
             <br />
-            <AppLink
-              href="https://console.cloud.google.com/apis/credentials/consent"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/apis/credentials/consent" external>
               Open OAuth consent screen →
             </AppLink>
           </li>
@@ -142,8 +134,7 @@ function GwsIntro({ brand }: { brand: string }) {
             <br />
             <AppLink
               href="https://console.cloud.google.com/apis/enableflow?apiid=drive.googleapis.com,gmail.googleapis.com,calendar-json.googleapis.com,chat.googleapis.com"
-              target="_blank"
-              rel="noopener noreferrer"
+              external
             >
               Enable Drive, Gmail, Calendar, Chat APIs →
             </AppLink>
@@ -153,11 +144,7 @@ function GwsIntro({ brand }: { brand: string }) {
             <br />
             Type: <em>Desktop app</em>. Name: <em>{brand}</em>.
             <br />
-            <AppLink
-              href="https://console.cloud.google.com/apis/credentials/oauthclient"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/apis/credentials/oauthclient" external>
               Open Credentials → Create OAuth client →
             </AppLink>
           </li>
