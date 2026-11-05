@@ -137,16 +137,20 @@ def _node() -> str:
     return node
 
 
+def _load(path: Path) -> str:
+    return f"require('vm').runInThisContext(require('fs').readFileSync({json.dumps(str(path))}, 'utf8'));\n"
+
+
 def _review(body: str, flow: bool = False, seed: list | None = None) -> dict:
     flag = "script.setAttribute('data-comment-flow', '1');\n" if flow else ""
-    script = f"global.SEED = {json.dumps(seed or [])};\n" + _REVIEW_HARNESS + flag + REVIEW_JS.read_text() + "\n(async () => {\n" + body + "\n})();\n"
+    script = f"global.SEED = {json.dumps(seed or [])};\n" + _REVIEW_HARNESS + flag + _load(REVIEW_JS) + "\n(async () => {\n" + body + "\n})();\n"
     out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 def _helper(body: str) -> dict:
-    script = _HELPER_HARNESS + HELPER_JS.read_text() + "\n" + body + "\n"
+    script = _HELPER_HARNESS + _load(HELPER_JS) + "\n" + body + "\n"
     out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
@@ -434,18 +438,6 @@ def test_copy_shortcut_copies_the_selected_passage():
     assert result == {"copied": 2, "same": True, "prevented": True, "ctrl": True, "shifted": False, "other": False}
 
 
-def test_copy_shortcut_falls_back_to_the_quote_when_the_frame_sent_no_text():
-    result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'whole passage' });
-        chord({});
-        await settle();
-        console.log(JSON.stringify({ copied }));
-        """
-    )
-    assert result == {"copied": ["whole passage"]}
-
-
 def test_copy_shortcut_keeps_a_selection_in_the_field():
     result = _flow_desktop(
         """
@@ -470,31 +462,74 @@ def test_copy_shortcut_keeps_a_selection_in_the_field():
     assert result == {"inField": False, "onPage": False, "collapsed": True, "copied": ["whole passage"]}
 
 
-def test_copy_shortcut_leaves_the_other_comment_fields_alone():
+@pytest.mark.parametrize(
+    "setup, expected",
+    [
+        pytest.param(
+            "frameSays({ type: 'pub-select', exact: 'whole passage' });",
+            {"prevented": True, "copied": ["whole passage"]},
+            id="no-text-from-the-frame-falls-back-to-the-quote",
+        ),
+        pytest.param(
+            "frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage' });"
+            "nodes['rv-doc-comment'].selectionStart = nodes['rv-doc-comment'].selectionEnd = 0;"
+            "document.activeElement = nodes['rv-doc-comment'];",
+            {"prevented": False, "copied": []},
+            id="another-comment-field-keeps-its-own-copy",
+        ),
+        pytest.param(
+            "frameSays({ type: 'pub-select', exact: 'whole passage' });frameSays({ type: 'pub-select-clear' });",
+            {"prevented": False, "copied": []},
+            id="a-cleared-selection-copies-nothing",
+        ),
+    ],
+)
+def test_copy_shortcut_cases(setup, expected):
     result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage' });
-        const field = nodes['rv-doc-comment'];
-        field.selectionStart = field.selectionEnd = 0;
-        document.activeElement = field;
-        const inOtherField = chord({});
-        await settle();
-        console.log(JSON.stringify({ prevented: inOtherField.prevented, copied }));
-        """
-    )
-    assert result == {"prevented": False, "copied": []}
-
-
-def test_copy_shortcut_does_nothing_once_the_selection_is_cleared():
-    result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'whole passage' });
-        frameSays({ type: 'pub-select-clear' });
+        setup
+        + """
         const evt = chord({});
+        await settle();
         console.log(JSON.stringify({ prevented: evt.prevented, copied }));
         """
     )
-    assert result == {"prevented": False, "copied": []}
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    "steps, report, expected",
+    [
+        pytest.param(
+            "",
+            "quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden",
+            {"quote": "second passage", "offer": True},
+            id="an-empty-comment-moves",
+        ),
+        pytest.param(
+            "nodes['rv-comment'].value = 'my note';",
+            "refocused: nodes['rv-comment'].focused > before",
+            {"refocused": True},
+            id="a-locked-passage-keeps-the-focus-in-the-field",
+        ),
+        pytest.param(
+            "nodes['rv-comment'].value = 'my note';",
+            "quote: (nodes['rv-post'].click(), nodes['rv-retarget-go'].fire('click'), nodes['rv-quote'].textContent)",
+            {"quote": "first passage"},
+            id="moving-is-ignored-while-sending",
+        ),
+    ],
+)
+def test_selecting_a_second_passage(steps, report, expected):
+    result = _flow_desktop(
+        "frameSays({ type: 'pub-select', exact: 'first passage' });"
+        + steps
+        + "const before = nodes['rv-comment'].focused;"
+        + "frameSays({ type: 'pub-select', exact: 'second passage' });"
+        + "console.log(JSON.stringify({ "
+        + report
+        + " }));"
+    )
+    assert result == expected
 
 
 def test_copy_button_copies_the_passage_and_reports_a_failure():
@@ -534,17 +569,6 @@ def test_new_selection_keeps_the_passage_of_a_written_comment():
         "text": "my note",
         "refocused": True,
     }
-
-
-def test_new_selection_moves_an_empty_comment():
-    result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'first passage' });
-        frameSays({ type: 'pub-select', exact: 'second passage' });
-        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden }));
-        """
-    )
-    assert result == {"quote": "second passage", "offer": True}
 
 
 def test_clearing_the_selection_withdraws_the_offer_to_move_the_comment():
@@ -793,19 +817,6 @@ def test_a_long_quote_may_be_copied_as_its_longer_text_only_when_it_starts_with_
     assert result == {"lengths": [5004, 2000]}
 
 
-def test_locking_the_passage_keeps_the_focus_in_the_comment_field():
-    result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'first passage' });
-        nodes['rv-comment'].value = 'my note';
-        const before = nodes['rv-comment'].focused;
-        frameSays({ type: 'pub-select', exact: 'second passage' });
-        console.log(JSON.stringify({ refocused: nodes['rv-comment'].focused > before }));
-        """
-    )
-    assert result == {"refocused": True}
-
-
 def test_copy_button_returns_the_focus_to_the_comment_field():
     result = _flow_desktop(
         """
@@ -818,20 +829,6 @@ def test_copy_button_returns_the_focus_to_the_comment_field():
         """
     )
     assert result == {"refocused": True}
-
-
-def test_retarget_is_ignored_while_the_comment_is_being_sent():
-    result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'first passage' });
-        nodes['rv-comment'].value = 'my note';
-        frameSays({ type: 'pub-select', exact: 'second passage' });
-        nodes['rv-post'].click();
-        nodes['rv-retarget-go'].fire('click');
-        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent }));
-        """
-    )
-    assert result == {"quote": "first passage"}
 
 
 def test_send_shortcut_ignores_an_empty_box_and_composition():
