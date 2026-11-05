@@ -1793,8 +1793,8 @@ def facts_graph_counts(
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
     edges_for_collections`` are one query PER corpus_id; on an instance with
     ~390 collections one of them ran 250-316s and starved the shared
-    Postgres pool (production incident, 2026-09-03). A caller who reads every
-    collection therefore reads ``graph_repo().approximate_counts_for_collections`` — one
+    Postgres pool (production incident, 2026-09-03). An unrestricted caller
+    therefore reads ``graph_repo().approximate_counts_for_collections`` — one
     flat, indexed `GROUP BY` over `claims`, capped at a 5s
     `statement_timeout` (see that method's own docstring for what it does
     not account for). A caller the read scope restricts gets null counts and
