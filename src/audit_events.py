@@ -1608,6 +1608,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The headless semantic-model auto-draft sweep ran (one row per sweep, "
         "params carry queued/skipped/errored counts).",
     ),
+    "semantic_drafter.access_grant": AuditEvent(
+        "semantic_drafter.access_grant",
+        "mutation",
+        "An admin let the semantic-drafter identity read uncovered tables by granting its system group "
+        "the Data Packages that hold them (params carry the table and package ids).",
+    ),
     "semantic_annotation.suspend": AuditEvent(
         "semantic_annotation.suspend",
         "system",

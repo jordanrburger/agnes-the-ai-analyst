@@ -4805,6 +4805,32 @@ a Keboola tableId or a plain `dataset.source`/`.name` match against
 CLI: `agnes admin semantic coverage tables [--limit N] [--json]`. MCP:
 `admin_semantic_coverage`.
 
+Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are
+never listed. With the `semantic_drafter_access` switch on, each row also
+carries `drafter_access`: `null` when the `semantic-drafter` identity the
+auto-draft sweep runs as can read the table, else `{"reason", "package"}` —
+`reason` is `package_not_granted` (with the smallest Data Package holding the
+table) or `not_in_a_data_package`. The sweep skips such tables.
+
+### `/api/admin/semantic-coverage/drafter-access` — let the drafter read tables
+
+- /api/admin/semantic-coverage/drafter-access
+
+`GET /api/admin/semantic-coverage/drafter-access` (admin; same switch) lists only
+those tables: `{"tables": [{"table_id", "name", "reason", "package"}]}`. It backs
+the semantic layer page's Health tab and the `/admin` "Needs fixing" row.
+
+`POST /api/admin/semantic-coverage/drafter-access` (admin; `semantic_drafter_access`
+switch, 404 when off) takes `{"table_ids": [...]}` and grants the
+`Semantic drafter` system group, whose only member is the drafter identity,
+the smallest Data Package holding each table. Returns `{"granted":
+[{"package_id", "package_name", "table_ids"}], "not_in_a_data_package": [...]}`.
+Every table of a granted package becomes readable to the sweep. Audited as
+`semantic_drafter.access_grant`; the grant can be revoked on the Access page.
+
+CLI: `agnes admin semantic coverage grant-drafter TABLE_ID… [--yes] [--json]`.
+No MCP tool: widening data access stays a human-witnessed action.
+
 ### `/api/admin/semantic-auto-draft-sweep` — auto-draft uncovered tables
 
 - /api/admin/semantic-auto-draft-sweep
@@ -4841,8 +4867,11 @@ un-stamped, logged, and the sweep continues to the next table rather than
 letting one transient error 500 the whole tick and abandon the rest of the
 batch.
 
+Uncovered tables the `semantic-drafter` identity cannot read are never
+drafted or stamped; `unreadable` counts them.
+
 Returns `{"triggered", "applied", "no_apply_call", "timed_out",
-"skipped_cap", "errored", "remaining"}`. No CLI/MCP surface —
+"skipped_cap", "errored", "remaining", "unreadable"}`. No CLI/MCP surface —
 scheduler/admin maintenance trigger, same class as the `/api/admin/run-*`
 jobs below.
 
@@ -8116,7 +8145,7 @@ Linked rows come from two places, and which one a row came from is the
 
 - /api/data-apps
 - /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts (`404 data_app_labels_disabled` while the `data_app_labels` switch is off). CLI `agnes app labels`.
-- /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_tag`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
+- /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.

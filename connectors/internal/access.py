@@ -914,6 +914,25 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     _ops_table(
+        "turn_outcomes_daily",
+        "Ops: chat turns per day by how they ended",
+        "One row per UTC day of the last 90 days and outcome of a chat turn, with the turns, how many of them "
+        "had a failed LLM call, and what their calls cost in total, retries included. Totals do not depend on the "
+        "window of `turn_outcomes_recent`. Turns of a conversation marked private are left out, as are calls made "
+        "for a person's own memory. No account, prompt or answer.",
+        {
+            "day": "UTC day the turn was reserved.",
+            "outcome": "How the turn ended, as recorded: completed, failed, interrupted or not_answered; `n/a` while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "turns": "Turns with this day and outcome.",
+            "turns_with_failed_calls": "Of those, turns in which at least one LLM call did not succeed. A completed turn here recovered.",
+            "calls": "LLM calls attributed to those turns, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of those turns' calls.",
+        },
+    ),
+    _ops_table(
         "llm_calls_recent",
         "Ops: recent LLM calls",
         "The 2000 most recent LLM calls of the last 90 days, one row per call, with tokens, cost, latency and the "

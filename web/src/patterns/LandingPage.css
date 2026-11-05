@@ -458,6 +458,10 @@
   align-items: flex-start;
 }
 
+.metric-tile.metric-tile--notice .metric-tile__label {
+  align-self: stretch;
+}
+
 .cta-tile {
   display: flex;
   align-items: center;
@@ -1493,8 +1497,8 @@
 
 .landing-arrange .landing-card__body {
   max-height: var(--landing-card-cap, 360px);
-  margin: -2px -8px;
-  padding: 2px 8px;
+  margin: -2px -12px;
+  padding: 2px 12px;
   overflow-y: auto;
   overscroll-behavior: auto;
   scrollbar-width: thin;

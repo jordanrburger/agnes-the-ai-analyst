@@ -7,6 +7,7 @@ import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { useLookNext } from '../../patterns/look'
 import { copyText } from '../../patterns/useCopy'
 
@@ -351,10 +352,11 @@ function TryDialog({
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p
@@ -944,10 +946,11 @@ function ClassicTryDialog({
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p

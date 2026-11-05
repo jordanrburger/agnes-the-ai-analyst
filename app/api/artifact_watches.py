@@ -48,7 +48,7 @@ router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_e
 
 _require_read = require_artifact_level("read")
 
-_Event = Literal["version", "comment"]
+_Event = Literal["version", "comment", "read", "expiry"]
 
 
 class WatchChannelCreate(BaseModel):
@@ -104,8 +104,9 @@ class WatchCreate(BaseModel):
     )
     events: list[_Event] | None = Field(
         default=None,
-        description="Change kinds to deliver — version and/or comment; default new versions. A comment "
-        "change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+        description="Change kinds to deliver — version, comment, read, expiry; default new versions. A comment "
+        "change reaches you only for comments you may see. read and expiry only while you can manage the "
+        "artifact (owner or Editor).",
     )
 
 

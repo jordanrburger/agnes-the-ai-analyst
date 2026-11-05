@@ -3541,9 +3541,6 @@ class ArtifactsService:
         version submit, a comment, a recorded read), and a
         notification-fan-out hiccup must never undo or fail that write.
         """
-        # ``expiry`` is sent by the reminder job alone
-        # (``app.worker.kinds_artifact_expiry``) with its own body, and never
-        # reaches watchers.
         if kind not in WEBHOOK_EVENTS or kind == "expiry":
             return
         self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
@@ -3591,11 +3588,11 @@ class ArtifactsService:
         name); ``None`` means their default channel (``409
         no_default_channel`` when they have none — the artifacts list then
         asks which to use). One watch per (artifact, channel); ``events``
-        (``version``, ``comment``) defaults to new versions.
+        defaults to new versions.
         """
         import sqlalchemy as sa
 
-        from src.artifacts.watches import check_events
+        from src.artifacts.watches import check_events, may_manage
 
         artifact = self._require(artifact_id)
         level = self._level(actor, artifact)
@@ -3617,7 +3614,7 @@ class ArtifactsService:
             chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
         if chosen is None:
             raise NotFound("no such watch channel", hint="create one first with 'agnes artifact channel add'")
-        wanted = check_events(events)
+        wanted = check_events(events, manages=may_manage(level))
         try:
             row = self.watches.create_watch(artifact_id, user_id, channel_id=chosen["id"], events=wanted)
         except sa.exc.IntegrityError:

@@ -163,6 +163,10 @@ _Avoid_: Finding (alone), semantic signal, semantic feedback (an answer flagged 
 Agnes's own addition to, or correction of, one attribute of one object in a semantic model that a source owns. It is kept apart from the source's document, shown to every reader of the model with its origin labelled, and stops being shown when the source's text changes under it or the source adopts it.
 _Avoid_: Override, patch, local edit, annotation (alone)
 
+**Semantic Drafter**:
+The system identity the semantic auto-draft sweep runs as, and the `Semantic drafter` system group whose only member it is. It reads only tables in Data Packages granted to that group; its drafts wait for review like anyone's.
+_Avoid_: Drafter bot, auto-drafter, semantic agent
+
 **Effective Document**:
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
 _Avoid_: Merged model, overlay

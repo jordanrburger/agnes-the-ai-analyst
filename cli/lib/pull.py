@@ -3442,8 +3442,12 @@ def _sync_semantic_cache(workspace: Path) -> tuple[int, int]:
         return 0, removed
 
     semantic_dir.mkdir(parents=True, exist_ok=True)
+    root = semantic_dir.resolve()
     for relpath, content in files.items():
         target = semantic_dir / relpath
+        if not target.resolve().is_relative_to(root):
+            logger.warning("semantic cache: refusing %r, it resolves outside %s", relpath, semantic_dir)
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             target.chmod(0o644)
@@ -3454,7 +3458,7 @@ def _sync_semantic_cache(workspace: Path) -> tuple[int, int]:
     # the document dropped) — the write loop above only ever adds/updates.
     for slug in live_slugs:
         slug_dir = semantic_dir / slug
-        if not slug_dir.is_dir():
+        if not slug_dir.is_dir() or slug_dir.resolve().parent != root:
             continue
         for existing in list(slug_dir.rglob("*")):
             if not existing.is_file():

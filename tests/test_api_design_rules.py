@@ -305,6 +305,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # resource id a client would GET back) since before this rule
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
+        "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",

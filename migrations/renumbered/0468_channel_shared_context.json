@@ -2,7 +2,8 @@
   "apply": [
     "0468_data_app_user_tags",
     "0469_llm_calls_route_hop",
-    "0470_issue_comment_author_team"
+    "0470_issue_comment_author_team",
+    "0471_ops_turn_outcomes_daily"
   ],
-  "stamp": "0471_channel_shared_context"
+  "stamp": "0472_channel_shared_context"
 }

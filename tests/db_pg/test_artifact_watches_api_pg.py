@@ -238,19 +238,22 @@ def test_watch_from_the_list_uses_the_default_channel(state_backend, seeded_app_
 
 
 @pytest.mark.pg_only
-def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_both):
-    """A watch carries versions and comments only — `feedback`/`proposal`
-    are gone and `read` is for the owner's URL webhooks — whoever asks."""
+def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_both, monkeypatch):
+    import src.artifacts.watches as w
+
+    monkeypatch.setattr(w, "manager_events_enabled", lambda: True)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)
     _channel(c, reader)
-    for kind in ("feedback", "proposal", "read"):
+    for kind, status in (("feedback", 422), ("proposal", 422), ("read", 400), ("expiry", 400)):
         r = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook", "events": [kind]}, headers=reader)
-        assert r.status_code == 422, (kind, r.text)
+        assert r.status_code == status, (kind, r.text)
     _channel(c, owner, name="mine")
     ok = c.post(
-        f"/api/artifacts/{pub['id']}/watches", json={"channel": "mine", "events": ["version", "comment"]}, headers=owner
+        f"/api/artifacts/{pub['id']}/watches",
+        json={"channel": "mine", "events": ["version", "comment", "read", "expiry"]},
+        headers=owner,
     )
     assert ok.status_code == 201, ok.text
 

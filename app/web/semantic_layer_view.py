@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from typing import Optional
 
+from src.semantic.dialect import UNKNOWN_WAREHOUSE_DIALECT, is_unknown_dialect_metric, model_metrics
+
 # custom_extensions[].vendor_name Agnes rides its own concepts under. Compared
 # casefolded here — matching the query validator (src/semantic_validation.py::
 # extract_constraints) and the projector (src/semantic/projection.py::
@@ -166,15 +168,9 @@ def model_dialects(model: dict) -> list[str]:
     the model — so this is derived from what the metrics actually declare.
     """
     seen: dict[str, None] = {}
-    for metric in model.get("metrics") or []:
-        if not isinstance(metric, dict):
-            continue
-        expression = metric.get("expression")
-        if not isinstance(expression, dict):
-            continue
-        for dialect_entry in expression.get("dialects") or []:
-            if isinstance(dialect_entry, dict) and dialect_entry.get("dialect"):
-                seen.setdefault(str(dialect_entry["dialect"]), None)
+    for metric in model_metrics(model):
+        for pair in metric_expressions(metric):
+            seen.setdefault(pair["dialect"], None)
     return list(seen)
 
 
@@ -241,13 +237,12 @@ def model_glossary(model: dict) -> list[dict]:
 
 def _projected_server_side(model: dict, source: str | None, source_ref: str | None) -> dict[str, bool]:
     from src.repositories import metric_repo
-    from src.semantic.projection import projected_metric_id, runs_server_side, unknown_dialect_metrics
+    from src.semantic.dialect import model_metrics
+    from src.semantic.projection import projected_metric_id, runs_server_side
 
     if not source:
         return {}
-    names = [
-        m.get("name") for m in (model.get("metrics") or []) + unknown_dialect_metrics(model) if isinstance(m, dict)
-    ]
+    names = [m.get("name") for m in model_metrics(model)]
     repo = metric_repo()
     verdicts: dict[str, bool] = {}
     for name in names:
@@ -260,8 +255,7 @@ def _projected_server_side(model: dict, source: str | None, source_ref: str | No
 
 
 def _model_warehouse_only_count(model: dict, source: str | None, source_ref: str | None) -> int:
-    from src.semantic.dialect import count_warehouse_only_metrics
-    from src.semantic.projection import unknown_dialect_metrics
+    from src.semantic.dialect import count_warehouse_only_metrics, unknown_dialect_metrics
 
     return count_warehouse_only_metrics(
         model.get("metrics") or [],
@@ -280,7 +274,7 @@ def object_counts(model: dict) -> dict[str, int]:
     """Per-type object counts for the model-list row."""
     return {
         "datasets": len(model.get("datasets") or []),
-        "metrics": len(model.get("metrics") or []),
+        "metrics": len(model_metrics(model)),
         "constraints": len(model_constraints(model)),
         "relationships": len(model.get("relationships") or []),
         "glossary": len(model_glossary(model)),
@@ -372,6 +366,8 @@ def dataset_field_rows(dataset: dict) -> list[dict]:
 def metric_expressions(metric: dict) -> list[dict]:
     """A metric's declared ``{dialect, expression}`` pairs, in document
     order — the SQL fragment(s) an object-detail page renders."""
+    if is_unknown_dialect_metric(metric):
+        return [{"dialect": UNKNOWN_WAREHOUSE_DIALECT, "expression": str(metric.get("sql") or "")}]
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return []
@@ -392,7 +388,7 @@ def find_object(model: dict, object_type: str, name: str) -> Optional[dict]:
     if object_type == "dataset":
         pool, key = model.get("datasets") or [], "name"
     elif object_type == "metric":
-        pool, key = model.get("metrics") or [], "name"
+        pool, key = model_metrics(model), "name"
     elif object_type == "relationship":
         pool, key = model.get("relationships") or [], "name"
     elif object_type == "constraint":
@@ -439,9 +435,7 @@ def projected_metric_ids(row: dict) -> dict[str, str]:
     for model in doc.get("semantic_model") or []:
         if not isinstance(model, dict):
             continue
-        for metric in model.get("metrics") or []:
-            if not isinstance(metric, dict):
-                continue
+        for metric in model_metrics(model):
             name = metric.get("name")
             if not isinstance(name, str) or not name:
                 continue
