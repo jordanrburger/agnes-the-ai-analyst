@@ -612,6 +612,7 @@ def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
     repo = client_sessions_repo()
 
     def send(prefix):
+        shared_attrs = {"user.email": "analyst@test.com", "user.account_uuid": f"{prefix}-acct"}
         for token, body in (
             (other, claude_prompt_batch(f"{prefix}-c", "first owner")),
             (telemetry_token, claude_prompt_batch(f"{prefix}-a", "first")),
@@ -620,8 +621,9 @@ def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
             (telemetry_token, b"\xff\x00junk"),
             (telemetry_token, claude_prompt_batch(f"{prefix}-c", "second", attrs={"prompt.id": f"{prefix}-c-p2"})),
             (telemetry_token, claude_prompt_batch(f"{prefix}-a", "again")),
-            (shared, claude_prompt_batch(f"{prefix}-s", "hi", attrs={"user.email": "analyst@test.com"})),
+            (shared, claude_prompt_batch(f"{prefix}-s", "hi", attrs=shared_attrs)),
             (telemetry_token, claude_prompt_batch(f"{prefix}-p", "secret")),
+            (shared, claude_prompt_batch(f"{prefix}-t", "later", attrs=shared_attrs)),
         ):
             assert _post(otlp_client, "logs", body, token).status_code == 200
         assert repo.mark_private(f"{prefix}-p", "analyst1") is not None
@@ -632,9 +634,22 @@ def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
                     "where id = (select min(id) from otlp_inbox where state = 'pending')"
                 )
             )
+            return conn.execute(
+                sa.text(
+                    "update otlp_inbox set received_at = received_at + interval '6 minutes' "
+                    "where id = (select max(id) from otlp_inbox where state = 'pending') returning received_at"
+                )
+            ).scalar_one()
+
+    def last_seen(prefix):
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text("select last_seen_at from client_identities where kind = 'account' and value = :v"),
+                {"v": f"{prefix}-acct"},
+            ).scalar_one()
 
     def stored(prefix):
-        sessions = {suffix: repo.find("claude_code", f"{prefix}-{suffix}") for suffix in ("a", "c", "s", "p")}
+        sessions = {suffix: repo.find("claude_code", f"{prefix}-{suffix}") for suffix in ("a", "c", "s", "p", "t")}
         assert all(session["events"] == len(repo.events(session["id"])) for session in sessions.values())
         return [
             (
@@ -647,13 +662,14 @@ def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
             for suffix, session in sessions.items()
         ]
 
-    send("one")
+    latest_one = send("one")
     while otlp_inbox_drain.drain_once():
         pass
     batches_one = _count(pg_engine, "telemetry_batches")
     grouped["on"] = True
-    send("group")
-    assert otlp_inbox_drain.drain_once() == 9
+    latest_group = send("group")
+    assert otlp_inbox_drain.drain_once() == 10
+    assert (last_seen("one"), last_seen("group")) == (latest_one, latest_group)
     assert [row["failed_reason"] for row in _inbox(pg_engine)] == ["undecodable", "undecodable"]
     assert stored("group") == stored("one")
     assert _shape("group-c")[0] == "admin1"

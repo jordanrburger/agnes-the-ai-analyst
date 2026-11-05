@@ -694,7 +694,9 @@ class ClientSessionsPgRepository:
             return False
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
-    def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
+    def upsert_identity_in(
+        self, conn: Connection, identity: Any, seen_at: datetime, later: Sequence[datetime] = ()
+    ) -> tuple[str, str | None]:
         at = _utc(seen_at)
         known = conn.execute(
             sa.text(
@@ -703,26 +705,32 @@ class ClientSessionsPgRepository:
             ),
             {"kind": identity.kind, "value": identity.value},
         ).first()
-        if known is not None:
-            if known.last_seen_at is None or known.last_seen_at < at - _IDENTITY_SEEN_REFRESH:
-                conn.execute(
-                    sa.text(
-                        "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
-                        "where id = (select id from client_identities where id = :id for no key update skip locked)"
-                    ),
-                    {"id": known.id, "at": at},
-                )
-            return known.id, known.user_id
-        row = conn.execute(
-            sa.text(
-                "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
-                "values (:id, :kind, :value, :at, :at) "
-                "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
-                "returning id, user_id"
-            ),
-            {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": _utc(seen_at)},
-        ).one()
-        return row.id, row.user_id
+        if known is None:
+            known = conn.execute(
+                sa.text(
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                    "values (:id, :kind, :value, :at, :at) "
+                    "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
+                    "returning id, user_id, last_seen_at"
+                ),
+                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at},
+            ).one()
+            sightings = [_utc(when) for when in later]
+        else:
+            sightings = [at, *(_utc(when) for when in later)]
+        seen = known.last_seen_at
+        for when in sightings:
+            if seen is None or seen < when - _IDENTITY_SEEN_REFRESH:
+                seen = when if seen is None else max(seen, when)
+        if seen != known.last_seen_at:
+            conn.execute(
+                sa.text(
+                    "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
+                    "where id = (select id from client_identities where id = :id for no key update skip locked)"
+                ),
+                {"id": known.id, "at": seen},
+            )
+        return known.id, known.user_id
 
     def append_in(
         self,

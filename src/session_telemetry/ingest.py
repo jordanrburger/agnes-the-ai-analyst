@@ -284,16 +284,15 @@ def _group_identities(
     batches: Sequence[PreparedBatch],
     plans: Sequence[tuple[int, Mapping[tuple[str, str], list[SessionEvent]], list[tuple[str, str]]]],
 ) -> dict[Any, tuple[str, str | None]]:
-    first_seen: dict[Any, datetime] = {}
+    sightings: dict[Any, list[datetime]] = {}
     for index, _, keys in plans:
         batch = batches[index]
         if not is_service_account(batch.token_user):
             continue
-        for key in keys:
-            claim = batch.claims.get(key)
-            if claim is not None and claim.identity:
-                first_seen.setdefault(claim.identity, batch.received_at)
+        wanted = {batch.claims[key].identity for key in keys if key in batch.claims and batch.claims[key].identity}
+        for identity in wanted:
+            sightings.setdefault(identity, []).append(batch.received_at)
     return {
-        identity: repo.upsert_identity_in(conn, identity, first_seen[identity])
-        for identity in sorted(first_seen, key=lambda i: (i.kind, i.value))
+        identity: repo.upsert_identity_in(conn, identity, sightings[identity][0], sightings[identity][1:])
+        for identity in sorted(sightings, key=lambda i: (i.kind, i.value))
     }
