@@ -205,6 +205,53 @@ class NotificationsInboxPgRepository:
             ).all()
         return [(str(user_id), str(target_id)) for user_id, target_id in rows]
 
+    def open_by_event_prefix(self, prefix: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_id, event_key, title, url, target_type, target_id FROM notifications "
+                        "WHERE starts_with(event_key, :prefix) AND resolved_at IS NULL ORDER BY created_at"
+                    ),
+                    {"prefix": prefix},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def open_by_event_suffix(self, prefix: str, suffix: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_id, event_key, title, url, target_type, target_id FROM notifications "
+                        "WHERE starts_with(event_key, :prefix) AND right(event_key, char_length(CAST(:suffix AS text))) = :suffix "
+                        "AND resolved_at IS NULL ORDER BY created_at"
+                    ),
+                    {"prefix": prefix, "suffix": suffix},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def open_for_target(self, user_id: str, kind: str, target_type: str, target_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT event_key, body, created_at FROM notifications "
+                        "WHERE user_id = :uid AND kind = :kind AND target_type = :tt AND target_id = :ti "
+                        "AND resolved_at IS NULL ORDER BY created_at DESC, id DESC"
+                    ),
+                    {"uid": user_id, "kind": kind, "tt": target_type, "ti": target_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def open_target_rows(self, kind: str, target_type: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

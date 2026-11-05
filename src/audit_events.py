@@ -3003,6 +3003,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
     ),
+    "knowledge_report.sent": AuditEvent(
+        "knowledge_report.sent",
+        "mutation",
+        "A person reported a problem with a Knowledge item, asked for a decision about it, or asked for it to be defined.",
+    ),
+    "knowledge_report.resolved": AuditEvent(
+        "knowledge_report.resolved",
+        "mutation",
+        "A person marked a Knowledge report sent to them as resolved.",
+    ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",
         "read",

@@ -392,7 +392,11 @@ function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: b
       <Snippet html={row.search_snippet} />
     </span>
   ) : row.head_summary && !matched ? (
-    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
+    <span
+      className={`${clamp} tw:text-sm`}
+      title={row.head_summary}
+      style={{ color: T.textSecondary }}
+    >
       {row.head_summary}
     </span>
   ) : null
@@ -401,6 +405,7 @@ function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: b
     <span className="tw:flex tw:min-w-0 tw:flex-col">
       <span
         className="tw:line-clamp-1 tw:text-xs"
+        title={matched}
         style={{ color: T.textMuted }}
         data-matched-section=""
       >
@@ -497,7 +502,11 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const lookNext = useLookNext()
   const owner = ownerName(row, me, lookNext)
   if (!row.created_by_agent_name && !lookNext)
-    return <span className="tw:truncate tw:text-sm">{owner}</span>
+    return (
+      <span className="tw:truncate tw:text-sm" title={owner}>
+        {owner}
+      </span>
+    )
   if (!row.created_by_agent_name)
     return (
       <span className="tw:block tw:truncate tw:text-sm" title={owner}>
@@ -508,7 +517,9 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
         <Bot aria-hidden size={ICON} style={{ color: T.agentInk, flexShrink: 0 }} />
-        <span className="tw:truncate">{row.created_by_agent_name}</span>
+        <span className="tw:truncate" title={row.created_by_agent_name}>
+          {row.created_by_agent_name}
+        </span>
       </span>
       <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         {owner === 'You' ? 'Your agent' : `${owner}’s agent`}

@@ -578,6 +578,7 @@ class LibraryPageResponse(BaseModel):
     show_unverified_trust: bool
     entity_facets: list[LibraryPageEntityFacet]
     knowledge_map: bool
+    knowledge: bool = False
     add_menu: LibraryPageAddMenu
     narrowed: bool
     lede: str
@@ -658,13 +659,15 @@ def _build_library_page(
 ) -> dict:
     from app.instance_config import (
         get_agent_profiles_enabled,
+        get_knowledge_enabled,
         get_library_knowledge_map_enabled,
         get_named_browse_destinations_enabled,
     )
     from app.web.browse_destinations import DESTINATIONS, LIBRARY_NARROW
 
+    knowledge = get_knowledge_enabled()
     if named is not None:
-        if not get_named_browse_destinations_enabled():
+        if not get_named_browse_destinations_enabled() and not (knowledge and named == "memory"):
             raise HTTPException(status_code=404, detail="not_found")
         destination = DESTINATIONS[named]
     else:
@@ -673,6 +676,7 @@ def _build_library_page(
     model = page.model
     agent_profiles_on = get_agent_profiles_enabled()
     used_by = agents_using(str(user.get("id") or ""), enabled=agent_profiles_on)
+    dropped_tabs: list[tuple[str, int]] = []
     sections = [
         {
             "key": sec["key"],
@@ -686,13 +690,22 @@ def _build_library_page(
             "rows": [_page_row(c, used_by) for c in sec["rows"]],
         }
         for sec in model["library_sections"]
+        if not (knowledge and named is None and sec["key"] == "memory_domain")
     ]
+    if knowledge and named is None:
+        dropped_tabs = [(sec["tab"], sec["count"]) for sec in model["library_sections"] if sec["key"] == "memory_domain"]
+    tab_counts = {t["key"]: t["count"] for t in model["library_tabs"]}
+    counts = dict(model["counts"])
+    for tab, count in dropped_tabs:
+        tab_counts[tab] = max(0, tab_counts.get(tab, 0) - count)
+        if tab in counts:
+            counts[tab] = max(0, counts[tab] - count)
     return {
-        "tabs": [{"key": t["key"], "label": t["label"], "count": t["count"]} for t in model["library_tabs"]],
-        "counts": {**model["counts"], "in_stack": page.in_stack_count},
+        "tabs": [{"key": t["key"], "label": t["label"], "count": tab_counts[t["key"]]} for t in model["library_tabs"]],
+        "counts": {**counts, "in_stack": page.in_stack_count},
         "sections": sections,
         "definitions": (model["library_definitions"] or None)
-        if named is None or destination.show_definitions
+        if (named is None and not knowledge) or (named is not None and destination.show_definitions)
         else None,
         "load_errors": list(model["load_errors"]),
         "grantable_exists": model["library_grantable_exists"],
@@ -700,6 +713,7 @@ def _build_library_page(
         "show_unverified_trust": show_unverified_trust(),
         "entity_facets": [{"key": key, "label": label} for _t, key, label in _entity_facet_spec()],
         "knowledge_map": get_library_knowledge_map_enabled(),
+        "knowledge": knowledge,
         "add_menu": add_menu_flags(
             is_admin=page.auth.is_admin,
             destination=destination,

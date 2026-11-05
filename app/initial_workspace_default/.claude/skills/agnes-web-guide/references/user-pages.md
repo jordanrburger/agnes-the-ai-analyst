@@ -84,6 +84,19 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
+- `/knowledge` — (only when the `knowledge` switch is on, off by default;
+  otherwise it does not exist and answers 404) what the company knows, in one
+  place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
+  ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
+  company decisions on) and `/knowledge/memory` (the memory domains). The
+  rail gets a Knowledge row after Library and the Decisions row goes away; the
+  Library keeps data and files. With the switch on, the old index addresses
+  forward: `/memory` (also with named browse destinations on) to
+  `/knowledge/memory`, `/semantic-layer` without a `tab` to
+  `/knowledge/definitions`, and `/decisions` to `/knowledge/decisions`, each
+  keeping `?q=`, `?sel=`, `?entity=` and `?from_chat=`. Detail pages stay where they were: `/decisions/{id}`,
+  `/decisions/new`, `/decisions/requests…`, `/semantic-layer/{slug}`,
+  `/memory/d/{slug}`.
 - `/agents` — the user's agents as a list; picking one opens the
   conversation with it beside the list. The *Needs you* view lists agents
   with a scheduled run that failed, asked a question or is stuck; the

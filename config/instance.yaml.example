@@ -623,6 +623,8 @@ auth:
 #                                    # that list. Off (default): Apps keeps its page.
 #   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
 #                                    # connections. Off (default): they stay in Library.
+#   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
+#                                    # memory; Library keeps data and files. Off by default.
 #   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
 #                                    # Today digest of agent runs. Off by default.
 #
