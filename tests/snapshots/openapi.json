@@ -27167,7 +27167,10 @@
             "type": "string"
           },
           "source": {
-            "const": "marketplace",
+            "enum": [
+              "marketplace",
+              "builtin"
+            ],
             "title": "Source",
             "type": "string"
           }
@@ -27782,6 +27785,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
+                      "context_cleared": "#/components/schemas/MessageContextClearedPart",
                       "text": "#/components/schemas/MessageTextPart",
                       "tool": "#/components/schemas/MessageToolPart"
                     },
@@ -27793,6 +27797,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MessageToolPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageContextClearedPart"
                     }
                   ]
                 },
@@ -28550,7 +28557,7 @@
         "type": "object"
       },
       "ChatSkillsCatalog": {
-        "description": "The composer's slash menu: invokable skills and the stack plugins' slash commands.",
+        "description": "The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on.",
         "properties": {
           "commands": {
             "items": {
@@ -73168,6 +73175,55 @@
           "into_id"
         ],
         "title": "MergeRequest",
+        "type": "object"
+      },
+      "MessageContextClearedPart": {
+        "additionalProperties": true,
+        "description": "The mark `/clear` leaves at its position: what the agent sees starts after it.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "type": {
+            "const": "context_cleared",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "MessageContextClearedPart",
         "type": "object"
       },
       "MessageEdit": {
