@@ -196,18 +196,21 @@ function WatchForm({
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FormGroup>
             <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select
-              id={ids.channel}
-              items={
-                channels
-                  ? channelItems(known, channels.default_channel_id)
-                  : [{ value: '', label: 'Loading your channels…' }]
-              }
-              value={picked ?? ''}
-              disabled={!channels}
-              onValueChange={setChannel}
-              aria-describedby={target ? ids.target : undefined}
-            />
+            <Select.Root value={picked ?? ''} disabled={!channels} onValueChange={setChannel}>
+              <Select.Trigger
+                id={ids.channel}
+                placeholder="Loading your channels…"
+                aria-describedby={target ? ids.target : undefined}
+              />
+              <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                {channels &&
+                  channelItems(known, channels.default_channel_id).map((item) => (
+                    <Select.Item key={item.value} value={item.value} title={item.label}>
+                      {item.label}
+                    </Select.Item>
+                  ))}
+              </Select.Content>
+            </Select.Root>
             {target && (
               <FormGroup.Help id={ids.target}>
                 <span className="tw:wrap-anywhere">{target}</span>

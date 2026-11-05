@@ -131,15 +131,33 @@ describe('WatchChannelDialog', () => {
     })
   })
 
-  it('names the default URL channel in the picker and shows its URL beneath it', async () => {
+  it('names URL channels in the picker and its list, and shows the picked URL beneath', async () => {
+    const user = userEvent.setup()
     const url = `https://script.example.com/macros/s/${'x'.repeat(80)}/exec`
+    const other = `https://hooks.example.com/${'y'.repeat(80)}`
     mount({
-      'GET /api/me/artifact-watch-channels': () => channelsResponse([{ ...EXISTING, url }], 'ch-1'),
+      'GET /api/me/artifact-watch-channels': () =>
+        channelsResponse(
+          [
+            { ...EXISTING, url },
+            { ...EXISTING, id: 'ch-2', name: 'Second hook', url: other },
+          ],
+          'ch-1',
+        ),
     })
     const picker = await screen.findByRole('combobox', { name: 'Where changes go' })
     await waitFor(() => expect(picker).toHaveTextContent('Ops hook'))
     expect(picker).not.toHaveTextContent(url)
     expect(picker).toHaveAccessibleDescription(expect.stringContaining(url))
+    await user.click(picker)
+    const options = await screen.findAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(
+      expect.arrayContaining([expect.stringContaining('Second hook')]),
+    )
+    for (const option of options) {
+      expect(option).not.toHaveTextContent(url)
+      expect(option).not.toHaveTextContent(other)
+    }
   })
 
   it('reports nothing as watched when the server refuses the watch', async () => {
