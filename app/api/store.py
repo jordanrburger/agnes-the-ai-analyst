@@ -1859,7 +1859,9 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility, own = admin_listing_scope(user) if is_user_admin(user["id"]) else (["approved"], None)
+    from app.auth.elevation import admin_reach
+
+    visibility, own = admin_listing_scope(user) if admin_reach(user) else (["approved"], None)
     items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}

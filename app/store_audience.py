@@ -24,13 +24,13 @@ def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None,
 
 def store_audience(user: dict, conn: Any = None, *, owner: str | None = None) -> StoreAudience:
     from app.api.store import granted_entity_readable
-    from app.auth.access import granted_store_entity_ids, is_user_admin
-    from app.auth.elevation import elevation_paused
+    from app.auth.access import granted_store_entity_ids
+    from app.auth.elevation import admin_reach
     from src.repositories import store_entities_repo
 
     if owner and owner == user["id"]:
         return StoreAudience(statuses=None)
-    if is_user_admin(user["id"], conn) and not elevation_paused(user["id"]):
+    if admin_reach(user, conn):
         statuses, own = admin_listing_scope(user, conn)
         return StoreAudience(statuses=statuses, owner_id=own)
     granted = tuple(
@@ -67,12 +67,15 @@ def _ids_of_type(entity_type: str, audience: StoreAudience) -> set[str]:
 def readable_store_entity_ids(principal: Any, entity_type: str) -> frozenset[str]:
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
+    from src.agent_scope_intersection import agent_scope_filter
 
     if isinstance(principal, PRINCIPAL_TYPES):
         intersection: dict[str, frozenset[str]] = getattr(principal, "intersection", {})
         allowed = frozenset(intersection.get(ResourceType.STORE_ENTITY.value, frozenset()))
+        agent_id = getattr(principal, "agent_id", None)
+        scoped = agent_scope_filter(agent_id, "plugins_mode", "plugin") if agent_id else None
         approved = _ids_of_type(entity_type, StoreAudience(statuses=["approved"]))
-        return allowed & approved
+        return allowed & approved if scoped is None else allowed & approved & scoped
     if not principal.get("id"):
         return frozenset()
     return frozenset(_ids_of_type(entity_type, store_audience(principal)))

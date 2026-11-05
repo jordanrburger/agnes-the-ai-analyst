@@ -35,7 +35,7 @@ RECONCILE_LOCK_ID = 0x4752_4543
 MIN_NAME_LENGTH = 2
 MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
-_WORD = re.compile(r"\w")
+_LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
 
 class RecordRouteOff(RuntimeError):
@@ -74,7 +74,7 @@ class SourceRecord:
 
 def is_usable_name(name: str) -> bool:
     trimmed = name.strip()
-    return len(trimmed) >= MIN_NAME_LENGTH and bool(_WORD.search(trimmed))
+    return len(trimmed) >= MIN_NAME_LENGTH and bool(_LETTER_OR_DIGIT.search(trimmed))
 
 
 @dataclass

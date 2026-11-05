@@ -583,3 +583,115 @@ def test_a_decided_retire_and_a_resolved_conflict_remove_the_records_after_commi
     )
     decide(conflict["id"], decision="approve", actor_id=ADMIN)
     assert _anchored("memory") == {"mem_keep"}
+
+
+def test_a_service_account_gets_no_plugin_through_an_everyone_grant(repo):
+    from app.resource_types import ResourceType
+    from src.marketplace_filter import readable_plugin_keys
+    from src.repositories import resource_grants_repo
+
+    _on()
+    _plugin()
+    grants = resource_grants_repo()
+    grants.create(_group_with(READER), ResourceType.MARKETPLACE_PLUGIN.value, "mk/tools", assigned_by="test", scope="everyone")
+    assert ("mk", "tools") in readable_plugin_keys(_user(OWNER))
+
+    with _engine().begin() as conn:
+        conn.execute(sa.text("UPDATE users SET kind = 'service' WHERE id = :id"), {"id": OWNER})
+    assert readable_plugin_keys(_user(OWNER)) == frozenset()
+
+
+def _session(intersection: dict) -> object:
+    from app.auth.session_principal import SessionPrincipal
+
+    return SessionPrincipal(
+        session_id="chat_1",
+        participant_user_ids=[READER, OWNER],
+        participant_emails=[f"{READER}@test.com", f"{OWNER}@test.com"],
+        intersection=intersection,
+    )
+
+
+def _agent(intersection: dict, *, agent_id: str = "agent-1") -> object:
+    from app.auth.session_principal import AgentPrincipal
+
+    return AgentPrincipal(
+        session_id="chat_1",
+        agent_id=agent_id,
+        owner_user_id=OWNER,
+        owner_email=f"{OWNER}@test.com",
+        intersection=intersection,
+        caller_user_id=READER,
+    )
+
+
+def test_a_session_reads_only_what_its_live_intersection_holds(repo):
+    from app.store_audience import readable_store_entity_ids
+    from src.marketplace_filter import readable_plugin_keys
+
+    _on()
+    _plugin()
+    _plugin(name="other", skill="people-guide")
+    store = _store_skill()
+    hidden = _store_skill(status="hidden", body="hidden")
+    empty = _session({})
+    assert readable_plugin_keys(empty) == frozenset()
+    assert readable_store_entity_ids(empty, "skill") == frozenset()
+
+    held = _session({"marketplace_plugin": frozenset({"mk/tools"}), "store_entity": frozenset({store, hidden})})
+    assert readable_plugin_keys(held) == {("mk", "tools")}
+    assert readable_store_entity_ids(held, "skill") == {store}
+
+
+def test_an_agent_reads_a_plugin_only_when_its_owner_holds_it_and_its_scope_names_it(repo, monkeypatch):
+    from app.store_audience import readable_store_entity_ids
+    from src.marketplace_filter import readable_plugin_keys
+    from src.repositories import user_curated_subscriptions_repo
+
+    _on()
+    _plugin()
+    store = _store_skill()
+    held = {"marketplace_plugin": frozenset({"mk/tools"}), "store_entity": frozenset({store})}
+    assert readable_plugin_keys(_agent(held)) == frozenset()
+    assert readable_store_entity_ids(_agent(held), "skill") == frozenset()
+    monkeypatch.setattr("src.agent_scope_intersection.agent_scope_filter", lambda *_a: None)
+
+    _grant_plugin(OWNER)
+    user_curated_subscriptions_repo().subscribe(OWNER, "mk", "tools")
+    assert readable_plugin_keys(_agent(held)) == {("mk", "tools")}
+    assert readable_plugin_keys(_agent({"store_entity": frozenset({store})})) == frozenset()
+    assert readable_store_entity_ids(_agent(held), "skill") == {store}
+
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.agent_scope_filter", lambda *_a: frozenset({"something-else"})
+    )
+    assert readable_store_entity_ids(_agent(held), "skill") == frozenset()
+
+
+def test_a_paused_admin_and_a_non_super_admin_do_not_reach_someone_elses_hidden_skill(repo, monkeypatch):
+    from app.store_audience import readable_store_entity_ids
+
+    _on()
+    approved = _store_skill()
+    hidden = _store_skill(status="hidden", body="hidden")
+    own = _store_skill(status="hidden", owner=ADMIN, body="mine")
+    admin = _user(ADMIN, is_admin=True)
+    assert readable_store_entity_ids(admin, "skill") == {approved, hidden, own}
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.auth.elevation.elevation_paused", lambda *_a: True)
+        assert readable_store_entity_ids(admin, "skill") == {approved, own}
+
+    monkeypatch.setattr("app.auth.super_admin.super_admin_mode", lambda: True)
+    monkeypatch.setattr("app.auth.super_admin.is_super_admin", lambda *_a, **_k: False)
+    assert readable_store_entity_ids(admin, "skill") == {approved, own}
+
+
+def test_a_name_of_only_underscores_has_no_letter_or_digit():
+    from src.record_route import is_usable_name
+
+    assert is_usable_name("[Draft] plan")
+    assert is_usable_name("Q3")
+    assert not is_usable_name("___")
+    assert not is_usable_name("...")
+    assert not is_usable_name("x")

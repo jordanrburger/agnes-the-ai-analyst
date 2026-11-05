@@ -930,7 +930,9 @@ inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader
 restores them. A plugin folder or Store folder that is missing or unreadable keeps what it had
 and counts as an error. A marketplace sync runs the sweep for `skill` after it finishes; a failure or a
 running sweep leaves it to the hourly one. An item is written by the sweep once it is active, and nothing
-is written at capture.
+is written at capture. Retiring an item hides it at once, through the reader. `retire_item` and `decide` then
+delete its anchor after their commit; a decision request that resolves a conflict decides inside its own
+transaction, so that anchor waits for the next sweep.
 
 `src/record_mentions.py` finds `mentions` by exact, case-sensitive name, with no LLM call. A
 name of five or more characters holding an underscore, a digit or a space matches as a whole word. Any
@@ -948,7 +950,7 @@ and reports. `POST /api/admin/graph/records/reconcile` runs a sweep by hand and 
 pass `allow_large_delete`, for one named kind; the job ignores its payload, because
 `POST /api/jobs` takes any payload from any admin credential. The route refuses a chat or
 MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration,
-metric deletion and memory retirement delete the anchor and its names after their own commit, with any
+metric deletion and memory retirement (see above for one exception) delete the anchor and its names after their own commit, with any
 switch state, and never fail the source's operation.
 
 The core ontology is that constant and is not a semantic model: it carries no

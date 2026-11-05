@@ -78,8 +78,8 @@ def records_reconcile(
 ) -> None:
     """Run the record route's sweep now, and report what it did per source kind.
 
-    The sweep also runs hourly. It compares each table, metric and artifact with
-    what the graph holds, writes what changed and removes what is gone. It stops
+    The sweep also runs hourly. It compares each Source Record, such as a table, a
+    metric or an artifact, with what the graph holds, writes what changed and removes what is gone. It stops
     a kind rather than delete more than a set share of it.
     """
     body: dict = {}

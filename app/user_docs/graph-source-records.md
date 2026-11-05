@@ -45,8 +45,8 @@ receive. Table rows, column values and descriptions do not enter, and neither do
 own internal usage tables. An artifact with no live data has no links, and anything whose name is a
 single character or has no letter or digit is left out.
 
-Personal memory and chats never enter. A memory item enters once it is active, and retiring
-it removes it at once.
+Personal memory and chats never enter. A memory item enters at the next sweep after it becomes
+active, and retiring it hides its claims at once.
 
 To run the sweep now, use `agnes admin graph records reconcile`. If a run would remove
 more than a quarter of a kind's records, it stops and tells you, in case a source failed
