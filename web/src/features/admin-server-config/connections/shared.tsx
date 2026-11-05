@@ -1,4 +1,4 @@
-import { ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -41,21 +41,19 @@ export function Loading({
 }: {
   failed: boolean
   what: string
-  onRetry?: () => void
+  onRetry: () => void
 }) {
   if (!failed) return <StateView state="loading" message={`Loading ${what}…`} />
-  if (onRetry)
-    return (
-      <StateView
-        state="failed"
-        message={`Couldn't load ${what}.`}
-        action={<ButtonInline onClick={onRetry}>Try again</ButtonInline>}
-      />
-    )
   return (
-    <p className="settings__error" role="alert">
-      Couldn't load {what}. Reload the page to try again.
-    </p>
+    <StateView
+      state="failed"
+      message={`Couldn't load ${what}.`}
+      action={
+        <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
   )
 }
 
@@ -115,7 +113,8 @@ export function ConnectionTestsProvider({
       () => undefined,
     )
   }
-  if (tests.isPending) return <Loading failed={false} what="connections" />
+  if (tests.isPending)
+    return <Loading failed={false} what="connections" onRetry={() => void tests.refetch()} />
   return (
     <TestsContext.Provider value={{ results: tests.data?.results ?? {}, record }}>
       {children}

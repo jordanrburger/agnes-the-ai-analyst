@@ -168,13 +168,21 @@ function NamedProviderCards({
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
+  const [retrying, setRetrying] = useState(false)
+  const retry = () => {
+    setRetrying(true)
+    void statuses.refetch().finally(() => setRetrying(false))
+  }
   const unchecked = (p: NamedProvider): ReactNode => {
-    if (statuses.isPending || statuses.data?.[p.name]) return undefined
+    if (statuses.data?.[p.name]) return undefined
+    if (statuses.isPending && !retrying) return undefined
     if (statuses.isError && needsPostgres(statuses.error)) return POSTGRES_ONLY
     return (
       <>
         {p.kind === 'openai_compat' ? UNCHECKED_ADDRESS : UNCHECKED}{' '}
-        <ButtonInline onClick={() => void statuses.refetch()}>Try again</ButtonInline>
+        <ButtonInline disabled={retrying} onClick={retry}>
+          {retrying ? 'Checking…' : 'Try again'}
+        </ButtonInline>
       </>
     )
   }

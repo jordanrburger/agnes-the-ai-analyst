@@ -509,6 +509,7 @@ describe('AreaConnections', () => {
     renderIn(
       <AreaConnections api={{} as never} data={settings('keboola')} area="data" client={c} />,
     )
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the data source keys")
+    expect(await screen.findByText("Couldn't load the data source keys.")).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 })
