@@ -988,6 +988,11 @@ and lists what the run bought. Amounts appear only if you funded those
 purchases or are an Admin; otherwise you see how many there were. A run whose
 stop is not confirmed yet is marked **stop requested**.
 
+The run's model cost can still be partial after it stops. **Recorded so far
+(partial)** shows only the usage already measured; it can update when a model
+call's final usage arrives. **Cost unavailable** means no cost has been
+measured yet. These figures are estimates, not invoices.
+
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
 [If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).

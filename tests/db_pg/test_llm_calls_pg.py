@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _USAGE = {"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 400, "cache_creation_tokens": 5}
 
 
-def _routing_intent(engine, session_id, turn_id, call_id):
+def _routing_intent(engine, session_id, turn_id, call_id, policy_source="auto"):
     import json
     from uuid import uuid4
 
@@ -51,7 +51,7 @@ def _routing_intent(engine, session_id, turn_id, call_id):
                         "reason": "routine",
                         "model": "claude-haiku-5-5",
                         "reasoning_effort": "low",
-                        "policy_source": "auto",
+                        "policy_source": policy_source,
                     }
                 ),
             },
@@ -59,24 +59,28 @@ def _routing_intent(engine, session_id, turn_id, call_id):
 
 
 @pytest.mark.parametrize("boundary", ["complete", "lagged", "wrong-session", "wrong-turn", "cut", "no-usage"])
-def test_routed_usage_uses_committed_call_prices_and_exact_scope(repo, pg_engine_at_head, monkeypatch, boundary):
+@pytest.mark.parametrize("policy_source", ["auto", "fixed"])
+def test_routed_usage_uses_committed_call_prices_and_exact_scope(
+    repo, pg_engine_at_head, monkeypatch, boundary, policy_source
+):
     from app.chat.types import Surface
     from src import db_pg
+    from src.repositories import agent_runs_repo
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
-    from src.routed_usage import routed_turn_usage
+    from src.routed_usage import routed_run_usage, routed_turn_usage
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     db_pg.dispose()
     session = ChatSessionPgRepository(pg_engine_at_head).create_session(
         user_email="routing@test.com", surface=Surface.WEB
     )
-    first = _row(session_id=session.id, turn_id="routed", model="claude-haiku-5-5")
+    first = _row(session_id=session.id, turn_id="routed", agent_id="ag_routed", model="claude-haiku-5-5")
     first.update(cost_usd=0.17, model_response="claude-sonnet-5-5")
-    second = _row(session_id=session.id, turn_id="routed", model="claude-opus-5-5")
+    second = _row(session_id=session.id, turn_id="routed", agent_id="ag_routed", model="claude-opus-5-5")
     second["cost_usd"] = 0.83
-    _routing_intent(pg_engine_at_head, session.id, "routed", first["id"])
-    _routing_intent(pg_engine_at_head, session.id, "routed", first["id"])
-    _routing_intent(pg_engine_at_head, session.id, "routed", second["id"])
+    _routing_intent(pg_engine_at_head, session.id, "routed", first["id"], policy_source)
+    _routing_intent(pg_engine_at_head, session.id, "routed", first["id"], policy_source)
+    _routing_intent(pg_engine_at_head, session.id, "routed", second["id"], policy_source)
     if boundary == "wrong-session":
         second["session_id"] = "other"
     if boundary == "wrong-turn":
@@ -87,8 +91,24 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(repo, pg_engine
         for key in _USAGE:
             second[key] = 0
     repo.insert_batch([first] if boundary == "lagged" else [first, second])
+    runs = agent_runs_repo()
+    runs.open_run(
+        id="run_routed",
+        agent_id="ag_routed",
+        owner_user_id="routing_user",
+        trigger_kind="api",
+        prompt="Check the data",
+        session_id=session.id,
+        turn_id="routed",
+    )
+    active = routed_run_usage([runs.get("run_routed")])["run_routed"]
+    assert active["cost_complete"] is False
+    assert active["cost_accounting"] == "partial"
+    runs.close_run("run_routed", "succeeded", cost_usd=99)
+    run = runs.get("run_routed")
     try:
-        result = routed_turn_usage(session.id, "routed")
+        result = routed_run_usage([run])[run["id"]]
+        assert routed_turn_usage(session.id, "routed") == (result if policy_source == "auto" else None)
         assert result["expected_call_ids"] == sorted([first["id"], second["id"]])
         assert result["cost_complete"] is (boundary == "complete")
         assert result["model"] == ("mixed" if boundary == "complete" else "routed")
@@ -99,11 +119,13 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(repo, pg_engine
             else {"claude-sonnet-5-5"}
         )
         assert result["usage"]["input_tokens"] == (200 if boundary in {"complete", "cut"} else 100)
+        assert routed_run_usage([{**run, "id": "legacy"}]) == {}
         assert routed_turn_usage(session.id, "legacy") is None
         assert routed_turn_usage("other", "routed") is None
         with pg_engine_at_head.begin() as conn:
             conn.execute(sa.text("DELETE FROM llm_calls WHERE session_id = :sid"), {"sid": session.id})
-        missing = routed_turn_usage(session.id, "routed")
+        missing = routed_run_usage([run])[run["id"]]
+        assert routed_turn_usage(session.id, "routed") == (missing if policy_source == "auto" else None)
         assert missing["cost_usd"] is None
         assert missing["cost_complete"] is False
         assert missing["models"] == []
@@ -111,6 +133,7 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(repo, pg_engine
         with pg_engine_at_head.begin() as conn:
             conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :sid"), {"sid": session.id})
         assert routed_turn_usage(session.id, "routed") is None
+        assert routed_run_usage([run]) == {}
     finally:
         db_pg.dispose()
 

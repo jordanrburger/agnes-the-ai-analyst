@@ -38771,6 +38771,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -38918,6 +38928,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -67465,6 +67485,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */

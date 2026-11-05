@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -43,11 +44,13 @@ def summarize_routed_usage(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
             for row in calls.values()
         )
     )
+    cost_usd = float(sum((Decimal(str(row["cost_usd"])) for row in priced), Decimal(0))) if priced else None
     return {
         "model": (models[0] if len(models) == 1 else "mixed") if complete else "routed",
         "models": models,
-        "cost_usd": float(sum((Decimal(str(row["cost_usd"])) for row in priced), Decimal(0))) if priced else None,
+        "cost_usd": cost_usd,
         "cost_complete": complete,
+        "cost_accounting": "recorded" if complete else ("partial" if cost_usd is not None else "unavailable"),
         "expected_call_ids": expected,
         "observed_call_ids": list(calls),
         "usage": usage,
@@ -62,3 +65,26 @@ def routed_turn_usage(session_id: str, turn_id: str) -> dict[str, Any] | None:
     except RequiresPostgresBackend:
         return None
     return summarize_routed_usage(repo.routed_turn_calls(session_id, turn_id))
+
+
+def routed_run_usage(runs: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    from src.agent_runs import ACTIVE_STATUSES
+
+    ids = [str(run["id"]) for run in runs if run.get("session_id") and run.get("turn_id")]
+    if not ids:
+        return {}
+    try:
+        repo = llm_calls_repo()
+    except RequiresPostgresBackend:
+        return {}
+    calls = repo.routed_run_calls(ids)
+    result = {}
+    for run in runs:
+        summary = summarize_routed_usage(calls.get(str(run["id"]), []))
+        if summary is None:
+            continue
+        if run.get("status") in ACTIVE_STATUSES:
+            summary["cost_complete"] = False
+            summary["cost_accounting"] = "partial" if summary["cost_usd"] is not None else "unavailable"
+        result[str(run["id"])] = summary
+    return result

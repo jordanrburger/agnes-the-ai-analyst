@@ -1579,11 +1579,11 @@ _Avoid_: Builder agent, workflow generator
 What a person's sessions consumed and what that is worth.
 
 **Estimated Cost**:
-The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+The dollar value of usage, priced from Agnes's price table for each model. Recorded cost sums the prices stored with the model calls; partial cost covers only the usage measured so far and can grow after a run stops. It is an estimate, not a bill, and a subscription is not priced per token.
 _Avoid_: Spend, bill, charge
 
 **Unknown Cost**:
-The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+The cost of usage Agnes cannot price or has not yet measured. It is shown as unknown or unavailable, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
 **Connector Activity**:

@@ -6844,6 +6844,35 @@
             "title": "Content Withheld",
             "type": "boolean"
           },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -7421,6 +7450,35 @@
             "default": false,
             "title": "Content Withheld",
             "type": "boolean"
+          },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
           },
           "cost_usd": {
             "anyOf": [
@@ -90716,6 +90774,35 @@
             "default": false,
             "title": "Content Withheld",
             "type": "boolean"
+          },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
           },
           "cost_usd": {
             "anyOf": [

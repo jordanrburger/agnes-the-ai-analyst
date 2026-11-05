@@ -1905,9 +1905,7 @@ RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
     {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
 )
 
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"issue_await_reporter", "assigned_issue_awaiting_reporter"}
-)
+AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
 
 PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
     {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
@@ -10692,6 +10690,12 @@ def register_foundation_tools(
         this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
+        Copilot run costs use recorded physical calls, including calls that
+        arrive after Stop. ``cost_accounting`` is recorded, partial or
+        unavailable; ``cost_complete`` qualifies the known amount. Missing
+        cost is null, and a partial amount is not an invoice total. Legacy
+        runs retain null qualification fields.
+
         A run whose answer went through the agent's run review carries
         ``review``: ``status`` (``reviewed``, or ``failed``/``skipped`` when the
         answer was delivered unreviewed), ``verdicts`` (``approve``/``revise``,
@@ -10747,6 +10751,12 @@ def register_foundation_tools(
         tasks), never message text. ``review`` is the run review of its
         answer, as on ``agent_runs``: verdicts, whether it was revised, the
         reviewer model and its cost, never the reviewer's reasons.
+
+        Copilot ``cost_usd`` and token counts reconcile recorded physical
+        calls after settlement. Check ``cost_accounting`` and
+        ``cost_complete`` before treating the amount as complete: partial
+        retains known usage, while unavailable cost is null. A stopped run
+        can still have recorded costs.
 
         The run's ``session_id`` (set once the run reached a session, including
         a scheduled or trigger-fired run) lists and fetches the files it wrote

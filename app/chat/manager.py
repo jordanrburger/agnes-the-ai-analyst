@@ -7487,8 +7487,37 @@ class ChatManager:
     async def _confirm_runner_ready(
         self, live: LiveSession, handle: SandboxHandle, generation: int, frame: dict
     ) -> bool:
+        timing_origin = time.monotonic_ns() if live.expected_runner_protocol == 4 else None
+        timing_points: list[tuple[str, int]] = []
         owner_generation = live.owner_generation
+
+        def mark_readiness(stage: str, *, emit: bool = False) -> None:
+            if timing_origin is None:
+                return
+            if len(timing_points) < 32:
+                timing_points.append((stage, time.monotonic_ns()))
+            if emit:
+                with contextlib.suppress(Exception):
+                    logger.info(
+                        "chat_timing_v1 %s",
+                        json.dumps(
+                            {
+                                "kind": "copilot_runner_ready",
+                                "chat_id": live.chat_id,
+                                "runner_generation": generation,
+                                "owner_generation": owner_generation,
+                                "origin_ns": timing_origin,
+                                "points_ms": [
+                                    (phase, round((at - timing_origin) / 1_000_000, 3)) for phase, at in timing_points
+                                ],
+                            },
+                            separators=(",", ":"),
+                        ),
+                    )
+
+        mark_readiness("confirm_enter")
         async with live.runner_protocol_lock:
+            mark_readiness("initial_protocol_lock_acquired")
             if live.fenced or live.handle is not handle or live.runner_generation != generation:
                 return False
             live.confirmed_runtime = None
@@ -7543,10 +7572,13 @@ class ChatManager:
         ):
             return False
         attesting_routing = version == COPILOT_ROUTING_PROTOCOL_VERSION
+        mark_readiness("protocol_confirmation_lock_wait")
         async with live.runner_protocol_lock:
+            mark_readiness("protocol_confirmation_lock_acquired")
             if live.fenced or live.handle is not handle or live.runner_generation != generation:
                 return False
             try:
+                mark_readiness("protocol_db_begin")
                 confirmed = await critical_thread(
                     self._repo.confirm_runner_protocol,
                     live.chat_id,
@@ -7560,6 +7592,7 @@ class ChatManager:
             except Exception:
                 logger.warning("Runner protocol confirmation unavailable for %s", live.chat_id, exc_info=True)
                 return False
+            mark_readiness("protocol_db_complete")
             if not confirmed:
                 return False
             if attesting_routing:
@@ -7623,7 +7656,9 @@ class ChatManager:
             prepare = live.copilot_preparation_allowed
             live.copilot_preparation_allowed = False
         if fixed:
+            mark_readiness("full_ticket_push_begin")
             await self._push_ticket_frame(live)
+            mark_readiness("full_ticket_push_complete", emit=True)
         if (
             not prepare
             or harness != "copilot"
@@ -7631,18 +7666,27 @@ class ChatManager:
             or getattr(self._provider, "provides_own_credentials", False) is True
             or live.surface != Surface.WEB.value
         ):
+            mark_readiness("prepare_skipped", emit=True)
             return True
         try:
+            mark_readiness("prepare_policy_begin")
             policy = await self._copilot_live_policy(live)
+            mark_readiness("prepare_policy_complete")
             async with live._stdin_lock, live.runner_protocol_lock:
+                mark_readiness("prepare_locks_acquired")
                 if live.fenced or live.handle is not handle or live.runner_generation != generation:
                     return False
                 if live.turns_undone:
                     return True
+                mark_readiness("prepare_write")
                 handle.stdin.write((json.dumps({"type": "copilot_prepare", **policy}) + "\n").encode())
                 await handle.stdin.drain()
+                mark_readiness("prepare_drained")
         except Exception:
+            mark_readiness("prepare_failed")
             logger.warning("Idle Copilot preparation unavailable for %s", live.chat_id, exc_info=True)
+        finally:
+            mark_readiness("prepare_finished", emit=True)
         return True
 
     async def _pump_frames(self, live: LiveSession) -> None:

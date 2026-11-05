@@ -20,6 +20,7 @@ gwChatManager -> apiStandingInstructions "Mints the capture context at turn admi
 gwAgentSessions -> coordination "Per-session turn lease" "Redis"
 gwAgentSessions -> appState "agent_runs, jobs, session artifacts, main conversations, topics and post receipts" "SQL"
 gwAgentSessions -> apiBroker "Flushes the broker usage ledger before reporting an agent's monthly usage" "in-process"
+gwAgentSessions -> apiLlmObservability "Reconciles run costs and usage from scoped physical call records" "in-process"
 gwAgentSessions -> wkRuntime "Queues an asynchronous response as an agent_response job" "job queue"
 gwAgentSessions -> gwAgentRuns "Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output" "in-process"
 gwAgentSessions -> objectStore "Downloads a session's harvested artifacts" "S3"

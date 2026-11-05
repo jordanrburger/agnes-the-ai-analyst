@@ -39,6 +39,7 @@
 - Completed chat answers keep their successful state after late engine errors. Temporary gateway outages reconnect without resending accepted messages, and shutdown avoids crash notices or unintended respawns.
 - Completed Copilot runs remain readable in run lists and details.
 - Mixed-model costs use the recorded calls and prices instead of the last model. Missing accounting is marked partial or unavailable across chat costs, administration, exports and the CLI; known token usage is preserved when ledger records are incomplete. Routed responses also record bounded output identifiers and public-text digests so observed business steps can be traced to the actual model without recording private reasoning.
+- Copilot run details reconcile physical call costs that arrive after Stop. The web drawer, API, CLI and MCP distinguish recorded, partial and unavailable accounting while preserving known usage and stored prices.
 - Verified scheduled results appear once with their own actions and **Show in chat** navigation, including when history hides internal identifiers. Automatic delivery stays inside Agnes without an extra Slack setup message.
 - Stop requests are recorded before signalling the current turn, and interrupted Copilot answers retain their stopped outcome after reload. Answers that finished first keep their completed outcome; interrupted tools never imply that earlier effects were undone.
 - Confirmed Stop labels interrupted steps and queued questions as Stopped while preserving genuine tool errors and the warning that effects may have occurred.

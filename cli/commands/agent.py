@@ -65,6 +65,7 @@ from urllib.parse import quote
 import typer
 from typer.core import TyperGroup
 
+from cli.chat_cost_format import format_chat_cost
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
@@ -1253,6 +1254,12 @@ def _fmt_cost(value) -> str:
     return f"${float(value):.4f}" if value is not None else "-"
 
 
+def _fmt_run_cost(row: dict) -> str:
+    if row.get("cost_complete") is not None or row.get("cost_accounting") is not None:
+        return format_chat_cost(row)
+    return _fmt_cost(row.get("cost_usd"))
+
+
 def _fmt_duration(ms) -> str:
     if ms is None:
         return "-"
@@ -1316,7 +1323,7 @@ def _print_run_row(row: dict) -> None:
     started = (row.get("started_at") or "")[:19].replace("T", " ")
     typer.echo(
         f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
-        f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
+        f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_run_cost(row):>10}  "
         f"{_run_row_text(row)}"
     )
     link = conversation_link(row.get("url"), row.get("session_id"))
@@ -1472,7 +1479,7 @@ def agent_run_show(
         typer.echo("tokens:      withheld")
         typer.echo("content:     withheld — someone else started this run")
     else:
-        typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+        typer.echo(f"cost:        {_fmt_run_cost(body)}")
         usage = body.get("usage") or {}
         typer.echo(
             "tokens:      in "
@@ -1646,7 +1653,9 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
+    resp = api_post(
+        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -2511,9 +2520,7 @@ def memory_edit(
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(
-        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
-    )
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

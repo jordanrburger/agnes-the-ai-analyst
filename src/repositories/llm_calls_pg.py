@@ -225,6 +225,44 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             return _routed_turn_calls(conn, session_id, turn_id)
 
+    def routed_run_calls(self, run_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+        from src.routed_usage import MAX_ROUTED_CALLS
+
+        if not run_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id AS run_id, scoped.* FROM agent_runs r "
+                        "JOIN chat_sessions s ON s.id = r.session_id "
+                        "CROSS JOIN LATERAL (WITH intents AS ("
+                        "SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
+                        "WHERE a.action = 'copilot.model_selected' AND a.resource = 'chat:' || r.session_id "
+                        "AND a.params->>'schema_version' = '1' AND a.params->>'session_id' = r.session_id "
+                        "AND a.params->>'turn_id' = r.turn_id "
+                        "AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                        "AND COALESCE(a.params->>'call_id', '') <> '') "
+                        "SELECT intents.call_id, c.id, c.model_requested, c.model_response, "
+                        "c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, "
+                        "c.cost_usd, c.latency_ms, c.status, c.stream_complete, c.response_truncated "
+                        "FROM intents FULL OUTER JOIN (SELECT * FROM llm_calls "
+                        "WHERE session_id = r.session_id AND turn_id = r.turn_id "
+                        "AND job_id IS NOT DISTINCT FROM r.job_id AND agent_id = r.agent_id) c "
+                        "ON c.id = intents.call_id WHERE EXISTS (SELECT 1 FROM intents) "
+                        "ORDER BY COALESCE(intents.call_id, c.id) LIMIT :limit) scoped "
+                        "WHERE r.id = ANY(:run_ids) AND r.turn_id IS NOT NULL"
+                    ),
+                    {"run_ids": list(dict.fromkeys(run_ids)), "limit": MAX_ROUTED_CALLS + 1},
+                )
+                .mappings()
+                .all()
+            )
+        result: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            result.setdefault(str(row["run_id"]), []).append(dict(row))
+        return result
+
     def turn_usage(self, turn_id: str) -> dict[str, Any]:
         with self._engine.connect() as conn:
             row = (
@@ -598,9 +636,7 @@ class LlmCallsPgRepository:
             "AND subject_id IS NOT NULL"
         )
         with self._engine.connect() as conn:
-            value = conn.execute(
-                stmt, {"workload": workload, "purposes": list(purposes), "since": since}
-            ).scalar()
+            value = conn.execute(stmt, {"workload": workload, "purposes": list(purposes), "since": since}).scalar()
         return float(value) if value is not None else None
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:

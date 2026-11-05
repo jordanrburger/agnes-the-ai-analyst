@@ -1542,6 +1542,32 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
+async def _enrich_run_costs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.routed_usage import routed_run_usage
+
+    summaries = await asyncio.to_thread(routed_run_usage, rows)
+    result = []
+    for row in rows:
+        summary = summaries.get(str(row["id"]))
+        if summary is None:
+            result.append(row)
+            continue
+        usage = summary["usage"]
+        result.append(
+            {
+                **row,
+                "tokens_input": usage["input_tokens"],
+                "tokens_output": usage["output_tokens"],
+                "tokens_cache_read": usage["cache_read_tokens"],
+                "tokens_cache_creation": usage["cache_creation_tokens"],
+                "cost_usd": summary["cost_usd"],
+                "cost_complete": summary["cost_complete"],
+                "cost_accounting": summary["cost_accounting"],
+            }
+        )
+    return result
+
+
 _WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
 
 
@@ -1625,6 +1651,8 @@ def _serialize_run(
             "cache_creation": row.get("tokens_cache_creation"),
         },
         "cost_usd": row.get("cost_usd"),
+        "cost_complete": row.get("cost_complete"),
+        "cost_accounting": row.get("cost_accounting"),
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
@@ -1657,6 +1685,8 @@ _WITHHELD_RUN_FIELDS = (
     "job_id",
     "error_message",
     "cost_usd",
+    "cost_complete",
+    "cost_accounting",
     "cleared_by",
     "fix",
     "url",
@@ -1835,6 +1865,14 @@ class AgentRunOut(BaseModel):
     error_message: str | None = None
     usage: RunUsageOut
     cost_usd: float | None = None
+    cost_complete: bool | None = Field(
+        default=None,
+        description="Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+    )
+    cost_accounting: Literal["recorded", "partial", "unavailable"] | None = Field(
+        default=None,
+        description="Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+    )
     started_at: str | None = None
     finished_at: str | None = None
     duration_ms: int | None = None
@@ -1936,7 +1974,7 @@ async def list_agent_runs(
         before_id=before_id,
     )
     has_more = len(rows) > page_size
-    rows = rows[:page_size]
+    rows = await _enrich_run_costs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
@@ -1983,6 +2021,7 @@ async def get_agent_run(
     anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
+    row = (await _enrich_run_costs([row]))[0]
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not _run_content_readable(
@@ -2234,6 +2273,7 @@ async def acknowledge_agent_run(
             by_user_id=str(principal.user["id"]),
         )
     acknowledged = _load_own_run(principal.agent, run_id)
+    acknowledged = (await _enrich_run_costs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
@@ -2545,6 +2585,7 @@ async def record_agent_run_outcome(
     )
 
     updated = _load_own_run(agent, run_id)
+    updated = (await _enrich_run_costs([updated]))[0]
     return {
         **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
@@ -2568,6 +2609,7 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
+    rows = await _enrich_run_costs(rows)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
@@ -2610,6 +2652,7 @@ async def list_recent_agent_runs(
     rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
     )
+    rows = await _enrich_run_costs(rows)
     links = await _conversation_links(user, rows)
     return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 

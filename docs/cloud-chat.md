@@ -2904,3 +2904,12 @@ gateway logs, joining by chat and turn identifiers. Native tracking retains
 at most 32 turns and 32 stage points. Request-handler counters count entries,
 including token-count requests, rather than paid model calls; reconcile usage
 through the physical ledger. Missing boundaries remain unknown.
+
+Protocol 4 runtime confirmation also emits `copilot_runner_ready` records
+for protocol-lock waits, database confirmation, full ticket publication,
+policy reload and executor preparation writes. Each confirmation retains at
+most 32 numeric stage points and emits at most two snapshots, without request
+content or credentials. These records distinguish work inside confirmation
+from time spent waiting to receive the readiness frame. They preserve the
+existing startup and authority ordering; a preparation block finishing does
+not by itself prove that an executor was prepared.
