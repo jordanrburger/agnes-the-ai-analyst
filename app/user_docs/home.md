@@ -54,7 +54,7 @@ Without chat, the tile only opens the list. Before you pin your first number, **
 - **The artifact used up today's refreshes**: it works again tomorrow.
 - **Show details** shows the error exactly as the data source returned it.
 
-When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)).
+When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)). With guided number adding turned on, a list with nothing to pick says so in plain words and points you to telling {{ brand }} what you want to follow, such as weekly sales or open support tickets.
 
 - A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
 - **Open** goes to the artifact, and **Ask why** starts a chat about the number.
