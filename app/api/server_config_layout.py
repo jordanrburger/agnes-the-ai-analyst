@@ -2026,8 +2026,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
-        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
-        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "person may open that source. While SharePoint permissions are read per document it stays off unless "
+        "artifacts and tables as graph evidence with per-document permissions is turned on too. Off, claims already "
+        "written this way are hidden from everyone.",
         "control": "toggle",
     },
     "graph.record_route": {
