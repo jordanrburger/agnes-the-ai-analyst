@@ -1,7 +1,8 @@
 {
   "apply": [
     "0472_channel_shared_context",
-    "0473_home_pin_metric_kind"
+    "0473_home_pin_metric_kind",
+    "0474_shared_knowledge_reads"
   ],
-  "stamp": "0475_copilot_background_runs"
+  "stamp": "0476_copilot_background_runs"
 }

@@ -617,6 +617,17 @@ def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optio
     return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
 
 
+def _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import SHARED_KNOWLEDGE_TOOL_NAMES
+
+    try:
+        if caller_has_shared_notes_fn is not None and caller_has_shared_notes_fn():
+            return set()
+    except Exception:
+        logger.exception("shared knowledge tools/list filtering failed; hiding the shared-with-me tools")
+    return set(SHARED_KNOWLEDGE_TOOL_NAMES)
+
+
 def _interactive_session_hidden_tool_names(caller_has_interactive_session_fn: Optional[Callable[[], bool]]) -> set[str]:
     from app.api.mcp.foundation_tools import INTERACTIVE_SESSION_ONLY_TOOL_NAMES
 
@@ -651,6 +662,7 @@ def _foundation_visible(
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
+    caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -670,6 +682,7 @@ def _foundation_visible(
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
     hidden |= _personal_history_hidden_tool_names(caller_may_search_fn)
     hidden |= _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn)
+    hidden |= _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     hidden |= _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
@@ -690,6 +703,7 @@ def install_passthrough(
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
+    caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -739,6 +753,7 @@ def install_passthrough(
             caller_may_search_fn,
             caller_may_read_repository_fn,
             caller_has_interactive_session_fn,
+            caller_has_shared_notes_fn,
         ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
@@ -797,6 +812,7 @@ def install_passthrough(
                 caller_may_search_fn,
                 caller_may_read_repository_fn,
                 caller_has_interactive_session_fn,
+                caller_has_shared_notes_fn,
             )
 
         if isinstance(result, ListToolsResult):

@@ -28,6 +28,13 @@ class KnowledgeRepository(Base):
 
 class KnowledgeRepositoryFile(Base):
     __tablename__ = "knowledge_repository_files"
+    __table_args__ = (
+        sa.Index(
+            "idx_knowledge_repository_files_shared",
+            "user_id",
+            postgresql_where=sa.text("federation_scope <> 'none'"),
+        ),
+    )
 
     user_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
     path: Mapped[str] = mapped_column(sa.String, primary_key=True)

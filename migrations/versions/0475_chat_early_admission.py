@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0474_chat_early_admission"
-down_revision: str | None = "0473_home_pin_metric_kind"
+revision: str = "0475_chat_early_admission"
+down_revision: str | None = "0474_shared_knowledge_reads"
 branch_labels: None = None
 depends_on: None = None
 

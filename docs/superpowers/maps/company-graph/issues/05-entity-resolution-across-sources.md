@@ -71,3 +71,6 @@ Accepted with it as defaults:
    tool. This ticket's build depends on #6288 landing.
 4. No LLM in resolution. Telling namesakes apart from context waits with extraction, which is held.
 5. The list follows ticket 06: admin-named, on a table with no access policy, and only names and ids enter.
+
+**Follow-up (5 Nov).** A reviewed merge outside the list doesn't always survive re-extraction, so
+[ticket 17](17-reviewed-decisions-survive-re-extraction.md) asks how to keep those decisions by name.

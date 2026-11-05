@@ -691,9 +691,9 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     cfg = _alembic_config(str(pg_under_app.url))
     command.upgrade(cfg, "0463_agent_exchanges")
     script = ScriptDirectory.from_config(cfg)
-    branch_revisions = ["0464_ops_turn_outcomes", "0474_chat_early_admission"]
+    branch_revisions = ["0464_ops_turn_outcomes", "0475_chat_early_admission"]
     if stranded == "0466_copilot_background_runs":
-        branch_revisions.append("0475_copilot_background_runs")
+        branch_revisions.append("0476_copilot_background_runs")
     with pg_under_app.begin() as conn:
         context = MigrationContext.configure(conn, environment_context=EnvironmentContext(cfg, script))
         with Operations.context(context):
@@ -767,6 +767,8 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
         before = {
             table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
         }
+        for row in before["chat_sessions"]:
+            row["shared_reads"] = None
         for row in before.get("copilot_background_runs", []):
             row["parent_executor_kind"] = "native"
 

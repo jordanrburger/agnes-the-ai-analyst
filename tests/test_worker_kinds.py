@@ -130,6 +130,7 @@ class TestRegisterAllKinds:
         "wallet-reconcile",
         "push-deliver",
         "push-maintenance",
+        "knowledge-repository-relabel-sweep",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
         "sharepoint-origin-classify",

@@ -9411,6 +9411,43 @@ REST + web UI only: these describe how one page is drawn, so there is no CLI or 
 - /api/page-data/home
 - /api/page-data/refusal
 
+### `/api/v1/me/shared-knowledge` — notes shared with you (Shared Areas)
+
+Behind the `knowledge_repository_sharing` switch, which needs
+`knowledge_repository` (Postgres only: a typed `501` on the DuckDB backend). Off,
+every route answers `404 knowledge_repository_sharing_disabled`. A note is
+visible only to a person named in its effective `federation_scope`
+(`person:<email>`, compared case-insensitively, the reader's current active
+account) or to a member of a `group:<id>` that both the reader and the owner
+belong to right now; `org`, system groups and Everyone admit nobody, and the
+admin role grants nothing. The label comes from the latest indexed commit and is
+checked again against the latest pushed commit, so a note made private or a
+share removed stops at the next sync, before the index runs. Only the caller's
+own person credential reads them, or a conversation that is theirs alone (own
+agent or none, nobody else in it, origin `session`, `user_pat` or `schedule`):
+the first answer with content claims it private and sets
+`knowledge_repository_touched_at`; anywhere else `403 session_not_private` and
+nothing is marked. View-as, an agent or service credential, an MCP connector
+token and a Chat Channel principal get nothing. Links to notes the reader cannot
+see are rewritten to their text, in the text, snippets, titles and frontmatter.
+
+- `GET /api/v1/me/shared-knowledge?owner=` — owners, their folders and note
+  counts. `404 owner_not_found` for a named owner who shares nothing with the
+  caller, exactly as for an unknown one.
+- `GET /api/v1/me/shared-knowledge/search?q=&owner=&path_prefix=&k=` — hits with
+  `path`, `title`, `section`, `snippet`, `commit`, `owner_email`, `owner_name`,
+  `shared_with` and `origin_label`, such as "Jordan Burger's repository, shared
+  with you and Michal Hruska".
+- `GET /api/v1/me/shared-knowledge/{owner}/files/{path}?offset=` — one shared
+  note, 20,000 characters per page. `404 file_not_found` for a note not shared
+  with the caller, whether or not it exists.
+
+Audited as `knowledge_repository.shared_listed`, `.shared_searched` (one row per
+owner shown: a hash of the query, and the path, admitting principal and commit of
+every hit, never the query text) and `.shared_read` (path, admitting principal,
+commit). Reads and hits name note paths, so an admin reading the audit log sees
+the paths of shared notes, never their content.
+
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
 A person's own git copy of their Scout vault, hosted by Agnes for them alone,

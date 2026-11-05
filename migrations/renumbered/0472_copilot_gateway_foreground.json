@@ -3,7 +3,8 @@
     "0470_issue_comment_author_team",
     "0471_ops_turn_outcomes_daily",
     "0472_channel_shared_context",
-    "0473_home_pin_metric_kind"
+    "0473_home_pin_metric_kind",
+    "0474_shared_knowledge_reads"
   ],
-  "stamp": "0476_copilot_gateway_foreground"
+  "stamp": "0477_copilot_gateway_foreground"
 }

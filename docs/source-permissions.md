@@ -953,6 +953,16 @@ repository's boundary from moving when the passthrough rules move:
   repository cannot ask another person's agent
   (`409 exchange_from_repository_session`).
 
+A read of notes another person shares with the reader
+(`shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read`, and
+their REST routes under `/api/v1/me/shared-knowledge`) uses the same statement
+with a narrower list: `session`, `user_pat` and `schedule`. A Slack direct
+message never reads them, because a shared note is treated as the reader's
+private note and its answer would be posted in Slack. The audit row is
+`source_access.session_private` with `reason: knowledge_repository_shared`, and
+the session records the owners and paths it read in
+`chat_sessions.shared_reads`.
+
 The same claim sets `chat_sessions.knowledge_repository_touched_at` on the
 session (and on the private parent it was delegated from). The audit row is
 `source_access.session_private` with `reason: knowledge_repository`. A refused

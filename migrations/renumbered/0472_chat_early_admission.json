@@ -1,7 +1,8 @@
 {
   "apply": [
     "0472_channel_shared_context",
-    "0473_home_pin_metric_kind"
+    "0473_home_pin_metric_kind",
+    "0474_shared_knowledge_reads"
   ],
-  "stamp": "0474_chat_early_admission"
+  "stamp": "0475_chat_early_admission"
 }

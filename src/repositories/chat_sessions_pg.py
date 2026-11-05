@@ -824,6 +824,26 @@ class ChatSessionPgRepository:
                 {"ids": list(chat_ids)},
             )
 
+    def record_shared_reads(self, chat_id: str, owner_user_id: str, paths: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions cs SET shared_reads = COALESCE(cs.shared_reads, '{}'::jsonb) || "
+                    "jsonb_build_object(CAST(:owner AS text), (SELECT COALESCE(jsonb_agg(DISTINCT p), '[]'::jsonb) FROM "
+                    "(SELECT jsonb_array_elements_text(COALESCE(cs.shared_reads->CAST(:owner AS text), '[]'::jsonb)) AS p "
+                    "UNION SELECT unnest(CAST(:paths AS text[]))) merged)) "
+                    "WHERE cs.id = :id OR cs.id = (SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = :id)"
+                ),
+                {"id": chat_id, "owner": owner_user_id, "paths": list(paths)},
+            )
+
+    def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT shared_reads FROM chat_sessions WHERE id = :id"), {"id": chat_id}
+            ).scalar()
+        return dict(value) if isinstance(value, dict) else {}
+
     def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
         if not chat_ids:
             return set()
