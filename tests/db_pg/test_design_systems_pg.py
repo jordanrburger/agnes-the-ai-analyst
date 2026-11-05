@@ -122,7 +122,7 @@ def test_public_gallery_walk_reaches_older_systems(repo, shared_app, tmp_path, m
 
     with monkeypatch.context() as isolated:
         isolated.setenv("DATA_DIR", str(tmp_path))
-        isolated.setenv("AGNES_DB_URL", repo.engine.url.render_as_string(hide_password=False))
+        isolated.setenv("DATABASE_URL", repo.engine.url.render_as_string(hide_password=False))
         db_pg.dispose()
         state = tmp_path / "state"
         state.mkdir(exist_ok=True)
@@ -138,7 +138,8 @@ def test_public_gallery_walk_reaches_older_systems(repo, shared_app, tmp_path, m
         first = client.get("/ds?format=json")
         assert first.status_code == 200
         page = first.json()
-        expected = sorted(row["id"] for row in systems)
+        with repo.engine.connect() as conn:
+            expected = list(conn.execute(sa.text("SELECT id FROM design_systems ORDER BY updated_at DESC, id")).scalars())
         assert [row["id"] for row in page["design_systems"]] == expected[:200]
         cursor = page["next_cursor"]
         assert decode_key_cursor(cursor, parts=3) == ("/ds", timestamp.isoformat(), expected[199])
@@ -146,6 +147,9 @@ def test_public_gallery_walk_reaches_older_systems(repo, shared_app, tmp_path, m
         assert second.status_code == 200
         assert [row["id"] for row in second.json()["design_systems"]] == expected[200:]
         assert second.json()["next_cursor"] is None
+        combined_ids = [row["id"] for row in page["design_systems"] + second.json()["design_systems"]]
+        assert len(combined_ids) == len(systems)
+        assert set(combined_ids) == {row["id"] for row in systems}
         from html.parser import HTMLParser
 
         class NextLink(HTMLParser):
