@@ -58,8 +58,10 @@ to that run in slice 3.
 
 **Where that stands (5 Nov).** With 10,038 corrections live, 84 of 84 answers were exact on the 7 questions. One read timed out at
 20 s once, on a first touch of its data, and didn't reproduce in 5 cold attempts, 2 of them replays of the original order. A cold
-cache adds about 6 s to that read. A cold read during a load spike is plausible and not proved. Whether that fails the bar is
-Jordan's call. The numbers are in #6662.
+cache adds about 6 s to that read. A cold read during a load spike is plausible and not proved. The numbers are in #6662.
+
+Asked "Does the one unexplained miss over 20 s fail the done bar?", Jordan answered "Note it, mark ready" on 5 Nov. So it stands as a
+named limit, not a failed bar and not an explained one: a read can refuse at 20 s with no number, and the cause is unproved.
 
 ### The biggest risk: nothing has timed the full gate
 
