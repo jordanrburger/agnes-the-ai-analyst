@@ -8120,6 +8120,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
             ),
         },
+        "otlp_grouped_drain": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_grouped_drain", False),
+            "hint": (
+                "Grouped telemetry inbox processing: each ingest worker slot stores up to 32 waiting batches in one "
+                "transaction with a fixed number of statements, with the same sessions, events and owners as one "
+                "by one. A group that fails is tried again or processed one by one. OFF processes one batch per "
+                "transaction, as before. Needs otlp_store_first and Postgres."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
