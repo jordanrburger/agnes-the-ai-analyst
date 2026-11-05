@@ -1,6 +1,8 @@
 import { ButtonInline, Collapsible } from '@keboola/design'
-import { CollapsibleList, pluralize } from '../../patterns'
+import { ChevronRight } from '@keboola/design/icons'
+import { pluralize } from '../../patterns'
 import type { MetricCandidate } from './api'
+import { briefReason } from './metricTiles'
 
 export interface UnpinnableMetric {
   metric: MetricCandidate
@@ -12,21 +14,22 @@ export function UnpinnableMetrics({ items }: { items: UnpinnableMetric[] }) {
   return (
     <Collapsible>
       <Collapsible.Trigger asChild>
-        <ButtonInline color="link">{title} · Show why</ButtonInline>
+        <ButtonInline color="muted" className="metric-gallery__unpinnable-toggle">
+          <ChevronRight className="metric-gallery__unpinnable-chevron" aria-hidden />
+          {title}
+        </ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <CollapsibleList
-          label={title}
-          initialCount={items.length}
-          items={items.map(({ metric, reason }) => ({
-            id: metric.metric_id,
-            summary: (
-              <>
-                <strong>{metric.label}</strong> · {reason}
-              </>
-            ),
-          }))}
-        />
+        <ul className="metric-gallery__unpinnable" aria-label={title}>
+          {items.map(({ metric, reason }) => (
+            <li key={metric.metric_id} className="metric-gallery__unpinnable-item">
+              <span className="metric-gallery__unpinnable-name" title={metric.label}>
+                {metric.label}
+              </span>
+              <span className="metric-gallery__unpinnable-reason">{briefReason(reason)}</span>
+            </li>
+          ))}
+        </ul>
       </Collapsible.Content>
     </Collapsible>
   )
