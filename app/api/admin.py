@@ -20238,6 +20238,11 @@ def _discover_and_register_tables(
             logger.warning("Failed to register %s: %s", entry["table_id"], e)
             errors += 1
 
+    if table_names:
+        from app.api.v2_catalog import invalidate_all
+
+        invalidate_all()
+
     if plan["existing_drift"]:
         logger.warning(
             "Auto-discover skipped %d row(s) where the admin-edited "
