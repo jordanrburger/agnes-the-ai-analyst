@@ -1190,7 +1190,7 @@ class TestDocumentsCollectionsInventory:
         assert "### Your collections" not in out
         assert f"(`{cid}`)" not in out
 
-    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn):
+    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn, monkeypatch):
         from app.auth.session_principal import AgentPrincipal
         from app.resource_types import ResourceType
 
@@ -1206,15 +1206,21 @@ class TestDocumentsCollectionsInventory:
         )
         _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
         caller = _user(is_admin=True)
+        plugin_in = {"marketplace_slug": "m-in", "original_name": "p1", "source": "marketplace"}
+        plugin_out = {"marketplace_slug": "m-out", "original_name": "p2", "source": "marketplace"}
+        monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", lambda _c, _u: [plugin_in, plugin_out])
+        monkeypatch.setattr("src.marketplace_filter.resolve_user_marketplace", lambda _c, _p: [plugin_in])
 
         whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
         assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}
         assert [t["name"] for t in whole["tables"]] == ["events"]
+        assert {m["slug"] for m in whole["marketplaces"]} == {"m-in", "m-out"}
 
         scoped = build_claude_md_context(conn, user=caller, server_url="https://example.com", access_reader=agent)
         assert {c["id"] for c in scoped["collections"]["entries"]} == {in_scope}
         assert scoped["collections"]["total"] == 1
         assert scoped["tables"] == []
+        assert {m["slug"] for m in scoped["marketplaces"]} == {"m-in"}
 
         rendered = render_claude_md(conn, user=caller, server_url="https://example.com", access_reader=agent)
         assert f"(`{in_scope}`)" in rendered

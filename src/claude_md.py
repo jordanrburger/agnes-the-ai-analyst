@@ -292,7 +292,7 @@ def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
-def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[str, Any]) -> list[dict[str, Any]]:
+def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:
     """Return marketplaces with the plugins the user is allowed to see.
 
     Delegates RBAC filtering entirely to resolve_allowed_plugins, which
@@ -303,11 +303,15 @@ def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[st
     from src.repositories import marketplace_registry_repo
 
     try:
-        from src.marketplace_filter import resolve_allowed_plugins
+        from app.auth.session_principal import PRINCIPAL_TYPES
+        from src.marketplace_filter import resolve_allowed_plugins, resolve_user_marketplace
 
         # Same as above: None-tolerant in practice (this whole block is wrapped),
         # annotation not yet widened at the callee.
-        allowed = resolve_allowed_plugins(conn, user)  # type: ignore[arg-type]
+        if isinstance(user, PRINCIPAL_TYPES):
+            allowed = [e for e in resolve_user_marketplace(conn, user) if e.get("source") == "marketplace"]  # type: ignore[arg-type]
+        else:
+            allowed = resolve_allowed_plugins(conn, user)  # type: ignore[arg-type]
     except Exception:
         logger.exception("_marketplaces_for_user: marketplace plugin resolution failed")
         return []
@@ -497,7 +501,7 @@ def build_claude_md_context(
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
-        "marketplaces": _marketplaces_for_user(conn, user),
+        "marketplaces": _marketplaces_for_user(conn, reader),
         "user": {
             "id": user.get("id", ""),
             "email": user.get("email", ""),
