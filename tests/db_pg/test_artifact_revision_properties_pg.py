@@ -342,7 +342,7 @@ def test_the_downgrade_refuses_while_a_revision_holds_properties(state_backend, 
     from tests.db_pg.test_artifact_home_page_pg import _cfg
 
     cfg = _cfg(str(pg_engine.url))
-    command.upgrade(cfg, "0479_artifact_rev_properties")
+    command.upgrade(cfg, "0485_artifact_rev_properties")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u9', 'u9@example.com') ON CONFLICT DO NOTHING"))
         conn.execute(
@@ -358,10 +358,10 @@ def test_the_downgrade_refuses_while_a_revision_holds_properties(state_backend, 
             )
         )
     with pytest.raises(Exception, match="carry properties"):
-        command.downgrade(cfg, "0478_artifact_assets")
+        command.downgrade(cfg, "0484_artifact_assets")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_versions SET properties = '{}'::jsonb"))
-    command.downgrade(cfg, "0478_artifact_assets")
+    command.downgrade(cfg, "0484_artifact_assets")
     command.upgrade(cfg, "head")
 
 

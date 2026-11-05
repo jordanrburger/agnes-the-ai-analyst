@@ -1937,7 +1937,7 @@ Postgres-only, migration `0157_artifact_summaries`).
   create|update`; MCP `summary`/`keywords` on
   `artifact_create`/`artifact_update`.
 - Page versions carry the same three columns on `artifact_page_versions`
-  (migration `0475_artifact_page_metadata`), set at publish only: `summary` /
+  (migration `0481_artifact_page_metadata`), set at publish only: `summary` /
   `keywords` on `POST /api/artifacts/{id}/pages` and `.../pages/{page}/versions`,
   `--summary`/`--keywords` on `agnes artifact page create|update`, MCP
   `artifact_page_create`/`artifact_page_publish`, and the editor's Publish
@@ -3549,7 +3549,7 @@ cannot be edited, cited or superseded; a decision is its own record:
 ## Imported artifacts: schema, visibility barrier and provenance
 
 Groundwork for moving a whole artifact between instances (migration
-`0466_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+`0473_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
 switch).
 
 - **Operation record on the artifact row.** `import_state` (`NULL` for every

@@ -314,10 +314,7 @@ export function PublishDialog({
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
       )}
       {homeFields && open.length > 0 && (
-        <Note
-          tone="neutral"
-          heading={`${open.length} open ${pluralWord(open.length, 'comment')}`}
-        >
+        <Note tone="neutral" heading={`${open.length} open ${pluralWord(open.length, 'comment')}`}>
           Publishing does not close them.
         </Note>
       )}

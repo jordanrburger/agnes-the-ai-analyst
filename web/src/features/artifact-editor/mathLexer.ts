@@ -57,6 +57,18 @@ let orderedDepth = 0
 let depth = 0
 let installed = false
 
+function asCurrent<T>(lexer: LexerLike, run: () => T): T {
+  const previous = current
+  current = lexer
+  depth += 1
+  try {
+    return run()
+  } finally {
+    depth -= 1
+    current = previous
+  }
+}
+
 function scopeOf(lexer: LexerLike): Scope {
   let scope = scopes.get(lexer)
   if (!scope) {
@@ -149,15 +161,7 @@ export function installMathLexing(): void {
       (span, raw) =>
         span.display && raw.includes('\n') && tokens !== undefined && orderedUnits.has(tokens),
     )
-    const previous = current
-    current = this
-    depth += 1
-    try {
-      return inlineTokens.call(this, masked ?? src, tokens)
-    } finally {
-      depth -= 1
-      current = previous
-    }
+    return asCurrent(this, () => inlineTokens.call(this, masked ?? src, tokens))
   }
 
   const blockTokens = lexer.blockTokens

@@ -55,7 +55,6 @@ import {
   spaceViewHints,
   listHref,
   metaLine,
-  plural,
   retainedSectionOpen,
   shareLinks,
   topicHref,
@@ -377,14 +376,10 @@ export function useArtifactDetailPage(
   }
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
-    try {
-      await navigator.clipboard.writeText(url)
-      toast.success(
-        `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
-      )
-    } catch {
-      toast('Could not copy — select and copy manually', 'error')
-    }
+    await copyText(url, {
+      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      failed: 'Could not copy — select and copy manually',
+    })
   }
 
   const run = useMutation({
@@ -842,7 +837,9 @@ export function useArtifactDetailPage(
                 />
                 <ListRow
                   title={
-                    versions.data ? plural(versions.data.data.length, 'version') : 'Version history'
+                    versions.data
+                      ? pluralize(versions.data.data.length, 'version')
+                      : 'Version history'
                   }
                   sub={
                     artifact.head_version ? `Current version v${artifact.head_version}` : undefined
@@ -855,7 +852,7 @@ export function useArtifactDetailPage(
                 />
                 <ListRow
                   title={
-                    decisions.data ? plural(decisions.data.data.length, 'decision') : 'Decisions'
+                    decisions.data ? pluralize(decisions.data.data.length, 'decision') : 'Decisions'
                   }
                   href="#pd-decisions"
                   onClick={(event) => {

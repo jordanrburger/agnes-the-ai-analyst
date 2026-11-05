@@ -228,7 +228,7 @@ def _is_alembic_table_diff(diff_entry) -> bool:
 def _section_migration():
     import importlib.util
 
-    path = REPO_ROOT / "migrations" / "versions" / "0470_artifact_search_sections.py"
+    path = REPO_ROOT / "migrations" / "versions" / "0477_artifact_search_sections.py"
     spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

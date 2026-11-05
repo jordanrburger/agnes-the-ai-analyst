@@ -10,6 +10,7 @@ import {
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '../../patterns'
+import { pluralWord } from '../../patterns/pluralize'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -126,7 +127,7 @@ export function TopBar({
           aria-pressed={pages.open}
           aria-label={
             pages.count > 0
-              ? `Pages, ${pages.count} draft ${pages.count === 1 ? 'page' : 'pages'}`
+              ? `Pages, ${pages.count} draft ${pluralWord(pages.count, 'page')}`
               : 'Pages'
           }
           onClick={pages.onToggle}
