@@ -219,6 +219,9 @@ class FakeArtifactsRepo:
             self._pubs[artifact_id].update(fields)
             self._pubs[artifact_id]["updated_at"] = _now()
 
+    def stamp_edited(self, conn, artifact_id: str) -> None:
+        return None
+
     def bump_share_generation(self, conn, artifact_id: str) -> int:
         row = self._pubs[artifact_id]
         row["share_generation"] = int(row.get("share_generation") or 0) + 1
