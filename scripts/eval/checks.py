@@ -24,6 +24,7 @@ from scripts.eval.a3r import evidence_block
 from scripts.eval.arms import AnthropicArm, ArmExecutionError, ChatSurface
 from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
 from scripts.eval.extraction_score import score_extraction, score_markdown
+from scripts.eval.length import answer_length, length_line
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn
@@ -211,6 +212,7 @@ class CheckResult:
     notes: tuple[str, ...] = ()
     graph_tool_use: dict[str, Any] | None = None
     extraction_score: dict[str, Any] | None = None
+    answer_length: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -1102,7 +1104,9 @@ def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:
         a
         for a in done
         if any(
-            _is_graph_call(str(r.get("tool") or "")) and not r.get("is_error") and _graph_payload_has_content(r.get("content"))
+            _is_graph_call(str(r.get("tool") or ""))
+            and not r.get("is_error")
+            and _graph_payload_has_content(r.get("content"))
             for r in a.tool_results
         )
     ]
@@ -1114,13 +1118,17 @@ def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:
     }
 
 
-def graph_tool_use(baseline: Sequence[Answer], candidate: Sequence[Answer], *, min_candidate_share: float) -> dict[str, Any]:
+def graph_tool_use(
+    baseline: Sequence[Answer], candidate: Sequence[Answer], *, min_candidate_share: float
+) -> dict[str, Any]:
     off, on = _arm_graph_use(baseline), _arm_graph_use(candidate)
     finding = GRAPH_USE_OK
     reading = "both arms behaved as designed: graph-off made no graph call and graph-on used the graph"
     if off["called_graph_tool"]:
         finding = GRAPH_USE_OFF_ARM
-        reading = f"the graph-off arm called a graph tool in {off['called_graph_tool']} answers, so the arms are not distinct"
+        reading = (
+            f"the graph-off arm called a graph tool in {off['called_graph_tool']} answers, so the arms are not distinct"
+        )
     elif not on["answers"] or (on["share_got_graph_result"] or 0.0) < min_candidate_share:
         finding = GRAPH_USE_RARE
         reading = (
@@ -1165,6 +1173,7 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Judge agreement:** {result.judge_agreement}",
         *([standing_line(result.test)] if result.test else []),
         *([graph_use_line(result.graph_tool_use)] if result.graph_tool_use else []),
+        *([length_line(result.answer_length)] if result.answer_length else []),
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
@@ -1495,6 +1504,9 @@ def run_check(
         notes=tuple(notes),
         graph_tool_use=tool_use,
         extraction_score=extraction_block,
+        answer_length=answer_length(
+            (a.answer for a in baseline if not a.error), (a.answer for a in candidate if not a.error)
+        ),
     )
     if request.out is not None:
         write_outputs(request.out, result, answers)

@@ -21,9 +21,11 @@ from scripts.eval.checks import (
     agent_by_slug,
     share_with_askers,
 )
+from src.claude_md import _load_default_template
 from src.corporate_memory.check_expect import normalise_text
 
 BENCH_OWNER = "bench-owner@bench.invalid"
+WORKSPACE_PROMPT_PATH = "/api/admin/prompts/workspace"
 CANDIDATE_SLUG = "eval-candidate"
 GRAPH_ON_SLUG = "eval-graph-on"
 GRAPH_OFF_SLUG = "eval-graph-off"
@@ -207,6 +209,56 @@ class PromptKind:
         if self.created_id:
             delete_agent_id(driver, self.created_id)
             self.created_id = None
+
+
+class WorkspacePromptKind:
+    name: str = "workspace_prompt"
+    tiers: tuple[str, ...] = (TIER_PROPOSAL, TIER_COMPARISON)
+    cacheable_baseline: bool = False
+    baseline_mode: str = BASELINE_STACK
+    default_targets: str | None = "regression"
+    setup_jobs: int = 0
+
+    def __init__(self) -> None:
+        self.applied = False
+
+    def report(self) -> tuple[str, ...]:
+        return ("workspace_prompt: the candidate is the shipped workspace template plus the candidate section",)
+
+    def baseline_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def candidate_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
+        agent = require_eval_agent(driver, eval_agent, model=answer_model)
+        if str(agent.get("system_prompt") or "").strip():
+            raise KindError(
+                f"the eval agent {eval_agent!r} has its own instructions, so it never reads the workspace prompt"
+            )
+        origin = driver.admin.request("GET", WORKSPACE_PROMPT_PATH, token=session_token(driver)).json().get("origin")
+        if origin != "builtin":
+            raise KindError(
+                f"the workspace prompt on the stack comes from {origin!r}; reset it to the shipped template first"
+            )
+
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
+        if candidate is None:
+            raise KindError("the workspace_prompt kind needs --candidate <section file>")
+        section = candidate.read_text().strip()
+        if not section:
+            raise KindError(f"{candidate} is empty")
+        content = f"{_load_default_template().rstrip()}\n\n{section}\n"
+        driver.admin.request("PUT", WORKSPACE_PROMPT_PATH, token=session_token(driver), json={"content": content})
+        self.applied = True
+
+    def revert(self, driver: Driver, *, eval_agent: str) -> None:
+        if self.applied:
+            driver.admin.request("DELETE", WORKSPACE_PROMPT_PATH, token=session_token(driver))
+            self.applied = False
 
 
 class GraphKind:
@@ -457,5 +509,6 @@ class PlatformKind:
 
 
 KINDS: dict[str, ChangeKind] = {
-    kind.name: kind for kind in (PromptKind(), GraphKind(), MemoryItemKind(), SkillKind(), PlatformKind())
+    kind.name: kind
+    for kind in (PromptKind(), WorkspacePromptKind(), GraphKind(), MemoryItemKind(), SkillKind(), PlatformKind())
 }
