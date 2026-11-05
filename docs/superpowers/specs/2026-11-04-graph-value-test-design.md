@@ -149,7 +149,7 @@ gap lands on either side of the real one. The simulated odds, with 30 cases and 
 | 30 points | 98% | 91% | 0% |
 
 So this size of test reliably sees 30 points, usually sees 20, and can't separate 10 from nothing. Seeing a real 20-point gap
-9 times in 10 would take about 50 cases and half as much spend again.
+8 times in 10 instead of 7 would take about 50 cases and about two-thirds more spend, and 9 in 10 would take over 100.
 
 **Guards:** arm C doesn't lose more than 10 points on the narrow control tier, confident-and-wrong doesn't rise, and no
 answer shows anything its asker can't read. Ten cases are noisy, so a narrow-tier drop near 10 points is read case by case,
