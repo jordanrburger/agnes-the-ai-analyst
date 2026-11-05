@@ -1,24 +1,23 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import {
+  SCANNED,
+  PRINCIPLE,
+  type Finding,
+  looseStates,
+} from './ux-detectors/loading-and-error-states'
 
 const SRC = join(__dirname, '..')
+
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'loading-and-error-states'
+
 const DEBT_CEILING = 188
-const OWN_LOADERS = new Set(['Skeleton', 'DotsLoader', 'Spinner', 'Loader'])
 
 interface Exemption {
   kind: string
   reason: string
   count?: number
-}
-
-interface Finding {
-  what: string
-  line: number
 }
 
 function sourceFiles(dir: string): string[] {
@@ -28,36 +27,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
-}
-
-export function looseStates(source: string): Finding[] {
-  const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const found: Finding[] = []
-  const visit = (node: ts.Node): void => {
-    const head = ts.isJsxSelfClosingElement(node)
-      ? node
-      : ts.isJsxElement(node)
-        ? node.openingElement
-        : undefined
-    if (head) {
-      const tag = head.tagName.getText(sf)
-      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-      if (OWN_LOADERS.has(tag)) found.push({ what: `its own <${tag}>`, line })
-      if (tag === 'StateView') {
-        const attrs = new Map(
-          head.attributes.properties.flatMap((a) =>
-            ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
-          ),
-        )
-        const state = attrs.get('state')?.initializer
-        if (state && ts.isStringLiteral(state) && state.text === 'failed' && !attrs.has('action'))
-          found.push({ what: 'a failed StateView with no Try again', line })
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return found
 }
 
 let scanned: Map<string, Finding[]> | null = null
