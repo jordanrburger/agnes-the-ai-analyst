@@ -3407,7 +3407,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
-        issue=0,
+        issue=6601,
         introduced="2026-11-05",
         config_keys=("features", "artifact_watch_manager_events"),
         env_var="",
