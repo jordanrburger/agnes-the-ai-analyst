@@ -17,6 +17,15 @@ Then declared claims. Then a customer. The core ontology works with no configura
 types and entity lists are optional additions. Do not widen until ticket 07's questions pass and
 Test B has reported.
 
+## Update (Jordan, 5 Nov)
+
+- **The record route goes on for the internal instance after the next weekly cut,** probably 2026.46.0 on Mon 9 Nov, unconfirmed.
+  It can't turn on anywhere until a cut carries it. The checks below still don't hold up internal.
+- **`<instance>`'s fixes wait for that cut too.**
+- **Cost comes first.** `<instance>`'s re-extraction waits for the cheaper-model work, with no Haiku 5.5 fallback and no date.
+- **#6288 keeps its place in the build order.** Running merges on `<instance>` waits until after its last planned re-extraction.
+  [Ticket 17](17-reviewed-decisions-survive-re-extraction.md) asks how reviewed decisions could survive one.
+
 ## Ruling (Jordan, 4 Nov)
 
 **The checks below must pass before any customer gets the record route.** The internal instance does not wait for them,

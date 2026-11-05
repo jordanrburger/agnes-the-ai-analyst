@@ -35,6 +35,14 @@ _Avoid_: Fact, vertex
 The Knowledge Graph's representation of one Relationship. Structural counterpart of Relationship, as Node is of Entity.
 _Avoid_: Link, fact
 
+**Node Merge**:
+Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id.
+_Avoid_: Dedupe, entity resolution (the wider discipline of deciding two names are one Entity), split (for its undo)
+
+**Node Separation**:
+Moving chosen Claims and names off a Node onto a new one, because Claim Extraction fused different Entities into it. The opposite situation from a Node Merge, and undone the same way.
+_Avoid_: Split, unmerge
+
 **Attribute**:
 A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
 _Avoid_: Attrs, property, field
@@ -566,6 +574,34 @@ _Avoid_: Views, hits, page views, readership
 One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
 
+## Brain
+
+The one place, behind the `knowledge` switch, where people see what Agnes knows about the business: definitions, Company Decisions and organizational Memory Items, grouped into Topics.
+
+**Brain**:
+The rail destination that gathers what Agnes knows about the business, grouped into Topics. It replaces Library and Decisions in the menu while the `knowledge` switch is on; its address stays `/knowledge`.
+_Avoid_: Knowledge (as the page name), knowledge base, Library (for the whole place)
+
+**Topic**:
+One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Ready Answers and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
+_Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different things)
+
+**Subject**:
+How Brain names a Memory Domain when it groups Topics, for example Finance or Sales. It is a label for browsing, not a separate store.
+_Avoid_: Area, category, subject (as in a graph Entity)
+
+**Learned**:
+The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
+_Avoid_: Memory (as the Brain list name), facts
+
+**Ready Answer**:
+How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
+_Avoid_: Saved query, snippet
+
+**Needs Review**:
+The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
+_Avoid_: Inbox (a different place), to-do
+
 ## Memory
 
 What Agnes keeps between conversations, in one store. Every memory item has a Memory Scope: the organization's reviewed knowledge reaches everyone or a group; a person's notes reach only them; an agent's notes reach its runs. Nothing crosses scopes on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review. Where they disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -687,12 +723,24 @@ _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), 
 A person's own notes, kept by their Scout engine and hosted by Agnes for that person alone. Interface text says Scout where it means the Scout product (its engine, its runs, its plugin); the thing Agnes stores is the Personal Knowledge Repository.
 
 **Personal Knowledge Repository**:
-A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session (in a Slack direct message, only the notes not marked private); admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Personal Memory Notes drawn from it stay in the person's own notebook and reach only their own Private Sessions. Scout calls the same thing the vault.
+A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session (in a Slack direct message, only the notes not marked private); admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent, except a Shared Area the person opened to that other person. Personal Memory Notes drawn from it stay in the person's own notebook and reach only their own Private Sessions. Scout calls the same thing the vault.
 _Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
 
 **Local-Only Path**:
 A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
 _Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
+
+**Shared Area**:
+A folder, or a single note, of a Personal Knowledge Repository that its owner shared with named people or groups, read-only, through their own agents. The owner marks it in their own vault. Sharing names people and groups, never a role, and never the whole organisation.
+_Avoid_: Public, published (nothing leaves the instance), lend (that is a Collaborative Session, where a person's live access runs for others), federation (Scout's word for the policy keys only)
+
+**Shared With Me**:
+The notes of other people's Personal Knowledge Repositories that are shared with the caller, read only on the caller's own credential or in their own Private Session.
+_Avoid_: Inbox, public notes, team notes
+
+**Share Read**:
+One read of a shared note by a person or agent other than its owner, recorded for the owner, either opened in full or shown as a snippet in a search result. It never records what the reader searched for.
+_Avoid_: Access log, view
 
 **Repository Writer Lease**:
 The right to write a Personal Knowledge Repository, held by one place at a time, the person's own computer or Agnes, for a bounded time, so two Scout Runs never write it at once. Reading needs no lease, and a holder that lost the lease cannot write afterwards.

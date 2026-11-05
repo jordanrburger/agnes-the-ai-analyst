@@ -830,6 +830,51 @@ the stored answers to see that ceiling, then read a few of the disagreeing
 conversations before you route the task. Only `session_facets`
 can be compared.
 
+## Merge duplicate entities in the knowledge graph
+
+The knowledge graph can hold one client under several spellings, or fuse two
+different things into one entity. With **Knowledge Graph merge tools** on in
+**Server configuration**, you can repair both by hand. A merge keeps every name,
+quote and relationship, and each person still sees only what their collections
+allow.
+
+1. Build a list to review on the server (technical):
+   `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
+   and only uses strict name matches. Add `--anchors <file>`, a list of your real
+   entities, to keep just the groups that match exactly one of them.
+2. Review it. Remove anything that is not the same entity. Each merge says
+   whether the two entities' documents sit in disjoint collections: a wrong merge
+   there joins data from different permission groups, so it stays refused until
+   you set `allow_disjoint` to `true` on that merge.
+3. Try it: `agnes admin graph merge --plan plan.json --dry-run` shows what each
+   merge would move and what it refuses, and changes nothing.
+4. Stop your extraction workers, then apply it without `--dry-run`. You can stop
+   and run it again; merges already done are skipped. It refuses to start while a
+   facts-extraction pass or submitted batch is running, and if one starts part way
+   through, it stops at the next merge and tells you how many are left.
+
+`agnes admin graph merges` lists past merges and `agnes admin graph undo <id>`
+reverses one, newest first. The entity comes back with a new id. Quotes from a
+document removed, replaced or extracted again since the merge cannot come back;
+undo tells you how many. So undo works best before those documents are next
+extracted.
+
+Merge after your last planned re-extraction. A later extraction with another
+model or prompt can name an entity differently, which creates a new entity to
+review, or stop naming it, which removes the entity and the merge with it. After
+any such change, build and review a new list.
+
+To pull apart an entity that fused two things, use `agnes admin graph separate
+<node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
+relationships stay on the original, and the command reports how many.
+
+Two entities linked by a relationship are refused, since that suggests they are
+different things; so are entities with different admin corrections, because a
+merge would change what the correction covers. If the same quote gives the two
+entities different values for one attribute, the merge is also refused until you
+set `keep_canonical_attr_values` to `true` on it; the other value comes back on
+undo.
+
 ## SharePoint
 
 How to connect SharePoint, which folders to index, the read model and how

@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 
 export type Decision = components['schemas']['CompanyDecisionOut']
 export type DecisionList = components['schemas']['CompanyDecisionListOut']
+export type DecisionPerson = components['schemas']['DecisionPerson']
 export type DecisionInput = components['schemas']['CompanyDecisionIn']
 export type DecisionStatusFilter =
   | 'active'

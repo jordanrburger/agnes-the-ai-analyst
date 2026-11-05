@@ -225,6 +225,20 @@
       if (primary.length) groups.push({ label: "Go to", rows: primary, tagless: true });
       return groups;
     }
+    const topicHits = titleFirst(
+      (st.topics || [])
+        .filter((t) => matches([t.name, t.area || ""].join(" "), terms))
+        .map((t) => ({
+          key: "topic:" + t.id,
+          icon: "library",
+          title: t.name,
+          sub: t.area || "",
+          where: "Topic",
+          href: "/knowledge/topics/" + encodeURIComponent(t.id),
+        })),
+      query
+    ).slice(0, 5);
+    if (topicHits.length) groups.push({ label: "Topics", rows: topicHits });
     const pageHits = titleFirst(
       (st.pages || [])
         .filter((p) => matches([p.label, p.where, p.keywords, p.sub].join(" "), terms))
@@ -313,6 +327,7 @@
   let askContext = null;
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
+  const wantsTopics = dialog.dataset.knowledge === "1";
   const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
   const allAsks = readJSON("agnes-search-asks");
@@ -346,6 +361,8 @@
   let libraryPages = [];
   let libraryPromise = null;
   let agents = [];
+  let topics = [];
+  let topicsPromise = null;
   let server = emptyServer();
   let controller = null;
   let debounceTimer = null;
@@ -398,6 +415,18 @@
         agents = Array.isArray(data) ? data : (data && data.data) || [];
       })
       .catch(() => undefined);
+  }
+
+  function loadTopics() {
+    if (!wantsTopics || topicsPromise) return topicsPromise || Promise.resolve();
+    topicsPromise = getJSON("/api/knowledge/topics")
+      .then((data) => {
+        topics = ((data && data.topics) || []).map((t) => ({ id: t.id, name: t.name, area: t.area }));
+      })
+      .catch(() => {
+        topicsPromise = null;
+      });
+    return topicsPromise;
   }
 
   function loadLibrarySections() {
@@ -507,6 +536,7 @@
       pages: pages.concat(libraryPages),
       chats: chats,
       agents: agents,
+      topics: topics,
       asks: asks,
       server: server,
       unified: unified,
@@ -774,7 +804,7 @@
     syncBeam();
     render();
     if (input.value.trim()) scheduleServer();
-    Promise.all([loadChats(), loadAgents(), loadLibrarySections()]).then(() => {
+    Promise.all([loadChats(), loadAgents(), loadLibrarySections(), loadTopics()]).then(() => {
       if (dialog.open) render();
     });
   }

@@ -2307,6 +2307,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
         "control": "toggle",
     },
+    "features.knowledge_enabled": {
+        "label": "Knowledge page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
+        "control": "toggle",
+    },
     "features.agents_inbox_next_enabled": {
         "label": "Resolve in Inbox",
         "area": "look",
@@ -2907,15 +2915,6 @@ FIELDS: dict[str, _Field] = {
             "groups": ["Groups", "The instance's groups"],
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
-    },
-    "features.chat_user_message_echo": {
-        "label": "Show a question in every open tab of a chat",
-        "area": "chat",
-        "group": "Web chat",
-        "tier": "advanced",
-        "help": "Shows a question typed in one browser tab to every other tab attached to the same "
-        "conversation. Off, only the tab that sent it shows it until the conversation is reloaded.",
-        "control": "toggle",
     },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
@@ -4414,6 +4413,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 9,
     },
+    "features.graph_merge_tools": {
+        "label": "Knowledge Graph merge tools",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
+        "control": "toggle",
+    },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",
         "area": "chat",
@@ -5006,6 +5013,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_sharing": {
+        "label": "Shared Areas",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people read the notes others share with them from their repositories, in their own private "
+        "conversations or on their own token. What is shared is marked in each owner's own vault. Needs repository "
+        "hosting. Off by default.",
+        "control": "toggle",
     },
     "features.knowledge_repository_capture": {
         "label": "Notes from repositories",

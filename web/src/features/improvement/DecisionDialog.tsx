@@ -88,6 +88,8 @@ export interface DecisionDialogProps {
   reach?: ImprovementApi['reach']
   onCancel: () => void
   onApprove: (body: DecisionBody) => void
+  title?: string
+  lead?: string
 }
 
 function approveLabel(busy: boolean, asNewItem: boolean, unchecked: boolean, warned: boolean) {
@@ -107,6 +109,8 @@ export function DecisionDialog({
   reach,
   onCancel,
   onApprove,
+  title = 'Approve this proposal',
+  lead,
 }: DecisionDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(proposal))
   const [seen, setSeen] = useState<StatementDraft>(() => draftOfStatement(proposal))
@@ -147,7 +151,8 @@ export function DecisionDialog({
   return (
     <DialogShell
       open={open}
-      title="Approve this proposal"
+      title={title}
+      body={lead ? <span>{lead}</span> : undefined}
       initialFocusId={semantic ? 'imp-new-text' : 'imp-statement'}
       onDismiss={onCancel}
       actions={

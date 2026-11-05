@@ -313,6 +313,10 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/knowledge_topics.py::_definitions": (
+        "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
+        "row, column or value, and returns definition names and synonyms only"
+    ),
     "app/services/home_metric_numbers.py::_allowed": (
         "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
         "column or value, and the metric's value is read through run_catalog_query, which applies the policies"

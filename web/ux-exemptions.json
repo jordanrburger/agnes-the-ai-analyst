@@ -114,6 +114,10 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
+    "features/knowledge/memoryActions.tsx": {
+      "kind": "reversible",
+      "reason": "Hide and show for a learned item; showing it again undoes hiding."
+    },
     "features/marketplace-detail/page.tsx": {
       "kind": "reversible",
       "reason": "Remove from my agents is undone by Add to my agents on the same page."
@@ -1640,16 +1644,16 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/chat/channel/MembersPopover.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
-    },
     "features/chat/ConversationFiles.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/chat/PreviousUploadsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
+    },
+    "features/chat/channel/MembersPopover.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
@@ -1755,12 +1759,12 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/admin/adoption_.users.$user_id.tsx": {
+    "routes/admin/adoption.tsx": {
       "kind": "debt",
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/admin/adoption.tsx": {
+    "routes/admin/adoption_.users.$user_id.tsx": {
       "kind": "debt",
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
@@ -1895,6 +1899,16 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "routes/knowledge/decisions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "routes/knowledge/review.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
     "routes/memory/items.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1909,6 +1923,43 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    }
+  },
+  "truncated-text-can-be-read": {
+    "features/admin-server-config/BrandPreview.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/artifacts-filters/columns.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/artifacts-filters/DesignSystems.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/artifacts-filters/TagsField.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/dashboard/IssueDetails.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/library-classic/DraftsGroup.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    },
+    "features/library/DraftsGroup.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
     }
   }
 }

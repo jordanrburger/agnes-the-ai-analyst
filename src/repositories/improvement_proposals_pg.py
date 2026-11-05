@@ -530,6 +530,59 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
+    def retire_targets_by_decision(
+        self, decision_ids: Sequence[str], *, reader: MemoryReader
+    ) -> dict[str, list[str]]:
+        reader.require_organisation()
+        wanted = [d for d in dict.fromkeys(decision_ids) if d]
+        if not wanted:
+            return {}
+        proposals = self._proposals
+        decision = proposals.c.payload.op("->>")("decision_id")
+        stmt = (
+            sa.select(decision, proposals.c.target_id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.action == "retire",
+                proposals.c.target_id.is_not(None),
+                proposals.c.status.in_((*OPEN_STATUSES, STATUS_APPLIED)),
+                decision.in_(wanted),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        found: dict[str, list[str]] = {}
+        with self._engine.connect() as conn:
+            for decision_id, target_id in conn.execute(stmt):
+                if target_id not in found.setdefault(decision_id, []):
+                    found[decision_id].append(target_id)
+        return found
+
+    def retire_decisions_for_items(
+        self, item_ids: Sequence[str], *, reader: MemoryReader
+    ) -> dict[str, list[tuple[str, str]]]:
+        reader.require_organisation()
+        wanted = [i for i in dict.fromkeys(item_ids) if i]
+        if not wanted:
+            return {}
+        proposals = self._proposals
+        decision = proposals.c.payload.op("->>")("decision_id")
+        stmt = (
+            sa.select(proposals.c.target_id, decision, proposals.c.status)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.action == "retire",
+                proposals.c.target_id.in_(wanted),
+                proposals.c.status.in_((*OPEN_STATUSES, STATUS_APPLIED)),
+                decision.is_not(None),
+            )
+            .order_by(proposals.c.created_at.desc(), proposals.c.id)
+        )
+        found: dict[str, list[tuple[str, str]]] = {}
+        with self._engine.connect() as conn:
+            for target_id, decision_id, status in conn.execute(stmt):
+                found.setdefault(target_id, []).append((decision_id, status))
+        return found
+
     def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
         reader.require_organisation()
         proposals = self._proposals
