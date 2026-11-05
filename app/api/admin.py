@@ -8102,16 +8102,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "page, command and tool. Needs a Postgres-backed instance."
             ),
         },
-        "app_opens_telemetry": {
-            "kind": "bool",
-            "default": _flag_default("features", "app_opens_telemetry", False),
-            "hint": (
-                "An Apps page in the Activity center: opens, different people and last opened per app for the "
-                "chosen window. OFF hides the page and its menu entry and ignores the period of the usage API, CLI and MCP "
-                "tool. Counts exist only for apps counted by "
-                "the open_counts switch."
-            ),
-        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),
@@ -8146,8 +8136,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "open_counts", False),
             "hint": (
                 "Count opens of every artifact and hosted app and show the counts to everyone who can see "
-                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
-                "only where the owner turned tracking on. Needs a Postgres-backed instance."
+                "the item, and adds an Apps page to the Activity center with opens, different people and last "
+                "opened per app for a chosen window. Names of readers stay limited to items whose owner turned "
+                "tracking on. OFF counts only where the owner turned tracking on, hides the Apps page and "
+                "ignores the period of the usage API, CLI and MCP tool. Needs a Postgres-backed instance."
             ),
         },
         "telemetry_session_download": {
