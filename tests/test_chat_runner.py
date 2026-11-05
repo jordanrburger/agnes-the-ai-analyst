@@ -999,7 +999,12 @@ def test_real_agent_loop_lets_a_running_tool_finish_before_merging(monkeypatch):
             yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
             later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
             later["queue"].put_nowait({"type": "_eof"})
-            await asyncio.sleep(0.05)
+            for _ in range(1000):
+                if later["queue"].empty():
+                    break
+                await asyncio.sleep(0)
+            for _ in range(50):
+                await asyncio.sleep(0)
             client.calls.append(("tool_result_sent", None))
             yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
             await interrupted.wait()
