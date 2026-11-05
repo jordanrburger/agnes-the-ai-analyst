@@ -2936,6 +2936,16 @@ FIELDS: dict[str, _Field] = {
         "agnes update.",
         "control": "toggle",
     },
+    "features.telemetry_honours_content_export": {
+        "label": "Apply the workspace export policy to telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "A session started in a workspace whose session_content_export is false is marked private as it "
+        "starts: its content is erased and its usage still counts. Sessions in other folders are unaffected. Applied "
+        "on each person's next agnes update.",
+        "control": "toggle",
+    },
     "features.otlp_store_first": {
         "label": "Store telemetry before processing it",
         "area": "privacy",

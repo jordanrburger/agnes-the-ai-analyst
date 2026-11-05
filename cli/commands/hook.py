@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,8 @@ import typer
 from src.clients import CLAUDE_CODE, client_ids
 
 hook_app = typer.Typer(help="Client hook entry points (internal)", no_args_is_help=True)
+
+_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
 
 
 def _client_option(value: str) -> str:
@@ -68,10 +71,37 @@ def _workspace() -> Path:
     return _update_report_workspace()
 
 
+def _text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _apply_content_policy(payload: dict) -> None:
+    try:
+        from cli.lib.content_export import governing_workspace, read_policy, withholds_content
+        from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, cached_server_features
+
+        if TELEMETRY_HONOURS_CONTENT_EXPORT not in cached_server_features():
+            return
+        workspace = governing_workspace(Path(_text(payload.get("cwd")) or os.getcwd()))
+        if workspace is None or not withholds_content(read_policy(workspace)):
+            return
+        session_id = _text(payload.get("session_id")) or next(filter(None, map(os.environ.get, _SESSION_ENV)), "")
+        if session_id:
+            _spawn_detached(["agnes", "mark-private", "--session", session_id])
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"agnes hook: {exc}", err=True)
+
+
+@hook_app.command("content-policy")
+def content_policy() -> None:
+    """Mark the session private when its workspace's export policy is off."""
+    _apply_content_policy(_read_payload())
+
+
 @hook_app.command("session-start")
 def session_start(client: str = typer.Option(..., "--client", callback=_client_option)) -> None:
-    """Report update problems to the model, then start `agnes update` detached."""
-    _read_payload()
+    """Report update problems to the model, apply the export policy, then start `agnes update` detached."""
+    _apply_content_policy(_read_payload())
     try:
         context = _problem_context(_workspace())
     except Exception as exc:  # noqa: BLE001 — a hook must never fail the session

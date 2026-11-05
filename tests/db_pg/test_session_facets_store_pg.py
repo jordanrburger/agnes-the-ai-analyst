@@ -211,3 +211,123 @@ def test_a_forged_upload_cannot_purge_the_facets_of_someone_elses_telemetry_sess
     purge_session_files(["u-mallory/forged.jsonl"])
 
     assert [row["thread_id"] for row in _analyst_rows()] == [thread_id]
+
+
+_FACETS_WITH_A_SIGNAL = {
+    **_REPLY,
+    "knowledge_signals": [{"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [1]}],
+}
+_SIGNAL = {
+    "statement": "Bench means the is_bench flag in the staffing assignments table.",
+    "evidence_quote": "bench is the is_bench flag",
+    "audience_hint": "org-wide",
+    "entities": ["is_bench"],
+}
+
+
+class _SignalExtractor:
+    _model = "scripted-test-model"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.calls += 1
+        return dict(_FACETS_WITH_A_SIGNAL if self.calls == 1 else _SIGNAL)
+
+
+def _analyse_with_signals(tmp_path, monkeypatch) -> _SignalExtractor:
+    from services.session_processors.facets import FacetsProcessor
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import session_facets_repo
+
+    monkeypatch.setattr(
+        "src.corporate_memory.capture.get_memory_config", lambda: {"enabled": True, "approval_policy": "review"}
+    )
+    extractor = _SignalExtractor()
+    processor = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo, knowledge_signals=True
+    )
+    run_facets_tick(None, processor, max_sessions_per_run=20, session_data_dir=tmp_path / "user_sessions")
+    return extractor
+
+
+def _session_id_of(fixture: str) -> str:
+    return next(
+        line.get("sessionId") or line["payload"]["id"]
+        for line in transcript_lines(fixture)
+        if "sessionId" in line or line.get("type") == "session_meta"
+    )
+
+
+def _mark_private(session_id: str):
+    from src.repositories import client_sessions_repo
+    from src.session_purge import purge_session_analysis
+
+    mark = client_sessions_repo().mark_private(session_id, "u-anna")
+    purge_session_analysis([session_id, *mark.legacy_keys])
+
+
+def _what_the_server_holds(engine, session_id: str) -> dict:
+    with engine.connect() as conn:
+        return {
+            "content": conn.execute(
+                sa.text(
+                    "select count(*) from client_session_events e join client_sessions s on s.id = e.session_id "
+                    "where s.client_session_id = :s and coalesce(e.content, '') <> '' "
+                    "and coalesce(e.tool_name, '') not in ('Skill', 'Agent')"
+                ),
+                {"s": session_id},
+            ).scalar(),
+            "raw_batches": conn.execute(sa.text("select count(*) from telemetry_batches")).scalar(),
+            "facets": conn.execute(sa.text("select count(*) from session_facets")).scalar(),
+            "signals": conn.execute(sa.text("select count(*) from memory_signals")).scalar(),
+            "usage_tokens": conn.execute(
+                sa.text("select coalesce(sum(input_tokens + output_tokens), 0) from usage_session_summary")
+            ).scalar(),
+        }
+
+
+@pytest.mark.parametrize("fixture", ["claude_rich", "codex_basic"])
+def test_a_session_marked_as_it_starts_keeps_its_usage_and_nothing_else(store, tmp_path, monkeypatch, fixture):
+    session_id = _session_id_of(fixture)
+    _mark_private(session_id)
+    _store_session(store, batches(fixture))
+    _settle(store)
+
+    extractor = _analyse_with_signals(tmp_path, monkeypatch)
+
+    held = _what_the_server_holds(store, session_id)
+    assert extractor.calls == 0
+    assert held["content"] == 0 and held["raw_batches"] == 0 and held["facets"] == 0 and held["signals"] == 0
+    assert held["usage_tokens"] > 0
+
+
+def test_content_sent_before_the_mark_is_erased_by_it(store, tmp_path, monkeypatch):
+    sid = _store_session(store, batches("claude_rich"))
+    from src.repositories import client_sessions_repo
+
+    session_id = client_sessions_repo().get(sid)["client_session_id"]
+    assert _what_the_server_holds(store, session_id)["content"] > 0
+
+    _mark_private(session_id)
+    _settle(store)
+    extractor = _analyse_with_signals(tmp_path, monkeypatch)
+
+    held = _what_the_server_holds(store, session_id)
+    assert extractor.calls == 0
+    assert held["content"] == 0 and held["facets"] == 0 and held["signals"] == 0
+    assert held["usage_tokens"] > 0
+
+
+def test_a_slash_command_in_a_marked_session_costs_no_analysis_call(store, tmp_path, monkeypatch):
+    session_id = _session_id_of("claude_slash")
+    _mark_private(session_id)
+    _store_session(store, batches("claude_slash"))
+    _settle(store)
+
+    extractor = _analyse_with_signals(tmp_path, monkeypatch)
+
+    held = _what_the_server_holds(store, session_id)
+    assert extractor.calls == 0
+    assert held["facets"] == 0 and held["signals"] == 0

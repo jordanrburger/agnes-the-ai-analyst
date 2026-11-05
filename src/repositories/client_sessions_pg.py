@@ -787,6 +787,8 @@ class ClientSessionsPgRepository:
                         "from client_sessions s left join session_processor_state p "
                         "on p.processor_name = :ledger and p.session_file = s.legacy_key "
                         "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+                        "and not exists (select 1 from private_client_sessions pc "
+                        "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
                         "and s.last_received_at < :settled and not coalesce("
                         "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
                         "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "

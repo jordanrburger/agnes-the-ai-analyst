@@ -650,3 +650,41 @@ def test_status_shows_when_telemetry_last_arrived_and_warns_when_quiet(env, monk
     assert "last received:" in r.stdout
     assert "warning: no session telemetry from you reached the server in the last 24 hours" in r.stdout
     assert json.loads(run("status", "--json").stdout)["quiet"] is True
+
+
+def _advertise_the_export_policy(env):
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, store_server_features
+
+    store_server_features({"session-gzip", TELEMETRY_HONOURS_CONTENT_EXPORT})
+
+
+def _workspace_with_policy(env, monkeypatch, *, exported):
+    workspace = env.home / "workspace"
+    (workspace / ".claude" / "agnes").mkdir(parents=True)
+    (workspace / ".claude" / "agnes" / "content-export.json").write_text(
+        json.dumps({"session_content_export": exported})
+    )
+    monkeypatch.chdir(workspace)
+    return workspace
+
+
+def test_status_says_the_export_policy_covers_only_this_workspace(env, monkeypatch):
+    _advertise_the_export_policy(env)
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    out = run("status").stdout
+    assert "session content export: OFF" in out
+    assert f"covers only this workspace ({workspace})" in out
+    assert "Sessions in other folders are unaffected" in out
+    assert "erased by it, not prevented" in out
+    assert "not installed yet" in out
+    report = json.loads(run("status", "--json").stdout)["content_export"]
+    assert report["marks_sessions_private"] is True and report["covers"] == "this-workspace-only"
+
+    monkeypatch.chdir(env.home)
+    assert "no workspace here" in run("status").stdout
+
+
+def test_status_says_nothing_about_the_policy_while_the_server_does_not_advertise_it(env, monkeypatch):
+    _workspace_with_policy(env, monkeypatch, exported=False)
+    assert "session content export" not in run("status").stdout
+    assert "content_export" not in json.loads(run("status", "--json").stdout)
