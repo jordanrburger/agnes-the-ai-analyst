@@ -94,6 +94,7 @@ class FakeArtifactsRepo:
         design_system_ref=None,
         content_system_ref=None,
         writing_style_ref=None,
+        origin="person",
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -102,6 +103,7 @@ class FakeArtifactsRepo:
             "owner_user_id": owner_user_id,
             "created_by_agent_id": created_by_agent_id,
             "created_by_context": created_by_context,
+            "origin": origin,
             "title": title or "Untitled",
             "visibility": visibility,
             "instance_audience": instance_audience,

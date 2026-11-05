@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from cli.main import app
 from tests._cli import CliRunner
 
@@ -10,6 +12,18 @@ def _resp(body: dict):
     resp = MagicMock()
     resp.status_code = 201
     resp.json = lambda: body
+    return resp
+
+
+@pytest.fixture(autouse=True)
+def _bare_refs_resolve_to_themselves(monkeypatch):
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp404())
+
+
+def _resp404():
+    resp = MagicMock()
+    resp.status_code = 404
+    resp.json = lambda: {"detail": {"error": "artifact_not_found"}}
     return resp
 
 

@@ -19,6 +19,18 @@ def _resp(body: dict):
     return resp
 
 
+@pytest.fixture(autouse=True)
+def _bare_refs_resolve_to_themselves(monkeypatch):
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp404())
+
+
+def _resp404():
+    resp = MagicMock()
+    resp.status_code = 404
+    resp.json = lambda: {"detail": {"error": "artifact_not_found"}}
+    return resp
+
+
 @pytest.mark.parametrize(
     ("argv", "target", "body"),
     [

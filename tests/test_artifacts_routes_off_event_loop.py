@@ -63,6 +63,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "create_comment",
         "create_form_response",
         "data_filtered_run",
+        "engagement_report",
         "reply",
     ]
 
