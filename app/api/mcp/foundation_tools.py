@@ -1981,13 +1981,12 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
     (
-        frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES,
+        frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES | SHARED_KNOWLEDGE_TOOL_NAMES,
         "knowledge_repository",
         "enabled",
         "",
         False,
     ),
-    (SHARED_KNOWLEDGE_TOOL_NAMES, "knowledge_repository", "enabled", "", False),
     (SHARED_KNOWLEDGE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (
