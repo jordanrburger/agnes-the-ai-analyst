@@ -309,7 +309,7 @@ export function placeErrors(
     return messages.length > 0 ? messages.join(' ') : undefined
   }
   const placed =
-    coded !== undefined ||
-    (listed.length > 0 && listed.every((item) => Object.hasOwn(fields, item.field)))
+    (coded !== undefined || listed.length > 0) &&
+    listed.every((item) => Object.hasOwn(fields, item.field))
   return { at, rest: placed ? undefined : humanError(error) }
 }

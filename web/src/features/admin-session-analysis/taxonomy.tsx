@@ -2,7 +2,7 @@ import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import { humanError, placeErrors } from '../../api/errorMessages'
-import { errorDetail } from '../../api/errors'
+import { ApiError, errorDetail } from '../../api/errors'
 import {
   ActivityList,
   AppLink,
@@ -654,6 +654,15 @@ function editMessage(edit: Edit, node: TaxonomyNode, index: TaxonomyIndex | null
     : `Merged “${nodeName(node)}” into ${name}.`
 }
 
+function editErrorText(error: unknown): string {
+  const detail = error instanceof ApiError ? error.detail : undefined
+  const message =
+    detail && typeof detail === 'object' ? (detail as { message?: unknown }).message : undefined
+  if (typeof message !== 'string' || message.trim() === '') return humanError(error)
+  const text = message.trim().charAt(0).toUpperCase() + message.trim().slice(1)
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
 function RenameDialog({
   node,
   busy,
@@ -679,7 +688,7 @@ function RenameDialog({
       title={`Rename this ${LEVEL_WORD[node.level]}`}
       body={`A renamed ${LEVEL_WORD[node.level]} keeps its name through later refits and rebuilds.`}
       initialFocusId={nameId}
-      error={server.rest}
+      error={server.rest && editErrorText(error)}
       onDismiss={onCancel}
       actions={
         <>
@@ -824,7 +833,7 @@ function EditDialogs({
           (candidate) => candidate.status === 'active' && candidate.id !== node.parent_id,
         )}
         busy={busy}
-        error={error ? humanError(error) : undefined}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(parentId) => onEdit({ kind: 'move', parentId })}
       />
@@ -840,7 +849,7 @@ function EditDialogs({
           (candidate) => candidate.id !== node.id,
         )}
         busy={busy}
-        error={error ? humanError(error) : undefined}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(intoId) => onEdit({ kind: 'merge', intoId })}
       />

@@ -91,7 +91,7 @@ export function NewAppDialog({
     name: ['invalid_name'],
     slug: ['slug_exists', 'invalid_slug', 'reserved_slug'],
     external_url: ['external_url_required', 'invalid_external_url'],
-    description: [],
+    description: ['invalid_description'],
   })
   const slugValid = SLUG_PATTERN.test(slug)
   const ready = name.trim() !== '' && slugValid && (!linked || isHttpUrl(url.trim()))
