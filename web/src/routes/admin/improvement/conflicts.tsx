@@ -18,12 +18,7 @@ import {
   proposalPath,
 } from '../../../features/improvement/paths'
 import { proposalSearchText } from '../../../features/improvement/proposal-columns'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+import { listSearch, useListState, viewHref, type ListSearch } from '../../../patterns/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 

@@ -1769,16 +1769,6 @@
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/admin/agents/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/admin/chat.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "routes/admin/improvement/data-requests.tsx": {
       "kind": "debt",
       "count": 2,
@@ -1799,32 +1789,12 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/admin/knowledge-digests.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/admin/marketplaces.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/admin/mcp-sources.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "routes/admin/mcp-tools/$tool_id/grants.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "routes/admin/semantic-layer.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/admin/semantic-sources.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
@@ -1839,17 +1809,7 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/admin/studio/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "routes/admin/studio/suggestions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/admin/sync.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
@@ -1864,22 +1824,7 @@
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/apps/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "routes/catalog/p/$slug.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/certified-queries/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/decisions/index.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
@@ -1904,16 +1849,6 @@
       "reason": "Keeps a debounced draft of the search; the committed term goes to `?q=` and the queries read it from the URL."
     },
     "routes/knowledge/review.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/memory/items.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/metric-catalog/index.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."

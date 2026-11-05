@@ -14,6 +14,7 @@ import {
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -30,10 +31,14 @@ const without = (targets: readonly string[], one: string) => {
 
 interface McpSourcesSearch {
   add?: 1
+  q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
-  return raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}
+  return {
+    ...listSearch(raw),
+    ...(raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/mcp-sources')({
@@ -49,7 +54,7 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
   // guarded by the first's — React Query's own `isPending` reports only the
@@ -73,7 +78,7 @@ function MCPSourcesRoute() {
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
   const openCatalog = useCallback(() => {
     openedInApp.current = true
-    void navigate({ resetScroll: false, search: { add: 1 } })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q, add: 1 }) })
   }, [navigate])
   const closeCatalog = useCallback(() => {
     if (openedInApp.current) {
@@ -81,7 +86,7 @@ function MCPSourcesRoute() {
       router.history.back()
       return
     }
-    void navigate({ resetScroll: false, search: {}, replace: true })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q }), replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'
