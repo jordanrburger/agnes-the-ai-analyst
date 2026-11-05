@@ -58,11 +58,17 @@ def _participants(report: dict) -> list[str]:
     return [p["user_id"] for p in people if p.get("active") and may_see(report, p["user_id"])]
 
 
+def _waits_on(user_id: str, issue_id: str) -> bool:
+    from src.repositories import notifications_inbox_repo
+
+    return (user_id, issue_id) in notifications_inbox_repo().open_target_pairs(AWAITING_KIND, "issue_report")
+
+
 def notify_participant_added(report: dict, user_id: str) -> None:
     try:
         payload = _payload(report, ADDED_EVENT, f"issue_participant:{report['id']}:{user_id}:{uuid4().hex[:8]}")
         publish_notification(user_id, _for_participant(payload, report))
-        if report.get("status") == "awaiting_customer":
+        if report.get("status") == "awaiting_customer" and not _waits_on(user_id, report["id"]):
             waiting = _transition_payload(report, "awaiting_customer", report["updated_at"])
             publish_notification(user_id, _for_participant(waiting, report), reopen=True)
     except Exception:
