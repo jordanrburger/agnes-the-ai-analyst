@@ -696,7 +696,7 @@ export function ArtifactsFiltersPage({
   const examplesPlace = place === 'all' || place === 'mine'
   const showExamples = examplesPlace && !filtered && !activeView && settled && !failed
   const guide = useArtifactsGuide(api, !isLibrary)
-  useReturnScroll(settled && !apps.isPending, !isLibrary)
+  useReturnScroll(settled && (!appsMerged || !apps.isPending), !isLibrary)
 
   const serverNarrowed =
     listQuery(search).tag !== undefined ||
