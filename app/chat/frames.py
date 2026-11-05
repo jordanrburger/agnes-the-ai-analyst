@@ -349,6 +349,16 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
+class ContextClearedFrame(_Stamped):
+    """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
+
+    type: Literal["context_cleared"]
+    message_id: str | None = None
+    created_at: str | None = None
+    sender_email: str | None = None
+    client_msg_id: str | None = None
+
+
 ServerFrame = Annotated[
     ReadyFrame
     | RunnerReadyFrame
@@ -377,7 +387,8 @@ ServerFrame = Annotated[
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
     | TurnStateFrame
-    | StandingInstructionFrame,
+    | StandingInstructionFrame
+    | ContextClearedFrame,
     Field(discriminator="type"),
 ]
 
