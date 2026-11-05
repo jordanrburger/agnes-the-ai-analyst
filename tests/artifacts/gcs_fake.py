@@ -7,6 +7,10 @@ class NotFound(Exception):
     code = 404
 
 
+class RangeNotSatisfiable(Exception):
+    code = 416
+
+
 class FakeReader:
     def __init__(self, objects: dict, name: str):
         self._objects = objects
@@ -44,10 +48,16 @@ class FakeBlob:
     def _put(self, data: bytes):
         self._store[self.name] = (data, dict(self.metadata or {}), datetime.now(UTC).replace(tzinfo=None))
 
-    def download_as_bytes(self, **kwargs):
+    def download_as_bytes(self, start=None, end=None, **kwargs):
         if self.name not in self._store:
             raise NotFound(self.name)
-        return self._store[self.name][0]
+        data = self._store[self.name][0]
+        if start is None and end is None:
+            return data
+        first = start or 0
+        if first >= len(data) and data:
+            raise RangeNotSatisfiable(self.name)
+        return data[first : (end + 1) if end is not None else None]
 
     def delete(self, **kwargs):
         if self.name not in self._store:

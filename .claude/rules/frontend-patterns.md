@@ -265,3 +265,5 @@ A route that genuinely cannot compose from an archetype is allowlisted in
 characters — "special" is not a reason). This is expected to stay a short
 list, on the order of three entries in total; reaching for it as the default
 answer defeats the guard.
+
+A `DetailPage` view retains its inactive form sections with `hidden` on their descriptors rather than removing them. View changes use `UrlTabs`; hidden sections do not participate in expand/collapse-all.

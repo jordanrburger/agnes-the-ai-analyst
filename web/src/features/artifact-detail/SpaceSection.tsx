@@ -3,10 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { TitleCell, ConfirmAction, IndexSection, Note, ResourcePicker } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { pluralize } from '../../patterns/pluralize'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { SpaceCuration } from './SpaceCuration'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
-import { pluralize } from '../../patterns/pluralize'
 
 export function SpaceSection({
   client,

@@ -1,3 +1,4 @@
+import { codeSpans, inlineMathSpans } from './math'
 import { consumeAt } from './opaque'
 
 export const REFUSAL_HTML =
@@ -17,53 +18,31 @@ const ENTITY = /&(?!(?:amp|lt|gt);)(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]
 const FOOTNOTE_DEFINITION = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m
 const BLANK = /^[ \t]*$/
 
-function codeSpans(text: string): [number, number][] {
-  const runs: [number, number][] = []
-  let i = 0
-  while (i < text.length) {
-    if (text[i] !== '`') {
-      i += 1
-      continue
-    }
-    let j = i
-    while (text[j] === '`') j += 1
-    runs.push([i, j - i])
-    i = j
+function mergeRanges(ranges: [number, number][]): [number, number][] {
+  const sorted = [...ranges].sort((x, y) => x[0] - y[0])
+  const merged: [number, number][] = []
+  for (const [from, to] of sorted) {
+    const last = merged[merged.length - 1]
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to)
+    else merged.push([from, to])
   }
-  const byLength = new Map<number, number[]>()
-  runs.forEach(([, length], index) => {
-    const same = byLength.get(length)
-    if (same) same.push(index)
-    else byLength.set(length, [index])
-  })
-  const cursor = new Map<number, number>()
-  const spans: [number, number][] = []
-  let k = 0
-  while (k < runs.length) {
-    const [start, length] = runs[k] as [number, number]
-    const same = byLength.get(length) as number[]
-    let at = cursor.get(length) ?? 0
-    while (at < same.length && (same[at] as number) <= k) at += 1
-    cursor.set(length, at)
-    if (at >= same.length) {
-      k += 1
-      continue
-    }
-    const closer = same[at] as number
-    spans.push([start, (runs[closer] as [number, number])[0] + length])
-    k = closer + 1
-  }
-  return spans
+  return merged
 }
 
-function withoutCodeSpans(text: string): string {
+function protectedRanges(unit: string): [number, number][] {
+  const code = codeSpans(unit)
+  const math = inlineMathSpans(unit).map((span): [number, number] => [span.from, span.to])
+  return mergeRanges([...code, ...math])
+}
+
+function withoutCodeAndMath(unit: string): string {
   let result = ''
   let last = 0
-  for (const [from, to] of codeSpans(text)) {
-    result += `${text.slice(last, from)} `
+  for (const [from, to] of protectedRanges(unit)) {
+    result += `${unit.slice(last, from)} `
     last = to
   }
-  return result + text.slice(last)
+  return result + unit.slice(last)
 }
 
 function isClosingFence(line: string, mark: string, length: number): boolean {
@@ -73,24 +52,22 @@ function isClosingFence(line: string, mark: string, length: number): boolean {
   return fence[0] === mark && fence.length >= length && BLANK.test(match[2] ?? '')
 }
 
-export function mapProseLines(
-  body: string,
-  fn: (line: string) => string,
-  onKept: () => void = () => undefined,
-): string {
-  const lines = body.split('\n')
-  const out: string[] = []
+interface Segment {
+  from: number
+  to: number
+  prose: boolean
+}
+
+function segmentsOf(lines: readonly string[]): Segment[] {
+  const segments: Segment[] = []
   let i = 0
   let afterBlank = true
-  const keep = (from: number, to: number) => {
-    for (let at = from; at < to && at < lines.length; at += 1) out.push(lines[at] ?? '')
-    onKept()
-  }
   while (i < lines.length) {
     const line = lines[i] ?? ''
     const opaque = consumeAt(lines, i, afterBlank)
     if (opaque) {
-      keep(i, i + opaque.lines)
+      const to = Math.min(i + opaque.lines, lines.length)
+      segments.push({ from: i, to, prose: false })
       i += opaque.lines
       afterBlank = false
       continue
@@ -102,15 +79,33 @@ export function mapProseLines(
       if (!(mark === '`' && (fence[2] ?? '').includes('`'))) {
         let end = i + 1
         while (end < lines.length && !isClosingFence(lines[end] ?? '', mark, length)) end += 1
-        keep(i, end + 1)
+        segments.push({ from: i, to: Math.min(end + 1, lines.length), prose: false })
         i = end + 1
         afterBlank = false
         continue
       }
     }
-    out.push(fn(line))
+    segments.push({ from: i, to: i + 1, prose: true })
     afterBlank = BLANK.test(line)
     i += 1
+  }
+  return segments
+}
+
+export function mapProseLines(
+  body: string,
+  fn: (line: string) => string,
+  onKept: () => void = () => undefined,
+): string {
+  const lines = body.split('\n')
+  const out: string[] = []
+  for (const { from, to, prose } of segmentsOf(lines)) {
+    if (prose) {
+      out.push(fn(lines[from] ?? ''))
+      continue
+    }
+    for (let at = from; at < to; at += 1) out.push(lines[at] ?? '')
+    onKept()
   }
   return out.join('\n')
 }
@@ -149,25 +144,48 @@ export function proseOf(body: string): string {
   return prose.join('\n')
 }
 
-function outsideCodeSpans(line: string, fn: (text: string) => string): string {
+function tidyText(text: string): string {
+  return text
+    .replace(/&amp;(?!#?[A-Za-z0-9]+;)/g, '&')
+    .replace(/&lt;(?![A-Za-z/!?])/g, '<')
+    .replace(/(?<=[A-Za-z0-9])\\_(?=[A-Za-z0-9])/g, '_')
+}
+
+function tidyUnit(unit: string): string {
   let result = ''
   let last = 0
-  for (const [from, to] of codeSpans(line)) {
-    result += fn(line.slice(last, from)) + line.slice(from, to)
+  for (const [from, to] of protectedRanges(unit)) {
+    result += tidyText(unit.slice(last, from)) + unit.slice(from, to)
     last = to
   }
-  return result + fn(line.slice(last))
+  return result + tidyText(unit.slice(last))
 }
 
 export function tidyProse(markdown: string): string {
-  return mapProseLines(markdown, (line) =>
-    outsideCodeSpans(line, (text) =>
-      text
-        .replace(/&amp;(?!#?[A-Za-z0-9]+;)/g, '&')
-        .replace(/&lt;(?![A-Za-z/!?])/g, '<')
-        .replace(/(?<=[A-Za-z0-9])\\_(?=[A-Za-z0-9])/g, '_'),
-    ),
-  )
+  const lines = markdown.split('\n')
+  const out = [...lines]
+  for (const { from, to, prose } of segmentsOf(lines)) {
+    if (!prose || BLANK.test(lines[from] ?? '')) continue
+    out[from] = lines[from] ?? ''
+    void to
+  }
+  let at = 0
+  const flags = Array.from({ length: lines.length }, () => false)
+  for (const { from, prose } of segmentsOf(lines)) flags[from] = prose
+  while (at < lines.length) {
+    if (!flags[at] || BLANK.test(lines[at] ?? '')) {
+      at += 1
+      continue
+    }
+    let end = at
+    while (end < lines.length && flags[end] && !BLANK.test(lines[end] ?? '')) end += 1
+    const tidy = tidyUnit(lines.slice(at, end).join('\n')).split('\n')
+    tidy.forEach((line, offset) => {
+      out[at + offset] = line
+    })
+    at = end
+  }
+  return out.join('\n')
 }
 
 export function findRefusal(body: string): string | null {
@@ -175,7 +193,7 @@ export function findRefusal(body: string): string | null {
     return REFUSAL_SIZE
   const text = proseOf(body)
     .split(/\n[ \t]*\n/)
-    .map(withoutCodeSpans)
+    .map(withoutCodeAndMath)
     .join('\n\n')
     .replace(/\\[<&]/g, ' ')
   if (HTML_TAG.test(text.replace(AUTOLINK, ' '))) return REFUSAL_HTML
