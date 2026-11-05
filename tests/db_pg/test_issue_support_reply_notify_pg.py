@@ -68,7 +68,7 @@ def _line(transition: str) -> str:
 def _inbox(env, who: str = "analyst") -> list[dict]:
     r = env["c"].get("/api/notifications", headers=env[who])
     assert r.status_code == 200, r.text
-    return [i for i in r.json()["items"] if i["kind"] == "issue_support_reply"]
+    return [i for i in r.json()["items"] if i["kind"] in ("issue_support_reply", "issue_awaiting_reply")]
 
 
 @PG_ONLY
@@ -119,6 +119,11 @@ def test_waiting_for_the_reporter_says_so(env):
     [item] = _inbox(env)
     assert item["title"] == "Tables render raw"
     assert item["body"] == "Waiting for your reply · EXT-1"
+    assert (item["kind"], item["needs_you"]) == ("issue_awaiting_reply", True)
+
+    assert _push(env, comments=[], status="open", updated_at=T1).status_code == 200
+    [item] = _inbox(env)
+    assert (item["needs_you"], item["resolution"]) == (False, "No longer waiting")
 
 
 @PG_ONLY
@@ -151,10 +156,20 @@ def test_a_silent_resolution_tells_the_reporter_once_and_a_reopen_tells_nobody(e
 
 
 @PG_ONLY
-def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env):
+@pytest.mark.parametrize("follow_up", [False, True])
+def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env, monkeypatch, follow_up):
+    from app import switches
+    from app.services.issue_reply_notify import FOLLOW_UP_EVENT
+    from src.notification_wording import row_body
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: follow_up if name == "issue_reply_follow_up" else real(name)
+    )
     assert _push(env, comments=[_comment("100")], status="resolved", replies_closed=True).status_code == 200
 
-    assert [i["body"] for i in _inbox(env)] == [_line("replies_closed")]
+    closed = row_body(FOLLOW_UP_EVENT, "EXT-1") if follow_up else _line("replies_closed")
+    assert [i["body"] for i in _inbox(env)] == [closed]
 
 
 @PG_ONLY

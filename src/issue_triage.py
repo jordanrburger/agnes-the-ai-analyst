@@ -22,6 +22,7 @@ MAX_DESCRIPTION_CHARS = 2000
 DEFAULT_RESPONDER_NAME = "Coordinators"
 
 REASON_WITHHELD = "withheld from outside services"
+REASON_RESTRICTED = "filed from a page that needs a right, so it goes to the coordinators"
 REASON_CLASSIFIER_FAILED = "triage failed"
 REASON_RESPONDER_GONE = "the chosen responder is gone"
 REASON_NO_RESPONDERS = "the rubric names no responder"
@@ -381,11 +382,18 @@ def initial_triage(*, source_surface: str, page_url: str | None) -> InitialTriag
     rubric = load_rubric()
     if not rubric.enabled:
         return None
-    from src.issue_privacy import withheld_from_sinks
-
-    if withheld_from_sinks({"source_surface": source_surface, "page_url": page_url}):
-        return InitialTriage(state="skipped", responder=default_responder(rubric), reason=REASON_WITHHELD)
+    reason = restricted_reason({"source_surface": source_surface, "page_url": page_url})
+    if reason is not None:
+        return InitialTriage(state="skipped", responder=default_responder(rubric), reason=reason)
     return InitialTriage(state="waiting")
+
+
+def restricted_reason(row: Mapping[str, Any]) -> str | None:
+    from src.issue_privacy import issue_right, withheld_from_sinks
+
+    if issue_right(row) is None:
+        return None
+    return REASON_WITHHELD if withheld_from_sinks(row) else REASON_RESTRICTED
 
 
 def confidence_threshold() -> float:

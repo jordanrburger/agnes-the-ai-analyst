@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_drafter_access",
+        purpose="rollout",
+        issue=6583,
+        introduced="2026-11-05",
+        config_keys=("features", "semantic_drafter_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "GET /api/admin/semantic-coverage marks each uncovered table the semantic-drafter identity cannot "
+            "read with drafter_access (the reason, and the smallest Data Package holding it), and "
+            "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
+            "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
+            "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,

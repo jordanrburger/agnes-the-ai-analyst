@@ -19,6 +19,7 @@ import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
   channelItems,
+  describeChannel,
   initialChannel,
   NEW_CHANNEL,
   WATCH_CHANNEL_KEYS,
@@ -159,7 +160,7 @@ function WatchForm({
   onSecret,
   onDone,
 }: WatchFormProps) {
-  const ids = { channel: useId(), events: useId() }
+  const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
@@ -181,6 +182,10 @@ function WatchForm({
   const picked =
     channel ?? (ready ? initialChannel(known, channels.default_channel_id, taken) : null)
   const isNew = picked === NEW_CHANNEL
+  const pickedChannel = known.find((c) => c.id === picked)
+  const target =
+    pickedChannel &&
+    describeChannel(pickedChannel, Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])))
 
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
@@ -200,12 +205,17 @@ function WatchForm({
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
-      const target =
+      const destination =
         picked && !isNew
           ? { id: picked, isDefault: picked === channels?.default_channel_id }
           : await createChannel()
-      const watch = await api.watch(artifactId, target.id, chosen)
-      onDone(target.id, target.isDefault, chosen, watch.target_kind === 'url' ? 'url' : 'agent')
+      const watch = await api.watch(artifactId, destination.id, chosen)
+      onDone(
+        destination.id,
+        destination.isDefault,
+        chosen,
+        watch.target_kind === 'url' ? 'url' : 'agent',
+      )
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -219,19 +229,32 @@ function WatchForm({
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FormGroup>
             <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select
-              id={ids.channel}
-              items={
-                ready
-                  ? channelItems(known, channels.default_channel_id).map((item) =>
-                      taken.has(item.value) ? { ...item, disabled: true, hint: TAKEN_HINT } : item,
-                    )
-                  : [{ value: '', label: 'Loading your channels…' }]
-              }
-              value={picked ?? ''}
-              disabled={!ready}
-              onValueChange={setChannel}
-            />
+            <Select.Root value={picked ?? ''} disabled={!ready} onValueChange={setChannel}>
+              <Select.Trigger
+                id={ids.channel}
+                placeholder="Loading your channels…"
+                aria-describedby={target ? ids.target : undefined}
+              />
+              <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                {ready &&
+                  channelItems(known, channels.default_channel_id).map((item) => (
+                    <Select.Item
+                      key={item.value}
+                      value={item.value}
+                      title={item.label}
+                      disabled={taken.has(item.value)}
+                      hint={taken.has(item.value) ? TAKEN_HINT : undefined}
+                    >
+                      {item.label}
+                    </Select.Item>
+                  ))}
+              </Select.Content>
+            </Select.Root>
+            {target && (
+              <FormGroup.Help id={ids.target}>
+                <span className="tw:wrap-anywhere">{target}</span>
+              </FormGroup.Help>
+            )}
           </FormGroup>
 
           {isNew && <ChannelFields draft={draft} />}

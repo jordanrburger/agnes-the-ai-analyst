@@ -577,3 +577,40 @@ def test_a_paused_chat_refuses_revoked_plugins_before_resuming(manager, marketpl
             state.handle.emit_eof()
 
     asyncio.run(run())
+
+
+def test_a_file_uploaded_after_spawn_reaches_the_sandbox_before_the_next_turn(manager, monkeypatch):  # noqa: F811
+    ws = manager._workdir_mgr.user_workspace("u@x")
+    visible: set[str] = set()
+    monkeypatch.setattr(
+        "app.chat.sandbox_uploads.visible_upload_paths",
+        lambda user_email, chat_id: {name: ws / "uploads" / name for name in visible},
+    )
+    handle = FakeHandle()
+
+    async def fake_spawn(**kw):
+        return handle
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: s.id in manager._live)
+        live = manager._live[s.id]
+        try:
+            (ws / "uploads").mkdir(parents=True, exist_ok=True)
+            (ws / "uploads" / "later.png").write_bytes(b"later")
+            visible.add("later.png")
+            assert not (live.session_dir / "uploads" / "later.png").exists()
+
+            await manager.send_user_message(s.id, "read uploads/later.png")
+
+            assert (live.session_dir / "uploads" / "later.png").read_bytes() == b"later"
+            assert any(b"later.png" in chunk for chunk in handle._stdin_buf)
+        finally:
+            await manager.kill(s.id, reason="test_done")
+            handle.emit_eof()
+            await asyncio.gather(attach_task, return_exceptions=True)
+
+    asyncio.run(_run())
