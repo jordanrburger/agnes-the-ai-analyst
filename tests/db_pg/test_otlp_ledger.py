@@ -238,7 +238,7 @@ def test_a_full_inbox_is_counted_as_its_own_refusal_and_named_in_the_verdict(env
     features = {"sections": {"features": {"otlp_store_first": True, "telemetry_health": True}}}
     assert client.post("/api/admin/server-config", json=features, headers=admin).status_code == 200
     monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 1)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: 1)
     signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
     assert _post(client, signal, body, telemetry_token).status_code == 503
 

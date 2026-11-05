@@ -15,7 +15,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
-from src.session_telemetry.inbox import MAX_PENDING_BYTES, store_first_enabled
+from src.session_telemetry.inbox import inbox_limit_bytes, store_first_enabled
 from src.session_telemetry.ledger import (
     BUCKET_UPPER_MS,
     FLUSH_INTERVAL_SECONDS,
@@ -408,14 +408,15 @@ def _inbox_backlog(inbox: dict[str, Any]) -> dict[str, Any] | None:
     waiting = int(inbox.get("pending_rows") or 0)
     size = int(inbox.get("pending_bytes") or 0)
     waited = int(inbox.get("oldest_pending_age_seconds") or 0)
-    if not waiting or (size < INBOX_FILLING_SHARE * MAX_PENDING_BYTES and waited < BEHIND_JOBS_SECONDS):
+    limit = inbox_limit_bytes()
+    if not waiting or (size < INBOX_FILLING_SHARE * limit and waited < BEHIND_JOBS_SECONDS):
         return None
     at_the_cap = " At the cap the receiver refuses most requests." if store_first_enabled() else ""
     return {
         "count": waiting,
         "sentence": (
             f"{_plural(waiting, 'stored batch waits', 'stored batches wait')} to be processed, "
-            f"{_mebibytes(size)} of the {_mebibytes(MAX_PENDING_BYTES)} inbox, and the oldest was received "
+            f"{_mebibytes(size)} of the {_mebibytes(limit)} inbox, and the oldest was received "
             f"{_waited(waited)} ago.{at_the_cap}"
         ),
     }

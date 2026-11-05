@@ -4636,6 +4636,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every call."
             ),
         },
+        "inbox_limit_mib": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Size (64-32768 MiB) of the telemetry inbox: while the batches waiting for the worker add up to "
+                "more than this the receiver answers 503 with Retry-After: 1. Raise it when the worker cannot "
+                "keep up at peak. A value outside the range or not a whole number counts as 512. Needs the "
+                "otlp_store_first switch. Applies within a few seconds, no restart."
+            ),
+        },
     },
     "knowledge": {
         "retrieval": {
