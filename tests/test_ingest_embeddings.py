@@ -91,3 +91,29 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
     out = embeddings.embed_texts(["a", "b"])
     assert out == [[0.0] * embeddings.EMBED_DIM, [1.0] * embeddings.EMBED_DIM]
     assert embeddings.embedding_capability() is True
+
+
+def test_concurrent_first_loads_construct_the_model_once(monkeypatch):
+    import threading
+    import time
+
+    from src.ingest import embeddings
+
+    built = []
+
+    def slow_construct(_cls):
+        time.sleep(0.05)
+        built.append(object())
+        return built[-1]
+
+    monkeypatch.setattr(embeddings, "_model", None)
+    monkeypatch.setattr(embeddings, "_construct_model", slow_construct)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(embeddings._load_model())) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(built) == 1
+    assert all(r is built[0] for r in results)

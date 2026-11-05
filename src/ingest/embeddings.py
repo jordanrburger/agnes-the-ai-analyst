@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +21,18 @@ EMBED_DIM = 384
 _MODEL_NAME = os.environ.get("AGNES_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
+_model_lock = threading.Lock()
 
 
 def _load_model():
     """Return a cached embedding model, or None if the extra isn't installed."""
+    if _model is not None:
+        return _model or None
+    with _model_lock:
+        return _load_model_once()
+
+
+def _load_model_once():
     global _model
     if _model is not None:
         return _model or None
