@@ -79,6 +79,7 @@ class AggregateSpec:
     dst_id: str | None = None
     of: str = "node"
     attribute: str | None = None
+    divided_by: str | None = None
     period: Period | None = None
     filters: tuple[RangeFilter, ...] = ()
     group_by: GroupBy | None = None
@@ -99,6 +100,8 @@ def validate(spec: AggregateSpec) -> None:
         raise ValueError("`count` counts subjects and takes no `attribute`; use a filter to narrow them")
     if spec.metric != "count" and not spec.attribute:
         raise ValueError(f"`{spec.metric}` needs an `attribute`")
+    if spec.divided_by and (not spec.attribute or spec.metric == "count"):
+        raise ValueError("`divided_by` needs an `attribute` and a metric other than `count`")
     if spec.period is not None and not spec.attribute:
         raise ValueError("`period` applies to `attribute`; a filter or group-by names its own")
     if len(spec.filters) > MAX_FILTERS:
@@ -228,6 +231,7 @@ class _Builder:
         gate = edge_gate(
             self.scope,
             all_collections=True,
+            materialized=True,
             pin=edges_of_type(spec.edge_type or "", spec.src_id, spec.dst_id),
         )
         selected = gated_edges_select(spec.src_type, spec.dst_type)
@@ -270,6 +274,11 @@ class _Builder:
             self.missing.append(f"{alias}.subject_id IS NULL")
             self.unparsed.append(f"{alias}.num IS NULL")
             measure = f"{alias}.num"
+            if spec.divided_by:
+                divisor = self._value_cte(AttributeRef(spec.divided_by, on, spec.period))
+                self.missing.append(f"{divisor}.subject_id IS NULL")
+                self.unparsed.extend((f"{divisor}.num IS NULL", f"{divisor}.num = 0"))
+                measure = f"{alias}.num / NULLIF({divisor}.num, 0)"
         for item in spec.filters:
             self._filter(item)
         group = "NULL::text"

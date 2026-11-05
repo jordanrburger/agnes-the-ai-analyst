@@ -221,3 +221,24 @@ def test_rows_page_in_a_stable_order_to_the_same_total(repo, seed):
         if after is None:
             break
     assert seen == expected
+
+
+def test_a_ratio_takes_both_values_from_the_named_period(repo, seed):
+    first = seed.node("client", spend=10, revenue=100, fiscal_year="2023")
+    seed.claim(COL_A, first, spend=90, revenue=100, fiscal_year="2024")
+    seed.node("client", spend=30, revenue=100, fiscal_year="2023")
+    seed.node("client", spend=30, revenue=0, fiscal_year="2023")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(
+            metric="avg",
+            node_type="client",
+            attribute="spend",
+            divided_by="revenue",
+            period=Period("fiscal_year", "2023"),
+        ),
+    )
+
+    assert answer["value"] == 0.2
+    assert (answer["counted"], answer["unparsed"]) == (2, 1)
