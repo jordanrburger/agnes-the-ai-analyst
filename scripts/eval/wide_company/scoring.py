@@ -476,12 +476,19 @@ def _tool_facts(answer: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def second_sample(answers: Iterable[Mapping[str, Any]], settings: ScoreSettings) -> list[str]:
+def second_size(count: int, settings: ScoreSettings) -> int:
+    return max(1, round(count * settings.judge_sample)) if count else 0
+
+
+def second_sample(
+    answers: Iterable[Mapping[str, Any]], settings: ScoreSettings, readable: set[str] | None = None
+) -> list[str]:
     keys = sorted(row_key(a) for a in answers if _needs_call(a))
     if not keys or settings.second_judge_model is None:
         return []
-    size = max(1, round(len(keys) * settings.judge_sample))
-    return sorted(random.Random(settings.seed).sample(keys, min(size, len(keys))))
+    ranking = random.Random(settings.seed).sample(keys, len(keys))
+    pool = ranking if readable is None else [key for key in ranking if key in readable]
+    return sorted(pool[: second_size(len(pool), settings)])
 
 
 def _second_reusable(
@@ -573,9 +580,10 @@ def grade(
         out[key] = row
     if second_extractor is None:
         return list(out.values())
-    for key in second_sample(answers, settings):
+    readable = {key for key, row in out.items() if row.get("extraction")}
+    for key in second_sample(answers, settings, readable):
         row = out[key]
-        if row.get("extraction") and not row.get("second_extraction"):
+        if not row.get("second_extraction"):
             second = extract(second_extractor, cases[str(row["case_id"])], texts[key])
             if second is not None:
                 row["second_extraction"] = second.to_row()

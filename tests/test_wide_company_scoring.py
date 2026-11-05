@@ -29,6 +29,7 @@ from scripts.eval.wide_company.scoring import (
     score_agreement,
     score_prompt,
     second_sample,
+    second_size,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide"
@@ -198,6 +199,26 @@ def test_second_judge_plan_counts_this_runs_sample_not_earlier_results(tmp_path:
     assert second == len(set(sample) - already)
     rows = grade(answers, BY_ID, NameIndex(), store, ScriptedScoreExtractor(), ScriptedScoreExtractor(), two_judges)
     assert score_agreement(rows, BY_ID, NameIndex())["repeatability_only"] is True
+
+
+class FailsOnHalf(ScriptedScoreExtractor):
+    def extract_json(self, prompt: str, *args: Any, **kwargs: Any) -> dict:
+        if HEAD.index(next(c for c in HEAD if BY_ID[c]["question"] in prompt)) % 2:
+            raise ValueError("unreadable")
+        return super().extract_json(prompt, *args, **kwargs)
+
+
+def test_an_unreadable_first_claim_never_takes_a_second_judge_slot(tmp_path: Path) -> None:
+    answers = [a for a in answer_rows("A", set(HEAD), runs=1) if a["case_id"] in HEAD]
+    two_judges = settings("claude-opus-5-5")
+    store = GradedStore.open(tmp_path / "graded.jsonl")
+    _, planned, _ = planned_calls(answers, BY_ID, store, two_judges, "scripted")
+    rows = grade(answers, BY_ID, NameIndex(), store, FailsOnHalf(), ScriptedScoreExtractor(), two_judges)
+    readable = [r for r in rows if r["extraction"]]
+    checked = [r for r in rows if r["second_extraction"]]
+    assert all(r["extraction"] for r in checked)
+    assert len(checked) == second_size(len(readable), two_judges)
+    assert len(checked) <= planned
 
 
 def test_checkpoint_rows_load_like_answer_rows(tmp_path: Path) -> None:
