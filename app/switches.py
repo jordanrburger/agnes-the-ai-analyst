@@ -900,10 +900,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
+        default_on_since="2026-11-05",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -915,8 +916,9 @@ SWITCHES: tuple[Switch, ...] = (
             "verified gone before the conversation takes new input. With this on, a "
             "deploy ends running answers (the sandbox's process memory and any call in "
             "flight are lost, nothing is replayed) instead of pausing them. Needs a "
-            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
-            "behaviour. Takes effect for conversations started after the save."
+            "Postgres-backed instance; on DuckDB the switch does nothing. On by default; "
+            "an instance that saved it off stays off. Off: a deploy pauses running answers "
+            "as before. Takes effect for conversations started after the save."
         ),
     ),
     Switch(

@@ -204,7 +204,7 @@ tries again by itself after each answer finishes.
 
 ### If the server restarts while an answer is being written
 
-When your administrator has turned on durable answers, an answer that is being
+Unless your administrator has turned off durable answers, an answer that is being
 written when {{ brand }} restarts, or when the server running it is lost, ends
 as interrupted. You keep the part that had been written, and the conversation
 shows it marked as interrupted. Your question is not sent again by itself, so
@@ -231,8 +231,8 @@ When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarti
 
 ### Stopping an answer
 
-Press **Stop** while an answer is being written. When your administrator has
-turned on durable answers, Stop also works after you reload the page or lose the
+Press **Stop** while an answer is being written. Unless your administrator has
+turned off durable answers, Stop also works after you reload the page or lose the
 connection. {{ brand }} first says "Stop requested" and keeps checking; it says
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
