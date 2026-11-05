@@ -359,17 +359,25 @@ def usage_number(key: str, user: Any = Depends(get_current_user), svc: Any = Dep
 @router.post("/pins/metric", response_model=HomePin, status_code=201)
 def create_metric_pin(
     body: HomePinMetric,
+    request: Request,
     response: Response,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> HomePin:
-    """Pin one semantic-layer metric to the caller's Home; no artifact is involved."""
+    """Pin one semantic-layer metric to the caller's Home; no artifact is involved.
+
+    `422 metric_not_a_number` when the metric's current result is not one number or a series of
+    `(period, number)` rows, with the reason in `message`.
+    """
     from app.services import home_metric_numbers as metrics
 
     metric = metrics.find(body.metric_id)
     if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
         raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
     uid = human_id(user)
+    current = metrics.value(user, uid, metric, request)
+    if current["error"]:
+        raise HTTPException(status_code=422, detail={"error": "metric_not_a_number", "message": current["error"]})
     try:
         row, created = _repo().add(uid, "", metric["id"], limit=HOME_PIN_LIMIT, kind="metric")
     except HomePinLimitReached:

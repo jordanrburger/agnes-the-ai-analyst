@@ -16,6 +16,7 @@ SERIES_POINTS = 12
 QUERY_TIMEOUT_SECONDS = 60
 NOT_ONE_NUMBER = "It gives several numbers at once, so it can’t be one number on Home."
 TOO_MANY_ROWS = f"It returns more than {MAX_ROWS} rows, so it can’t be one number on Home."
+LATEST_MISSING = "Its latest period has no value yet, so there’s no current number to show."
 
 _values = TTLCache(maxsize=4096, ttl_seconds=CACHE_TTL_SECONDS)
 
@@ -92,24 +93,33 @@ def _period(value: Any) -> str | None:
     return None
 
 
-def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str], list[list[Any]]] | None:
+def _chronological(periods: list[str]) -> list[int] | None:
+    try:
+        moments = [datetime.fromisoformat(p) for p in periods]
+    except ValueError:
+        return None
+    naive = [m.replace(tzinfo=None) if m.tzinfo is None else m.astimezone(UTC).replace(tzinfo=None) for m in moments]
+    return sorted(range(len(periods)), key=lambda i: naive[i])
+
+
+def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str], list[list[Any]]] | str:
     if len(rows) == 1 and width == 1:
         value = _number(rows[0][0])
-        return (["value", "unit"], [[value, unit]]) if value is not None else None
+        return (["value", "unit"], [[value, unit]]) if value is not None else NOT_ONE_NUMBER
     if width != 2 or not rows:
-        return None
-    points: list[tuple[str, float | int]] = []
+        return NOT_ONE_NUMBER
+    points: list[tuple[str, float | int | None]] = []
     for period_cell, value_cell in rows:
         period = _period(period_cell)
-        value = _number(value_cell)
         if period is None:
-            return None
-        if value is not None:
-            points.append((period, value))
-    if not points:
-        return None
-    points.sort(key=lambda point: point[0])
-    return ["period", "value", "unit"], [[p, v, unit] for p, v in points[-SERIES_POINTS:]]
+            return NOT_ONE_NUMBER
+        points.append((period, _number(value_cell)))
+    order = _chronological([p for p, _ in points])
+    ordered = [points[i] for i in order] if order is not None else points
+    if ordered[-1][1] is None:
+        return LATEST_MISSING
+    kept = [(p, v) for p, v in ordered if v is not None]
+    return ["period", "value", "unit"], [[p, v, unit] for p, v in kept[-SERIES_POINTS:]]
 
 
 def _result(metric: dict, columns: list[str], rows: list[list[Any]], error: str | None = None) -> dict[str, Any]:
@@ -127,9 +137,15 @@ def _result(metric: dict, columns: list[str], rows: list[list[Any]], error: str 
     }
 
 
-def _cache_key(user_id: str, metric: dict) -> str:
+def _reach(user: Any) -> str:
+    allowed = _allowed(user)
+    tables = "*" if allowed is None else "\x01".join(sorted(allowed))
+    return f"{type(user).__name__}\x00{hashlib.sha256(tables.encode()).hexdigest()}"
+
+
+def _cache_key(user: Any, user_id: str, metric: dict) -> str:
     digest = hashlib.sha256(str(metric.get("sql") or "").encode()).hexdigest()
-    return f"{user_id}\x00{metric['id']}\x00{metric.get('unit') or ''}\x00{digest}"
+    return f"{user_id}\x00{_reach(user)}\x00{metric['id']}\x00{metric.get('unit') or ''}\x00{digest}"
 
 
 def _refusal(exc: Exception) -> str:
@@ -148,7 +164,7 @@ def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[st
 
     from app.api.query import run_catalog_query
 
-    key = _cache_key(user_id, metric)
+    key = _cache_key(user, user_id, metric)
     cached = _values.get(key)
     if cached is not None:
         return cached
@@ -166,8 +182,8 @@ def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[st
         return _result(metric, [], [], TOO_MANY_ROWS)
     rows = [list(row) for row in result.rows]
     shaped = shape(rows, len(result.columns), metric.get("unit"))
-    if shaped is None:
-        return _result(metric, [], [], NOT_ONE_NUMBER)
+    if isinstance(shaped, str):
+        return _result(metric, [], [], shaped)
     out = _result(metric, *shaped)
     _values.set(key, out)
     return out

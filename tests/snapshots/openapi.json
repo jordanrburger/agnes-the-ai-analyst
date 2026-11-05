@@ -197190,7 +197190,7 @@
     },
     "/api/me/home/pins/metric": {
       "post": {
-        "description": "Pin one semantic-layer metric to the caller's Home; no artifact is involved.",
+        "description": "Pin one semantic-layer metric to the caller's Home; no artifact is involved.\n\n`422 metric_not_a_number` when the metric's current result is not one number or a series of\n`(period, number)` rows, with the reason in `message`.",
         "operationId": "create_metric_pin_api_me_home_pins_metric_post",
         "parameters": [
           {

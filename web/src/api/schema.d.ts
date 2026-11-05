@@ -23581,6 +23581,9 @@ export interface paths {
         /**
          * Create Metric Pin
          * @description Pin one semantic-layer metric to the caller's Home; no artifact is involved.
+         *
+         *     `422 metric_not_a_number` when the metric's current result is not one number or a series of
+         *     `(period, number)` rows, with the reason in `message`.
          */
         post: operations["create_metric_pin_api_me_home_pins_metric_post"];
         delete?: never;

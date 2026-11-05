@@ -1,3 +1,4 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { MetricTile, type MetricTileState } from '../../patterns/MetricTile'
 import type { MetricCandidate, TileData, homeDashboardApi } from './api'
@@ -10,7 +11,7 @@ type Client = ReturnType<typeof homeDashboardApi>
 
 const UNPINNABLE_TITLE = 'Can’t pin this number'
 
-function stateOf(value: TileData | undefined, failed: boolean): MetricTileState {
+function stateOf(value: TileData | undefined, failed: boolean, retry: () => void): MetricTileState {
   if (value) {
     const state = tileView(value).state
     return state.kind === 'unavailable'
@@ -18,7 +19,16 @@ function stateOf(value: TileData | undefined, failed: boolean): MetricTileState 
       : state
   }
   if (failed)
-    return { kind: 'unavailable', title: 'Couldn’t load', message: 'Try again in a moment.' }
+    return {
+      kind: 'unavailable',
+      title: 'Couldn’t load',
+      message: 'Try again in a moment.',
+      action: (
+        <ButtonInline color="link" onClick={retry}>
+          Retry
+        </ButtonInline>
+      ),
+    }
   return { kind: 'loading' }
 }
 
@@ -45,7 +55,7 @@ export function MetricCard({
     staleTime: 60_000,
     retry: false,
   })
-  const state = stateOf(data.data, data.isError)
+  const state = stateOf(data.data, data.isError, () => void data.refetch())
   const broken = state.kind === 'unavailable'
   return (
     <div ref={ref} className="metric-gallery__cell">
