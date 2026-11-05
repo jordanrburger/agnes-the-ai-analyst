@@ -267,12 +267,31 @@ def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     assert repo.get_by_id("user-1").get("session_revoked_before") is None
 
 
-def test_delete_removes_user(users_repo):
-    repo, _, _ = users_repo
+def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
+    repo, conn, backend = users_repo
+    if backend == "duckdb":
+        from src.repositories.access_tokens import AccessTokenRepository
+
+        tokens = AccessTokenRepository(conn)
+    else:
+        from src.db_pg import get_engine
+        from src.repositories.access_tokens_pg import AccessTokenPgRepository
+
+        tokens = AccessTokenPgRepository(get_engine())
     _make_user(repo)
-    assert repo.get_by_id("user-1") is not None
+    _make_user(repo, id="user-2", email="other@example.com")
+    tokens.create(id="t-live", user_id="user-1", name="live", token_hash="h1", prefix="p1")
+    tokens.create(id="t-old", user_id="user-1", name="old", token_hash="h2", prefix="p2")
+    tokens.create(id="t-other", user_id="user-2", name="other", token_hash="h3", prefix="p3")
+    tokens.revoke("t-old")
+    old_revoked_at = tokens.get_by_id("t-old")["revoked_at"]
+
     repo.delete("user-1")
+
     assert repo.get_by_id("user-1") is None
+    assert tokens.get_by_id("t-live")["revoked_at"] is not None
+    assert tokens.get_by_id("t-old")["revoked_at"] == old_revoked_at
+    assert tokens.get_by_id("t-other")["revoked_at"] is None
 
 
 def test_set_and_get_by_slack_user_id(users_repo):

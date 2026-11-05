@@ -604,12 +604,29 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
-    def render_workspace_prompt_without_graph(self, user_email: str) -> str | None:
+    def agent_workspace_prompt_override(self, session, agent_row: dict) -> str | None:
         if self._template_override_active():
             return None
+        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
+        from app.chat.session_identity import narrowed_reader
         from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
-        return render_sandbox_workspace_prompt(user_email, server_url=self._server_url, graph_enabled=False)
+        resolved, reader = narrowed_reader(session)
+        override = None
+        if resolved:
+            override = workspace_prompt_override(
+                agent_row,
+                lambda: render_sandbox_workspace_prompt(
+                    session.user_email,
+                    server_url=self._server_url,
+                    graph_enabled=graph_enabled_for(agent_row),
+                    access_reader=reader,
+                ),
+                narrowed=reader is not None,
+            )
+        if override is None and (not resolved or reader is not None):
+            return with_workspace_rails((self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"))
+        return override
 
     def needs_reinit(self, user_email: str) -> bool:
         row = self._repo.get_workdir(user_email)
@@ -776,11 +793,9 @@ class WorkdirManager:
                     if rendered and rendered.strip():
                         # An admin's editor-mode prompt replaces the shipped
                         # template, and with it the ```sources section.
-                        from app.chat.agent_profile import _colleague_rails, ensure_provenance_rails
+                        from app.chat.agent_profile import with_workspace_rails
 
-                        (ws / "CLAUDE.md").write_text(
-                            ensure_provenance_rails(rendered) + _colleague_rails(), encoding="utf-8"
-                        )
+                        (ws / "CLAUDE.md").write_text(with_workspace_rails(rendered), encoding="utf-8")
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(

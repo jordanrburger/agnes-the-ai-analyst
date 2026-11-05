@@ -188,8 +188,10 @@ def _fail(resp, hint: str | None = None) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
-    if hint:
-        typer.echo(hint, err=True)
+    server_hint = detail.get("hint") if isinstance(detail, dict) else None
+    for line in (hint, server_hint):
+        if isinstance(line, str) and line:
+            typer.echo(line, err=True)
     raise typer.Exit(1)
 
 

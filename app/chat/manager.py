@@ -4827,10 +4827,7 @@ class ChatManager:
             early_admission.mark_startup("resolve_persona_done")
         claude_md_override = None
         if agent_row and prof is None:
-            claude_md_override = agent_profile.workspace_prompt_without_graph(
-                agent_row,
-                lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-            )
+            claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
         previously_profiled = prof is None and bool(getattr(session, "profile", None))
         early_admission.mark_startup("prepare_session_dir_begin")
         session_dir = self._workdir_mgr.prepare_session_dir(
@@ -4863,10 +4860,7 @@ class ChatManager:
             self._workdir_mgr.ensure_user_workdir(session.user_email)
         override = None
         if agent_row and profile is None:
-            override = agent_profile.workspace_prompt_without_graph(
-                agent_row,
-                lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-            )
+            override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
         return self._workdir_mgr.prepare_session_dir(
             session.user_email,
             session.id,

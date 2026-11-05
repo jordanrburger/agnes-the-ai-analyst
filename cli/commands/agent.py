@@ -217,13 +217,10 @@ def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
 
 
 def _resolve_agent(slug: str) -> dict:
-    """Find an agent by slug via the list endpoint.
-
-    The management API has no get-by-slug route (only get-by-id), so every
-    slug-addressed subcommand pays one list round trip. Exits with a
-    next-step hint on a miss, matching the command-UX standard's "not
-    found must point forward" rule.
-    """
+    if _is_uuid(slug):
+        direct = api_get(f"/api/v1/agents/{slug}")
+        if direct.status_code == 200:
+            return direct.json()
     resp = api_get("/api/v1/agents")
     if resp.status_code != 200:
         _fail(resp)

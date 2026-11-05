@@ -81,7 +81,12 @@ export function TagPicker({
       }}
     >
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-      <Popover.Content align="start" collisionPadding={16} className="tw:w-72 tw:p-0">
+      <Popover.Content
+        align="start"
+        aria-label={PLURAL_TITLE[noun]}
+        collisionPadding={16}
+        className="tw:w-72 tw:p-0"
+      >
         <Command loop shouldFilter={false}>
           <Command.Content>
             <Command.Input

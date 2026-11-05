@@ -22,6 +22,7 @@ from typing import NoReturn
 import typer
 
 from cli.api_paths import encode_segment
+from cli.commands.library import render_typed_error
 from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
@@ -77,6 +78,8 @@ def create_collection(
     try:
         body = api_post_json("/api/collections", payload)
     except V2ClientError as exc:
+        if as_json:
+            render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
