@@ -14,6 +14,10 @@ def enabled() -> bool:
     return page_tree.enabled()
 
 
+def imported_first(row: Mapping[str, Any]) -> bool:
+    return enabled() and (row.get("original_created_at") is not None or row.get("original_updated_at") is not None)
+
+
 def created_sql() -> str:
     return EFFECTIVE_CREATED_SQL if enabled() else "p.created_at"
 

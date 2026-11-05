@@ -42075,6 +42075,11 @@ export interface components {
              */
             knowledge_spaces_enabled: boolean;
             /**
+             * Imported First
+             * @default false
+             */
+            imported_first?: boolean;
+            /**
              * Level
              * @enum {string}
              */

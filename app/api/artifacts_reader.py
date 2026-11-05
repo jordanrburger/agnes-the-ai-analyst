@@ -3897,7 +3897,7 @@ def list_comments(
                 (ctx.actor or {}).get("id"),
                 ctx.artifact_id,
                 resolutions=resolutions,
-                imported_first=original_dates.enabled() and bool(ctx.artifact.get("original_created_at")),
+                imported_first=original_dates.imported_first(ctx.artifact),
             ),
         }
     )

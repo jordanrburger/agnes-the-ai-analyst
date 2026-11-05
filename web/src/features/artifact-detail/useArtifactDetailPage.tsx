@@ -1160,10 +1160,7 @@ export function useArtifactDetailPage(
               commentsVisible={Boolean(artifact.comments_visible)}
               reviewUrl={artifact.review_url}
               liveVersions={liveVersions}
-              importedFirst={Boolean(
-                artifact.original_created_at &&
-                artifact.effective_created_at === artifact.original_created_at,
-              )}
+              importedFirst={Boolean(context.imported_first)}
               onChanged={refresh}
             />
           ),

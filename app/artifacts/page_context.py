@@ -207,6 +207,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         data_settings=_data_settings(svc, pub, level),
         people=people,
     )
+    from src.artifacts import original_dates
     from src.artifacts.spaces import reader_enabled
 
     knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
@@ -225,6 +226,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         page_entry = page_edit_entry(request.app, user, pub, level, page_id)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "imported_first": original_dates.imported_first(pub),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,
