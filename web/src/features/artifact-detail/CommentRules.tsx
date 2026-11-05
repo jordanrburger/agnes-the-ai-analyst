@@ -5,6 +5,7 @@ import { Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
 import { RULES, rulesOf, type RuleState } from './access'
+import { humanError } from '../../api/errorMessages'
 
 export interface CommentRulesProps {
   client: ArtifactDetailApi
@@ -54,7 +55,7 @@ export function CommentRules({
       ))}
       {save.error && (
         <Note tone="danger" role="alert">
-          Could not save the comment settings: {save.error.message}
+          Could not save the comment settings: {humanError(save.error)}
         </Note>
       )}
       {dirty && (
