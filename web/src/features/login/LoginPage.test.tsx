@@ -1,9 +1,16 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../api/client'
 import { EmailLoginPage } from './EmailLoginPage'
 import { LoginPage } from './LoginPage'
+import { PasswordLoginPage } from './PasswordLoginPage'
 
 const PROVIDERS = [
   { name: 'google', label: 'Google', url: '/login/google', variant: 'primary' },
@@ -40,6 +47,31 @@ describe('LoginPage', () => {
   it('shows no alert without an error', () => {
     renderLoginPage(null)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('PasswordLoginPage', () => {
+  it('adds no main landmark inside the shell main and has one h1', async () => {
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => (
+          <main>
+            <PasswordLoginPage
+              instanceName="Acme"
+              next=""
+              googleUrl={null}
+              error={null}
+              csrfToken="token"
+            />
+          </main>
+        ),
+      }),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    render(<RouterProvider router={router} />)
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.getAllByRole('main')).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 })
 

@@ -171,27 +171,6 @@ class PolicyAmbiguousTable(PolicyError):
 
 
 def assert_unique_output_columns(column_names, table_id: str) -> None:
-    """Fail closed when a POLICIED read produced duplicate output column names.
-
-    A masking policy authored as ``SELECT * EXCLUDE (national_id), md5(email)
-    AS email`` yields TWO columns literally named ``email`` — the star's own
-    *plaintext* copy first, the masked one second. DuckDB permits this; the
-    plaintext then leaks (raw positional column lists in ``/api/query``, or
-    ``pandas.to_dict`` silently renaming the *second* dup to ``email_1`` so
-    ``row['email']`` returns the plaintext). ``probe_policy`` rejects such a
-    policy at save time, but only once the base table has a resolvable schema
-    — a policy attached BEFORE the table syncs slips through and leaks once
-    data arrives. This read-path guard closes that gap unconditionally.
-
-    Callers MUST invoke this only for a policied read (``policied_table_ids``
-    non-empty / ``relation.policied``), on the RAW executed column names,
-    BEFORE any pandas conversion (pandas dedups the names, hiding the
-    collision). A legitimate non-policied query that returns same-named
-    columns (e.g. a self-join) is deliberately untouched.
-
-    Comparison is case-insensitive because DuckDB resolves column names that
-    way, so ``email`` and ``Email`` would collide at read time.
-    """
     seen: set[str] = set()
     for name in column_names or []:
         key = str(name).lower()

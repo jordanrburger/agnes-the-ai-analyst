@@ -689,13 +689,20 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
     return (agent_row or {}).get("graph_mode") != "none"
 
 
-def workspace_prompt_without_graph(agent_row: dict, render_workspace_prompt: Callable[[], str | None]) -> str | None:
-    if not _facts_rails_enabled() or graph_enabled_for(agent_row):
+def with_workspace_rails(rendered: str) -> str:
+    return ensure_provenance_rails(rendered) + _colleague_rails()
+
+
+def workspace_prompt_override(
+    agent_row: dict, render_workspace_prompt: Callable[[], str | None], *, narrowed: bool
+) -> str | None:
+    graph_withheld = _facts_rails_enabled() and not graph_enabled_for(agent_row)
+    if not (graph_withheld or narrowed):
         return None
     rendered = render_workspace_prompt()
     if not rendered or not rendered.strip():
         return None
-    return ensure_provenance_rails(rendered)
+    return with_workspace_rails(rendered)
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
