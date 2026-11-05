@@ -14,7 +14,7 @@ scale?
 
 ## How it ran
 
-A synthetic company on main at c4e0b9fdc5, built from a seeded script: 900k nodes, 2.6M edges, 4.1M claims, 20 collections.
+A synthetic company on main at c4e0b9fdc5, built from a seeded script: 900,970 nodes, 2,434,875 edges, 3,563,317 claims, 20 collections.
 True answers come from separate tables that graph reads don't use. There were 16 real questions, written generically here,
 each with a common subject (thousands of rows) and a rare one (under about 120 rows). A scripted best-case plan calls the
 real `GraphPgRepository` and the real output compaction. No LLM, no spend.
@@ -29,7 +29,7 @@ a few seconds, so the missing piece is the read tool.**
 | Result | REST/CLI common | REST/CLI rare | MCP common | MCP rare |
 |---|---|---|---|---|
 | Exact, within 50 calls | 0 | 11 | 0 | 1 |
-| Exact, but 80 calls, two of the three taking about 5 min | 0 | 3 | 0 | 0 |
+| Exact, but 80 calls; two of the three took about 5 min of reads | 0 | 3 | 0 | 0 |
 | Stopped at the measure's 5 min cap, unfinished | 0 | 2 | 0 | 1 |
 | Cut, and the tool says so | 15 | 0 | 15 | 13 |
 | Timed out | 1 | 0 | 1 | 1 |
@@ -53,7 +53,8 @@ a few seconds, so the missing piece is the read tool.**
 | 15 | Filtered list with a reason | cut | exact, 80 calls, 287 s | cut |
 | 16 | Negation | cut | exact, 28 calls, 121 s | cut |
 
-"Off" compares the partial answer from the rows returned with the truth. Those rows aren't a random sample.
+"Off" compares the partial answer from the rows returned with the truth. Those rows aren't a random sample. Question 7's 80
+calls took 7.5 s, because they don't go through the slow edge read in finding 3.
 
 ### Findings
 
