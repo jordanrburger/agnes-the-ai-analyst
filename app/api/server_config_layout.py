@@ -2482,6 +2482,15 @@ FIELDS: dict[str, _Field] = {
         "the local one. Off by default, so Claude Code uses only the local "
         "server.",
     },
+    "features.grok_bot_skills": {
+        "label": "Skills in Grok Bot",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "On a Grok Bot computer, agnes update copies each person's marketplace skills into the Bot's own "
+        "skill folder and keeps them current. Off by default. Applied on each person's next agnes update.",
+        "control": "toggle",
+    },
     "features.mcp_fast_start_windows": {
         "label": "Fast MCP start on Windows",
         "area": "server",
