@@ -656,7 +656,10 @@ export function LiveEditor({
   }, [locked])
 
   const refreshPages = () =>
-    queryClient.invalidateQueries({ queryKey: KEYS.pages(artifactId ?? '') }, { throwOnError: true })
+    queryClient.invalidateQueries(
+      { queryKey: KEYS.pages(artifactId ?? '') },
+      { throwOnError: true },
+    )
 
   const openCreated = async (made: { id: string; title: string }) => {
     if (!artifactId) return
