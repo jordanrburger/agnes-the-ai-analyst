@@ -7,9 +7,6 @@ in the message it sends: *"[Attached file: uploads/<name> …]"*. Making that
 path true in the sandbox is the provider's job, and the two providers do it
 very differently:
 
-* the **docker** provider bind-mounts the session dir, whose ``uploads``
-  entry is a symlink to the live workspace directory, so a file is there the
-  moment it lands — including one pasted mid-session;
 * the **kai-agent engine** provider mounts nothing. Its sandbox is filled
   from the host over exactly two channels, and NEITHER of them carried
   ``uploads/`` before #2589: the upload succeeded, the toast was reassuring,

@@ -93,6 +93,7 @@
    there is no body class to set and no page to update. */
 body:has(.view-as-banner) {
   padding-top: 45px;
+  --view-as-offset: 45px;
 }
 
 .identity-watch {

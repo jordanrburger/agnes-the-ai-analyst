@@ -149,6 +149,14 @@ def bind_run_on(conn: Connection, *, run_id: str, task_id: str, generation: int,
     )
 
 
+def unbind_run_on(conn: Connection, *, run_id: str, task_id: str) -> bool:
+    res = conn.execute(
+        sa.text("DELETE FROM agent_task_runs WHERE run_id = :r AND task_id = :t AND yielded_at IS NULL"),
+        {"r": run_id, "t": task_id},
+    )
+    return bool(res.rowcount)
+
+
 def task_run_on(conn: Connection, run_id: str, *, lock: bool = False) -> dict[str, Any] | None:
     row = (
         conn.execute(

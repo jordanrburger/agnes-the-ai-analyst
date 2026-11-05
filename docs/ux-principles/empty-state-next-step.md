@@ -1,6 +1,6 @@
 # empty-state-next-step
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** An empty collection says why it is empty and what to do next: "nothing here yet" offers the page's primary action (or explains who creates the records), "nothing matches" offers clearing the search and filters.
 

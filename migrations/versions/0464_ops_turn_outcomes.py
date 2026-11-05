@@ -7,7 +7,7 @@ from alembic import op
 from alembic.script import ScriptDirectory
 
 revision: str = "0464_ops_turn_outcomes"
-down_revision: str | Sequence[str] | None = "0463_agent_exchanges"
+down_revision: str | Sequence[str] | None = "0459_ops_label_model_only"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

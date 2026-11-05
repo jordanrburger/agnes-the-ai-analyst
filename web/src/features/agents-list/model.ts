@@ -3,6 +3,7 @@ import { avatarStateFor, type AgentAvatarState } from '../../patterns/AgentAvata
 import type { Facet, IndexGroup } from '../../patterns'
 import { SHARING_DECLINED, SHARING_PENDING } from '../../patterns/sharing'
 import { needsYouWords, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type AgentsIndex = components['schemas']['AgentsIndexResponse']
 export type AgentIndexRow = components['schemas']['AgentIndexRow']
@@ -344,9 +345,9 @@ const howMany = (n: number) => (n === 1 ? 'one' : String(n))
 
 function leftOutPart(type: string, count: number): string {
   if (type === 'missing')
-    return `${howMany(count)} attached ${count === 1 ? 'item that no longer exists' : 'items that no longer exist'}`
+    return `${howMany(count)} attached ${pluralWord(count, 'item that no longer exists', 'items that no longer exist')}`
   const [one, many] = LEFT_OUT_NOUN[type] ?? ['item', 'items']
-  return `${howMany(count)} ${count === 1 ? one : many} you can’t access`
+  return `${howMany(count)} ${pluralWord(count, one, many)} you can’t access`
 }
 
 function naturalList(parts: string[]): string {
@@ -363,6 +364,6 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
   const left =
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
-      : `Left out: ${howMany(copy.dropped_items)} attached ${copy.dropped_items === 1 ? 'item' : 'items'} you can’t access.`
+      : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
   return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
 }

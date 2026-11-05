@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { TitleCell, ConfirmAction, IndexSection, Note, ResourcePicker } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { pluralize } from '../../patterns/pluralize'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { SpaceCuration } from './SpaceCuration'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
@@ -193,13 +194,14 @@ export function SpaceSection({
                 ? 'Already in this space.'
                 : null
           }
+          held={(item) => members.data?.data.some((member) => member.id === item.id) === true}
           footer={
             <Note tone="neutral">
               Search all artifacts you can access. Adding a document does not change who can read
               it.
             </Note>
           }
-          submitLabel={(count) => `Add ${count} ${count === 1 ? 'document' : 'documents'}`}
+          submitLabel={(count) => `Add ${pluralize(count, 'document')}`}
           onDismiss={() => setPickerOpen(false)}
           onSubmit={async (chosen) => {
             if (membershipDirty)

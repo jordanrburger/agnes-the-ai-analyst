@@ -52,7 +52,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
+| SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -92,6 +92,14 @@ three kinds of table:
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
+
+A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
+floating point, so large values can lose digits. When the `Mark partitioned
+Keboola tables whose numbers lose precision` setting on
+[Instance settings](/admin/server-config) is on, such a table shows a
+**Precision** mark in its sync column, naming the columns. Change the table
+to a full refresh or an incremental sync to store them exactly; the mark goes
+once the table has synced again.
 
 A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
@@ -220,7 +228,9 @@ compute anything, so this step pays off quickly.
   source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
-  are still missing metrics or a glossary, and whether any sync failed.
+  are still missing metrics or a glossary, and whether any sync failed. Tables
+  the auto-draft sweep cannot read are covered in [Admin guide: tables the
+  auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
 - **What analysts see.** [Definitions](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
@@ -433,7 +443,12 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. A row's menu has
+its owner switched on usage tracking) and whose data it reads. When **Count opens
+of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
+different people and last opened for every app, for the window you pick at the top
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -443,7 +458,7 @@ tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
-`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+`agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
@@ -462,6 +477,19 @@ or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
+
+**Backup schedules.** On a VM deployed with the Terraform module, the nightly
+backup restores everything except the rows of the tables in
+**Tables skipped by the quick check** into a scratch database, and reads those
+rows from the dump without loading them. Also list any table that references a
+skipped table through a foreign key, or the check fails on a healthy dump.
+**Full restore test schedule** sets when
+the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
+free disk about the size of the database while it runs. If it fails or is
+interrupted, the nightly backup job reports a failure until a later restore
+passes. Schedules are systemd calendar expressions and apply within 5 minutes. An
+expression the VM rejects saves here, but the default runs and the VM's
+`agnes-db-backup-schedule.service` fails.
 
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
@@ -498,6 +526,23 @@ memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
 
+On a Postgres-backed instance a query over a built-in table such as
+`agnes_audit` runs on its own copy of the rows it may read, so a few parallel
+reads of a large table could otherwise run the server out of memory. On the
+DuckDB backend this covers non-admin queries; an admin's query reads the shared
+connection and these limits do not apply to it. Four settings under **Query limits** in
+[Instance settings](/admin/server-config) bound them, all applied without a
+restart. **Built-in table queries at once** (`query.internal_max_concurrent`,
+default 2) limits how many copies exist. **Built-in table query memory**
+(`query.internal_memory_limit_mb`, default 768) is what DuckDB may use for one
+copy before it spills to disk; a request can hold somewhat more than that. A
+further query waits up to **Built-in table query wait**
+(`query.internal_queue_timeout_s`, default 60 seconds, never longer than the
+query timeout), and beyond **Built-in table queries waiting**
+(`query.internal_max_queued`, default 8) it is refused at once. A refused query
+answers `429` with `Retry-After`, and its audit record says `internal_busy`.
+Raise the number of copies only together with the server's memory limit.
+
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be
 refreshed in a day, all its readers together. Every run with a reader's own
@@ -529,6 +574,13 @@ Mode, a new app or bot token reconnects within seconds and removing either
 turns Socket Mode off; the signing secret only verifies requests Slack sends
 to the HTTP endpoints. How often the server rechecks the saved tokens is
 `chat.slack_recheck_seconds` (default 15 seconds).
+
+If Slack has not yet confirmed the bot's identity, channel mentions ask the
+sender to resend in a few seconds instead of starting a chat. The server
+retries the identity lookup automatically; no restart is needed. Replacing
+the bot token also pauses mentions until Slack confirms the replacement
+bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
@@ -621,6 +673,15 @@ extraction, the store's security review and the AI key check, so enable Haiku
 **Corporate memory → Memory model** names another model, and until it is
 enabled memory runs on the session analysis model and the server log says so.
 
+On Vertex AI the chat command line does its background work, such as reading a
+web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
+a project that has not enabled that model answers 404 to it. **Chat → Advanced
+settings → Model for chat background work on Vertex AI** names a model your
+project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
+next chat session. It is separate from the model the chat answers with. An agent
+pinned to another model also needs this model listed in
+`chat.agent_api_utility_models`, or the call is refused.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -662,12 +723,51 @@ ignored:
   beats the model setting of the feature itself.
 - **Model cascades** names a stronger tier or model for the same keys. When the first
   model's answer comes back malformed, cut off or refused, the call runs once
-  more on the stronger one. A cascade needs a route under the same key.
+  more on the stronger one. A cascade needs a route under the same key, and a
+  model with no built-in price needs one in Admin-set prices.
+- **Model fallbacks** lists, for the same keys, the tiers or models a call moves
+  to when its own model is unreachable, rate-limited, out of quota or failing at
+  the provider, comma-separated and tried in order, for example
+  `standard, gemini-2.5-flash`. It shows while **Route AI calls by task** is on.
+  A fallback answers only the call that failed; the next call starts on the
+  route's model again, unless that model is missing or out of quota, in which
+  case the rest of that batch or run stays on the fallback. Fallbacks need a
+  route under the same key, and a model with no built-in price needs one in
+  Admin-set prices.
+- **Admin-set prices** gives a price to a model {{ brand }} has no built-in price
+  for, such as a Gemini model, so its calls are not costed at Claude Opus rates.
+  It shows while **Route AI calls by task** is on. The key is the model id and
+  the value its price in USD per million tokens, for example
+  `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
+  that does not cache prompts. A model {{ brand }} already prices cannot be
+  given another price.
+- **Named providers** adds AI companies or OpenAI-compatible gateways next to
+  the one above, each named and listing the model ids it serves, for example an
+  OpenAI account for one model or a gateway in your own region. A route or tier
+  that names one of those models runs on that named provider; nothing else
+  moves. It shows while **Route AI calls by task** is on. Each named provider
+  has its own key, and it never uses the instance's AI key. Once a named
+  provider is saved, it gets its own card under **Connections** on the AI page
+  of [Instance settings](/admin/server-config), next to the AI key. The card
+  shows whether the key is saved, the models the provider serves and where
+  customer data goes, and marks a missing key or a gateway address the server
+  refuses. A provider with no key also shows on the Overview, which links to
+  its card. A super admin sets, replaces or removes the key on the card. From
+  the command line, `agnes admin ai-key set --provider NAME` and
+  `agnes admin ai-key clear --provider NAME` do the same. The key is never
+  shown again. A provider on Google Cloud (Vertex) needs no key and gets no
+  card, unless a key is still saved for it; that card stays until the key is
+  removed. A named provider your instance does not use yet receives customer
+  data, so {{ brand }} asks you to confirm it as a new subprocessor before it
+  saves. A gateway's address must also be allowed by whoever runs the server;
+  until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, or a non-Claude model for a workload that
-only works with Claude, and the refusal names the field. Chat and agents running
-in a sandbox are not routed; an agent's own model setting always wins.
+exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
+with no price (while the switch is on, and in the save that turns it on), a price
+it cannot read, or a non-Claude model for a workload that only works with
+Claude, and the refusal names the field. Chat and agents running in a sandbox
+are not routed; an agent's own model setting always wins.
 
 #### Check the routes (technical)
 
@@ -683,424 +783,33 @@ facts extraction (these calls ignore the route). The store guardrails second
 opinion shows the model it would run now, derived from the first review's
 model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
 
-For a route with a cascade, the view also shows how often the stronger model
-had to step in (the escalation rate), what one completed call cost, and what it
+For a route with fallbacks, the view shows how often a fallback model answered
+because the route's own model failed (the fallback rate). For a route with a
+cascade, it also shows how often the stronger model had to step in (the
+escalation rate), what one completed call cost, and what it
 would have cost had the cascade model answered every call (the cascade-only
 cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
 tier and drop the cheaper first attempt.
 
-## SharePoint read model
+#### Estimate a route change (technical)
 
-This applies only when you have connected SharePoint. The **SharePoint read
-model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
-under Privacy in [Instance settings](/admin/server-config)) decides what a
-person's right to read a SharePoint document is based on. It has two values.
+Before you route a kind of call to another model, `agnes admin telemetry
+llm-route-preview KEY TARGET` (for example `session_analysis/session_facets
+light`, optionally `--window 7d` and `--json`) prices the last 30 days of that
+work's recorded calls at the target's rates: its uncached input, cache writes,
+cache reads and output, each at its own rate, next to what the calls cost as
+recorded. It counts only the calls the route would move, and it refuses a kind
+of call that ignores routes, such as the readiness probe or chat's own turns. It is an estimate,
+because it assumes the new model gets the same tokens. It says so when the target does not cache prompts, since a workload
+that reads most of its input from the cache can then cost more on a model with
+a lower list price, and when the target has no price yet.
 
-- **`collection`** (the default): a SharePoint document is readable by
-  everyone who can read the collection it sits in, as before. Nothing
-  changes until you switch.
-- **`document`**: the right to read is decided per document, by who may
-  open it in SharePoint. A person sees a SharePoint document in knowledge
-  search, collection search, file lists, previews, raw files and chat
-  document links only when all of these hold:
-  - they signed in with their Microsoft account through the SSO sign-in,
-    and their Membership Snapshot is complete and younger than
-    `sharepoint.access.max_age_hours`;
-  - the document's ACL Binding is verified, and its ACL Set, read by a
-    completed Permission Walk within the same limit, names them or a group
-    they belong to;
-  - they may read the collection it sits in. A SharePoint collection
-    granted to *Everyone* means "SharePoint decides"; granting it only to a
-    narrower group restricts it further, on top of SharePoint.
+## SharePoint
 
-  A collection in which a person can read no document is not listed for
-  them at all, every file count they see counts only documents they can
-  read, and the SharePoint folders a collection's source names are only
-  those that hold a document they can read. Documents of a library with no completed walk, or whose permission
-  data is older than the limit, are hidden from everyone; the connection's
-  *Document permissions* panel shows such a library as *not ready*. Search
-  snippets of a collection with audience classes follow the same rule as its
-  previews. In the knowledge graph an entity exists for a person only when
-  they can read at least one document it comes from; otherwise it answers
-  like an unknown entity, also when an admin has revealed it. Every name
-  shown for an entity (search, entity pages, Library facets and the entity
-  filter) comes from a document the person can read. Names recorded before
-  this release know only their collection: run `agnes admin graph
-  alias-provenance rebuild` once before switching, so they are matched to
-  their documents; a name it cannot match stays hidden in a collection with
-  SharePoint documents until that document is extracted again (the command
-  reports how many). The exception is an admin signed in through the browser, or using
-  a credential with full access, who reads everything; an admin's credential
-  limited to the data stack is checked like anyone else's. Documents that did
-  not come from SharePoint, such as uploads, stay visible to their usual
-  readers. Once a library's first walk has completed, {{ brand }} keeps its
-  permissions and everyone's memberships current in the background (see
-  *How changes arrive* and *How membership changes arrive* under
-  [SharePoint document permissions](#sharepoint-document-permissions)).
-
-**Content built from SharePoint documents follows the documents.** In
-`document` mode {{ brand }} remembers which SharePoint documents each piece of
-derived content was built from, and shows it only to a person who can read
-every one of them:
-
-- a **digest** answers *not found* to anyone who cannot read all its source
-  documents. When a source document leaves the digest's collections, the next
-  regeneration starts from scratch instead of building on the previous text;
-- a **corporate memory item** learned from conversations is delivered only to
-  people who can read every SharePoint document those conversations used. A
-  proposal still applies automatically under `approval_policy: auto`, but only
-  once {{ brand }} knows which documents its conversations used; until then it
-  waits for a curator. Items made before this release are delivered as before;
-- an **agent memory note** written in a conversation that used SharePoint
-  documents is loaded, listed and counted only for people who can read those
-  documents. Notes from before this release load as before;
-- knowledge learned from a session on an analyst's laptop, and a note written
-  outside a {{ brand }} conversation (for example by Claude Code with `agnes
-  memory notes add`), are delivered as before, like tables. {{ brand }} cannot see which
-  SharePoint documents such a session read, so this content is not checked
-  against document permissions;
-- **`agnes pull`** ships knowledge packages without SharePoint content. A
-  package built before the switch is refused (`sharepoint_package_withdrawn`)
-  until the next packaging run rebuilds it, and `agnes pull` removes the old
-  copy from the laptop.
-
-In `collection` mode all of these behave exactly as before.
-
-**Not everything follows the document permissions yet.** Some features,
-mostly those that build something new from many documents, do not yet follow
-each person's SharePoint permissions in every case:
-
-- an agent's triggers and schedules run with the agent owner's access, and a
-  Slack answer uses the access of the person who asked while everyone in the
-  channel can read it;
-- a chat that continues after a person lost access still has its earlier
-  answers;
-- memory review shows curators and admins the text of proposals and items
-  without the document check, and a proposal that contradicts existing items
-  copies their text into a decision request for the domain's owners and
-  voters;
-- a chat file saved to the Library and a file published as an artifact are
-  new content with their own access: whoever saves or publishes the copy
-  decides who can read it;
-- admin views of conversations (session transcripts, session analysis, the
-  conversation export) show document passages from tool results;
-- a person who can read one document of a collection sees the collection's
-  name and description in full; for a collection created from a SharePoint
-  scope they carry that scope's folder path;
-- an admin who paused admin mode still reads everything, unless **Paused admin
-  mode also applies to reads** is on in Instance settings, in which case they
-  read documents as their groups allow while the pause lasts;
-- a document whose SharePoint origin is not proven follows only the
-  collection rule.
-
-**Restricted site access and restricted content discovery are not
-enforced.** SharePoint Advanced Management can limit a whole site to some
-groups or hide it from search. {{ brand }} cannot read either setting with
-read-only consent, so it treats a site as unrestricted: a file there is
-readable in {{ brand }} by everyone its own permissions name, even when the
-site policy would stop them in SharePoint. Before you switch to `document`,
-confirm with your tenant's IT that neither policy is used on the connected
-sites.
-
-**Custom permission levels without "Open Items" are not hidden.** A site
-can define its own permission level. SharePoint may report a level without
-"Open Items" as read, and {{ brand }} may then let the people who hold it
-read the content. The document-permissions panel of the connection lists
-every site that defines such a level; before you switch to `document`,
-discuss with your tenant's IT how that level is used.
-
-Before the switch to `document`, {{ brand }} has to know which existing
-documents came from SharePoint. A background job works this out for every
-document, including documents that were moved to another collection and the
-files inside an archive. The first save starts that job and is refused with
-`sharepoint_origin_classification_pending` while it still has documents
-to go through; save again a few minutes later. A document counts as coming
-from SharePoint when it was read from SharePoint, sits in a collection that is
-a scope of any SharePoint connection, has no source and sits in a collection
-that holds documents read from SharePoint, or is a file inside such a
-document. Any other document keeps its usual readers. The save is also refused on an
-instance that does not run on Postgres. Switching back to `collection` is
-never refused, and saving other settings while `document` is already on is
-never refused.
-
-**What the switch to `document` starts** for every SharePoint library whose
-permissions have been walked (see
-[SharePoint document permissions](#sharepoint-document-permissions)),
-within about 5 minutes:
-
-- {{ brand }} starts reading the library's content changes itself from the
-  current moment, and runs one extraction of the connection to pick up
-  anything that changed just before, so nothing is missed;
-- the connection's notification subscriptions are deleted and created again
-  with permission changes included; a notification that arrives in those
-  seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets its webhook secret and its subscriptions from the same
-  5-minute check, as long as the SharePoint receiver is on and the instance has
-  a public HTTPS URL; without them a warning is logged and the next check
-  tries again, and permission changes arrive only through the 5-minute check
-  meanwhile. A connection whose secret an admin deleted
-  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
-  alone until a new secret is rotated in;
-- the connection's webhook secret moves into the vault; rotating it
-  afterwards no longer shows the new value.
-
-**Switching back to `collection`** returns content to the previous path: the
-subscriptions are created again without permission changes, and the first
-extraction after the switch may list each library in full once, because its
-place in the change list has expired by then. Documents that did not change
-are not downloaded again. The webhook secret stays in the vault, and rotating it afterwards still writes the vault and does not show the new value.
-
-## SharePoint document permissions
-
-This applies only when you have connected SharePoint. To decide per document
-who may read it, {{ brand }} reads the permissions of every SharePoint
-document it holds and the group memberships of everyone who signs in with
-Microsoft. In the `collection` read model it only reads and shows them;
-in the `document` read model search and collection reads use them (see
-above).
-
-**What the app needs from Microsoft.** The SharePoint connection's app
-registration needs read-only consent: Microsoft Graph `Sites.Selected` and
-SharePoint `Sites.Selected`, both with the site role `read` on every
-connected site (one grant serves both), plus Microsoft Graph
-`User.Read.All`. For group changes to arrive within minutes (Membership
-Change Tracking, below) it also needs Microsoft Graph `GroupMember.Read.All`;
-if you granted it to the app of an Entra group source, grant it to the
-SharePoint app too, or use one app registration for both. The connection must
-use a certificate: SharePoint does not accept a client secret for these reads.
-`agnes admin sharepoint access consent-check <connection-id>` tests each of
-these and shows which one answers; once the panel below is shown, *Check consent* on the connection's
-card does the same.
-
-**Permission walk.** `agnes admin sharepoint access walk <connection-id>`
-starts a **Permission Walk** of every SharePoint library the connection's
-scopes cover; once the panel below is shown, *Read permissions now* on the
-connection's card does the same. It lists the library once, finds every folder and file with its own
-permissions, reads who may open each of them (each such list is an **ACL
-Set**) and links every document {{ brand }} holds to the ACL Set that applies
-to it (an **ACL Binding**). A large library takes about as long as listing it
-in Microsoft Graph, for example 45 minutes for a million items. Walks run one
-at a time, and nothing is walked until you start it. A walk works in short
-steps of under a minute and keeps its progress, so other background jobs
-run between the steps, and a walk interrupted by a restart continues where
-it stopped.
-
-**Membership snapshots.** After the first walk, {{ brand }} keeps a
-**Membership Snapshot** of every person who has signed in with their
-Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
-365 groups they own and whether their account is enabled. It also keeps the
-members of each SharePoint site group. In the `document` read model a new
-person gets a snapshot seconds after their first sign-in, and a sign-in with
-a snapshot older than `sharepoint.access.membership_refresh_interval_hours`
-renews it; otherwise a new person gets one within about 15 minutes. Each person's snapshot is renewed
-once it is older than `sharepoint.access.membership_refresh_interval_hours`,
-and site group members are read again every 15 minutes. A person whose
-Microsoft account was deleted gets an empty snapshot at the next renewal and
-reads nothing. In the `document` read model, a
-library with change notifications also refreshes the site groups of its site
-when a notification arrives, at most once per site every 30 seconds, so adding
-a person to a SharePoint site group or removing one takes effect within about
-two minutes instead of at the next scheduled refresh.
-If a refresh fails, even when
-Microsoft cannot be reached at all, the last complete snapshot is kept and the
-failure is shown as `last_attempt_failed` under site groups and membership
-snapshots.
-
-**When the panel appears.** The *Document permissions* panel and its
-buttons are on a SharePoint connection's card in
-[Data sources](/admin/data-sources) only once a walk of the connection has
-started (it is running or has finished) or the `document` read model is on. Until
-then the card looks as before; start the first walk from the CLI as above.
-`agnes admin sharepoint access status <connection-id>` shows the same
-figures as the panel.
-
-**What the panel shows.** *Document permissions* on the connection's card
-lists, per library, the last walk and how long it took, the ACL Sets that
-were read and any whose read failed, and how many documents are linked.
-It also counts:
-
-- **Ignored permission entries**: entries that give nobody access in
-  {{ brand }}, because {{ brand }} cannot tell who they mean (a SharePoint group
-  whose members only its members may see, an unknown kind of entry, or a
-  permission level that does not allow opening the document). The other
-  entries of the same document still count. Each one is written to the log
-  with the site, library, item and permission ids; a person's login is
-  masked there (`i:0#.f|membership|j***@example.com`), and the full value is
-  kept with the entry. An entry of the kind `siteUser:login` is usually a
-  person whose account was deleted in Entra (often a former site collection
-  admin, whose entry is then on every item) or a guest who has not accepted
-  the invitation yet. That person cannot open the document in SharePoint
-  either, so nothing is missing. You do not need to do anything; to clean it
-  up, remove the old permission or site collection admin in SharePoint.
-- **Redeemed organization links**: files and folders in SharePoint whose
-  organization-wide link someone has opened, the {{ brand }} documents those
-  links cover (a link on a folder covers the documents that inherit its
-  permissions), and how many people opened them. SharePoint keeps such people
-  as readers, but its search does not show them the document, and neither
-  does {{ brand }}. To give them access in {{ brand }}, share the document
-  with them directly in SharePoint.
-- **Custom permission levels without "Open Items"**, per site. Such a site
-  is not hidden; see the warning above.
-- **SharePoint documents with no binding**, among them documents that have
-  no SharePoint source id, which a walk cannot find. They stay hidden once
-  the `document` read model is on.
-- **Readiness**: each library is *ready* once a walk has completed within
-  `max_age_hours`, and *not ready* otherwise; a scope that was never walked
-  is listed as *not ready* too. The panel counts the documents hidden in the
-  `document` read model because no ready library covers them. A library of
-  a site scope that was never walked is not listed by name, but its
-  documents are counted there.
-
-**How changes arrive.** Once a library's first walk has completed,
-{{ brand }} keeps its permissions current without another walk: every 5
-minutes it reads the library's permission changes and applies them to the
-ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
-older than `sharepoint.access.refresh_interval_hours`, which catches what no
-change list reports. A read
-that failed is tried again after 10 minutes, so content hidden during a
-Microsoft outage returns within about 15 minutes of the outage ending. Every
-`sharepoint.access.reconcile_interval_hours` each library is also
-reconciled: missed content changes and failed files are read again, and
-files without a binding are looked up. While a walk saves a large library, the
-update with which a change notification or scheduled read asks for a new read
-of that library waits at most `sharepoint.access.drive_lock_wait_ms` for it and
-is then skipped; the walk's own save
-or a following scheduled read catches up later. This runs in either read model. Document content keeps arriving
-exactly as before (the connection's change notifications start an
-extraction) while the read model is `collection`.
-
-When the read model is `document`, {{ brand }} also takes over the content
-of every walked library and listens for permission changes: SharePoint's
-change notification then reports content and permission changes, and
-{{ brand }} applies both within minutes. A change of who may read a document
-(a permission changed, or the document moved under other permissions) is
-usually applied within a minute of the notification. A permission change on a
-folder, a library or the site makes Microsoft forget {{ brand }}'s place in the
-change list (see below); {{ brand }} then re-reads, first, only the
-permissions on the path of the documents it serves, so the change arrives
-within the notification time plus about (path sets × 5 ÷
-`sharepoint.access.rate_limit_ru_per_minute`) minutes plus 10 seconds. The
-connection's permission status shows the path sets of the last full refresh
-and how long they took. A folder that newly stops inheriting is found either
-by that refresh or by the background re-walk, whichever finishes first; when
-the documents you serve sit in more than about 9,000 folders at the default
-rate, the re-walk (about 45 minutes per million items) is the faster one, and
-{{ brand }} then leaves those folders to the re-walk. For example, a library of
-about a million items whose 330,000 served documents sit in 66,000 folders
-gets a change on an already known permission root within the notification time
-plus about 2 minutes, and a folder that newly stops inheriting within the
-re-walk, about 45 minutes. This is the limit of read-only consent to
-SharePoint.
-
-When the app also has read access to the site through the SharePoint API,
-{{ brand }} first reads SharePoint's own change log for that moment and
-re-reads only the folders and documents it names, so such a change usually
-arrives within a minute whatever the size of the library. It falls back to the
-re-read and the re-walk described above for a change on the whole library or
-site, for more than 120 changed items, or when the log cannot be read. Group
-membership on the site is not in that log and keeps arriving through the
-membership refresh. Every library is also re-walked once a day, which takes
-about 45 minutes per million items in the background. A change of the content
-itself (an edit, a new document, a document moved out of every scoped folder)
-waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
-passed since the previous content read, so it arrives within that interval
-plus about 15 seconds. The 5-minute check stays as the
-backstop, so a lost notification, or a notification subscription that has
-lapsed, delays a change by about 5 minutes instead of losing it. What the
-switch starts is described under
-[SharePoint read model](#sharepoint-read-model).
-
-**How membership changes arrive.** In the `document` read model,
-**Membership Change Tracking** reads Microsoft's list of directory changes
-every 5 minutes for each connection: people added to or removed from an Entra
-or Microsoft 365 group (as a member or an owner, also through a nested group),
-deleted and restored groups, and disabled or deleted accounts. Microsoft
-also notifies {{ brand }} of each such change, which starts that read at once.
-Each person affected has their snapshot renewed 30 seconds after the read, so
-a change takes effect within about 1–2 minutes, and within about 5.5 minutes
-when a notification is lost. The notifications need the connection's webhook
-secret and a public HTTPS address for the instance; without them only the
-5-minute read runs. {{ brand }} creates and renews them by itself and removes
-them when the `document` read model is switched off or the connection is
-deleted. The *Document permissions* panel and `agnes admin sharepoint access
-status <connection-id>` show it as *live* with the time of the last read and
-until when change notifications are set up, *delayed* when a read has not
-finished for 5 minutes, or *off* with the permission the app lacks. It is off
-when the app has no `GroupMember.Read.All`; it turns live by itself within an
-hour of the consent being granted, or at once when you run the consent check
-afterwards. When it is delayed, {{ brand }} renews every linked person's
-snapshot once, so a missed change still takes effect. While it is delayed or
-off every admin gets one notification, *Membership Change Tracking needs
-attention*, which goes away by itself once it is live again. When it is off,
-and in the `collection` read model, a group change reaches {{ brand }} only
-when that person's snapshot is renewed: after at most
-`membership_refresh_interval_hours` plus about 15 minutes, which is about 2
-hours 15 minutes at the default settings. A grant and a removal take the same
-time. A change of a SharePoint site group's
-members arrives within about two minutes when the library has change
-notifications, and within about 15 minutes otherwise.
-
-**Refreshing memberships now.** To apply a group change at once, renew the
-snapshot by hand. For one person, run `agnes admin sharepoint access
-membership-refresh --user <user-id>`; for everyone the connection reads,
-*Refresh memberships now* in the connection's *Document permissions* panel or
-`agnes admin sharepoint access membership-refresh <connection-id>`, which also
-re-reads all site groups. People refreshed by hand go before everyone whose
-snapshot is only due on schedule, and the refresh does not wait for a running
-permission walk: in the `document` read model a tenth of
-`sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
-so the person reads by their current groups within seconds.
-People can also refresh their own snapshot, once a minute, with *Refresh my
-access* on Settings › Access (`/settings/access`) or `agnes auth
-sharepoint-refresh`.
-To also cut sign-in and existing tokens at once, deactivate them in
-{{ brand }} (`agnes admin deactivate <email>`).
-
-**When Microsoft forgets the position.** If Microsoft answers that
-{{ brand }}'s place in a library's change list is gone (for example after a
-change to the library's own settings), {{ brand }} re-reads the permissions
-of every ACL Set it knows right away and starts a permission re-walk of the
-library in the background. Content changes keep arriving while the re-walk
-runs; a permission change that only the re-walk can find waits for it, so for
-a large library it can take as long as the first walk.
-
-**When Microsoft cannot reach the instance.** Change notifications need
-Microsoft to reach the instance's public address. An instance Microsoft
-cannot reach (for example one on a private network) gets no notifications and
-runs on the 5-minute check; its permission changes arrive within 5 minutes.
-
-**Refreshing by hand.** *Refresh permissions now* on the connection's card
-re-reads the permissions of every ACL Set of every walked library at once
-(`agnes admin sharepoint access acl-refresh <connection>`). *Document
-permissions* also shows, per walked library, the change generation
-requested and applied, when permissions and content were last read, the
-time since which a permission read has been failing, and the last reconcile.
-
-**Settings** (under Privacy in [Instance settings](/admin/server-config)):
-`sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
-of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
-lowered automatically for a while after Microsoft answers "too many
-requests" — across every process only when the instance runs Redis
-coordination, otherwise per process; `refresh_interval_hours` (default 2)
-is how often the permissions of the known ACL Sets are renewed;
-`membership_refresh_interval_hours` (default 2) is how often each person's
-membership snapshot is renewed on schedule; `reconcile_interval_hours`
-(default 3) is how often a full reconcile runs; `max_age_hours` (default 24)
-is how old permission data may be before it counts as stale. A save is
-refused when `refresh_interval_hours` or
-`membership_refresh_interval_hours`, plus 20 % jitter and the 5-minute check,
-is not less than `max_age_hours`.
-
-**Relinking a Microsoft identity.** A person's account is linked to one
-Microsoft identity at their first SSO sign-in. A sign-in to the same account
-from another Entra tenant is refused with `sso_identity_conflict`, and so is
-a sign-in from another person whose e-mail address was reused. When the
-change is intended, run `agnes admin relink-identity <email>`: it removes the
-link and the person's membership snapshot, and their next sign-in links the
-new identity. If you move the instance's SSO sign-in to another Entra
-tenant, every person who signed in before is refused until you relink them.
-With super admin mode on, only a super admin can relink an identity.
+How to connect SharePoint, which folders to index, the read model and how
+document permissions are kept current are in
+[Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
 
 ## Coding-agent session telemetry
 
@@ -1190,12 +899,16 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds at most 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up.
+- The inbox holds about 512 MiB of waiting batches by default; change the
+  limit (64 to 32768 MiB) with `session_telemetry.inbox_limit_mib` in
+  [Instance settings](/admin/server-config), which applies within seconds.
+  Above it the server asks the client to retry a second later until the worker catches up. The
+  telemetry health report counts these requests as *Refused, inbox full*.
+  Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
-  count toward the 512 MiB.
+  count toward the limit.
 - A session marked private while its batch is still waiting is stored the
   same way as later telemetry for it: its content is erased and no raw copy
   is kept. Permanently deleting an account also deletes its waiting batches.
@@ -1295,6 +1008,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  With the telemetry off notice switch on, a person who holds no telemetry
+  token is marked **Uploads only** in Users by activity and on their own
+  Adoption page: their numbers count only sessions uploaded from their
+  {{ brand }} workspace, not Codex or other folders (see
+  [Session telemetry](/documentation/session-telemetry)).
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1343,8 +1061,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
-  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
+  switch is off, Improvement has five tabs instead: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
@@ -1367,39 +1085,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-- [Issue reports](/admin/issues): problems people reported. If you turn on
-  **failure_issues** under session analysis in
-  [Instance settings](/admin/server-config), {{ brand }} also files a report
-  when the same tool keeps failing, or the assistant keeps being unable to do
-  something in the same Conversation Topic, across several people's
-  conversations. Such a report is from
-  `system:session-analysis`, links each conversation on
-  [Session analysis](/admin/session-analysis), and gets a comment when more
-  conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too. If you turn on **issue_triage**
-  in [Instance settings](/admin/server-config), you can decide which
-  reports reach that support team: `agnes admin issue rubric set` saves a
-  rubric of responders (one of your groups, or the support team) and the
-  coordinators group that takes every report nobody else does. While the
-  rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. Agnes reads each new report
-  against the responders' descriptions with your instance's AI key, and a
-  report it is unsure of, or cannot read, goes to the coordinators. The
-  model and how sure it must be are **issue_triage** settings in Instance
-  settings. Reports filed before you switched the
-  rubric on are sent as before. A report sent to the support team also
-  tells them which responder triage picked and, when one of your people
-  reassigned it there, that person's name, when they did, and when the
-  report was filed; never a reason or an email address.
-  **Issue triage** in the Issue reports menu
-  shows how many open reports each team has and how long the oldest has
-  waited, the reports still waiting for triage, and how often triage was
-  unsure or failed over the last 7 days (also `agnes admin issue
-  triage-health`). Below that, **Responder history** shows, for a period you
-  pick, how many reports each team and the support team received, passed on,
-  declined or had withdrawn, and resolved, and every move with who made it
-  and when; search the moves by report title or `#number`, and filter them by
-  team or by kind of move (also `agnes admin issue triage-history`).
+- [Issue reports](/admin/issues): problems people reported, their
+  conversation, status and who holds each one. How reports reach your teams
+  or a support team, which settings to turn on and what to agree with your
+  operator are in
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

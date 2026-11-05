@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
@@ -72,8 +72,8 @@ def _audit(
 
 
 class CreateUserRequest(BaseModel):
-    email: str
-    name: str
+    email: str = Field(min_length=1, max_length=320)
+    name: str = Field(min_length=1, max_length=120)
     send_invite: bool = False
 
 

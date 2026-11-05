@@ -174,10 +174,10 @@ def chat_questions_limits() -> dict[str, int]:
 
 def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[dict, int | None]:
     from app.api.artifacts import _service
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
 
     pub = resolve_agent_artifact(artifact_id)
-    level = agent_read_level(user, pub, artifact_id) if pub else None
+    level = sandbox_read_level(user, pub, artifact_id) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     number: int | None = None

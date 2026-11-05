@@ -20,7 +20,7 @@ from src.corporate_memory.checks import request_item_rechecks, request_memory_ch
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
-from src.corporate_memory.policy import already_known, may_auto_apply, widened_scope
+from src.corporate_memory.policy import SCOPE_HELD_KEY, already_known, may_auto_apply, widened_scope
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -249,6 +249,7 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
+    owner_domain_ids: frozenset[str] = frozenset(),
     within: Connection | None = None,
     expected_statement: str | None = None,
     expected_title: str | None = None,
@@ -273,7 +274,7 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
-        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
             curated = None
         if curated is not None and original.get("admin_only") is True:
@@ -561,6 +562,8 @@ def merge_proposals(
             "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
             **kept_reach(kept, merged),
         }
+        if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
+            extra[SCOPE_HELD_KEY] = True
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)

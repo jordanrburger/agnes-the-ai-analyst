@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Optional
 from xml.sax.saxutils import unescape
 
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
@@ -214,26 +216,21 @@ def ingest_tabular(
 
     from src.orchestrator import rebuild_mutex
 
-    with rebuild_mutex():
-        ext_db = out_dir / "extract.duckdb"
-        ec = _open_duckdb(str(ext_db))
-        try:
-            ec.execute(
-                """CREATE TABLE IF NOT EXISTS _meta (
-                    table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
-                    size_bytes BIGINT, extracted_at TIMESTAMP,
-                    query_mode VARCHAR DEFAULT 'local'
-                )"""
-            )
-            ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            ec.execute(
-                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-                [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
-            )
-            safe_pq2 = str(parquet_path).replace("'", "''")
-            ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
-        finally:
-            ec.close()
+    with rebuild_mutex(), edit_extract(out_dir / "extract.duckdb") as ec:
+        ec.execute(
+            """CREATE TABLE IF NOT EXISTS _meta (
+                table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
+                size_bytes BIGINT, extracted_at TIMESTAMP,
+                query_mode VARCHAR DEFAULT 'local'
+            )"""
+        )
+        ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+        ec.execute(
+            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
+            [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
+        )
+        safe_pq2 = str(parquet_path).replace("'", "''")
+        ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
 
     table_registry_repo().register(
         id=table_id,
@@ -251,6 +248,7 @@ def ingest_tabular(
     # written; a rebuild hiccup must not fail ingestion.
     if rebuild:
         _rebuild_source(source_name)
+        _invalidate_catalog([table_id])
 
     ingested = IngestedTable(table_id)
     ingested.columns_read_as_text = columns_read_as_text
@@ -273,6 +271,16 @@ def _rebuild_source(source_name: str) -> None:
         SyncOrchestrator().rebuild_source(source_name)
     except Exception as exc:  # pragma: no cover - rebuild env-dependent
         logger.warning("rebuild_source(%s) after tabular ingest failed: %s", source_name, exc)
+
+
+def _invalidate_catalog(table_ids: Sequence[str]) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    for table_id in table_ids:
+        try:
+            invalidate_for_table(table_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("catalog cache invalidation for %s failed: %s", table_id, exc)
 
 
 def _sheet_suffixes(sheets: list[str]) -> list[str]:
@@ -381,6 +389,7 @@ def ingest_tabular_detailed(
             raise unreadable_error
         raise EmptyExtraction(f"every sheet of {filename!r} is empty")
     _rebuild_source(f"collection_{corpus_id}")
+    _invalidate_catalog(table_ids)
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,

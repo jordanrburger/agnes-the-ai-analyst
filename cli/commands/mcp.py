@@ -32,6 +32,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
 from cli.config import get_server_url, get_token
+from cli.error_render import render_response_error
 
 mcp_app = typer.Typer(
     # First line only is what `agnes --help` shows, so it names what a USER
@@ -142,13 +143,7 @@ def _helper_target_mismatch() -> str | None:
 
 
 def _fail(resp) -> None:
-    """Print server error body to stderr and exit with the resp status code."""
-    body = ""
-    try:
-        body = resp.text
-    except Exception:
-        pass
-    typer.echo(f"HTTP {resp.status_code}: {body}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 

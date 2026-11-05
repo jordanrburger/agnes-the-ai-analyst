@@ -287,6 +287,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
+    "data_app_user_tags": ["user_id", "app_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".

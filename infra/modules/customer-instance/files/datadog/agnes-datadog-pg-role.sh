@@ -97,4 +97,18 @@ if [ -f "$TPL" ]; then
     rm -f "$tmp"
 fi
 
+if [ -d /etc/otelcol-contrib ]; then
+    tmp=$(mktemp) || exit 0
+    chmod 0600 "$tmp" 2>/dev/null || true
+    printf 'PG_PASSWORD=%s\n' "$PW" > "$tmp"
+    if ! cmp -s "$tmp" /etc/otelcol-contrib/pg.env; then
+        if install -o root -g root -m 0600 "$tmp" /etc/otelcol-contrib/pg.env 2>/dev/null; then
+            systemctl try-restart otelcol-contrib >/dev/null 2>&1 || warn "could not restart otelcol-contrib after rendering its Postgres password"
+        else
+            warn "could not install the OpenTelemetry Collector Postgres password"
+        fi
+    fi
+    rm -f "$tmp"
+fi
+
 exit 0

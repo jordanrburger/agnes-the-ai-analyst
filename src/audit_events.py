@@ -409,6 +409,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.records.reconcile": AuditEvent(
+        "graph.records.reconcile",
+        "mutation",
+        "The record route's sweep was run by hand, with its counts per source kind and whether a large delete was allowed.",
+    ),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
@@ -1463,6 +1468,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The headless semantic-model auto-draft sweep ran (one row per sweep, "
         "params carry queued/skipped/errored counts).",
     ),
+    "semantic_drafter.access_grant": AuditEvent(
+        "semantic_drafter.access_grant",
+        "mutation",
+        "An admin let the semantic-drafter identity read uncovered tables by granting its system group "
+        "the Data Packages that hold them (params carry the table and package ids).",
+    ),
     "semantic_annotation.suspend": AuditEvent(
         "semantic_annotation.suspend",
         "system",
@@ -1965,6 +1976,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
+    "home.usage.read": AuditEvent(
+        "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -3374,15 +3388,12 @@ CATALOG: dict[str, AuditEvent] = {
         "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
         "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
-    # Standalone fact-graph trigger — build the graph over an already-indexed
-    # corpus, no crawl required. Mirrors sweep_triggered's own "handler
-    # writes nothing itself; fallback middleware emits this" posture
-    # (src/audit_posture.py).
     "sharepoint_facts.extraction_triggered": AuditEvent(
         "sharepoint_facts.extraction_triggered",
         "mutation",
         "An admin manually triggered a standalone SharePoint fact-extraction pass for one connection "
-        "(POST .../facts-extract).",
+        "(POST .../facts-extract). A re-read or a trial on named documents also records mode, documents, "
+        "estimated_cost_usd and cost_basis in params.",
     ),
     # -- read-only view-as (app/auth/view_as.py) ---------------------------
     # Both rows are attributed to the VIEWER and name the target in
@@ -3463,6 +3474,11 @@ CATALOG: dict[str, AuditEvent] = {
         "The uploader deleted a file on their own issue comment before it reached the support tracker",
     ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
+    "issue.awaiting_reporter": AuditEvent(
+        "issue.awaiting_reporter",
+        "mutation",
+        "An admin or a responder marked an issue report as waiting on its reporter, or took that back",
+    ),
     "issue.reassigned": AuditEvent(
         "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
     ),

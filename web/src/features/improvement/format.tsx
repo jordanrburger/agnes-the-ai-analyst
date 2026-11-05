@@ -10,6 +10,7 @@ import {
   type CheckSubject,
 } from './check-state'
 import type { Domain, ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -411,7 +412,7 @@ export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) =
   check_failed: (n) => `${n} failed their checks`,
   check_incomplete: (n) => `${n} could not be checked`,
   check_pending: (n) => `${n} have not finished checking`,
-  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  directive: (n) => `${pluralize(n, 'reads', 'read')} as an instruction to an agent`,
   admins_only: (n) => `${n} will reach only admins`,
 }
 

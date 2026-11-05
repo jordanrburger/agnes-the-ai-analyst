@@ -74,6 +74,7 @@ class LlmCall(Base):
     #: short. ``None`` on a row whose usage was never at risk of truncation.
     response_truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     error_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    route_hop: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_llm_calls_created", "created_at"),

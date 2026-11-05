@@ -7,10 +7,6 @@ export function ageInDays(value: string | null | undefined, now: number): number
   return date ? Math.floor((now - date.getTime()) / DAY_MS) : null
 }
 
-export function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
 export function foldAccents(value: string): string {
   return value
     .normalize('NFD')

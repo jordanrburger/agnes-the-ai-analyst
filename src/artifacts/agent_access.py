@@ -482,4 +482,13 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
+    connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
+    if connection:
+        result["error_connection"] = error_connection(connection)
     return result
+
+
+def error_connection(connection: str) -> dict:
+    from app.api.source_credentials import CONNECTION_LABELS
+
+    return {"key": connection, "label": CONNECTION_LABELS.get(connection, connection)}

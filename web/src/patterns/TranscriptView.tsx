@@ -1,8 +1,8 @@
 import { StatusMark } from './StatusMark'
+import { copyText } from './useCopy'
 import {
   Badge,
   ButtonInline,
-  copyToClipboard,
   Collapsible,
   InlineStepDetail,
   InlineStepGroup,
@@ -18,7 +18,6 @@ import { ProseBlock } from './ProseView'
 import { ResultTable } from './ResultTable'
 import { StateView } from './StateView'
 import { useLookNext } from './look'
-import { toast } from './toast'
 import { stepKind, StepKindIcon } from './stepKind'
 import {
   axisTicks,
@@ -45,6 +44,7 @@ import {
   type TranscriptEvent,
   type TranscriptTurn,
 } from './transcript'
+import { pluralWord, pluralize } from './pluralize'
 
 export type { TranscriptEvent } from './transcript'
 
@@ -166,11 +166,7 @@ function TranscriptPayload({ label, raw }: TranscriptPayloadProps) {
   )
   const [chosen, setChosen] = useState<PayloadMode | null>(null)
   const mode = chosen !== null && modes.includes(chosen) ? chosen : (modes[0] ?? 'raw')
-  const copy = () =>
-    copyToClipboard(raw).then(
-      () => toast.success('Copied'),
-      () => toast.error('Your browser blocked the clipboard. Select the text and copy it.'),
-    )
+  const copy = () => copyText(raw)
   return (
     <div>
       {mode === 'tree' && shape.type === 'json' ? (
@@ -213,7 +209,7 @@ const segmentLabel = (turn: TranscriptTurn) =>
   [
     turnTitle(turn),
     turn.wallMs > 0 ? formatDuration(turn.wallMs) : null,
-    turn.errorCount ? `${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}` : null,
+    turn.errorCount ? pluralize(turn.errorCount, 'error') : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -315,13 +311,12 @@ function attributeFacts(card: ToolCard): Fact[] {
 function CopyLink({ eventKey }: { eventKey: number }) {
   const copy = () => {
     const { origin, pathname, search } = window.location
-    return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
-      () => toast.success('Link copied'),
-      () => {
-        window.location.hash = anchorId(eventKey)
-        toast.error('Your browser blocked the clipboard. Copy the address bar instead.')
-      },
-    )
+    return copyText(`${origin}${pathname}${search}#${anchorId(eventKey)}`, {
+      copied: 'Link copied',
+      failed: 'Your browser blocked the clipboard. Copy the address bar instead.',
+    }).then((copied) => {
+      if (!copied) window.location.hash = anchorId(eventKey)
+    })
   }
   return (
     <ButtonInline color="link" onClick={() => void copy()}>
@@ -395,7 +390,7 @@ function ToolRun({ cards, errors, reveal }: { cards: ToolCard[]; errors: number;
     if (reveal > 0) setOpen(true)
   }, [reveal])
   const names = [...new Set(cards.map(toolLabel))].join(', ')
-  const label = `${cards.length} tool ${cards.length === 1 ? 'call' : 'calls'}${
+  const label = `${cards.length} tool ${pluralWord(cards.length, 'call')}${
     errors ? `, ${errors} failed` : ''
   }: ${names}`
   return (
@@ -466,15 +461,10 @@ function TurnChips({ turn, cost }: { turn: TranscriptTurn; cost: number | null |
   return (
     <span className="transcript__chips">
       {turn.toolCount > 0 && (
-        <Badge color="gray-inverse">
-          {turn.toolCount} {turn.toolCount === 1 ? 'tool' : 'tools'}
-        </Badge>
+        <Badge color="gray-inverse">{pluralize(turn.toolCount, 'tool')}</Badge>
       )}
       {turn.errorCount > 0 && (
-        <StatusMark
-          tone="failed"
-          label={`${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}`}
-        />
+        <StatusMark tone="failed" label={pluralize(turn.errorCount, 'error')} />
       )}
       {turn.tokens !== null && (
         <Badge color="gray-inverse">{formatTokens(turn.tokens)} tokens</Badge>

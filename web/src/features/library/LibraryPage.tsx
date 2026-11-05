@@ -2,6 +2,7 @@ import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './sta
 import { ALL_LABEL, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -96,6 +97,7 @@ import {
   type LibraryDisplay,
 } from './views'
 import { MissingMemoryNote } from './MissingMemoryNote'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const MAP_VIEW_KEY = 'library-knowledge-map-view'
@@ -155,11 +157,10 @@ const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
 }
 
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
-    defs.model_count ? plural(defs.model_count, 'semantic model') : null,
-    plural(defs.metric_count ?? 0, 'metric'),
-    `${defs.glossary_count_label || defs.glossary_count || 0} glossary term${defs.glossary_count === 1 ? '' : 's'}`,
+    defs.model_count ? pluralize(defs.model_count, 'semantic model') : null,
+    pluralize(defs.metric_count ?? 0, 'metric'),
+    `${defs.glossary_count_label || defs.glossary_count || 0} glossary ${pluralWord(defs.glossary_count, 'term')}`,
   ].filter(Boolean)
   return parts.join(' · ')
 }
@@ -412,10 +413,10 @@ export function useLibraryPage({
   }, [uploadRequested, setDialog])
 
   const copyLink = (entry: Entry) => {
-    void navigator.clipboard
-      ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
-      .then(() => toast.success('Link copied'))
-      .catch(() => toast.error('Could not copy the link'))
+    void copyText(new URL(entry.detailPath, window.location.origin).toString(), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the item and copy it from the address bar.',
+    })
   }
 
   const defaultGroup = MULTI_KIND_VIEWS.has(slice) ? GROUP_KIND : GROUP_NONE
@@ -692,7 +693,7 @@ export function useLibraryPage({
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
-        failed={knowledge.overview.isError}
+        error={knowledge.overview.error}
         onDive={explore}
         view={mapView}
         onViewChange={chooseMapView}

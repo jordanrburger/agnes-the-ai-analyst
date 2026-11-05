@@ -1,5 +1,6 @@
 import type { SignInState } from '../../patterns'
 import type { ConnectionSource, MyConnections, SourceCredential } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ToolAccess = 'view' | 'change' | null
 export type ToolView = 'all' | 'connected' | 'attention'
@@ -171,8 +172,7 @@ export const byPopularity = (a: ToolItem, b: ToolItem) =>
 
 export const searchText = (item: ToolItem) => [item.name, item.summary, item.category]
 
-export const usedBy = (count: number) =>
-  `Used by ${count} ${count === 1 ? 'colleague' : 'colleagues'}`
+export const usedBy = (count: number) => `Used by ${pluralize(count, 'colleague')}`
 
 export const accessText = (access: ToolAccess) =>
   access === 'change' ? 'Can make changes' : access === 'view' ? 'View only' : null

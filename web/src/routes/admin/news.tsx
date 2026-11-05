@@ -12,6 +12,7 @@ import {
 } from '../../features/admin-news/api'
 import { searchText, VERSION_COLUMNS, versionRowActions } from '../../features/admin-news/columns'
 import { DraftPanel } from '../../features/admin-news/DraftPanel'
+import { humanError } from '../../api/errorMessages'
 
 const QUERY_KEY = ['admin-news'] as const
 
@@ -56,7 +57,7 @@ function AdminNewsRoute() {
       queryClient.setQueryData([...QUERY_KEY, 'draft'], saved)
       return invalidate()
     },
-    onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Save failed: ' + humanError(e), 'error'),
   })
 
   const publish = useMutation({
@@ -67,7 +68,7 @@ function AdminNewsRoute() {
       setEditing(false)
       return invalidate()
     },
-    onError: (e: Error) => toast('Publish failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Publish failed: ' + humanError(e), 'error'),
   })
 
   const unpublish = useMutation({
@@ -77,7 +78,7 @@ function AdminNewsRoute() {
       setUnpublishing(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Unpublish failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Unpublish failed: ' + humanError(e), 'error'),
   })
 
   const tabs = sectionTabsFor(bootstrap, '/admin/news')

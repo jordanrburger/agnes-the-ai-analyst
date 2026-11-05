@@ -2,6 +2,8 @@ import type { JsonValue } from '../../api/chatFrames'
 import type { SourceClaim, ToolPart } from './model'
 import { maskSecretText } from './secretMask'
 import { unwrapped } from './toolText'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export interface SearchHit {
   filename: string
@@ -297,12 +299,12 @@ export const mergeClaims = (
   return out
 }
 
-const rowsWord = (count: number) => (count === 1 ? 'row' : 'rows')
+const rowsWord = (count: number) => pluralWord(count, 'row')
 
 export const rowsLabel = (step: QueryStep) => {
   if (step.failed) return "Didn't run"
   if (step.rows === null) return ''
-  const n = step.rows.toLocaleString('en-US')
+  const n = formatNumber(step.rows)
   return step.truncated
     ? `First ${n} ${rowsWord(step.rows)} returned`
     : `${n} ${rowsWord(step.rows)} returned`
@@ -339,7 +341,7 @@ export const stepMeta = (step: TrailStep) => {
   if (step.kind === 'query') return rowsLabel(step)
   if (step.failed) return "Didn't work"
   if (step.kind === 'search') {
-    return step.hits.length === 1 ? '1 document matched' : `${step.hits.length} documents matched`
+    return pluralize(step.hits.length, 'document matched', 'documents matched')
   }
   return ''
 }

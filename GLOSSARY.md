@@ -44,12 +44,24 @@ Claims a caller may read, dated the same and most recent, that give different va
 _Avoid_: Contradiction, conflict (unqualified)
 
 **Claim**:
-One Document asserting one thing about one Entity or Relationship, carried with the Quote that says it and the Document's date. The unit of evidence everything else in the graph is derived from.
+One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
+
+**Source Record**:
+A table, metric, artifact, skill, plugin, agent, memory item or entity-list row that a Claim cites instead of a Document. On every read, that object's own access rule decides whether the caller may use the Claim. A Claim that cites one links to that object's own page.
+_Avoid_: Anchor, source document, record (unqualified)
+
+**Record Route**:
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, and that a metric is computed from a table.
+_Avoid_: Record sync, graph import
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
 _Avoid_: Passage, snippet, excerpt
+
+**Re-read**:
+A run an admin starts that sends Documents already through Claim Extraction back to the model because they were read under an older model, prompt or Ontology. Shows the document count and estimated cost first; an edit never starts one.
+_Avoid_: Re-extraction, backfill
 
 **Fact**:
 Something the Knowledge Graph asserts to a given caller because at least one Claim they may read supports it; many Claims can support one Fact. Never stored on its own, so two callers can see different Facts.
@@ -150,6 +162,10 @@ _Avoid_: Finding (alone), semantic signal, semantic feedback (an answer flagged 
 **Semantic Annotation**:
 Agnes's own addition to, or correction of, one attribute of one object in a semantic model that a source owns. It is kept apart from the source's document, shown to every reader of the model with its origin labelled, and stops being shown when the source's text changes under it or the source adopts it.
 _Avoid_: Override, patch, local edit, annotation (alone)
+
+**Semantic Drafter**:
+The system identity the semantic auto-draft sweep runs as, and the `Semantic drafter` system group whose only member it is. It reads only tables in Data Packages granted to that group; its drafts wait for review like anyone's.
+_Avoid_: Drafter bot, auto-drafter, semantic agent
 
 **Effective Document**:
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
@@ -503,7 +519,7 @@ A public word on an Artifact that everyone who can read it sees and can filter t
 _Avoid_: Topic (the earlier name), Label or My label (private to one person), keyword (as the name shown to users), Conversation Topic (what a conversation is about, found by session analysis)
 
 **My label**:
-A private word a person puts on an Artifact they can read, to keep their own list in order. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
+A private word a person puts on an Artifact or an App they can open, to keep their own list in order. The same word on a page and on an App is the same My label. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
 _Avoid_: Tag (public), private tag, folder
 
 **Made by my agents**:
@@ -938,6 +954,10 @@ _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
+**Uploads Only**:
+A person who holds no telemetry token and none of whose sessions received telemetry in the period shown, so their activity counts only the Claude Code sessions `agnes push` uploaded from their Agnes workspace; their Codex sessions and sessions in other folders never arrive. Marked "Uploads only" on Adoption and told on their own Activity center.
+_Avoid_: partial usage, incomplete data, no telemetry (that is a machine setting, not the person's totals)
+
 **Telemetry Health**:
 The admin view of whether session telemetry reaches the instance for one period: what the receiver refused, how close it is to its limit, how far the usage reports are behind and who is covered. Its verdict is Refusing, Missing Events, Close to the limit or Nothing refused, and it says whether missing events are measured, so a good verdict never claims nothing was lost.
 _Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
@@ -1039,8 +1059,12 @@ A person's own start page: what needs them, what their agents reported, recent c
 _Avoid_: Dashboard (on its own), overview, landing page
 
 **Home pin**:
-One live-data query of an Artifact that a person put on their Home, shown as a number tile with its last value. It never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
+One live-data query of an Artifact, or one Usage number, that a person put on their Home, shown as a number tile with its last value. For an Artifact it never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
 _Avoid_: Widget, KPI, favourite, tile (on its own)
+
+**Usage number**:
+A count Agnes already measures about its own use — questions asked, agent runs finished, active people — that a person can pin to Home without an Artifact. It counts a fixed window against the one before it and says whether it counts only the viewer or the whole instance; the instance-wide ones are offered only to people who may see the admin usage figures. It is a counted fact, never an estimate such as time saved.
+_Avoid_: KPI, usage metric, stat, built-in number
 
 ## Notifications
 
@@ -1653,8 +1677,20 @@ One of three named steps, light, standard and heavy, that an admin points at a m
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider.
 _Avoid_: model policy, model mapping, tier policy
+
+**Admin-set Price**:
+The per-token price an admin gives a model the built-in price table does not know, so its calls are costed at that price instead of at the most expensive general model's. It never replaces a price the table already has.
+_Avoid_: custom price, price override, price mapping
+
+**Cost Preview**:
+An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
+_Avoid_: cost forecast, cost simulation, projection
+
+**Named Provider**:
+An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: secondary provider, extra provider, provider profile
 
 ## CLI
 
@@ -1733,7 +1769,7 @@ The responder that takes every issue report nobody else does: when triage is uns
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
-A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked. A relink lifts the release.
+A support tracker key an issue report has let go of, when support declined the report or a coordinator or an admin withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder they picked. A relink lifts the release.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
 
 **Responder Queue**:
@@ -1745,7 +1781,7 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, each resolve and reopen, here or in the support tracker, and each move to waiting on reporter and back, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
 **Participant**:
@@ -1755,6 +1791,10 @@ _Avoid_: Watcher, follower (a participant also replies), collaborator, CC, membe
 **Duplicate**:
 An issue report a responder of it, or an admin, marked as the same problem as another report, its original. The duplicate is resolved and reads "Tracked in #N" to its reporter, takes no more replies, and its reporter and participants join the original as participants; one the support tracker holds is withdrawn from it. Shown in both reports' responder history.
 _Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
+
+**Waiting on Reporter**:
+An open issue report whose next step is the reporter's answer (the API status `awaiting_customer`). The support tracker sets it for a report it holds; for any other report a responder of it, or an admin, marks it and takes it back. The reporter sees **Waiting for your reply**, on the report and in a notification, and staff see **Waiting on reporter**. A reply from the reporter or a participant on a report the support tracker does not hold sets it back to open. Shown in the report's responder history.
+_Avoid_: Pending customer, on hold, snoozed, "Support is waiting for you" (staff inside the instance ask too)
 
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.

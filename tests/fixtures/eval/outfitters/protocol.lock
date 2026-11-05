@@ -1,7 +1,7 @@
 protocol: company-brain-change-check
 seed: 20261016
 repo_commit: null
-version: outfitters-2
+version: outfitters-4
 eval_agent: eval-agent
 answer_model: claude-sonnet-5-5
 judge_model: claude-sonnet-5-5
@@ -47,4 +47,7 @@ files:
     sha256: 794b3797d6ea86be906e192346658c7361dd048a1772b610b799e8761932b240
   graph:
     path: heldout/graph.yaml
-    sha256: 8e0d7eafbefd23e10156c66c98ad121be2992776eae42095f893268fdaa052ba
+    sha256: 12b5d4017dc9e939256c1f119746faf223ee3144b51db10f68111db3dd0a48bd
+  build:
+    path: saved_build
+    sha256: 0075b7fa4eab95c17d0f057b3f318826f35b9b7a974c972f49c9a7548f76e250

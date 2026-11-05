@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import type { StatusTone } from '../../patterns/statusWords'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 
 export type Trigger = components['schemas']['TriggerOut']
 export type TriggerWithSecret = components['schemas']['TriggerWithSecretOut']
@@ -135,7 +137,7 @@ export function formatCost(value: number | string | null | undefined): string {
   if (value == null) return ''
   const n = Number(value)
   if (!Number.isFinite(n)) return ''
-  return `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`
+  return formatUsd(n, n < 0.01 && n > 0 ? 4 : 2)
 }
 
 export function addChips(list: readonly string[], draft: string): string[] {
@@ -375,10 +377,10 @@ export function approvalsSummary(working: readonly string[] | null, dirty: boole
 }
 
 export const staleText = (count: number): string =>
-  `${count} earlier approval${count === 1 ? ' is' : 's are'} for tools this agent can no longer reach. They stay inert and are kept unless you clear them.`
+  `${count} earlier ${pluralWord(count, 'approval is', 'approvals are')} for tools this agent can no longer reach. They stay inert and are kept unless you clear them.`
 
 export const areaMeta = (count: number, approved: number): string =>
-  `${count} tool${count === 1 ? '' : 's'}${approved ? ` · ${approved} approved` : ''}`
+  `${pluralize(count, 'tool')}${approved ? ` · ${approved} approved` : ''}`
 
 export type Runtime = 'sandbox' | 'tools'
 
@@ -540,7 +542,7 @@ export function runsSummary(rows: readonly Run[] | undefined, hasMore: boolean):
   if (!rows) return '…'
   if (!rows.length) return 'None yet'
   const asking = rows.filter((row) => row.asks_owner).length
-  if (asking) return `${asking} need${asking === 1 ? 's' : ''} you`
+  if (asking) return `${pluralize(asking, 'needs', 'need')} you`
   return `${rows.length}${hasMore ? '+' : ''} recent`
 }
 
@@ -643,8 +645,8 @@ export function parseAgentFacts(raw: unknown): AgentFacts {
   }
 }
 
-const usd = (n: number): string => `$${n.toFixed(2)}`
-const tokens = (n: number): string => n.toLocaleString('en-US')
+const usd = (n: number): string => formatUsd(n)
+const tokens = (n: number): string => formatNumber(n)
 
 export const dailyCap = (limits: DailyLimit | null | undefined): number => {
   const cap = Number(limits?.daily_cap_usd)
@@ -721,7 +723,7 @@ export function scopeItems(facts: Pick<AgentFacts, 'policiedTables' | 'collectio
       (table) =>
         `${table.name} (table) — ${
           table.rowsVisible != null
-            ? `only the ${table.rowsVisible} row${table.rowsVisible === 1 ? '' : 's'} you can see`
+            ? `only the ${pluralize(table.rowsVisible, 'row')} you can see`
             : 'filtered by an access policy'
         }`,
     ),

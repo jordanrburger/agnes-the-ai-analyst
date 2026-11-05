@@ -3,7 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { ADOPTION_WINDOWS, type AdoptionWindow } from '../../features/admin-adoption/api'
 import { adoptionUserApi, type AdoptionUserDetail } from '../../features/admin-adoption-user/api'
-import { adoptionUserSections } from '../../features/admin-adoption-user/sections'
+import {
+  adoptionUserNotes,
+  adoptionUserSections,
+} from '../../features/admin-adoption-user/sections'
 import { DetailPage, StateView } from '../../patterns'
 
 type AdoptionUserSearch = { window?: AdoptionWindow }
@@ -58,6 +61,7 @@ function AdminAdoptionUserRoute() {
           shape: 'avatar',
         },
       })}
+      notes={adoptionUserNotes}
       sections={(detail) =>
         adoptionUserSections(detail, {
           api,

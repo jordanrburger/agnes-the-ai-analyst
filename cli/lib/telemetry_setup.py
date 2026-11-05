@@ -293,12 +293,16 @@ def _existing(path: Path) -> tuple[dict | None, dict | None, list[str]]:
     return flat, _toml.table(path, EXPORTER_HEADER), foreign
 
 
+def codex_installed() -> bool:
+    from cli.clients import get
+
+    return get("codex").detect() is not None
+
+
 def apply_codex(
     server_url: str, token: str, *, force: bool, previous: dict | None = None, previous_token: str | None = None
 ) -> Row:
-    from cli.clients import get
-
-    if get("codex").detect() is None:
+    if not codex_installed():
         return _row("codex", "not_installed", "codex not found on PATH or in the ChatGPT app")
     path = _codex_path()
     tables = codex_tables(server_url, token)
@@ -383,9 +387,7 @@ def remove_codex(grant: dict | None, token: str | None = None) -> Row:
 
 
 def state_codex(grant: dict | None, token: str | None = None) -> Row:
-    from cli.clients import get
-
-    if get("codex").detect() is None:
+    if not codex_installed():
         return _row("codex", "not_installed", "codex not found on PATH or in the ChatGPT app")
     if not grant:
         return _row("codex", "absent")

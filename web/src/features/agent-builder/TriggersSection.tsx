@@ -426,8 +426,8 @@ export function TriggersSection({
           {inboundEnabled === false && (
             <Note tone="warn">
               Inbound triggers are off on this instance: every fire URL answers <code>404</code>{' '}
-              until an admin sets <code>agents.inbound_triggers.enabled</code>. You can still create
-              and edit triggers ahead of time.
+              until an admin sets <code>agents.inbound_triggers.enabled</code>. New triggers cannot
+              be created until then.
             </Note>
           )}
           {revealed && <RevealBox revealed={revealed} onDone={() => setRevealed(null)} />}

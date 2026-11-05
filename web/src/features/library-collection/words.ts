@@ -1,5 +1,7 @@
 import type { StatusTone } from '../../patterns'
 import type { CollectionFile, CollectionPage, FileStatus } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const STATUS_LABEL: Record<FileStatus, string> = {
   indexed: 'Indexed',
@@ -40,7 +42,7 @@ export const pageDescription = (page: CollectionPage): string =>
     ? 'One file in your library — add more to build a collection.'
     : 'The files in this collection, indexed so your agents can search them.')
 
-export const filesCount = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
+export const filesCount = (n: number): string => pluralize(n, 'file')
 
 export const headerMeta = (page: CollectionPage): string =>
   isSingle(page) && page.single_file
@@ -65,11 +67,11 @@ export const askPrompt = (page: CollectionPage): string =>
   `Search the ${pageTitle(page)} ${noun(page)} and answer from its files.`
 
 export const filterNote = (page: CollectionPage): string => {
-  const matches = page.q ? ` match${page.files_total === 1 ? 'es' : ''} “${page.q}”` : ''
+  const matches = page.q ? ` ${pluralWord(page.files_total, 'matches', 'match')} “${page.q}”` : ''
   const status = page.status
     ? ` with status ${(isFileStatus(page.status) ? STATUS_LABEL[page.status] : page.status).toLowerCase()}`
     : ''
-  return `${page.files_total} of ${page.files_total_all} file${page.files_total_all === 1 ? '' : 's'}${matches}${status}.`
+  return `${page.files_total} of ${pluralize(page.files_total_all, 'file')}${matches}${status}.`
 }
 
 export const shareNote = (page: CollectionPage): string =>
@@ -80,7 +82,7 @@ export const shareNote = (page: CollectionPage): string =>
 export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
 
 export const deleteCollectionMessage = (page: CollectionPage): string =>
-  `It holds ${page.files_total_all === 1 ? '1 file' : `${page.files_total_all} files`}. They stop being searchable by your agents immediately, and this cannot be undone.`
+  `It holds ${pluralize(page.files_total_all, 'file')}. They stop being searchable by your agents immediately, and this cannot be undone.`
 
 export const REINDEX_FAILED = 'the reindex did not finish, try again or tell an admin'
 
@@ -97,7 +99,7 @@ export const REINDEX_REFUSALS: Record<string, string> = {
 }
 
 export const reindexSizeText = (level: string, files: number): string => {
-  const n = new Intl.NumberFormat('en-US').format(files)
+  const n = formatNumber(files)
   return level === 'warning'
     ? `This folder has about ${n} files. Reindexing it may take hours. Reindex a subfolder instead if you can.`
     : `This folder has about ${n} files. Reindexing it may take several minutes. A subfolder is faster.`

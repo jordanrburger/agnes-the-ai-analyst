@@ -1049,6 +1049,17 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def live_ids_for_principal(
+        self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
+    ) -> list[str]:
+        own = "OR (p.created_by_agent_id = :agent AND p.owner_user_id = :uid)" if agent_id else ""
+        sql = f"SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.id = ANY(:ids) {own})"
+        params: dict[str, Any] = {"ids": list(artifact_ids)}
+        if agent_id:
+            params.update(agent=agent_id, uid=owner_user_id)
+        with self._engine.connect() as conn:
+            return [r[0] for r in conn.execute(sa.text(sql), params).all()]
+
     def list_view(
         self,
         user_id: str,
@@ -1711,6 +1722,17 @@ class ArtifactsPgRepository:
             params["q"] = f"%{_escape_like(q.strip())}%"
             params["qraw"] = q.strip()
         return where, params, personal
+
+    def graph_record_rows(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, a.title, a.status, a.head_version, a.updated_at, v.queries_key "
+                    "FROM artifacts a LEFT JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version"
+                )
+            )
+            return [dict(row) for row in rows.mappings().all()]
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)

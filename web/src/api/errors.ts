@@ -16,6 +16,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly fieldErrors: readonly FieldError[] = [],
     readonly detail?: unknown,
+    readonly code?: string,
     readonly body?: unknown,
   ) {
     super(message)
@@ -26,6 +27,12 @@ export class ApiError extends Error {
 export function rawDetail(error: unknown): unknown {
   if (!error || typeof error !== 'object' || !('detail' in error)) return undefined
   return (error as { detail: unknown }).detail
+}
+
+export function errorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('error' in error)) return undefined
+  const code = (error as { error: unknown }).error
+  return typeof code === 'string' ? code : undefined
 }
 
 export function fieldErrors(error: unknown): FieldError[] {
@@ -64,8 +71,15 @@ export async function unwrap<T>(
       response.status,
       fieldErrors(error),
       rawDetail(error),
+      errorCode(error),
       error,
     )
   }
   return data as T
+}
+
+export function irreversible<T>(
+  p: Promise<{ data?: T; error?: unknown; response: Response }>,
+): Promise<T> {
+  return unwrap(p)
 }

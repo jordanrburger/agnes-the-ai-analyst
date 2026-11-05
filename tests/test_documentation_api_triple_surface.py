@@ -469,6 +469,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/admin/issues/{issue_id}/awaiting-reporter": ("admin issue await-reporter", "issue_await_reporter"),
+    "/api/issues/{issue_id}/awaiting-reporter": ("issue await-reporter", "assigned_issue_awaiting_reporter"),
     "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
     "/api/issues/shared": ("issue shared", "shared_issues_list"),
     "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
@@ -504,6 +506,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "data_app_deployment_unapprove",
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
+    "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -1455,6 +1458,14 @@ _EXCHANGE_POLICY_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/semantic-coverage/drafter-access": (
+        "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
+        "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"
+    ),
+    "/api/data-apps/labels": (
+        "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app labels` "
+        "and an agent reads its own labels as `my_labels` on `data_apps_list`"
+    ),
     "/api/marketplace/flea/{entity_id}/edit": (
         "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
         "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
@@ -2653,6 +2664,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
+    "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
@@ -3093,6 +3106,12 @@ _EXEMPT: dict[str, str] = {
         "deliberately never MCP-exposed per the 'admin credential-provisioning "
         "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
         "through `agnes admin ai-key`"
+    ),
+    "/api/admin/ai/providers/{name}/key": (
+        "a named AI provider's key presence/set/clear (write-only vault row "
+        "ai/providers/<name>/api_key), deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --provider`"
     ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
@@ -3603,6 +3622,11 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/telemetry/llm-routes": (
         "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
+    ),
+    "/api/admin/telemetry/llm-routes/preview": (
+        "admin-only cost estimate over every user's recorded LLM calls for one workload (per-task model "
+        "routing). CLI surface `agnes admin telemetry llm-route-preview`. No MCP tool: an agent has no "
+        "business reading every user's spend."
     ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
@@ -4269,6 +4293,11 @@ _EXEMPT: dict[str, str] = {
         "summary — CLI-reachable (agnes admin graph stats rebuild) but "
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
+    ),
+    "/api/admin/graph/records/reconcile": (
+        "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
+        "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
+        "agent must not be able to reach"
     ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "

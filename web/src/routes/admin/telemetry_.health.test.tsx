@@ -20,6 +20,7 @@ const OUTCOMES = [
   'accepted',
   'busy',
   'db_unavailable',
+  'inbox_full',
   'client_gone_stored',
   'client_gone_lost',
   'too_large',

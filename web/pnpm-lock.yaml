@@ -13,7 +13,7 @@ overrides:
   seroval: '>=1.6.11 <1.7.0'
 
 patchedDependencies:
-  '@keboola/design@17.1.0': 79505ef8dbdf74874120fe3e28bbbb10342d8bc168709c045ea5f375fb0333e8
+  '@keboola/design@17.2.0': 6dcb0bdde9545a3227ab30f884d56705f0c59353c8249b42db18919da806a6f6
 
 importers:
 
@@ -23,8 +23,8 @@ importers:
         specifier: 1.8.0
         version: 1.8.0
       '@keboola/design':
-        specifier: 17.1.0
-        version: 17.1.0(patch_hash=79505ef8dbdf74874120fe3e28bbbb10342d8bc168709c045ea5f375fb0333e8)(@babel/runtime@7.29.7)(@codemirror/search@6.7.2)(@codemirror/theme-one-dark@6.1.3)(@date-fns/tz@1.5.0)(@testing-library/dom@10.4.2)(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(codemirror@6.0.2)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react-is@18.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(vitest@5.0.3(@types/node@22.20.4)(jsdom@30.1.1)(vite@8.3.3(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)))(yjs@13.6.32)
+        specifier: 17.2.0
+        version: 17.2.0(patch_hash=6dcb0bdde9545a3227ab30f884d56705f0c59353c8249b42db18919da806a6f6)(@babel/runtime@7.29.7)(@codemirror/search@6.7.2)(@codemirror/theme-one-dark@6.1.3)(@date-fns/tz@1.5.0)(@testing-library/dom@10.4.2)(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(codemirror@6.0.2)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react-is@18.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(vitest@5.0.3(@types/node@22.20.4)(jsdom@30.1.1)(vite@8.3.3(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)))(yjs@13.6.32)
       '@tanstack/react-query':
         specifier: 5.103.2
         version: 5.103.2(react@19.3.0)
@@ -745,8 +745,8 @@ packages:
     resolution: {integrity: sha512-i9JDNh/8CRHZaA36ri6bh0ZJe+T57twwbu0yjisefpG/7XxUY/XYXuqDpwwxzfaPLdDQLjy5fmU1zlo9gC1low==}
     engines: {node: 24.x}
 
-  '@keboola/design@17.1.0':
-    resolution: {integrity: sha512-Dznl88FgVxi9Q49EtR549/TMs7z0HB/Cft8ZG+ukjKXUd0M3DAB6q0dSrJJkNPmx/1N3zvbaMurNoc9jdVOwcA==}
+  '@keboola/design@17.2.0':
+    resolution: {integrity: sha512-H9eR1q/1IcqXpXXtW4EjOO5O323va6r0dnij5rUqgk0cJYvm3xMF4hI5NOAXQCcY0sCjRo5EruvJ2nLg3Tzf4w==}
     engines: {node: 24.x}
     peerDependencies:
       '@testing-library/react': ^16.3.2
@@ -5670,7 +5670,7 @@ snapshots:
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.5
 
-  '@keboola/design@17.1.0(patch_hash=79505ef8dbdf74874120fe3e28bbbb10342d8bc168709c045ea5f375fb0333e8)(@babel/runtime@7.29.7)(@codemirror/search@6.7.2)(@codemirror/theme-one-dark@6.1.3)(@date-fns/tz@1.5.0)(@testing-library/dom@10.4.2)(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(codemirror@6.0.2)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react-is@18.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(vitest@5.0.3(@types/node@22.20.4)(jsdom@30.1.1)(vite@8.3.3(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)))(yjs@13.6.32)':
+  '@keboola/design@17.2.0(patch_hash=6dcb0bdde9545a3227ab30f884d56705f0c59353c8249b42db18919da806a6f6)(@babel/runtime@7.29.7)(@codemirror/search@6.7.2)(@codemirror/theme-one-dark@6.1.3)(@date-fns/tz@1.5.0)(@testing-library/dom@10.4.2)(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(codemirror@6.0.2)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react-is@18.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(vitest@5.0.3(@types/node@22.20.4)(jsdom@30.1.1)(vite@8.3.3(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)))(yjs@13.6.32)':
     dependencies:
       '@base-ui/react': 1.5.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@codemirror/autocomplete': 6.20.3

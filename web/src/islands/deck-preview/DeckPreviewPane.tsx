@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DeckGoneError, type DeckPreview } from './api'
 import { FILE_PREVIEW, filesUrl, type DeckRef, type DeckTarget } from './events'
+import { pluralize } from '../../patterns/pluralize'
 
 /** Below this width the pane is already a full-screen sheet (chat.css). */
 export const SMALL_SCREEN_QUERY = '(max-width: 768px)'
@@ -449,7 +450,7 @@ export function DeckPreviewPane({
             </h2>
             {(total > 0 || decks) && (
               <span className="deck-pane__meta">
-                {total > 0 && `${total} ${total === 1 ? 'slide' : 'slides'}`}
+                {total > 0 && pluralize(total, 'slide')}
                 {total > 0 && decks && ' · '}
                 {decks && `${decks.length} decks in this chat`}
               </span>

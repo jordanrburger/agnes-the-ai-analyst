@@ -27,6 +27,10 @@ class _Adapter:
             return resp.status_code, resp.text
 
 
+def _bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
 def _persona(name, token, *, expect_collections=()):
     from leak_matrix import Persona
 
@@ -197,3 +201,337 @@ def test_a_disabled_graph_is_a_gap_when_subjects_are_declared_and_a_skip_otherwi
     sweep_persona(gm["client"], bare, [], findings, fact_subjects=[])
     assert not _graph_findings(findings)
     assert any("/api/graph" in s and "disabled" in s for s in bare.skipped), bare.skipped
+
+
+@pytest.fixture
+def anchored_matrix(state_backend, seeded_app_both, tmp_path, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    import os
+
+    from app.instance_config import reset_cache
+    from src.repositories import artifacts_repo, graph_repo, source_anchors_repo
+    from tests.artifacts.fakes import FakeObjectStore
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    overlay = state / "instance.yaml"
+    original = overlay.read_text() if overlay.exists() else None
+    overlay.write_text("graph:\n  enabled: true\n  source_anchors: true\nartifacts:\n  enabled: true\n")
+    reset_cache()
+
+    created = artifacts_repo().create(
+        owner_user_id="admin1",
+        title="Board pack",
+        visibility="private",
+        instance_audience="everyone",
+        reader_menu=False,
+    )
+    artifact_id = created if isinstance(created, str) else created["id"]
+    repo = graph_repo()
+    anchors = source_anchors_repo()
+    anchor = anchors.ensure_source_anchor(kind="artifact", source_id=artifact_id, name="Board pack", source_hash="h1")
+    subject_id = anchors.ensure_source_node(
+        kind="artifact", source_id=artifact_id, name="Board pack", corpus_file_id=anchor["corpus_file_id"]
+    )
+    repo.add_claim(
+        fact_id=subject_id,
+        corpus_file_id=anchor["corpus_file_id"],
+        corpus_id=anchor["corpus_id"],
+        file_sha256="h1",
+        quote=CANARY,
+    )
+    yield {
+        "client": _Adapter(seeded_app_both["client"]),
+        "http": seeded_app_both["client"],
+        "admin_token": seeded_app_both["admin_token"],
+        "analyst_token": seeded_app_both["analyst_token"],
+        "artifact_id": artifact_id,
+        "subject_id": subject_id,
+        "anchor": anchor,
+    }
+    if original is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(original)
+    reset_cache()
+
+
+def _share_artifact(artifact_id: str, grants: dict) -> None:
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    with get_engine().begin() as conn:
+        artifacts_repo().replace_user_grants(conn, artifact_id, grants, actor_id="admin1")
+
+
+def _parity_sweep(am, persona, *, visible_to=()):
+    from leak_matrix import sweep_persona
+
+    findings: list = []
+    entry = {
+        "id": am["subject_id"],
+        "visible_to": list(visible_to),
+        "source": {"kind": "artifact", "id": am["artifact_id"]},
+    }
+    sweep_persona(am["client"], persona, [], findings, fact_subjects=[entry])
+    return [f for f in findings if "source parity" in f.surface]
+
+
+def test_source_parity_holds_before_and_after_an_unshare(anchored_matrix):
+    am = anchored_matrix
+    analyst = _persona("analyst", am["analyst_token"])
+    assert _parity_sweep(am, analyst) == []
+
+    _share_artifact(am["artifact_id"], {"analyst1": "read"})
+    r = am["http"].get(f"/api/artifacts/{am['artifact_id']}", headers=_bearer(am["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert _parity_sweep(am, _persona("analyst", am["analyst_token"]), visible_to=["analyst"]) == []
+    claims = am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=_bearer(am["analyst_token"]))
+    assert [c["quote"] for c in claims.json()["claims"]] == [CANARY]
+
+    _share_artifact(am["artifact_id"], {})
+    assert _parity_sweep(am, _persona("analyst", am["analyst_token"])) == []
+    claims = am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=_bearer(am["analyst_token"]))
+    assert claims.status_code == 404
+
+
+def test_source_parity_reports_a_subject_readable_past_its_source(anchored_matrix, monkeypatch):
+    from leak_matrix import LEAK
+
+    am = anchored_matrix
+    _share_artifact(am["artifact_id"], {"analyst1": "read"})
+    real_call = am["client"].call
+
+    def source_refused(method, path, token, body=None):
+        if path.startswith("/api/artifacts/"):
+            return 403, {}
+        return real_call(method, path, token, body)
+
+    monkeypatch.setattr(am["client"], "call", source_refused)
+    findings = _parity_sweep(am, _persona("analyst", am["analyst_token"]), visible_to=["analyst"])
+    assert [f.severity for f in findings] == [LEAK], [f.line() for f in findings]
+
+
+def test_a_failed_table_query_is_a_gap_not_a_refusal(anchored_matrix, monkeypatch):
+    from leak_matrix import GAP, sweep_persona
+
+    am = anchored_matrix
+    real_call = am["client"].call
+
+    def malformed(method, path, token, body=None):
+        if path == "/api/query" and "probe_table" in str((body or {}).get("sql")):
+            return 400, {"detail": "Malformed SQL"}
+        return real_call(method, path, token, body)
+
+    monkeypatch.setattr(am["client"], "call", malformed)
+    entry = {"id": am["subject_id"], "visible_to": [], "source": {"kind": "table", "id": "probe_table"}}
+    findings: list = []
+    sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+    parity = [f for f in findings if "source parity" in f.surface]
+    assert [f.severity for f in parity] == [GAP], [f.line() for f in parity]
+
+
+def test_table_source_parity_over_the_real_query_route(anchored_matrix):
+    from leak_matrix import sweep_persona
+    from src.repositories import graph_repo, source_anchors_repo, table_registry_repo
+
+    am = anchored_matrix
+    table_registry_repo().register(id="parity_table", name="parity_table")
+    anchors = source_anchors_repo()
+    anchor = anchors.ensure_source_anchor(kind="table", source_id="parity_table", name="parity_table", source_hash="t1")
+    subject = anchors.ensure_source_node(
+        kind="table", source_id="parity_table", name="parity_table", corpus_file_id=anchor["corpus_file_id"]
+    )
+    graph_repo().add_claim(
+        fact_id=subject,
+        corpus_file_id=anchor["corpus_file_id"],
+        corpus_id=anchor["corpus_id"],
+        file_sha256="t1",
+        quote="parity_table",
+    )
+    assert am["http"].get(f"/api/graph/{subject}/claims", headers=_bearer(am["analyst_token"])).status_code == 404
+    findings: list = []
+    entry = {"id": subject, "visible_to": [], "source": {"kind": "table", "id": "parity_table"}}
+    sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+    assert [f for f in findings if "source parity" in f.surface] == []
+    assert am["http"].get(f"/api/graph/{subject}/claims", headers=_bearer(am["admin_token"])).status_code == 200
+
+
+def test_anchor_collection_routes_are_closed_to_admins(anchored_matrix):
+    am = anchored_matrix
+    corpus_id = am["anchor"]["corpus_id"]
+    file_id = am["anchor"]["corpus_file_id"]
+    headers = _bearer(am["admin_token"])
+    listed = am["http"].get("/api/collections", headers=headers).json()
+    rows = listed if isinstance(listed, list) else listed.get("collections", listed.get("items", []))
+    assert corpus_id not in {row["id"] for row in rows}
+    assert am["http"].get(f"/api/collections/{corpus_id}/files", headers=headers).status_code == 404
+    assert am["http"].delete(f"/api/collections/{corpus_id}/files/{file_id}", headers=headers).status_code == 404
+    assert am["http"].get(f"/api/graph/{am['subject_id']}/claims", headers=headers).status_code == 200
+
+    from src.repositories import corpus_files_repo, file_corpora_repo, user_groups_repo
+
+    group_id = user_groups_repo().create(name="anchor-refusal", description="t", created_by="t")["id"]
+    ordinary_collection = file_corpora_repo().create(
+        name="Ordinary", slug="ordinary", description=None, created_by="admin1"
+    )
+    ordinary_file = corpus_files_repo().add(
+        corpus_id=ordinary_collection, filename="o.md", sha256="o", file_type="md", size_bytes=1, storage_path="/b/o"
+    )
+
+    def grant(resource_type, resource_id):
+        return am["http"].post(
+            "/api/admin/grants",
+            headers=headers,
+            json={"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id},
+        )
+
+    assert grant("collection", ordinary_collection).status_code == 201
+    assert grant("corpus_file", ordinary_file).status_code == 201
+    assert grant("collection", corpus_id).status_code == 404
+    assert grant("corpus_file", file_id).status_code == 404
+
+
+def test_server_config_says_why_document_mode_blocks_source_anchors(anchored_matrix):
+    import os
+
+    from app.instance_config import reset_cache
+
+    am = anchored_matrix
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    overlay.write_text("graph:\n  enabled: true\n  source_anchors: true\nsharepoint:\n  read_model: document\n")
+    reset_cache()
+    overview = am["http"].get("/api/admin/server-config/overview", headers=_bearer(am["admin_token"])).json()
+    item = next(a for a in overview["attention"] if a["id"] == "source_anchors_document_mode")
+    assert item["target"] == "graph.source_anchors"
+    assert "document" in item["text"]
+
+
+def _grant_to_analyst(table_id: str) -> None:
+    from src.repositories import data_packages_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    package = data_packages_repo().create(
+        name=f"p-{table_id}", slug=f"p-{table_id}", description=None, icon=None, color=None, created_by="t"
+    )
+    data_packages_repo().add_table(package, table_id, added_by="t")
+    group = user_groups_repo().create(name=f"g-{table_id}", description="t", created_by="t")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="t")
+    resource_grants_repo().create(group["id"], "data_package", package, "t", "required")
+
+
+def _record_route_on() -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    overlay.write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n  record_route: true\nartifacts:\n  enabled: true\n"
+    )
+    reset_cache()
+
+
+def _subject_of(natural_key: str) -> str:
+    from src.db_pg import get_engine
+
+    import sqlalchemy as sa
+
+    with get_engine().connect() as conn:
+        return conn.execute(
+            sa.text("SELECT fact_id FROM node_aliases WHERE natural_key = :key"), {"key": natural_key}
+        ).scalar()
+
+
+def test_metric_and_table_parity_for_a_real_non_admin_over_http(anchored_matrix):
+    from leak_matrix import sweep_persona
+    from src.record_route import run_reconcile
+    from src.repositories import metric_repo, table_registry_repo
+
+    am = anchored_matrix
+    _record_route_on()
+    table_registry_repo().register(id="parity_orders", name="parity_orders")
+    metric_repo().create(
+        id="parity_metric",
+        name="parity_metric",
+        display_name="Parity revenue",
+        category="finance",
+        sql="SELECT 1",
+        tables=["parity_orders"],
+    )
+    run_reconcile(kinds=("table", "metric"))
+    metric_subject = _subject_of("metric:id:parity_metric")
+    table_subject = _subject_of("table:id:parity_orders")
+    analyst = _bearer(am["analyst_token"])
+
+    def parity(*, visible: bool) -> list:
+        findings: list = []
+        entry = {
+            "id": metric_subject,
+            "visible_to": ["analyst"] if visible else [],
+            "source": {"kind": "metric", "id": "parity_metric"},
+        }
+        sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+        return [f for f in findings if "source parity" in f.surface]
+
+    assert am["http"].get("/api/metrics/parity_metric", headers=analyst).status_code == 403
+    assert am["http"].get(f"/api/graph/{table_subject}/claims", headers=analyst).status_code == 404
+    assert parity(visible=False) == []
+    search = am["http"].post("/api/graph/search", json={"q": "parity"}, headers=analyst)
+    assert "Parity revenue" not in search.text and "parity_orders" not in search.text
+
+    _grant_to_analyst("parity_orders")
+    assert am["http"].get("/api/metrics/parity_metric", headers=analyst).status_code == 200
+    assert parity(visible=True) == []
+    claims = am["http"].get(f"/api/graph/{metric_subject}/claims", headers=analyst).json()["claims"]
+    assert claims[0]["source_record"]["id"] == "parity_metric"
+    assert am["http"].get(f"/api/graph/{table_subject}/claims", headers=analyst).status_code == 200
+    search = am["http"].post("/api/graph/search", json={"q": "Parity revenue"}, headers=analyst)
+    assert "Parity revenue" in search.text
+    assert "metric:" not in search.text
+
+
+@pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
+def test_the_reconcile_route_refuses_a_token_an_agent_carries(anchored_matrix, scope):
+    from app.auth.jwt import create_access_token
+    from src.repositories import table_registry_repo
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    am = anchored_matrix
+    _record_route_on()
+    table_registry_repo().register(id="refused_table", name="refused_table")
+    if scope == "mcp-oauth":
+        token = mint_mcp_oauth_token("admin1", "admin@test.com")
+    else:
+        token = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "c1"})
+    r = am["http"].post(
+        "/api/admin/graph/records/reconcile",
+        json={"kind": "table", "allow_large_delete": True},
+        headers=_bearer(token),
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+    assert _subject_of("table:id:refused_table") is None
+
+
+def test_the_reconcile_route_is_admin_only_and_needs_a_kind_for_a_large_delete(anchored_matrix):
+    from src.db_pg import get_engine
+
+    import sqlalchemy as sa
+
+    am = anchored_matrix
+    _record_route_on()
+    url = "/api/admin/graph/records/reconcile"
+    assert am["http"].post(url, headers=_bearer(am["analyst_token"])).status_code == 403
+    admin = _bearer(am["admin_token"])
+    assert am["http"].post(url, json={"allow_large_delete": True}, headers=admin).status_code == 422
+    assert am["http"].post(url, json={"kind": "nonsense"}, headers=admin).status_code == 422
+    r = am["http"].post(url, json={"kind": "metric", "allow_large_delete": True}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["kinds"][0]["kind"] == "metric"
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'graph.records.reconcile' ORDER BY timestamp DESC")
+        ).first()
+    assert row is not None and "allow_large_delete" in str(row[0]) and "kinds" in str(row[0])

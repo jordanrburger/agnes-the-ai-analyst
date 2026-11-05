@@ -2101,6 +2101,23 @@ def test_vertex_messages_compat_rewrite_streaming(broker_app, monkeypatch, verte
     assert sent["max_tokens"] == 4
 
 
+def test_vertex_native_path_drops_thinking_fields_vertex_rejects(broker_app, monkeypatch, vertex_chat_config):
+    import json as _json
+
+    import app.api.broker as broker_mod
+
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _BodyCapturingClient)
+
+    body = _json.dumps(
+        {"thinking": {"type": "adaptive", "display": "full", "block_binding": "x"}, "max_tokens": 4}
+    ).encode()
+    r = _post_vertex(broker_app, _VERTEX_NATIVE_PATH, "chat_vx_thinking", body=body)
+    assert r.status_code == 200, r.text
+    sent = _json.loads(_BodyCapturingClient._captured_body)
+    assert sent["thinking"] == {"type": "adaptive"}
+    assert sent["max_tokens"] == 4
+
+
 def test_vertex_messages_compat_non_streaming_rawpredict(broker_app, monkeypatch, vertex_chat_config):
     import json as _json
 

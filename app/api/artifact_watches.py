@@ -48,7 +48,7 @@ router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_e
 
 _require_read = require_artifact_level("read")
 
-_Event = Literal["version", "comment"]
+_Event = Literal["version", "comment", "read", "expiry"]
 
 
 class WatchChannelCreate(BaseModel):
@@ -104,8 +104,9 @@ class WatchCreate(BaseModel):
     )
     events: list[_Event] | None = Field(
         default=None,
-        description="Change kinds to deliver — version and/or comment; default new versions. A comment "
-        "change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+        description="Change kinds to deliver — version, comment, read, expiry; default new versions. A comment "
+        "change reaches you only for comments you may see. read and expiry only while you can manage the "
+        "artifact (owner or Editor).",
     )
 
 
@@ -311,11 +312,11 @@ def list_watches(
 ) -> dict:
     """Your watches on this artifact. ``?all=true``: every user's — admin only,
     for support; an owner or manager never sees who watches their artifact."""
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
 
     user, pub, level = ctx
     if all_users:
-        if isinstance(user, PRINCIPAL_TYPES) or not is_user_admin(human_id(user)):
+        if not admin_reach(user, rolling_out=True):
             raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
         rows = svc.list_all_watches(pub["id"])
         log_safe(

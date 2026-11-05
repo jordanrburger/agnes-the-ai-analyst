@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import { useState } from 'react'
+import { humanError } from '../../api/errorMessages'
 import {
   AppLink,
   ConfirmAction,
@@ -51,7 +52,7 @@ export function ChannelList({
       setRemoving(null)
       onChanged()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      toast.error(humanError(e))
     } finally {
       setBusy(false)
     }
@@ -141,7 +142,7 @@ function ChannelRow({
       await api.updateChannel(channel.id, patch)
       onChanged()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      toast.error(humanError(e))
     }
   }
 

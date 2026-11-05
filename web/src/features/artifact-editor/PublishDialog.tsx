@@ -13,6 +13,7 @@ import {
   type Published,
 } from './api'
 import { publishWithCover } from './coverCapture'
+import { pluralWord } from '../../patterns/pluralize'
 import {
   failedCount,
   isAlreadyPublished,
@@ -315,7 +316,7 @@ export function PublishDialog({
       {homeFields && open.length > 0 && (
         <Note
           tone="neutral"
-          heading={`${open.length} open ${open.length === 1 ? 'comment' : 'comments'}`}
+          heading={`${open.length} open ${pluralWord(open.length, 'comment')}`}
         >
           Publishing does not close them.
         </Note>

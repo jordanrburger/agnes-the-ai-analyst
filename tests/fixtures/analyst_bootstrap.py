@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -245,10 +246,12 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
     means we capture the cookie without chasing the redirect chain.
     """
     client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=10.0)
+    csrf = secrets.token_urlsafe(32)
+    client.cookies.set("web_csrf", csrf)
     try:
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": email, "password": password},
+            data={"email": email, "password": password, "csrf_token": csrf},
         )
     except httpx.TimeoutException:
         pytest.fail(
@@ -363,19 +366,21 @@ def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
     data_dir.mkdir(parents=True, exist_ok=True)
     data_dir_before = os.environ.get("DATA_DIR")
     try:
-        with _started_server(base_dir, data_dir) as handle:
-            yield handle
+        seeded = _seed_db(data_dir)
     finally:
         if data_dir_before is None:
             os.environ.pop("DATA_DIR", None)
         else:
             os.environ["DATA_DIR"] = data_dir_before
+        from src.db import close_system_db
+
+        close_system_db()
+    with _started_server(base_dir, data_dir, seeded) as handle:
+        yield handle
 
 
 @contextlib.contextmanager
-def _started_server(base_dir: Path, data_dir: Path) -> Iterator[_ServerHandle]:
-    seeded = _seed_db(data_dir)
-
+def _started_server(base_dir: Path, data_dir: Path, seeded: dict) -> Iterator[_ServerHandle]:
     listener = _listening_socket()
     url = f"http://127.0.0.1:{listener.getsockname()[1]}"
 

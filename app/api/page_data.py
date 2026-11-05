@@ -28,6 +28,7 @@ class MemoryReviewPageData(BaseModel):
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None
     review_status: bool | None = None
+    data_requests: bool | None = None
     questions: bool | None = None
 
 
@@ -164,7 +165,7 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 
 
 @router.get("/chat", response_model=ChatPageData)
-def chat_page_data(user: dict = Depends(get_current_user)):
+def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.chat.agent_conversations import conversations_enabled
     from app.web.page_flags import (
@@ -182,7 +183,7 @@ def chat_page_data(user: dict = Depends(get_current_user)):
         "web_journey_metrics": web_journey_metrics_enabled(),
         "user_memory": _chat_user_memory(user),
         "media_upload": _chat_media_upload(),
-        "pin_to_home": chat_pin_to_home_enabled() and not _is_view_as(user),
+        "pin_to_home": chat_pin_to_home_enabled(request) and not _is_view_as(user),
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
     }

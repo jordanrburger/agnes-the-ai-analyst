@@ -1,5 +1,6 @@
 import { Alert, Badge } from '@keboola/design'
 import { CodeBlock, Note, StatusMark, Timestamp } from '../../patterns'
+import { copyText } from '../../patterns/useCopy'
 import type {
   DangerAction,
   FormField,
@@ -46,7 +47,7 @@ const KINDS: Record<PromptKind, KindCopy> = {
   'facts-extraction': {
     title: 'Facts extraction prompt',
     description:
-      "The system prompt the extraction pipeline's LLM facts stage sends per crawled document. Plain text (never Jinja-rendered) and not git-bindable — editor only.",
+      "The system prompt the extraction pipeline's LLM facts stage sends per crawled document. Plain text (never Jinja-rendered) and not git-bindable — editor only. A change reaches new and changed documents; existing documents change only when an admin starts a re-read on the source.",
     bindable: false,
   },
 }
@@ -198,14 +199,11 @@ function editorFields(kind: PromptKind, prompt: Prompt, deps: SectionDeps): Form
   const copyRendered = async (content: string) => {
     try {
       const rendered = await deps.client.preview(kind, content)
-      await navigator.clipboard.writeText(rendered)
-      await deps.saved('Copied rendered prompt to clipboard')
+      if (await copyText(rendered, { copied: null, failed: null }))
+        await deps.saved('Copied rendered prompt to clipboard')
+      else deps.failed('Clipboard blocked — use Preview and copy manually')
     } catch (error) {
-      deps.failed(
-        error instanceof DOMException
-          ? 'Clipboard blocked — use Preview and copy manually'
-          : failureMessage(error),
-      )
+      deps.failed(failureMessage(error))
     }
   }
   return [
@@ -318,6 +316,7 @@ export function promptSection(
     },
     onSubmit: async (values) => {
       const mode = modeOf(values)
+      let rereadNotice: string | undefined
       try {
         if (mode === 'git') {
           const path = chosenPath(values)
@@ -326,7 +325,8 @@ export function promptSection(
         } else if (prompt.source_mode === 'git') {
           await deps.client.setSource(kind, 'editor')
         } else {
-          await deps.client.save(kind, String(values.content ?? ''))
+          const result = await deps.client.save(kind, String(values.content ?? ''))
+          rereadNotice = result.reread_notice?.message as string | undefined
         }
       } catch (error) {
         throw new Error(failureMessage(error), { cause: error })
@@ -336,7 +336,9 @@ export function promptSection(
           ? 'Bound'
           : prompt.source_mode === 'git'
             ? 'Switched to the editor'
-            : 'Saved',
+            : rereadNotice
+              ? `Saved. ${rereadNotice}`
+              : 'Saved',
       )
     },
   }

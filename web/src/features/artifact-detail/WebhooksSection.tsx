@@ -137,6 +137,7 @@ export function WebhooksSection({
         onOpenChange={setAgentOpen}
         client={apiClient}
         artifact={artifact}
+        canManage
         onWatched={() => {
           setAgentOpen(false)
           toast.success('Your agent now hears about this artifact')

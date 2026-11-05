@@ -36,7 +36,7 @@ SAMPLE_MIN_SHARE = 0.15
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
-_MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
+_MARKDOWN_TREES = ("docs/", ".claude/", ".github/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
 _DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
@@ -48,6 +48,7 @@ _PATH_WORD = re.compile(r"[/_.-]+")
 # one runtime file names its full path, or names both the basename and the
 # tree root (a path joined from parts, e.g. ROOT / "docs" / "README.md").
 _GENERIC_BASENAMES = frozenset({"README.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "CHANGELOG.md", "index.md"})
+_CONTRIBUTOR_ROUTER = frozenset({"CLAUDE.md", "AGENTS.md"})
 
 IMPACTABLE_ROOTS = (
     "src/",
@@ -174,7 +175,7 @@ def _runtime_matcher(path: str) -> Callable[[set[str]], bool]:
 
 
 def runtime_consumer(repo_dir: Path, changed: Iterable[str]) -> tuple[str, str] | None:
-    matchers = [(path, _runtime_matcher(path)) for path in changed]
+    matchers = [(path, _runtime_matcher(path)) for path in changed if path not in _CONTRIBUTOR_ROUTER]
     for source in tracked_runtime_files(repo_dir):
         literals = string_literals((repo_dir / source).read_text(encoding="utf-8"))
         for path, matcher in matchers:
@@ -191,6 +192,66 @@ def select_tests(repo_dir: Path, changed: Iterable[str]) -> list[str]:
         if any(matcher(literal) for literal in literals for matcher in matchers):
             selected.add(path)
     return sorted(selected)
+
+
+def _names_exactly(path: str) -> Matcher:
+    if "/" in path:
+        return lambda literal: path in literal
+    return _file_matcher(path)
+
+
+def _listed_directories(path: str) -> list[str]:
+    parts = path.split("/")[:-1]
+    return ["/".join(parts[:depth]) for depth in range(1, len(parts) + 1)] or ["."]
+
+
+def _tests_changed_since(repo_dir: Path, commit: str, head_sha: str) -> set[str]:
+    diff = _run_git(repo_dir, "diff", "--no-renames", "--name-only", commit, head_sha, "--", "tests", "connectors")
+    if diff.returncode != 0:
+        raise RuntimeError(f"diff from the measured commit {commit} failed: {diff.stderr.strip()}")
+    return {path for path in diff.stdout.splitlines() if _TEST_FILE.match(path)}
+
+
+def select_readers(repo_dir: Path, changed: Iterable[str], reads: dict, head_sha: str) -> list[str]:
+    changed = list(changed)
+    readers, listers = reads["readers"], reads["listers"]
+    selected = {path for path in ALWAYS_RUN if (repo_dir / path).is_file()}
+    for path in changed:
+        if path in readers:
+            selected.update(readers[path])
+        else:
+            parent = _parent(path)
+            selected.update(test for read, tests in readers.items() if _parent(read) == parent for test in tests)
+        for directory in _listed_directories(path):
+            selected.update(listers.get(directory, ()))
+    fresh = _tests_changed_since(repo_dir, reads["commit"], head_sha)
+    exact = [_names_exactly(path) for path in changed if "/" in path or path not in _GENERIC_BASENAMES]
+    broad = matchers_for(changed)
+    for path in tracked_test_files(repo_dir):
+        matchers = broad if path in fresh else exact
+        if not matchers:
+            continue
+        literals = string_literals((repo_dir / path).read_text(encoding="utf-8"))
+        if any(matcher(literal) for literal in literals for matcher in matchers):
+            selected.add(path)
+    return sorted(path for path in selected if (repo_dir / path).is_file())
+
+
+def markdown_lane_tests(
+    repo_dir: Path, changed: list[str], head_sha: str, reads_path: Path | None
+) -> tuple[list[str], str]:
+    from scripts.ci.markdown_reads import load
+
+    fallback = "so the tests that name the changed paths"
+    if reads_path is None:
+        return select_tests(repo_dir, changed), f"no measured markdown reads, {fallback}"
+    try:
+        reads = load(reads_path)
+        tests = select_readers(repo_dir, changed, reads, head_sha)
+    except (OSError, ValueError, TypeError, RuntimeError) as error:
+        return select_tests(repo_dir, changed), f"measured markdown reads unusable ({error}), {fallback}"
+    measured = f"read or listed by the tests measured at {str(reads['commit'])[:10]} on {reads.get('created', '?')}"
+    return tests, measured
 
 
 def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
@@ -452,6 +513,7 @@ def decide(
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
+    markdown_reads: Path | None = None,
 ) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
@@ -473,7 +535,7 @@ def decide(
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
         consumer = runtime_consumer(repo_dir, changed)
-        tests = select_tests(repo_dir, changed)
+        tests, source = markdown_lane_tests(repo_dir, changed, head_sha, markdown_reads)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:
@@ -482,7 +544,7 @@ def decide(
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
         return FULL, [], f"{consumer[0]} is read at runtime by {consumer[1]}"
-    return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
+    return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files: {source}"
 
 
 class Plan(NamedTuple):
@@ -596,6 +658,7 @@ def plan(
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
     sample_hot_scopes: bool = False,
+    markdown_reads: Path | None = None,
 ) -> Plan:
     lane = selector if impacted else "full"
     scope, tests, reason = decide(
@@ -606,6 +669,7 @@ def plan(
         selector=selector,
         coverage_map=coverage_map,
         sample_hot_scopes=sample_hot_scopes,
+        markdown_reads=markdown_reads,
     )
     extra = sorted(set(also) - set(tests))
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
@@ -688,6 +752,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
     )
+    parser.add_argument(
+        "--markdown-reads",
+        type=Path,
+        help="table from scripts/ci/markdown_reads.py; the markdown lane runs the tests measured reading the changed files",
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     also = args.also_file.read_text(encoding="utf-8").split() if args.also_file else []
@@ -711,6 +780,7 @@ def main(argv: list[str] | None = None) -> int:
             selector=selector,
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
+            markdown_reads=args.markdown_reads,
         )
         try:
             docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))

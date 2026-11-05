@@ -22,6 +22,7 @@ import { mandateColumns } from './columns'
 import { MandateFilters, type MandateFilterNames } from './MandateFilters'
 import { PaymentWindowNote } from './PaymentWindow'
 import type { MandateIdKey, MandateSearch } from './search'
+import { pluralize } from '../../../patterns/pluralize'
 
 export interface MandatesPanelProps {
   client: MandatesApi
@@ -52,7 +53,7 @@ function namesFromRows(rows: FinanceMandate[]): MandateFilterNames {
 }
 
 function countLabel(total: number): string {
-  return `${total} ${total === 1 ? 'mandate' : 'mandates'}`
+  return pluralize(total, 'mandate')
 }
 
 function CreationNote() {
