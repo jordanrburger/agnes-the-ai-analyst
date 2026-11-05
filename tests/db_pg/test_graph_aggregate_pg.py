@@ -278,3 +278,45 @@ def test_withheld_and_revealed_subjects_follow_the_row_reads(repo, seed, pg_engi
 
     assert {row["id"] for row in answer["rows"]} == rows == {shown, revealed}
     assert answer["value"] == 5
+
+
+def test_a_subject_seen_only_through_an_edge_counts_but_shows_no_hidden_value(repo, seed):
+    through_edge = seed.node("client", corpus=COL_B, revenue=500)
+    readable = seed.node("client", corpus=COL_A, revenue=100)
+    tool = seed.node("tool")
+    seed.edge(through_edge, tool, corpus=COL_A)
+    seed.edge(readable, tool, corpus=COL_A)
+
+    reader = _scope(COL_A)
+    count = repo.aggregate(reader, AggregateSpec(metric="count", node_type="client"))
+    assert {row["id"] for row in count["rows"]} == {through_edge, readable}
+
+    total = repo.aggregate(reader, AggregateSpec(metric="sum", node_type="client", attribute="revenue"))
+    assert (total["value"], total["counted"], total["no_value"]) == (100, 1, 1)
+    through = repo.aggregate(
+        reader, AggregateSpec(metric="sum", edge_type="uses", of="src", attribute="revenue", dst_id=tool)
+    )
+    assert (through["value"], through["counted"], through["no_value"]) == (100, 1, 1)
+    assert repo.aggregate(_scope(COL_A, COL_B), AggregateSpec(metric="sum", node_type="client", attribute="revenue"))[
+        "value"
+    ] == 600
+
+
+def test_a_subject_whose_only_readable_edge_is_withheld_stays_hidden(repo, seed, pg_engine_at_head):
+    hidden = seed.node("client", corpus=COL_B, revenue=500)
+    tool = seed.node("tool")
+    withheld_edge = seed.edge(hidden, tool, corpus=COL_A)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corrections (subject_kind, subject_id, natural_keys, verdict, reason, decided_by) "
+                "VALUES ('edge', :subject, '[]'::jsonb, 'wrong', 'test', 'fixture')"
+            ),
+            {"subject": withheld_edge},
+        )
+
+    reader = _scope(COL_A)
+    answer = repo.aggregate(reader, AggregateSpec(metric="sum", node_type="client", attribute="revenue"))
+    assert (answer["counted"], answer["no_value"], answer["rows"]) == (0, 0, [])
+    assert repo.search(reader, type="client")["subjects"] == []
+
