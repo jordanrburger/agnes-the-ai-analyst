@@ -950,8 +950,8 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
             "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
             "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
-            "- Adds one cron entry that runs `agnes update --quiet` every 5 minutes, which keeps the",
-            "  CLI, the data and those skills current.",
+            "- Starts one background shell loop that runs `agnes update --quiet`",
+            "  every 5 minutes, which keeps the CLI, the data and those skills current.",
             "",
             "## Workspace location",
             "",
@@ -985,13 +985,20 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "",
             "## Step 4 — Keep it current every 5 minutes",
             "",
-            '    AGNES_BIN="$(command -v agnes)"',
-            "    ( crontab -l 2>/dev/null | grep -v 'agnes.* update --quiet'; \\",
-            '      echo "*/5 * * * * $AGNES_BIN update --quiet >/dev/null 2>&1" ) | crontab -',
-            "    crontab -l | grep 'update --quiet'",
+            "A Bot computer has no `cron`. A small detached shell loop runs `agnes update --quiet` every 5",
+            "minutes instead. It prints nothing, writes nothing to the conversation, needs no approval and",
+            "no further commands once it has started, so this step is complete after the lines below.",
+            "Starting it twice is safe: a loop that is already running is left alone.",
             "",
-            "Re-running replaces the line instead of adding another. Two updates never run at once: the",
-            "CLI holds a lock.",
+            "    mkdir -p ~/.agnes",
+            '    PID=$(cat ~/.agnes/grok-bot-update.pid 2>/dev/null); [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null \\',
+            "      || setsid nohup sh -c 'echo $$ > \"$HOME/.agnes/grok-bot-update.pid\"; while true; do \"$0\" update --quiet >/dev/null 2>&1; date -u +%FT%TZ > \"$HOME/.agnes/grok-bot-update.last\"; sleep 300; done' \\",
+            '        "$(command -v agnes)" >/dev/null 2>&1 </dev/null &',
+            "",
+            "To check it later: `kill -0 \"$(cat ~/.agnes/grok-bot-update.pid)\" && echo running` and",
+            "`cat ~/.agnes/grok-bot-update.last`, whose time is at most about 6 minutes old while the",
+            "loop runs. To stop it: `kill \"$(cat ~/.agnes/grok-bot-update.pid)\"`. The loop ends when the",
+            "computer is recreated; pasting the person's prompt again starts it.",
             "",
             "## Verify the connection",
             "",
@@ -1012,7 +1019,7 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "- `agnes: command not found` right after install → PATH, see Step 1.",
             "- Setup code rejected and no stored credential → the person copies a",
             f"  fresh prompt from {server_url}/home.",
-            "- `crontab: command not found` → no scheduled update; `agnes update` still works when run by hand.",
+            "- The 5-minute loop is gone after the computer is recreated → repeat Step 4.",
         ]
     )
 
@@ -1099,7 +1106,7 @@ def render_llms_txt(
             "\n## When it is done\n\n"
             "A finished run has a stored token (`agnes auth whoami` names the person), a\n"
             "`grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
-            "and a cron entry listed by `crontab -l`. A new conversation shows the skills.\n"
+            "and a running update loop (`~/.agnes/grok-bot-update.pid`). A new conversation shows the skills.\n"
         )
 
     return preamble + body + agent_notes + confirm

@@ -17,7 +17,7 @@ that folder with the skills you are allowed to use, and keeps them current.
 The Bot installs the `agnes` command-line tool on its own computer, signs in with the
 one-time code in the prompt (there is no token for you to create or paste), creates the
 workspace folder, downloads the data you are allowed to see and your skills, and adds a
-schedule that updates them every 5 minutes. It asks before using a folder that already
+background loop that updates them every 5 minutes. It asks before using a folder that already
 holds files. Start a new conversation afterwards: a Bot reads its skills when a
 conversation starts, so a skill added in the middle of one shows up in the next.
 
@@ -31,11 +31,13 @@ plugin name is added to the second folder name.
 
 ## Keep it current
 
-The schedule from the setup runs `agnes update --quiet` every 5 minutes, so new and
-changed skills reach the Bot without anything from you. Ask the Bot to run
-`crontab -l` to see the entry, or `agnes update` to refresh at once. If the Bot's
-computer is recreated, paste the Home prompt again: every step is safe to repeat and the
-stored sign-in is reused.
+A Bot computer has no `cron`, so the setup starts a small background loop that runs
+`agnes update --quiet` every 5 minutes. It prints nothing, does not touch your
+conversations and costs no usage, because it is a plain process, not a Bot task. Ask the
+Bot to run `cat ~/.agnes/grok-bot-update.last`: the time is at most about 6 minutes old
+while the loop runs. To refresh at once, ask it to run `agnes update`. The loop ends when
+the Bot's computer is recreated; paste the Home prompt again and it starts again, as
+every step is safe to repeat and the stored sign-in is reused.
 
 ## Set it up by hand
 
@@ -55,7 +57,7 @@ agnes update
   a Bot, even when it runs commands there.
 - Session sync is not part of this setup: {{ brand }} does not upload a Grok Bot's conversations.
 - Only the default CLI profile is synced; a named profile leaves the Bot's skill folder alone.
-- The schedule needs `cron` on the Bot's computer. Without it, run `agnes update` yourself or ask the Bot to.
+- The update loop runs while the Bot's computer runs. If it stops, paste the Home prompt again.
 - The Bot has to reach {{ brand }} from its computer. On a private instance, ask
   your administrator how a Grok Bot reaches it.
 - A skill that calls a service on a private network works only where that

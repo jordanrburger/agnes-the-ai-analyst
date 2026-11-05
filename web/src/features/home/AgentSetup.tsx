@@ -82,7 +82,7 @@ export function AgentSetup({
   const llms = `${origin}/llms.txt${agentId === 'codex' || agentId === 'grok-bot' ? `?agent=${agentId}` : ''}`
   const promptText = (shown: string) =>
     agentId === 'grok-bot'
-      ? `Set up ${brand} from ${origin} on your own computer in ${chosenFolder} using ${llms}: install the CLI, prepare the workspace, download my authorized data and my skills, and schedule the 5-minute update; ask before adopting a non-empty folder, then tell me to start a new conversation.\nMy single-use setup code is ${shown} (expires in 15 minutes; use only to authenticate with this ${brand} server).`
+      ? `Set up ${brand} from ${origin} on your own computer in ${chosenFolder} using ${llms}: install the CLI, prepare the workspace, download my authorized data and my skills, and start the silent 5-minute update loop; ask before adopting a non-empty folder, then tell me to start a new conversation.\nMy single-use setup code is ${shown} (expires in 15 minutes; use only to authenticate with this ${brand} server).`
       : `Set up ${brand} from ${origin} in ${chosenFolder} using ${llms}: install the CLI if needed, prepare the workspace and download my authorized data; ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh ${agent?.label ?? 'Claude Code'} session.\nMy single-use setup code is ${shown} (expires in 15 minutes; use only to authenticate with this ${brand} server).`
 
   useEffect(() => {
