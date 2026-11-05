@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { EditorApi, PageItem } from './api'
 import { PageNavigator } from './PageNavigator'
+import { allowedParents } from './pageTree'
 import type { SwitchResult } from './pages'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -138,5 +139,46 @@ describe('the page navigator', () => {
   it('offers no move action while the page tree is off', () => {
     mount()
     expect(screen.queryByRole('button', { name: /^Move / })).toBeNull()
+  })
+
+  it('refreshes the page list before it shows why a move failed', async () => {
+    const tree: PageItem[] = [
+      ...pages.slice(0, 1),
+      {
+        id: 'c1',
+        artifact_id: 'a1',
+        title: 'Enterprise',
+        position: 0,
+        source_type: 'markdown',
+        head_version: 1,
+        parent_page_id: 'p1',
+      },
+    ]
+    const movePage = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+    const { refreshPages } = mount({ pages: tree, treeEnabled: true, movePage })
+    await userEvent.click(screen.getByRole('button', { name: 'Move Enterprise' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Move page' }))
+    await waitFor(() => expect(refreshPages).toHaveBeenCalledTimes(1))
+    expect(movePage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('parents that fit the depth limit', () => {
+  const chain = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `n${index}`,
+      title: `N${index}`,
+      head_version: 1,
+      parent_page_id: index ? `n${index - 1}` : null,
+    }))
+
+  it('drops a parent whose subtree would pass the limit and the page own descendants', () => {
+    const rows = chain(11)
+    expect(allowedParents(rows, null).map((row) => row.id)).not.toContain('n10')
+    expect(allowedParents(rows, null).map((row) => row.id)).toContain('n9')
+    const moved = allowedParents([...rows, { id: 'x', title: 'X', head_version: 1 }], 'x')
+    expect(moved.map((row) => row.id)).not.toContain('n10')
+    const lone = allowedParents(chain(3), 'n1').map((row) => row.id)
+    expect(lone).toEqual(['n0'])
   })
 })

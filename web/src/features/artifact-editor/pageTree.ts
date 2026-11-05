@@ -52,3 +52,35 @@ export function positionItems(siblings: readonly TreeRow[]): { value: string; la
     ...siblings.map((row, index) => ({ value: String(index + 1), label: `After ${row.title}` })),
   ]
 }
+
+export const MAX_TREE_DEPTH = 11
+
+export function subtreeHeight(rows: readonly TreeRow[], id: string): number {
+  let best = 0
+  let level = [id]
+  const seen = new Set([id])
+  while (level.length) {
+    const next = rows.filter(
+      (row) => row.parent_page_id && level.includes(row.parent_page_id) && !seen.has(row.id),
+    )
+    next.forEach((row) => seen.add(row.id))
+    level = next.map((row) => row.id)
+    if (level.length) best += 1
+  }
+  return best
+}
+
+export function allowedParents<T extends TreeRow & { head_version?: number | null }>(
+  rows: readonly T[],
+  movedId: string | null,
+): T[] {
+  const blocked = movedId ? descendantIds(rows, movedId) : new Set<string>()
+  const height = movedId ? subtreeHeight(rows, movedId) : 0
+  const depths = pageDepths(rows)
+  return rows.filter(
+    (row) =>
+      !blocked.has(row.id) &&
+      row.head_version != null &&
+      (depths.get(row.id) ?? 0) + 1 + height + 1 <= MAX_TREE_DEPTH,
+  )
+}

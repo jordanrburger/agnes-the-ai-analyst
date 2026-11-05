@@ -2,9 +2,8 @@ import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useId, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { readableError, type EditorApi, type PageItem } from './api'
-import { descendantIds, positionItems, siblingsOf } from './pageTree'
-
-const TOP = 'top'
+import { ParentSelect, TOP_LEVEL } from './ParentSelect'
+import { positionItems, siblingsOf } from './pageTree'
 
 export function MovePageDialog({
   api,
@@ -21,39 +20,58 @@ export function MovePageDialog({
   onDone: () => Promise<unknown>
   onCancel: () => void
 }) {
-  const parentId = useId()
   const positionId = useId()
-  const [parent, setParent] = useState(page.parent_page_id ?? TOP)
+  const [parent, setParent] = useState(page.parent_page_id ?? TOP_LEVEL)
   const [position, setPosition] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const blocked = descendantIds(pages, page.id)
-  const parents = pages.filter((row) => !blocked.has(row.id) && row.head_version != null)
-  const siblings = siblingsOf(pages, parent === TOP ? null : parent, page.id)
+  const [moved, setMoved] = useState(false)
+  const siblings = siblingsOf(pages, parent === TOP_LEVEL ? null : parent, page.id)
   const items = positionItems(siblings)
-  const sameParent = (page.parent_page_id ?? TOP) === parent
+  const sameParent = (page.parent_page_id ?? TOP_LEVEL) === parent
   const startIndex = pages
     .filter((row) => (row.parent_page_id ?? null) === (page.parent_page_id ?? null))
     .findIndex((row) => row.id === page.id)
   const chosen = position ?? String(sameParent ? Math.max(0, startIndex) : siblings.length)
 
+  const refresh = async () => {
+    setPending(true)
+    try {
+      await onDone()
+    } catch {
+      setProblem('The page list did not refresh. Try again to see the current order.')
+      setPending(false)
+      return false
+    }
+    setPending(false)
+    return true
+  }
+
   const move = async () => {
     if (pending) return
+    if (moved) {
+      if (await refresh()) onCancel()
+      return
+    }
     setPending(true)
     setProblem(null)
     try {
       await api.movePage(artifactId, page.id, {
-        parent_page_id: parent === TOP ? null : parent,
+        parent_page_id: parent === TOP_LEVEL ? null : parent,
         position: Number(chosen),
       })
     } catch (error) {
-      setProblem(readableError(error, 'The page was not moved.'))
-      setPending(false)
+      const message = readableError(error, 'The page was not moved.')
+      const refreshed = await refresh()
+      setProblem(
+        refreshed
+          ? message
+          : `${message} The page list could not be refreshed, so check it before trying again.`,
+      )
       return
     }
-    await onDone().catch(() => undefined)
-    setPending(false)
-    onCancel()
+    setMoved(true)
+    if (await refresh()) onCancel()
   }
 
   return (
@@ -62,42 +80,34 @@ export function MovePageDialog({
       title={`Move ${page.title}`}
       body="Choose the page it sits under and where it goes among that page's subpages."
       error={problem ?? undefined}
-      initialFocusId={parentId}
       onDismiss={() => !pending && onCancel()}
       actions={
         <>
           <Button type="button" variant="invisible" disabled={pending} onClick={onCancel}>
-            Cancel
+            {moved ? 'Close' : 'Cancel'}
           </Button>
           <Button type="button" variant="primary" disabled={pending} onClick={() => void move()}>
-            {pending ? 'Moving…' : 'Move page'}
+            {pending ? 'Moving…' : moved ? 'Refresh the list' : 'Move page'}
           </Button>
         </>
       }
     >
-      <FormGroup>
-        <Label htmlFor={parentId}>Under</Label>
-        <Select
-          id={parentId}
-          value={parent}
-          disabled={pending}
-          items={[
-            { value: TOP, label: 'Top level' },
-            ...parents.map((row) => ({ value: row.id, label: row.title })),
-          ]}
-          onValueChange={(value) => {
-            if (!value) return
-            setParent(value)
-            setPosition(null)
-          }}
-        />
-      </FormGroup>
+      <ParentSelect
+        pages={pages}
+        movedId={page.id}
+        value={parent}
+        disabled={pending || moved}
+        onChange={(value) => {
+          setParent(value)
+          setPosition(null)
+        }}
+      />
       <FormGroup>
         <Label htmlFor={positionId}>Position</Label>
         <Select
           id={positionId}
           value={chosen}
-          disabled={pending}
+          disabled={pending || moved}
           items={items}
           onValueChange={(value) => value && setPosition(value)}
         />

@@ -18,7 +18,8 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import { pageDepths, TREE_INDENT } from '../artifact-editor/pageTree'
+import { pageDepths } from '../artifact-editor/pageTree'
+import { TreeIndent } from '../artifact-editor/TreeIndent'
 import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
@@ -552,13 +553,7 @@ export function PagesSection({
                     row.title
                   )
                 const depth = depths?.get(row.id) ?? 0
-                return depth > 0 ? (
-                  <span style={{ display: 'block', paddingInlineStart: depth * TREE_INDENT }}>
-                    {title}
-                  </span>
-                ) : (
-                  title
-                )
+                return <TreeIndent depth={depth}>{title}</TreeIndent>
               },
             },
             {

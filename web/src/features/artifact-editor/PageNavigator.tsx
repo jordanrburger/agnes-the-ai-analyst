@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState, type ReactNode } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note, StateView } from '../../patterns'
@@ -7,7 +7,9 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { isNetworkError, type EditorApi, type PageItem } from './api'
 import { creationWarning, draftKey, liveSubpages, type SwitchResult } from './pages'
 import { MovePageDialog } from './MovePageDialog'
-import { pageDepths, TREE_INDENT } from './pageTree'
+import { ParentSelect, TOP_LEVEL } from './ParentSelect'
+import { pageDepths } from './pageTree'
+import { TreeIndent } from './TreeIndent'
 import { editChatPath } from './RefusedView'
 
 export function PageNavigator({
@@ -49,7 +51,6 @@ export function PageNavigator({
   const [moving, setMoving] = useState<PageItem | null>(null)
   const subpages = liveSubpages(pages)
   const depths = treeEnabled ? pageDepths(subpages) : null
-  const parentable = treeEnabled ? subpages.filter((page) => page.head_version != null) : []
   const shown = subpages.filter((page) => matchesAllTerms(page.title, term))
   const marked = (pageId: string | null) =>
     pageId === currentPageId || drafts?.has(draftKey(pageId)) === true
@@ -143,17 +144,14 @@ export function PageNavigator({
                 </Button>
               ) : undefined
             }
-            actionReveal="hover"
             onClick={() => currentPageId !== page.id && void open(page.id, page.title)}
           />
         )
         const depth = depths?.get(page.id) ?? 0
-        return depth > 0 ? (
-          <div key={page.id} style={{ paddingInlineStart: depth * TREE_INDENT }}>
+        return (
+          <TreeIndent key={page.id} depth={depth}>
             {row}
-          </div>
-        ) : (
-          row
+          </TreeIndent>
         )
       })}
       {subpages.length === 0 && (
@@ -241,19 +239,13 @@ export function PageNavigator({
             />
           </FormGroup>
           {treeEnabled && (
-            <FormGroup>
-              <Label htmlFor={`${titleId}-parent`}>Under</Label>
-              <Select
-                id={`${titleId}-parent`}
-                value={parentChoice || 'top'}
-                disabled={pending}
-                items={[
-                  { value: 'top', label: 'Top level' },
-                  ...parentable.map((page) => ({ value: page.id, label: page.title })),
-                ]}
-                onValueChange={(value) => setParentChoice(value && value !== 'top' ? value : '')}
-              />
-            </FormGroup>
+            <ParentSelect
+              pages={subpages}
+              movedId={null}
+              value={parentChoice || TOP_LEVEL}
+              disabled={pending}
+              onChange={(value) => setParentChoice(value === TOP_LEVEL ? '' : value)}
+            />
           )}
         </DialogShell>
       )}
