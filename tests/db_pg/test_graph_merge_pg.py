@@ -1,5 +1,3 @@
-"""Merging duplicate nodes keeps the graph's relationships and their evidence."""
-
 from __future__ import annotations
 
 import csv
@@ -515,6 +513,111 @@ def test_undo_restores_a_kept_quote_into_the_collection_its_document_is_in_now(p
     with pg_env.connect() as conn:
         corpus = conn.execute(sa.text("SELECT corpus_id FROM claims WHERE fact_id = :id"), {"id": restored}).scalar()
     assert corpus == CORPUS_B
+
+
+def test_undoing_a_separation_keeps_a_claim_added_to_the_new_node_later(pg_env, graph, merges):
+    _seed_files("cf_1", "cf_2")
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET path = '/ai/x.md' WHERE id = 'cf_1'"))
+    node = _node(graph, "service", "strategy")
+    graph.add_alias(fact_id=node, type="service", natural_key="service:ai-value-backlog")
+    moved = _claim(graph, fact_id=node, file_id="cf_1", quote="Backlog work.")
+    _claim(graph, fact_id=node, file_id="cf_2", quote="Shared sentence.")
+    separated = merges.separate(
+        node_id=node, separated_by="admin1", aliases=["service:ai-value-backlog"], file_glob="/ai/*"
+    )
+    new_id = separated["new_node_id"]
+    later = _claim(graph, fact_id=new_id, file_id="cf_2", quote="Shared sentence.")
+
+    undone = merges.undo(separated["id"], undone_by="admin1")
+
+    with pg_env.connect() as conn:
+        owners = dict(conn.execute(sa.text("SELECT id, fact_id FROM claims WHERE id = ANY(:ids)"), {"ids": [moved, later]}).all())
+    assert owners == {moved: node, later: new_id}
+    assert undone["claims_restored"] == 1
+    assert undone["claims_gone"] == 0
+    assert undone["new_node_removed"] is False
+
+
+def _attrs(pg_env, claim_id: str) -> dict:
+    with pg_env.connect() as conn:
+        return conn.execute(sa.text("SELECT attrs FROM claims WHERE id = :id"), {"id": claim_id}).scalar()
+
+
+def _attr_claim(graph, *, attrs: dict, fact_id=None, edge_id=None) -> str:
+    return graph.add_claim(
+        fact_id=fact_id,
+        edge_id=edge_id,
+        corpus_file_id="cf_1",
+        corpus_id=CORPUS_A,
+        file_sha256="sha1",
+        quote="Shared sentence.",
+        attrs=attrs,
+    )
+
+
+def test_a_collapsed_edge_keeps_the_attributes_only_the_merged_claim_carried(pg_env, graph, merges):
+    _seed_files("cf_1")
+    canonical = _node(graph, "client", "northwind-trading")
+    merged = _node(graph, "client", "northwind-trading-co")
+    partner = _node(graph, "engagement", "harbor-review")
+    survivor = graph.create_edge(src=canonical, type="sponsored_by", dst=partner)
+    loser = graph.create_edge(src=merged, type="sponsored_by", dst=partner)
+    kept = _attr_claim(graph, edge_id=survivor, attrs={"role": "buyer"})
+    _attr_claim(graph, edge_id=loser, attrs={"amount": 100})
+
+    snapshot = merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin1")
+
+    assert _attrs(pg_env, kept) == {"role": "buyer", "amount": 100}
+    assert snapshot["counts"]["claim_attrs_added"] == 1
+
+    merges.undo(snapshot["merge_id"], undone_by="admin1")
+
+    assert _attrs(pg_env, kept) == {"role": "buyer"}
+    with pg_env.connect() as conn:
+        restored = conn.execute(
+            sa.text("SELECT c.attrs FROM claims c JOIN edges e ON e.id = c.edge_id WHERE e.src <> :canonical"),
+            {"canonical": canonical},
+        ).scalar()
+    assert restored == {"amount": 100}
+
+
+def test_a_merged_node_keeps_the_attributes_only_its_claim_carried(pg_env, graph, merges):
+    _seed_files("cf_1")
+    canonical = _node(graph, "client", "northwind-trading")
+    merged = _node(graph, "client", "northwind-trading-co")
+    kept = _attr_claim(graph, fact_id=canonical, attrs={"region": "north"})
+    _attr_claim(graph, fact_id=merged, attrs={"revenue": "5M"})
+
+    merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin1")
+
+    assert _attrs(pg_env, kept) == {"region": "north", "revenue": "5M"}
+
+
+def test_a_different_value_for_one_attribute_refuses_unless_the_plan_keeps_the_canonicals(pg_env, graph, merges):
+    _seed_files("cf_1")
+    canonical = _node(graph, "client", "northwind-trading")
+    merged = _node(graph, "client", "northwind-trading-co")
+    kept = _attr_claim(graph, fact_id=canonical, attrs={"revenue": "5M"})
+    _attr_claim(graph, fact_id=merged, attrs={"revenue": "7M"})
+    entry = {"canonical_id": canonical, "merged_id": merged}
+
+    refused = merges.apply_merges([entry], applied_by="admin1", dry_run=False)
+    assert refused["results"][0]["reason"] == "claim_attrs_conflict"
+    assert refused["results"][0]["attr_keys"] == ["revenue"]
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM nodes WHERE id = :id"), {"id": merged}).scalar() == 1
+
+    applied = merges.apply_merges(
+        [{**entry, "keep_canonical_attr_values": True}], applied_by="admin1", dry_run=False
+    )
+    assert applied["results"][0]["counts"]["claim_attr_values_dropped"] == 1
+    assert _attrs(pg_env, kept) == {"revenue": "5M"}
+
+    restored = merges.undo(applied["results"][0]["merge_id"], undone_by="admin1")["restored_node_id"]
+    with pg_env.connect() as conn:
+        value = conn.execute(sa.text("SELECT attrs FROM claims WHERE fact_id = :id"), {"id": restored}).scalar()
+    assert value == {"revenue": "7M"}
 
 
 def test_separate_moves_chosen_evidence_reports_edge_claims_and_undoes(pg_env, graph, merges):

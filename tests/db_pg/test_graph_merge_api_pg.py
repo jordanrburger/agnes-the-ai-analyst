@@ -1,5 +1,3 @@
-"""The admin routes over Knowledge Graph merges: gated, refused while extraction runs, undoable."""
-
 from __future__ import annotations
 
 from unittest.mock import patch

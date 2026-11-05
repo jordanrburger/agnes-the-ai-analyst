@@ -1,5 +1,3 @@
-"""Merging duplicate Knowledge Graph Nodes, undoing it, and separating fused ones."""
-
 from __future__ import annotations
 
 import fnmatch
@@ -14,7 +12,6 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.facts.merge_plan import evidence_collections
 from src.repositories.graph_pg import (
-    GraphPgRepository,
     SubjectNotFound,
     _clear_all_corpus_graph_versions,
     _decode_jsonb,
@@ -121,16 +118,61 @@ def _restore_correction(conn: Connection, subject_id: str, correction: dict[str,
     )
 
 
-def _take_duplicate_claims(conn: Connection, column: str, from_id: str, to_id: str) -> list[dict[str, Any]]:
+def _absorb_claim_attrs(
+    conn: Connection, column: str, from_id: str, to_id: str, *, keep_canonical_attr_values: bool
+) -> tuple[list[dict[str, Any]], int]:
+    pairs = (
+        conn.execute(
+            sa.text(
+                "SELECT m.attrs AS theirs, s.id AS survivor, s.attrs AS ours FROM claims m "
+                f"JOIN claims s ON s.{column} = :dst AND s.corpus_file_id = m.corpus_file_id "
+                "AND s.quote_hash = m.quote_hash AND COALESCE(s.audience, '') = COALESCE(m.audience, '') "
+                f"WHERE m.{column} = :src"
+            ),
+            {"src": from_id, "dst": to_id},
+        )
+        .mappings()
+        .all()
+    )
+    additions: list[dict[str, Any]] = []
+    dropped = 0
+    conflicts: set[str] = set()
+    for pair in pairs:
+        theirs = _decode_jsonb(pair["theirs"]) or {}
+        ours = _decode_jsonb(pair["ours"]) or {}
+        differing = {key for key, value in theirs.items() if key in ours and ours[key] != value}
+        conflicts |= differing
+        dropped += len(differing)
+        added = {key: value for key, value in theirs.items() if key not in ours}
+        if added:
+            conn.execute(
+                sa.text("UPDATE claims SET attrs = attrs || CAST(:added AS JSONB) WHERE id = :id"),
+                {"added": json.dumps(added), "id": pair["survivor"]},
+            )
+            additions.append({"claim_id": pair["survivor"], "keys": sorted(added)})
+    if conflicts and not keep_canonical_attr_values:
+        raise MergeRefused(
+            "claim_attrs_conflict",
+            f"The same quote gives different values for {sorted(conflicts)} on {from_id} and {to_id}. Set "
+            "keep_canonical_attr_values to keep the canonical's values; the others come back on undo.",
+            attr_keys=sorted(conflicts),
+        )
+    return additions, dropped
+
+
+def _take_duplicate_claims(
+    conn: Connection, column: str, from_id: str, to_id: str, *, only_ids: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
     rows = (
         conn.execute(
             sa.text(
                 f"SELECT m.id, {_CLAIM_COLUMNS} FROM claims m WHERE m.{column} = :src AND EXISTS ("
                 f"  SELECT 1 FROM claims c WHERE c.{column} = :dst "
                 "    AND c.corpus_file_id = m.corpus_file_id AND c.quote_hash = m.quote_hash "
-                "    AND COALESCE(c.audience, '') = COALESCE(m.audience, ''))"
+                "    AND COALESCE(c.audience, '') = COALESCE(m.audience, '')) "
+                "AND (CAST(:only_ids AS TEXT[]) IS NULL OR m.id = ANY(CAST(:only_ids AS TEXT[])))"
             ),
-            {"src": from_id, "dst": to_id},
+            {"src": from_id, "dst": to_id, "only_ids": None if only_ids is None else list(only_ids)},
         )
         .mappings()
         .all()
@@ -328,9 +370,6 @@ class GraphMergePgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _graph(self) -> GraphPgRepository:
-        return GraphPgRepository(self._engine)
-
     def _merge_in(
         self,
         conn: Connection,
@@ -340,6 +379,7 @@ class GraphMergePgRepository:
         merged_by: str,
         allow_disjoint: bool,
         drop_internal_edges: bool,
+        keep_canonical_attr_values: bool = False,
     ) -> dict[str, Any]:
         if canonical_id == merged_id:
             raise MergeRefused("same_node", f"Node {canonical_id} cannot be merged into itself.")
@@ -402,6 +442,9 @@ class GraphMergePgRepository:
             .scalars()
             .all()
         )
+        attr_additions, attr_values_dropped = _absorb_claim_attrs(
+            conn, "fact_id", merged_id, canonical_id, keep_canonical_attr_values=keep_canonical_attr_values
+        )
         duplicate_claims = _take_duplicate_claims(conn, "fact_id", merged_id, canonical_id)
         claim_ids = _move_claims(conn, "fact_id", merged_id, canonical_id)
 
@@ -423,6 +466,15 @@ class GraphMergePgRepository:
 
         edges_collapsed = []
         for move in moves.collapse:
+            edge_additions, edge_dropped = _absorb_claim_attrs(
+                conn,
+                "edge_id",
+                move.row["id"],
+                move.survivor_id,
+                keep_canonical_attr_values=keep_canonical_attr_values,
+            )
+            attr_additions.extend(edge_additions)
+            attr_values_dropped += edge_dropped
             duplicates = _take_duplicate_claims(conn, "edge_id", move.row["id"], move.survivor_id)
             moved = _move_claims(conn, "edge_id", move.row["id"], move.survivor_id)
             if move.correction:
@@ -476,6 +528,7 @@ class GraphMergePgRepository:
             "edges_repointed": [m.row for m in moves.repoint],
             "edges_collapsed": edges_collapsed,
             "edges_dropped": edges_dropped,
+            "attr_additions": attr_additions,
             "merged_correction": merged_correction,
             "canonical_natural_keys": canonical_keys_before,
             "corrections_touched": bool(
@@ -493,6 +546,8 @@ class GraphMergePgRepository:
             "proposals_dropped": sum(1 for e in edges_dropped if e["type"] == PROPOSAL_EDGE_TYPE),
             "internal_edges_dropped": sum(1 for e in edges_dropped if e["type"] != PROPOSAL_EDGE_TYPE),
             "internal_edge_claims_dropped": sum(len(e["claims"]) for e in edges_dropped),
+            "claim_attrs_added": sum(len(a["keys"]) for a in attr_additions),
+            "claim_attr_values_dropped": attr_values_dropped,
             "disjoint_evidence": disjoint,
             "evidence_unknown": evidence_unknown,
         }
@@ -611,7 +666,9 @@ class GraphMergePgRepository:
             return 0
         corpus_ids = sorted({c for r in rows for c in (_decode_jsonb(r["corpus_ids"]) or [])})
         if corpus_ids:
-            self._graph().rebuild_collection_stats(corpus_ids=corpus_ids)
+            from src.repositories import graph_repo
+
+            graph_repo().rebuild_collection_stats(corpus_ids=corpus_ids)
         self._mark_stats_rebuilt([r["id"] for r in rows])
         return len(corpus_ids)
 
@@ -633,6 +690,7 @@ class GraphMergePgRepository:
         merged_by: str,
         allow_disjoint: bool = True,
         drop_internal_edges: bool = False,
+        keep_canonical_attr_values: bool = False,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             snapshot = self._merge_in(
@@ -642,6 +700,7 @@ class GraphMergePgRepository:
                 merged_by=merged_by,
                 allow_disjoint=allow_disjoint,
                 drop_internal_edges=drop_internal_edges,
+                keep_canonical_attr_values=keep_canonical_attr_values,
             )
         self.rebuild_pending_stats()
         self._after_merge_committed(snapshot, merged_by)
@@ -670,6 +729,7 @@ class GraphMergePgRepository:
             merged_by=applied_by,
             allow_disjoint=bool(entry.get("allow_disjoint")),
             drop_internal_edges=bool(entry.get("drop_internal_edges")),
+            keep_canonical_attr_values=bool(entry.get("keep_canonical_attr_values")),
         )
         return {
             **result,
@@ -901,6 +961,11 @@ class GraphMergePgRepository:
             .scalars()
             .all()
         )
+        for addition in snapshot.get("attr_additions", []):
+            conn.execute(
+                sa.text("UPDATE claims SET attrs = attrs - CAST(:keys AS TEXT[]) WHERE id = :id"),
+                {"keys": addition["keys"], "id": addition["claim_id"]},
+            )
         recreated = sum(
             _restore_claim(conn, fact_id=new_id, edge_id=None, claim=claim)
             for claim in snapshot.get("duplicate_claims", [])
@@ -1195,7 +1260,9 @@ class GraphMergePgRepository:
             .scalars()
             .all()
         )
-        duplicates = _take_duplicate_claims(conn, "fact_id", new_id, node_id)
+        duplicates = _take_duplicate_claims(
+            conn, "fact_id", new_id, node_id, only_ids=snapshot.get("claim_ids") or []
+        )
         moved = (
             conn.execute(
                 sa.text("UPDATE claims SET fact_id = :node WHERE fact_id = :new AND id = ANY(:ids) RETURNING id"),

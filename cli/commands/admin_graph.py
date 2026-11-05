@@ -160,6 +160,7 @@ def _flatten_plan(plan: dict) -> List[dict]:
             "merged_id": merged["id"],
             "allow_disjoint": bool(merged.get("allow_disjoint")),
             "drop_internal_edges": bool(merged.get("drop_internal_edges")),
+            "keep_canonical_attr_values": bool(merged.get("keep_canonical_attr_values")),
         }
         for entry in plan.get("merges", [])
         for merged in entry.get("merged", [])

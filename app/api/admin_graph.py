@@ -236,6 +236,7 @@ class MergeEntry(BaseModel):
     merged_id: str
     allow_disjoint: bool = False
     drop_internal_edges: bool = False
+    keep_canonical_attr_values: bool = False
 
 
 class MergeApplyRequest(BaseModel):
@@ -270,6 +271,8 @@ class MergeCounts(BaseModel):
     proposals_dropped: Optional[int] = None
     internal_edges_dropped: Optional[int] = None
     internal_edge_claims_dropped: Optional[int] = None
+    claim_attrs_added: Optional[int] = None
+    claim_attr_values_dropped: Optional[int] = None
     disjoint_evidence: Optional[bool] = None
     evidence_unknown: Optional[bool] = None
     edge_claims_left: Optional[int] = None
@@ -284,6 +287,7 @@ class MergeResultRow(BaseModel):
     reason: Optional[str] = None
     message: Optional[str] = None
     edge_types: Optional[List[str]] = None
+    attr_keys: Optional[List[str]] = None
     canonical_verdict: Optional[str] = None
     merged_verdict: Optional[str] = None
     edge_id: Optional[str] = None
@@ -359,7 +363,9 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
     Safe to stop and re-run: a merge already applied is skipped. A merge is
     refused when the Nodes differ in type, their evidence sits in disjoint
     collections without `allow_disjoint`, they carry different corrections, or
-    a relationship links them without `drop_internal_edges`. `dry_run` runs the
+    a relationship links them without `drop_internal_edges`, or the same quote
+    gives them different values for an attribute without
+    `keep_canonical_attr_values`. `dry_run` runs the
     same checks and returns the same per-merge counts, then writes nothing.
     A real run answers `409` while a facts-extraction pass or submitted batch
     is in flight, and checks again before each merge: extraction starting

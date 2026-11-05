@@ -6341,16 +6341,16 @@ class GraphPgRepository:
     # ------------------------------------------------------------------
 
     def merge_nodes(self, *, canonical_id: str, merged_id: str, merged_by: str) -> Dict[str, Any]:
-        from src.repositories.graph_merge_pg import GraphMergePgRepository
+        from src.repositories import graph_merge_repo
 
-        return GraphMergePgRepository(self._engine).merge_nodes(
+        return graph_merge_repo().merge_nodes(
             canonical_id=canonical_id, merged_id=merged_id, merged_by=merged_by
         )
 
     def split_node(self, *, canonical_id: str, snapshot: Dict[str, Any], split_by: str) -> str:
-        from src.repositories.graph_merge_pg import GraphMergePgRepository
+        from src.repositories import graph_merge_repo
 
-        return GraphMergePgRepository(self._engine).split_node(
+        return graph_merge_repo().split_node(
             canonical_id=canonical_id, snapshot=snapshot, split_by=split_by
         )
 

@@ -1,5 +1,3 @@
-"""Build a reviewable list of duplicate Node merges from strict name matches."""
-
 from __future__ import annotations
 
 import csv
@@ -195,6 +193,7 @@ def _plan_entry(
                 "evidence_unknown": unknown,
                 "allow_disjoint": False,
                 "drop_internal_edges": False,
+                "keep_canonical_attr_values": False,
             }
         )
     entry = {

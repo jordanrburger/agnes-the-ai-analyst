@@ -7966,7 +7966,8 @@ from different permission groups.
 
 `POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
 transaction. Body: `{"merges": [{"canonical_id", "merged_id",
-"allow_disjoint": false, "drop_internal_edges": false}], "dry_run": false}`.
+"allow_disjoint": false, "drop_internal_edges": false,
+"keep_canonical_attr_values": false}], "dry_run": false}`.
 Response: `{"dry_run", "results": [{"canonical_id", "merged_id", "status":
 "merged" | "skipped" | "refused", "counts" | "reason", "message"}], "totals",
 "extraction_in_flight", "stopped_by", "not_attempted"}`. A merge moves aliases, claims and edges to the
@@ -7974,8 +7975,13 @@ canonical Node. An edge the canonical already has collapses into it and keeps
 both sets of claims. A `possible_duplicate_of` edge between the two Nodes is
 dropped. Any other edge between them refuses the merge (`edge_between_nodes`)
 unless `drop_internal_edges` is set, because a relationship between two Nodes
-suggests they are different Entities. Other refusals: `disjoint_evidence`,
-`corrections_differ`, `edge_corrections_differ`, `type_mismatch`,
+suggests they are different Entities. When both Nodes or Edges hold the same
+quote from the same document, one Claim stays and keeps the other's Attributes.
+If the two give different values for an Attribute the merge is refused
+(`claim_attrs_conflict`) unless `keep_canonical_attr_values` is set; the other
+value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
+back on undo. Other refusals: `disjoint_evidence`,
+`corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
 `node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
 facts-extraction pass or submitted batch is in flight; a dry run reports that
 in `extraction_in_flight` and still returns its counts. A real run checks again

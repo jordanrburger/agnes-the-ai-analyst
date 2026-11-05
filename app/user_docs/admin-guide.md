@@ -870,7 +870,10 @@ relationships stay on the original, and the command reports how many.
 
 Two entities linked by a relationship are refused, since that suggests they are
 different things; so are entities with different admin corrections, because a
-merge would change what the correction covers.
+merge would change what the correction covers. If the same quote gives the two
+entities different values for one attribute, the merge is also refused until you
+set `keep_canonical_attr_values` to `true` on it; the other value comes back on
+undo.
 
 ## SharePoint
 

@@ -3041,7 +3041,9 @@ export interface paths {
          *     Safe to stop and re-run: a merge already applied is skipped. A merge is
          *     refused when the Nodes differ in type, their evidence sits in disjoint
          *     collections without `allow_disjoint`, they carry different corrections, or
-         *     a relationship links them without `drop_internal_edges`. `dry_run` runs the
+         *     a relationship links them without `drop_internal_edges`, or the same quote
+         *     gives them different values for an attribute without
+         *     `keep_canonical_attr_values`. `dry_run` runs the
          *     same checks and returns the same per-merge counts, then writes nothing.
          *     A real run answers `409` while a facts-extraction pass or submitted batch
          *     is in flight, and checks again before each merge: extraction starting
@@ -62894,6 +62896,10 @@ export interface components {
              * @default 0
              */
             aliases_moved: number;
+            /** Claim Attr Values Dropped */
+            claim_attr_values_dropped?: number | null;
+            /** Claim Attrs Added */
+            claim_attrs_added?: number | null;
             /** Claims Already On Canonical */
             claims_already_on_canonical?: number | null;
             /**
@@ -62936,6 +62942,11 @@ export interface components {
              * @default false
              */
             drop_internal_edges: boolean;
+            /**
+             * Keep Canonical Attr Values
+             * @default false
+             */
+            keep_canonical_attr_values: boolean;
             /** Merged Id */
             merged_id: string;
         };
@@ -62981,6 +62992,8 @@ export interface components {
         };
         /** MergeResultRow */
         MergeResultRow: {
+            /** Attr Keys */
+            attr_keys?: string[] | null;
             /** Canonical Id */
             canonical_id: string;
             /** Canonical Verdict */
