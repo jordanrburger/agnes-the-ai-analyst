@@ -36,7 +36,6 @@ import logging
 import re
 import threading
 import unicodedata
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -64,6 +63,7 @@ from src.collection_sources import collection_source, collection_sources, connec
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.ingest.tabular import file_id_suffix
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
     corpus_chunks_repo,
@@ -767,20 +767,17 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
     from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
 
     extracts_dir = _get_data_dir() / "extracts"
-    source_names = {source_name}
-    for table_id in table_ids:
-        source_names.update(p.parent.parent.name for p in extracts_dir.glob(f"collection_*/data/{table_id}.parquet"))
+    parquets = [p for table_id in table_ids for p in extracts_dir.glob(f"collection_*/data/{table_id}.parquet")]
+    source_names = {source_name} | {p.parent.parent.name for p in parquets}
 
     with rebuild_mutex():
-        for name in source_names:
-            for table_id in table_ids:
-                parquet = extracts_dir / name / "data" / f"{table_id}.parquet"
-                if parquet.exists():
-                    try:
-                        parquet.unlink()
-                    except OSError as exc:
-                        logger.warning("could not remove parquet %s: %s", parquet, exc)
+        for parquet in parquets:
+            try:
+                parquet.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not remove parquet %s: %s", parquet, exc)
 
+        for name in source_names:
             ext_db = extracts_dir / name / "extract.duckdb"
             if ext_db.exists():
                 try:
@@ -846,19 +843,26 @@ def _relabel_moved_tables(table_ids: list[str], source_id: str, target_id: str) 
         target = corpora.get(target_id) or {}
         old_labels = (collection_label(str(source.get("name") or ""), source_id), source_id)
         label = collection_label(str(target.get("name") or ""), target_id)
-        repo = table_registry_repo()
-        for row in repo.get_many(table_ids):
-            renamed = renamed_upload_description(row.get("description") or "", old_labels, label)
-            if renamed is not None:
-                repo.set_description(row["id"], renamed)
+        _relabel_descriptions(table_registry_repo().get_many(table_ids), old_labels, label)
     except Exception as exc:
         logger.warning("move_file: could not relabel derived tables %s: %s", table_ids, exc)
     for table_id in table_ids:
         invalidate_for_table(table_id)
 
 
+def _relabel_descriptions(rows: list[dict], old_labels: tuple[str, str], label: str) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    repo = table_registry_repo()
+    for row in rows:
+        renamed = renamed_upload_description(row.get("description") or "", old_labels, label)
+        if renamed is not None:
+            repo.set_description(row["id"], renamed)
+            invalidate_for_table(row["id"])
+
+
 def _derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
-    fid_suffix = file_id.replace("cf_", "")[:8]
+    fid_suffix = file_id_suffix(file_id)
     if not fid_suffix:
         return []
     return [
@@ -881,18 +885,14 @@ def _policied_derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
 
 
 def _rename_upload_descriptions(corpus_id: str, old_name: str, new_name: str) -> None:
-    from app.api.v2_catalog import invalidate_for_table
 
     old_labels = (collection_label(old_name, corpus_id), corpus_id)
     label = collection_label(new_name, corpus_id)
-    repo = table_registry_repo()
-    for r in repo.list_by_source("collection"):
-        if r.get("bucket") != corpus_id:
-            continue
-        renamed = renamed_upload_description(r.get("description") or "", old_labels, label)
-        if renamed is not None:
-            repo.set_description(r["id"], renamed)
-            invalidate_for_table(r["id"])
+    _relabel_descriptions(
+        [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id],
+        old_labels,
+        label,
+    )
 
 
 def _refuse_reingest_of_policied_file(corpus_id: str, file_id: str) -> None:
@@ -2291,7 +2291,7 @@ class MoveFileBody(BaseModel):
     target_collection_id: str = Field(min_length=1)
 
 
-def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str, table_ids: Sequence[str]) -> None:
+def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str, table_ids: list[str]) -> None:
     """Put a file's chunks (and claims) back under ``source_corpus_id``.
 
     Compensation for a move whose final file-row write failed after the
@@ -2338,12 +2338,12 @@ def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id:
             e,
         )
     try:
-        table_registry_repo().reassign_collection_tables(list(table_ids), attempted_corpus_id, source_corpus_id)
+        table_registry_repo().reassign_collection_tables(table_ids, attempted_corpus_id, source_corpus_id)
     except Exception as e:
         logger.error(
             "move_file: INCONSISTENT — derived tables %s of file_id=%s may still be under %s while the file row is "
             "in %s (restore failed: %s)",
-            list(table_ids),
+            table_ids,
             file_id,
             attempted_corpus_id,
             source_corpus_id,

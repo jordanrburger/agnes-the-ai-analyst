@@ -358,9 +358,7 @@ class TableRegistryPgRepository:
                 ).bindparams(sa.bindparam("keep_ids", expanding=True))
                 params = {"keep_ids": keep_ids}
             else:
-                select = sa.text(
-                    "SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')"
-                )
+                select = sa.text("SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')")
                 delete = sa.text(
                     """DELETE FROM table_registry
                         WHERE source_type = 'internal' AND id NOT IN ('')
@@ -412,7 +410,8 @@ class TableRegistryPgRepository:
                 ),
                 {"to_corpus": to_corpus_id, "from_corpus": from_corpus_id, "ids": list(table_ids)},
             ).fetchall()
-        _invalidate_remote_attach_cache()
+        if rows:
+            _invalidate_remote_attach_cache()
         return [r[0] for r in rows]
 
     def set_description(self, table_id: str, description: str) -> None:
