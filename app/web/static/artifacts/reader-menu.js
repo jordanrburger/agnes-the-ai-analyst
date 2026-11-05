@@ -322,6 +322,40 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 }
 html.agnes-presenting .pubspace-return { display: none; }
+
+.pubchip {
+  position: fixed;
+  z-index: 2147483101;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: .35rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--pubmenu-accent, #1442e0);
+  background: var(--pubmenu-accent, #1442e0);
+  color: var(--pubmenu-on-accent, #ffffff);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+}
+.pubchip[hidden] { display: none; }
+.pubchip:hover { opacity: .9; }
+.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+html.agnes-presenting .pubchip { display: none; }
+@media (max-width: 600px) {
+  .pubchip { min-height: 44px; padding: .5rem 1rem; }
+}
+@media (prefers-color-scheme: dark) {
+  .pubchip { border-color: #7aa2ff; background: #7aa2ff; color: #0b1119; }
+  .pubchip:focus-visible { outline-color: #e7edf5; }
+}
 `;
   /* --- end menu.css --- */
 
@@ -928,4 +962,150 @@ html.agnes-presenting .pubspace-return { display: none; }
       first.focus();
     }
   });
+
+  if (script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment") &&
+      !spaceHome && !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
+    (function () {
+      var CTX = 32;
+      var MAX_EXACT = 2000;
+      var DELAY_MS = 200;
+      var BLOCKED = "[data-agnes-chrome], input, textarea, select, [contenteditable]:not([contenteditable=false])";
+      var chip = el("a", "pubchip", "Comment");
+      chip.setAttribute("data-agnes-chrome", "");
+      chip.hidden = true;
+      (document.body || document.documentElement).appendChild(chip);
+      var timer = null;
+
+      function blocked(node) {
+        var holder = node && node.nodeType === 1 ? node : node && node.parentNode;
+        return !holder || !holder.closest || !!holder.closest(BLOCKED);
+      }
+
+      function flatten() {
+        var parts = [];
+        var text = "";
+        var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
+        var node;
+        while ((node = walker.nextNode())) {
+          var tag = node.parentNode ? node.parentNode.nodeName : "";
+          if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
+          if (node.parentNode && node.parentNode.closest && node.parentNode.closest("[data-agnes-chrome]")) { continue; }
+          var value = node.nodeValue || "";
+          if (!value) { continue; }
+          parts.push({ node: node, start: text.length, end: text.length + value.length });
+          text += value;
+        }
+        return { text: text, parts: parts };
+      }
+
+      function offsetOf(flat, container, offset) {
+        for (var i = 0; i < flat.parts.length; i++) {
+          if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
+        }
+        if (!container || container.nodeType === 3) { return -1; }
+        try {
+          var boundary = document.createRange();
+          boundary.setStart(container, offset);
+          boundary.collapse(true);
+          for (var j = 0; j < flat.parts.length; j++) {
+            if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+          }
+          return flat.text.length;
+        } catch (err) {
+          return -1;
+        }
+      }
+
+      function read() {
+        var selection = window.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0) { return null; }
+        if (blocked(selection.anchorNode) || blocked(selection.focusNode)) { return null; }
+        var range = selection.getRangeAt(0);
+        var flat = flatten();
+        var start = offsetOf(flat, range.startContainer, range.startOffset);
+        var end = offsetOf(flat, range.endContainer, range.endOffset);
+        if (start < 0 || end <= start) { return null; }
+        var exact = flat.text.slice(start, end);
+        var lead = exact.length - exact.replace(/^\s+/, "").length;
+        var trail = exact.length - exact.replace(/\s+$/, "").length;
+        if (lead + trail >= exact.length) { return null; }
+        start += lead;
+        end -= trail;
+        exact = exact.slice(lead, exact.length - trail);
+        if (exact.length > MAX_EXACT) {
+          exact = exact.slice(0, MAX_EXACT);
+          end = start + exact.length;
+        }
+        var rects = range.getClientRects();
+        var rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        return {
+          rect: rect,
+          spec: {
+            exact: exact,
+            prefix: flat.text.slice(Math.max(0, start - CTX), start),
+            suffix: flat.text.slice(end, end + CTX)
+          }
+        };
+      }
+
+      function reviewUrl(spec) {
+        var path = pageId ? base + "/v/" + version + "/review" : base + "/review?v=" + version;
+        return path + "#rv-select=" + encodeURIComponent(JSON.stringify(spec));
+      }
+
+      function place(rect) {
+        var vv = window.visualViewport;
+        var width = vv ? vv.width : window.innerWidth;
+        var height = vv ? vv.height : window.innerHeight;
+        var offsetX = vv ? vv.offsetLeft : 0;
+        var offsetY = vv ? vv.offsetTop : 0;
+        chip.hidden = false;
+        var chipWidth = chip.offsetWidth || 80;
+        var chipHeight = chip.offsetHeight || 36;
+        var left = Math.min(Math.max(rect.left, offsetX + 8), offsetX + width - chipWidth - 8);
+        var top = rect.bottom + 8;
+        if (top + chipHeight > offsetY + height - 8) { top = Math.max(offsetY + 8, rect.top - chipHeight - 8); }
+        chip.style.left = Math.max(0, left) + "px";
+        chip.style.top = Math.max(0, top) + "px";
+      }
+
+      function hide() {
+        chip.hidden = true;
+        chip.removeAttribute("href");
+      }
+
+      function update() {
+        timer = null;
+        if (document.activeElement === chip) { return; }
+        if (document.documentElement.classList.contains("agnes-presenting")) { hide(); return; }
+        var picked = read();
+        if (!picked) { hide(); return; }
+        chip.href = reviewUrl(picked.spec);
+        place(picked.rect);
+      }
+
+      function schedule() {
+        if (timer !== null) { window.clearTimeout(timer); }
+        timer = window.setTimeout(update, DELAY_MS);
+      }
+
+      chip.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+      chip.addEventListener("blur", schedule);
+      document.addEventListener("selectionchange", schedule);
+      window.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } }, { passive: true });
+      window.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
+        window.visualViewport.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } });
+      }
+      document.addEventListener("keydown", function (ev) {
+        if (chip.hidden) { return; }
+        if (ev.key === "Escape") { hide(); return; }
+        if (ev.key === "Tab" && !ev.shiftKey && (!document.activeElement || document.activeElement === document.body)) {
+          ev.preventDefault();
+          chip.focus();
+        }
+      });
+    })();
+  }
 })();

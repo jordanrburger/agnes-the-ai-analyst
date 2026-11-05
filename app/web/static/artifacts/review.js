@@ -98,6 +98,20 @@
   function $(id) { return document.getElementById(id); }
   function show(node, on) { if (node) { node.hidden = !on; } }
 
+  function takePreselect() {
+    var match = /^#rv-select=([^&]{1,20000})$/.exec(location.hash || "");
+    if (!match) { return null; }
+    var spec = null;
+    try { spec = JSON.parse(decodeURIComponent(match[1])); } catch (err) { spec = null; }
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (err2) {}
+    if (!spec || typeof spec !== "object") { return null; }
+    return readSelection(spec);
+  }
+
+  var preselect = takePreselect();
+  var frameReady = false;
+  var threadsLoaded = false;
+
   function el(tag, cls, text) {
     var node = document.createElement(tag);
     if (cls) { node.className = cls; }
@@ -414,7 +428,8 @@
       exact: exact,
       prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
       suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
-      pending: data.pending === true
+      pending: data.pending === true,
+      requested: data.requested === true
     };
   }
 
@@ -1164,6 +1179,8 @@
       if (!canComment) { closeComposer(); }
       renderThreads();
       sendAnchors();
+      threadsLoaded = true;
+      sendPreselect();
     }, function (err) {
       setError($("rv-error"), err.message);
     });
@@ -1210,6 +1227,18 @@
        there is no origin string to name. It is also harmless — the payload is
        quotes from the frame's own document, which it already has. */
     frame.contentWindow.postMessage({ type: "pub-anchors", anchors: list }, "*");
+  }
+
+  function sendPreselect() {
+    if (!preselect || !frameReady || !threadsLoaded) { return; }
+    var spec = preselect;
+    preselect = null;
+    var frame = $("rv-frame");
+    if (!canComment || !frame || !frame.contentWindow) { return; }
+    frame.contentWindow.postMessage(
+      { type: "pub-preselect", exact: spec.exact, prefix: spec.prefix, suffix: spec.suffix },
+      "*"
+    );
   }
 
   /* ------------------------------------------------------------- live */
@@ -1281,7 +1310,11 @@
     if (!frame || event.source !== frame.contentWindow) { return; }
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
-    if (data.type === "pub-ready") { sendAnchors(); return; }
+    if (data.type === "pub-ready") { frameReady = true; sendAnchors(); sendPreselect(); return; }
+    if (data.type === "pub-preselect-missing") {
+      setError($("rv-error"), "That passage was not found in this version of the document.");
+      return;
+    }
     if (data.type === "pub-scroll") {
       var y = Number(data.y);
       docScrollY = isFinite(y) && y > 0 ? y : 0;
@@ -1296,6 +1329,15 @@
     }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
+      if (picked && picked.requested) {
+        if (!canComment) { return; }
+        if (isMobile()) {
+          if (mview !== "composing-passage") { pendingSelection = picked; startMobileComment(); }
+        } else {
+          openComposer(picked);
+        }
+        return;
+      }
       if (isMobile()) {
         if (picked && canComment && mview !== "composing-passage") { pendingSelection = picked; updateBar(); }
         return;

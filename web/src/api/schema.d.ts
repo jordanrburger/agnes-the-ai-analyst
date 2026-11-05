@@ -41994,6 +41994,7 @@ export interface components {
             my_tags?: string[] | null;
             /** Owner Label */
             owner_label: string;
+            page_edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /** Public Links */
             public_links: boolean;
             reach: components["schemas"]["ArtifactReach"];
@@ -111786,7 +111787,9 @@ export interface operations {
     };
     get_artifact_page_context_api_artifacts__artifact_id__page_context_get: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

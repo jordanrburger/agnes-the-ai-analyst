@@ -1027,6 +1027,7 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    selection_comment: bool = False,
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
@@ -1126,6 +1127,8 @@ def reader_menu_script_tag(
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if may_comment and selection_comment:
+        attrs += ' data-selection-comment="1"'
     if status:
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:

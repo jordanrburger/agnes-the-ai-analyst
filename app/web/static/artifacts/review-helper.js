@@ -529,8 +529,36 @@
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
     if (data.type === "pub-anchors") { applyAnchors(data.anchors || []); }
+    if (data.type === "pub-preselect" && event.source === window.parent && event.origin === ORIGIN) {
+      preselectPassage(data);
+    }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
   });
+
+  function preselectPassage(data) {
+    var spec = {
+      exact: typeof data.exact === "string" ? data.exact.slice(0, MAX_EXACT) : "",
+      prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : ""
+    };
+    var range = null;
+    if (spec.exact.replace(/\s+/g, "")) {
+      var flat = flatten();
+      var span = locate(flat.text, spec);
+      range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
+    }
+    var selection = window.getSelection();
+    if (!range || !selection) { post({ type: "pub-preselect-missing" }); return; }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    var holder = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
+    if (holder && holder.scrollIntoView) { holder.scrollIntoView({ block: "center" }); }
+    var quote = readQuote();
+    if (!quote) { post({ type: "pub-preselect-missing" }); return; }
+    quote.requested = true;
+    reported = true;
+    post(quote);
+  }
 
   var revealTimer = null;
   function reveal(tid) {

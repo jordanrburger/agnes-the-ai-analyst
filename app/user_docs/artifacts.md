@@ -136,6 +136,7 @@ of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens 
 editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
 Markdown the editor cannot keep safely, such as text with HTML inside it). The document
 menu of a draft shows the same **Edit** to an Editor.
+On a page of a document with pages, the document menu shows **Edit** to an Editor while you read the latest version of that page; an older version of the page has no **Edit**. It opens the page, not the homepage, in the editor.
 
 On the [Artifacts](/artifacts) page, the **...** menu of a draft you can edit has **Edit**
 right after **Open in new tab**; it opens the editor the same way. Hold **Shift** while
@@ -694,7 +695,7 @@ sees only their own.
 The idea is simple: **the author publishes versions, everyone else
 comments.**
 
-- **Passage comment** — select text on the document and comment on it.
+- **Passage comment** — select text on the document and comment on it. Where your administrator has turned on Spaces, selecting text in the document you are reading shows a small **Comment** button next to the selection; it opens the review page of the version you are reading with the composer already holding that passage. The button does not appear when the document menu is hidden or switched off, or when you may not comment. If the passage is not in that version, {{ brand }} says so instead of guessing. Nothing is sent until you press **Comment** in the composer.
 - **Document comment** — a longer note about the whole version, for example
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.

@@ -315,3 +315,99 @@ def test_a_quote_repeated_only_in_a_script_literal_is_still_found(client, world)
     _publish(world, "<html><body><p>Alpha bravo</p><script>var label = 'bravo';</script></body></html>", 1)
     assert _comment(client, world, version=2, exact="bravo").status_code == 201
     assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "found"
+
+
+@pytest.fixture
+def manager(client, world, monkeypatch):
+    from app import switches
+    from app.artifacts import reader_auth
+    from app.artifacts.edit_entry import EditEntry
+    from src.artifacts import working_copies as wc
+
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real_switch(name)
+    )
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    previous_viewer = reader_auth._viewer_user
+    previous_level = reader_auth.reader_level
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": OWNER} if request.headers.get("x-test-user") == OWNER else previous_viewer(request, host)
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "reader_level",
+        lambda user, artifact: "owner" if user.get("id") == OWNER else previous_level(user, artifact),
+    )
+    state = {"route": "editor", "calls": []}
+
+    class Spy:
+        def edit_route(self, user_id, artifact, page_id=None):
+            state["calls"].append(page_id)
+            return state["route"], None
+
+    monkeypatch.setattr(wc, "working_copies", lambda: Spy())
+    world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
+    state["EditEntry"] = EditEntry
+    return state
+
+
+def _menu(client, path, headers):
+    page = client.get(path, headers=headers)
+    assert page.status_code == 200, page.text
+    return BeautifulSoup(page.text, "html.parser").select_one('script[src="/_static/reader-menu.js"]')
+
+
+def test_the_subpage_menu_offers_edit_for_the_head_revision_only(client, world, manager):
+    _publish(world, JOURNAL.replace("bravo", "echo"), 1)
+    owner = {"x-test-user": OWNER}
+    page_id = world["page"]["id"]
+    head = _menu(client, world["base"], owner)
+    assert head["data-edit"].endswith(f"/artifacts/{world['member']['id']}?edit=1&page={page_id}")
+    assert manager["calls"] == [page_id]
+    manager["calls"].clear()
+    old = _menu(client, world["base"] + "/v/1", owner)
+    assert not old.has_attr("data-edit")
+    assert manager["calls"] == []
+
+
+def test_the_subpage_menu_follows_the_page_edit_entry(client, world, manager):
+    owner = {"x-test-user": OWNER}
+    manager["route"] = "agnes"
+    agnes = _menu(client, world["base"], owner)
+    assert "?edit=1" not in agnes["data-edit"] and agnes["data-edit"].startswith("https://agnes.example.com/")
+    assert agnes["data-edit-label"].startswith("Edit with ")
+    manager["route"] = "none"
+    assert not _menu(client, world["base"], owner).has_attr("data-edit")
+    assert not _menu(client, world["base"], world["commenter"]).has_attr("data-edit")
+
+
+def test_page_edit_entry_is_refused_to_a_reader_and_for_a_page_that_is_not_there(client, world, manager):
+    from app.artifacts.edit_entry import page_edit_entry
+
+    owner = {"id": OWNER}
+    pub = world["member"]
+    entry = page_edit_entry(None, owner, pub, "owner", world["page"]["id"])
+    assert entry is not None and entry.state == "edit"
+    assert page_edit_entry(None, owner, pub, "read", world["page"]["id"]) is None
+    assert page_edit_entry(None, owner, pub, "owner", "ap_" + "0" * 32) is None
+    world["repo"].trash(world["member"]["id"], world["page"]["id"], trashed=True)
+    assert page_edit_entry(None, owner, pub, "owner", world["page"]["id"]) is None
+
+
+def test_the_reader_offers_selection_commenting_only_while_the_switch_is_on(client, world, monkeypatch):
+    from app import switches
+
+    world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
+    for path in (world["base"], f"/p/{world['share']}"):
+        assert _menu(client, path, world["commenter"])["data-selection-comment"] == "1"
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "artifact_knowledge_spaces" else real_switch(name)
+    )
+    assert not _menu(client, f"/p/{world['share']}", world["commenter"]).has_attr("data-selection-comment")
