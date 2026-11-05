@@ -68,7 +68,7 @@ When your admin has turned metrics on Home on, **Add a number** also has a **Met
 
 - A metric that gives one number per period (per month, for example) shows the latest period, the change against the period before, and a small trend line.
 - A metric that can't be shown as a single number, such as one broken down by plan, says so instead of a number and can't be pinned.
-- A metric's value is refreshed every few minutes. If the metric is deleted, metrics on Home are turned off, or you lose access to its data, the tile says so instead of a number.
+- A metric's value is worked out again each time Home loads it. If the metric is deleted, metrics on Home are turned off, or you lose access to its data, the tile says so instead of a number.
 
 ## Usage numbers
 

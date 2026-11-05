@@ -423,12 +423,3 @@ def test_metric_that_is_not_one_number_comes_back_as_a_failing_number(state_back
     refused = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr_by_plan"}, headers=tok)
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "metric_not_a_number"
 
-
-def test_metric_value_cached_for_one_credential_is_not_served_to_a_narrower_one(monkeypatch):
-    from app.services import home_metric_numbers as metrics
-
-    reach = {"admin": None, "scoped": {"orders"}}
-    monkeypatch.setattr(metrics, "_allowed", lambda user: reach[user["as"]])
-    metric = {"id": "mrr", "sql": "SELECT 1", "unit": None}
-
-    assert metrics._cache_key({"as": "admin"}, "u1", metric) != metrics._cache_key({"as": "scoped"}, "u1", metric)

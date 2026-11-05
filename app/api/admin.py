@@ -8884,7 +8884,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
                 "may read, and a pinned one shows as a live number computed with their access. "
-                "Needs Home on."
+                "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
         "library_knowledge_map": {

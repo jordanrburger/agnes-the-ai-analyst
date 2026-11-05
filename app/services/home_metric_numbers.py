@@ -1,24 +1,18 @@
 from __future__ import annotations
 
-import hashlib
 import math
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from app.api.v2_cache import TTLCache
-
 SWITCH = "home_semantic_metric_numbers"
 SOURCE = "Metric"
-CACHE_TTL_SECONDS = 300
 MAX_ROWS = 1000
 SERIES_POINTS = 12
 QUERY_TIMEOUT_SECONDS = 60
 NOT_ONE_NUMBER = "It gives several numbers at once, so it can’t be one number on Home."
 TOO_MANY_ROWS = f"It returns more than {MAX_ROWS} rows, so it can’t be one number on Home."
 LATEST_MISSING = "Its latest period has no value yet, so there’s no current number to show."
-
-_values = TTLCache(maxsize=4096, ttl_seconds=CACHE_TTL_SECONDS)
 
 
 def enabled() -> bool:
@@ -93,13 +87,26 @@ def _period(value: Any) -> str | None:
     return None
 
 
-def _chronological(periods: list[str]) -> list[int] | None:
-    try:
-        moments = [datetime.fromisoformat(p) for p in periods]
-    except ValueError:
+def _instant(cell: Any) -> datetime | None:
+    if isinstance(cell, datetime):
+        moment = cell
+    elif isinstance(cell, date):
+        moment = datetime(cell.year, cell.month, cell.day, tzinfo=UTC)
+    elif isinstance(cell, str):
+        try:
+            moment = datetime.fromisoformat(cell.strip())
+        except ValueError:
+            return None
+    else:
         return None
-    naive = [m.replace(tzinfo=None) if m.tzinfo is None else m.astimezone(UTC).replace(tzinfo=None) for m in moments]
-    return sorted(range(len(periods)), key=lambda i: naive[i])
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
+def _chronological(cells: list[Any]) -> list[int] | None:
+    instants = [_instant(c) for c in cells]
+    if any(i is None for i in instants):
+        return None
+    return sorted(range(len(cells)), key=lambda i: instants[i])
 
 
 def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str], list[list[Any]]] | str:
@@ -114,7 +121,7 @@ def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str
         if period is None:
             return NOT_ONE_NUMBER
         points.append((period, _number(value_cell)))
-    order = _chronological([p for p, _ in points])
+    order = _chronological([row[0] for row in rows])
     ordered = [points[i] for i in order] if order is not None else points
     if ordered[-1][1] is None:
         return LATEST_MISSING
@@ -137,17 +144,6 @@ def _result(metric: dict, columns: list[str], rows: list[list[Any]], error: str 
     }
 
 
-def _reach(user: Any) -> str:
-    allowed = _allowed(user)
-    tables = "*" if allowed is None else "\x01".join(sorted(allowed))
-    return f"{type(user).__name__}\x00{hashlib.sha256(tables.encode()).hexdigest()}"
-
-
-def _cache_key(user: Any, user_id: str, metric: dict) -> str:
-    digest = hashlib.sha256(str(metric.get("sql") or "").encode()).hexdigest()
-    return f"{user_id}\x00{_reach(user)}\x00{metric['id']}\x00{metric.get('unit') or ''}\x00{digest}"
-
-
 def _refusal(exc: Exception) -> str:
     detail = getattr(exc, "detail", None)
     if isinstance(detail, dict):
@@ -164,10 +160,6 @@ def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[st
 
     from app.api.query import run_catalog_query
 
-    key = _cache_key(user, user_id, metric)
-    cached = _values.get(key)
-    if cached is not None:
-        return cached
     try:
         result = run_catalog_query(
             str(metric["sql"]).strip().rstrip(";"),
@@ -184,6 +176,4 @@ def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[st
     shaped = shape(rows, len(result.columns), metric.get("unit"))
     if isinstance(shaped, str):
         return _result(metric, [], [], shaped)
-    out = _result(metric, *shaped)
-    _values.set(key, out)
-    return out
+    return _result(metric, *shaped)

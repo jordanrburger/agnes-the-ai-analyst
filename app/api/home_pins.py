@@ -375,6 +375,13 @@ def create_metric_pin(
     if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
         raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
     uid = human_id(user)
+    existing = next(
+        (p for p in _repo().list_for_user(uid) if p.get("kind") == "metric" and p.get("query_name") == metric["id"]),
+        None,
+    )
+    if existing is not None:
+        response.status_code = 200
+        return _view(user, existing)
     current = metrics.value(user, uid, metric, request)
     if current["error"]:
         raise HTTPException(status_code=422, detail={"error": "metric_not_a_number", "message": current["error"]})
@@ -406,7 +413,7 @@ def metric_number(
     """A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.
 
     One row with one number is the value; a series of `(period, number)` rows becomes its latest
-    periods. Any other result comes back with `error` set. Values are kept for a few minutes per caller.
+    periods. Any other result comes back with `error` set. Computed on every read, with the caller's own credential.
     """
     from app.api.activity import audit_filtered_read
     from app.services import home_metric_numbers as metrics

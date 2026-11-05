@@ -2268,7 +2268,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
-        "each computed with the person's own access.",
+        "each computed with the person's own access. Needs Home and Artifacts on.",
         "control": "toggle",
     },
     "features.new_look": {

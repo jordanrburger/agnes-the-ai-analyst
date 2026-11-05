@@ -23511,7 +23511,7 @@ export interface paths {
          * @description A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.
          *
          *     One row with one number is the value; a series of `(period, number)` rows becomes its latest
-         *     periods. Any other result comes back with `error` set. Values are kept for a few minutes per caller.
+         *     periods. Any other result comes back with `error` set. Computed on every read, with the caller's own credential.
          */
         get: operations["metric_number_api_me_home_metrics__metric_id__get"];
         put?: never;
