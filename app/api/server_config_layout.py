@@ -1876,7 +1876,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
         "control": "toggle",
@@ -1889,6 +1889,19 @@ FIELDS: dict[str, _Field] = {
         "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
         "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
         "sweep does nothing and what it already wrote stays.",
+        "control": "toggle",
+    },
+    "graph.record_skills_memory": {
+        "label": "Add skills and organisational memory to the graph",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records skills and organisational memory items, and which tables and metrics each "
+        "one mentions, with no LLM call. Personal memory and chats never enter. Needs the sweep above turned on too. "
+        "Off, the sweep skips them and what it already wrote is hidden from everyone. Once any such record exists, "
+        "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
+        "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
+        "for skill and for memory.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {

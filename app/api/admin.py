@@ -7607,7 +7607,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
+                "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
             ),
@@ -7618,6 +7618,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "record_skills_memory": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_skills_memory", False),
+            "hint": (
+                "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
+                "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
+                "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
+                "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
+                "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
         "library_read_timeout_s": {
@@ -11656,6 +11667,8 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
     return warnings
 
 

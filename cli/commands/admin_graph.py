@@ -63,13 +63,13 @@ def stats_rebuild(
         typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
-records_app = typer.Typer(help="Fill the Knowledge Graph from tables, metrics and artifacts.")
+records_app = typer.Typer(help="Fill the Knowledge Graph from Source Records.")
 admin_graph_app.add_typer(records_app, name="records")
 
 
 @records_app.command("reconcile")
 def records_reconcile(
-    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric or artifact."),
+    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric, artifact, skill or memory."),
     allow_large_delete: bool = typer.Option(
         False,
         "--allow-large-delete",
@@ -79,8 +79,8 @@ def records_reconcile(
 ) -> None:
     """Run the record route's sweep now, and report what it did per source kind.
 
-    The sweep also runs hourly. It compares each table, metric and artifact with
-    what the graph holds, writes what changed and removes what is gone. It stops
+    The sweep also runs hourly. It compares each Source Record, such as a table, a
+    metric or an artifact, with what the graph holds, writes what changed and removes what is gone. It stops
     a kind rather than delete more than a set share of it.
     """
     body: dict = {}
@@ -107,6 +107,33 @@ def records_reconcile(
                 f"  Stopped: it would delete {row['would_delete']} of {row['anchors']}. Check the source, then rerun "
                 f"with --kind {row['kind']} --allow-large-delete if the removal is real."
             )
+
+
+@records_app.command("remove")
+def records_remove(
+    kind: str = typer.Option(..., "--kind", help="The source kind to remove: skill or memory."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Remove every Source Record of one kind, after its switch is turned off.
+
+    While skill or memory records exist, an admin's graph reads stay on the slow path, even with
+    graph.record_skills_memory off. Run this for both kinds to bring the fast path back. It refuses while
+    that switch is on, and running it again changes nothing. The next sweep after the switch goes back on
+    writes the records again, with no LLM call.
+    """
+    resp = api_post("/api/admin/graph/records/remove", json={"kind": kind}, timeout=600.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    typer.echo(
+        f"{data['kind']}: {data['anchors_removed']} records removed, "
+        f"collection {'removed' if data['collection_removed'] else 'already gone'}, "
+        f"{data['orphans_deleted']} empty graph entries cleared"
+    )
 
 
 alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
