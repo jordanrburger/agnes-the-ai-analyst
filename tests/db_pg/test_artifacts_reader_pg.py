@@ -965,3 +965,73 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     repo.trash(member["id"], page["id"], trashed=False)
     service.set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
     assert client.get(base, headers={"Accept": "application/json"}).status_code == 401
+
+
+def _flow_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: on if name == "artifact_comment_flow" else real_switch(name)
+    )
+
+
+def _passage(client, published, body: str) -> str:
+    share = published["artifact"]["share_id"]
+    created = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"version": 2, "exact": QUOTE, "body": body},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def _menu_tag(client, published, headers=None) -> str:
+    share = published["artifact"]["share_id"]
+    text = client.get(f"/p/{share}", headers=headers or {}).text
+    return text[text.index('<script src="/_static/reader-menu.js"') :]
+
+
+def test_menu_counts_open_comments(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    share = published["artifact"]["share_id"]
+    _passage(client, published, "one")
+    _passage(client, published, "two")
+    closed = _passage(client, published, "three")
+    published["service"].set_comment_status(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        comment_id=closed,
+        status="dismissed",
+    )
+    assert client.get(f"/p/{share}/comments").status_code == 200
+    assert 'data-open-comments="2"' in _menu_tag(client, published)
+
+
+def test_menu_count_respects_hidden_comments(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    _passage(client, published, "someone else's")
+    published["service"].update_settings(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        comments_visible=False,
+    )
+    assert "data-open-comments" not in _menu_tag(client, published)
+
+
+def test_menu_count_leaves_out_form_answers(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    published["service"].create_comment(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        body="answer",
+        origin="form",
+    )
+    assert "data-open-comments" not in _menu_tag(client, published)
+
+
+def test_menu_count_absent_when_switch_off(client, published, monkeypatch):
+    _flow_switch(monkeypatch, False)
+    _passage(client, published, "one")
+    assert "data-open-comments" not in _menu_tag(client, published)
