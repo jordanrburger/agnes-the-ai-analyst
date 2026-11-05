@@ -2667,21 +2667,27 @@ def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
     lookup as ``None`` and calling ``None != <stored hash>`` "stale"
     withheld such a snapshot on EVERY subsequent pull, permanently, with
     no way to recover it. Unknown is not stale: a snapshot whose source
-    table is absent from the map is left alone. Every snapshot that DOES
-    resolve stays fail-closed exactly as before — including one whose
-    table is present but now reports no fingerprint at all.
+    table is absent from the map is left alone, unless the snapshot
+    recorded that table (``policy_table_id``) and the manifest no longer
+    lists it anywhere — a revoked grant, not unknown provenance — in which
+    case it stays withheld until the table is granted again. Every
+    snapshot that DOES resolve stays fail-closed exactly as before —
+    including one whose table is present but now reports no fingerprint
+    at all.
     """
     snapshots_dir = workspace / "user" / "snapshots"
     if not snapshots_dir.exists():
         return set()
 
     current = _manifest_policy_fingerprints(manifest)
+    listed = manifest.get("tables")
     stale: set[str] = set()
     for meta in list_snapshots(snapshots_dir):
         source_table = getattr(meta, "policy_table_id", None) or meta.table_id
-        if source_table not in current:
-            continue
-        if meta.policy_fingerprint != current[source_table]:
+        if source_table in current:
+            if meta.policy_fingerprint != current[source_table]:
+                stale.add(meta.name)
+        elif meta.policy_table_id and isinstance(listed, dict) and meta.policy_table_id not in listed:
             stale.add(meta.name)
     return stale
 

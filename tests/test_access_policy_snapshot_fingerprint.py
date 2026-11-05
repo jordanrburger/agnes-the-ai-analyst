@@ -1117,6 +1117,28 @@ class TestStalenessNeedsAResolvableSourceTable:
 
         assert _stale_policy_snapshot_names(tmp_path, manifest) == set()
 
+    @pytest.mark.parametrize(
+        ("manifest", "stale"),
+        [
+            ({"tables": {}, "data_packages": []}, True),
+            ({"tables": {"line_items": {}}, "data_packages": []}, True),
+            ({"tables": {"orders": {}}, "data_packages": []}, False),
+            ({"data_packages": []}, False),
+        ],
+        ids=["revoked", "revoked-other-tables-listed", "still-listed-outside-stack", "older-server-no-tables-key"],
+    )
+    def test_a_snapshot_whose_recorded_source_left_the_manifest_stays_withheld(self, tmp_path, manifest, stale):
+        from cli.lib.pull import _stale_policy_snapshot_names
+        from cli.snapshot_meta import write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        write_meta(
+            snap_dir,
+            _minimal_meta(name="q_snap", table_id="q_snap", policy_fingerprint="fp1", policy_table_id="orders"),
+        )
+
+        assert _stale_policy_snapshot_names(tmp_path, manifest) == ({"q_snap"} if stale else set())
+
     def test_a_resolvable_table_with_no_current_fingerprint_still_goes_stale(self, tmp_path):
         """ "Unknown is not stale" must not weaken the resolvable case: a
         table that IS in the manifest and now reports no fingerprint (the
