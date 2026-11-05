@@ -432,6 +432,7 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
 _MCP_RAW_ANSWER_MAX_CHARS = 20_000
 _MCP_ERROR_MESSAGE_MAX_CHARS = 2_000
 _QUERY_TOOL_GRACE_S = 30.0
+_DATA_APP_REDEPLOY_TIMEOUT_S = 660
 
 
 async def _ask_failure_result(base_url: str, headers: dict, r: httpx.Response) -> dict | None:
@@ -11642,7 +11643,7 @@ def register_foundation_tools(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
                 json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
-                timeout=30,
+                timeout=_DATA_APP_REDEPLOY_TIMEOUT_S,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -11999,7 +12000,7 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/rollback",
                 headers=headers_fn(),
-                timeout=660,
+                timeout=_DATA_APP_REDEPLOY_TIMEOUT_S,
             )
             _raise_for_status_with_detail(r)
             return r.json()
