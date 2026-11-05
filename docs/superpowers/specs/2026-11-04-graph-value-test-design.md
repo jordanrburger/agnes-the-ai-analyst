@@ -6,9 +6,9 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 
 | Step | State |
 |---|---|
-| Design | Checked against the code on 5 Nov, which changed the bar and the build cost. Three rulings open |
-| Stage 0, build the test | Not started; waits on the rulings |
-| Stage 1, build the graph | Not started; waits on the rulings |
+| Design | Checked against the code on 5 Nov, which changed the bar and the build cost. Rulings 1 and 3 accepted on 5 Nov; ruling 2, the bar, is open |
+| Stage 0, build the test | In progress |
+| Stage 1, build the graph | Approved in principle; the extraction run needs an OK on its exact command |
 | Stage 2, room check | Not started; needs its own OK |
 | Stages 3 and 4, the comparison | Not started; each needs its own OK. Arm C waits on ticket 14 |
 | Stage 5, a real instance | Not approved |
@@ -166,6 +166,10 @@ not as an automatic fail.
 
 Every row above is a possible result. The third is the plain "no".
 
+**The result has to be decision-worthy.** Each result ends in one of these decisions, not only a score, and a "can't tell" names
+the larger run that would settle it and what that run costs. A synthetic result can decide what we build and fund next. It
+can't decide how the graph does on a customer's documents, which is what stage 5 is for.
+
 ## Stages, with a stop after each
 
 Each paid stage needs Jordan's OK on the command, count and cost. Costs are estimates from one measured baseline: $0.0932
@@ -220,14 +224,14 @@ to test on a real instance, not the final answer.
 - Permission costs in document mode, unless stage 0 adds it; ticket 14's rerun covers those.
 - Small gaps between arms. A 10-point gain could be real and worth having, and this test can't separate it from nothing.
 
-## Rulings needed
+## Rulings
 
-1. **Reopen Test B on this design, as a measure and not a customer gate?** Recommended: yes. Keeping it out of the customer
-   conditions means no rollout waits on it, and the result can't be bent by a date.
-2. **The bar: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.**
-   Recommended: yes. It replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time.
-   A higher room-check line leaves too little room to show a gap.
-3. **Stages 0 and 1 now: three harness PRs and about $4 to $6, cap $12?** Recommended: yes. The extraction run still comes back
-   for an OK on its exact command, and everything after stage 1 comes back for its own OK.
+1. **Accepted, 5 Nov: reopen Test B on this design, as a measure and not a customer gate.** Jordan added that it should ultimately
+   be decision-worthy, which section 6 now requires.
+2. **Open: the bar: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.**
+   Recommended: yes. It replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time. A higher
+   room-check line leaves too little room to show a gap.
+3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12.** The extraction run still comes
+   back for an OK on its exact command, and everything after stage 1 comes back for its own OK.
 
 Stage 5 is not a ruling yet.
