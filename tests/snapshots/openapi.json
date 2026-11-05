@@ -26935,10 +26935,6 @@
             "title": "Agent Conversations",
             "type": "boolean"
           },
-          "agent_profiles": {
-            "title": "Agent Profiles",
-            "type": "boolean"
-          },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
@@ -26966,7 +26962,6 @@
         },
         "required": [
           "artifacts",
-          "agent_profiles",
           "agent_conversations",
           "web_journey_metrics",
           "user_memory",
@@ -124602,7 +124597,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "2026.44.0+2026.10.40939952668"
   },
   "openapi": "3.1.0",
   "paths": {

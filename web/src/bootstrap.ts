@@ -223,7 +223,6 @@ export const BootstrapSchema = z.object({
       questions: z.boolean().optional(),
     })
     .optional(),
-  agent_profiles: z.boolean().optional(),
   agent_conversations: z.boolean().optional(),
   framed: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),

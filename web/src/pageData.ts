@@ -37,7 +37,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   chat: {
     fields: [
       'artifacts',
-      'agent_profiles',
       'agent_conversations',
       'web_journey_metrics',
       'user_memory',
@@ -52,7 +51,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       if (!chat) return {}
       return {
         artifacts: chat.artifacts,
-        agent_profiles: chat.agent_profiles,
         agent_conversations: chat.agent_conversations,
         web_journey_metrics: chat.web_journey_metrics,
         user_memory: chat.user_memory,
