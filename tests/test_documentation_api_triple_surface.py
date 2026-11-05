@@ -506,6 +506,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "data_app_deployment_unapprove",
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
+    "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -1444,6 +1445,10 @@ _EXCHANGE_POLICY_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/labels": (
+        "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app labels` "
+        "and an agent reads its own labels as `my_labels` on `data_apps_list`"
+    ),
     "/api/marketplace/flea/{entity_id}/edit": (
         "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
         "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
@@ -4256,6 +4261,11 @@ _EXEMPT: dict[str, str] = {
         "summary — CLI-reachable (agnes admin graph stats rebuild) but "
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
+    ),
+    "/api/admin/graph/records/reconcile": (
+        "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
+        "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
+        "agent must not be able to reach"
     ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "

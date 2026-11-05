@@ -5,6 +5,7 @@ export interface ChannelViewProps {
   channelId: string
   viewerEmail: string | undefined
   brand: string
+  agentPanel: boolean
   onLeave: () => void
   threadId?: string | null
   onThreadChange?: (threadId: string | null) => void

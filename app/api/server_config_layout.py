@@ -1868,9 +1868,19 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact or a table instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.record_route": {
+        "label": "Fill the graph from tables, metrics and artifacts",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
+        "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
+        "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {
@@ -2480,6 +2490,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_labels_enabled": {
+        "label": "My labels on apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
+        "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
@@ -2496,6 +2515,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
         "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
+    "features.mutation_success_toast": {
+        "label": "Confirm actions with a success message",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
+        "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
     "features.product_events_unfinished_turns": {
@@ -3392,13 +3420,31 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_scoped_knowledge": {
+        "label": "Let groups keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.knowledge_groups": {
+        "label": "Groups that keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide, and admins are told.",
+        "control": "chips",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
         "control": "toggle",
     },
     "features.improvement_five_tabs": {
@@ -3992,6 +4038,16 @@ FIELDS: dict[str, _Field] = {
         "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
         "and a model with no built-in price needs one in Admin-set prices.",
     },
+    "ai.fallbacks": {
+        "label": "Model fallbacks",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tiers or models, comma-separated and tried in order, that a call moves "
+        "to when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+        "route under the same key in Model routes, and a model with no built-in price needs one in "
+        "Admin-set prices.",
+    },
     "ai.prices": {
         "label": "Admin-set prices",
         "area": "ai",
@@ -4009,8 +4065,9 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
         "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
-        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Set each "
-        "one's key with agnes admin ai-key set --provider NAME. Used while Route AI calls by task is on.",
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Once "
+        "saved, each one that needs a key has a card for it under Connections; agnes admin ai-key set --provider "
+        "NAME sets the same key. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5417,7 +5474,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

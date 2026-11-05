@@ -218,6 +218,7 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      data_requests: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
@@ -242,6 +243,7 @@ export const BootstrapSchema = z.object({
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
+      mutation_success_toast: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

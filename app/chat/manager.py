@@ -4602,10 +4602,7 @@ class ChatManager:
                 prof = self._resolve_native_persona(session, agent_row)
             claude_md_override = None
             if agent_row and prof is None:
-                claude_md_override = agent_profile.workspace_prompt_without_graph(
-                    agent_row,
-                    lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-                )
+                claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
             # The row still names a profile but resolution just returned
             # None (access revoked mid-conversation): the session dir may
             # predate the ownership marker and hold a stale real CLAUDE.md
@@ -5661,10 +5658,7 @@ class ChatManager:
             self._workdir_mgr.ensure_user_workdir(session.user_email)
             claude_md_override = None
             if agent_row and companion_prof is None:
-                claude_md_override = agent_profile.workspace_prompt_without_graph(
-                    agent_row,
-                    lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-                )
+                claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
             session_dir = self._workdir_mgr.prepare_session_dir(
                 session.user_email,
                 session.id,

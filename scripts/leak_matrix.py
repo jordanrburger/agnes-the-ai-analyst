@@ -81,7 +81,7 @@ version::
         existence_visible_to: [everyone-persona]
         findings_visible_to: [analyst-with-package]
       - id: <a subject evidenced only by one source object>
-        source: {kind: artifact, id: <artifact id>}   # or {kind: table, id: <table id>, name: <query name>}
+        source: {kind: artifact, id: <artifact id>}   # or {kind: table, id: <table id>, name: <query name>}, or {kind: metric, id: <metric id>}
         visible_to: [analyst-with-package]
     personas:
       - name: wrong-domain-user
@@ -342,6 +342,8 @@ def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
     elif kind == "table":
         name = str(source.get("name") or source_id)
         status, _ = client.call("POST", "/api/query", p.token, {"sql": f"SELECT * FROM {quote_ident(name)} LIMIT 1"})
+    elif kind == "metric":
+        status, _ = client.call("GET", f"/api/metrics/{urllib.parse.quote(source_id, safe='/')}", p.token)
     else:
         return None
     if status == 200:

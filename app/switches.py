@@ -1434,6 +1434,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_group_scoped_knowledge",
+        purpose="rollout",
+        issue=6527,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_group_scoped_knowledge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
+            "someone in exactly one of them is scoped to that group and matched only against what that group can "
+            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
+            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
+            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
         name="memory_check_early_stop",
         purpose="rollout",
         issue=5924,
@@ -1547,6 +1568,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_labels",
+        purpose="rollout",
+        issue=6053,
+        introduced="2026-10-30",
+        config_keys=("features", "data_app_labels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
+            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="unsaved_changes_guard",
         purpose="rollout",
         issue=6371,
@@ -1564,6 +1603,24 @@ SWITCHES: tuple[Switch, ...] = (
             "reloads; Cancel, Save and the other buttons in its footer close it as before. Off: "
             "dialogs and side panels close at once. Form pages and builders ask before leaving "
             "either way."
+        ),
+    ),
+    Switch(
+        name="mutation_success_toast",
+        purpose="rollout",
+        issue=6532,
+        introduced="2026-11-04",
+        config_keys=("features", "mutation_success_toast"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An action whose success the page declares (saving or removing a session annotation, "
+            "saving or deleting a saved session view, starting a cache warmup) confirms with a "
+            "short success message. Off: those actions finish without a message, as before."
         ),
     ),
     Switch(
@@ -3764,10 +3821,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5709,
         introduced="2026-10-27",
+        default_on_since="2026-11-04",
         config_keys=("features", "memory_curator_tools"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3821,7 +3879,8 @@ SWITCHES: tuple[Switch, ...] = (
             "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
             "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
             "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
-            "`503` with `Retry-After: 1` only while the inbox holds more than 512 MiB of unprocessed batches. "
+            "`503` with `Retry-After: 1` while the inbox holds more than 512 MiB of unprocessed batches, or when the "
+            "database does not answer in time. "
             "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
@@ -4032,10 +4091,29 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Graph claims evidenced by a Source Record (an artifact or a table) instead of a Document: on every "
+            "Graph claims evidenced by a Source Record (an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_record_route",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-04",
+        config_keys=("graph", "record_route"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fill the graph from Source Records with no LLM call: an hourly sweep writes tables, metrics and "
+            "artifacts as claims, including which artifact uses which table or metric and which metric is computed "
+            "from which table. Needs `graph_source_anchors` on too. Off: the sweep does nothing and what it wrote "
+            "stays, read under `graph_source_anchors`."
         ),
     ),
     Switch(

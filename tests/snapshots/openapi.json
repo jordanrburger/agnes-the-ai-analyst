@@ -36650,6 +36650,20 @@
             ],
             "title": "Mem Limit"
           },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
+          },
           "my_role": {
             "enum": [
               "owner",
@@ -37155,6 +37169,98 @@
         "title": "DataAppFilesSecretsStatus",
         "type": "object"
       },
+      "DataAppLabelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "count"
+        ],
+        "title": "DataAppLabelCount",
+        "type": "object"
+      },
+      "DataAppLabelsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppLabelCount"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataAppLabelsOut",
+        "type": "object"
+      },
+      "DataAppLabelsUpdate": {
+        "properties": {
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Add",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Remove",
+            "type": "array"
+          }
+        },
+        "title": "DataAppLabelsUpdate",
+        "type": "object"
+      },
+      "DataAppLabelsUpdateOut": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "labels"
+        ],
+        "title": "DataAppLabelsUpdateOut",
+        "type": "object"
+      },
       "DataAppLastDeploymentOut": {
         "properties": {
           "finished_at": {
@@ -37419,6 +37525,20 @@
               }
             ],
             "title": "Mem Limit"
+          },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
           },
           "my_role": {
             "enum": [
@@ -62781,6 +62901,28 @@
             "title": "Escalations",
             "type": "integer"
           },
+          "fallback_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback Models",
+            "type": "array"
+          },
+          "fallback_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Rate"
+          },
+          "fallbacks": {
+            "title": "Fallbacks",
+            "type": "integer"
+          },
           "format_failures": {
             "title": "Format Failures",
             "type": "integer"
@@ -62847,6 +62989,7 @@
           "purpose",
           "model",
           "cascade_model",
+          "fallback_models",
           "source",
           "observed_models",
           "calls",
@@ -62855,6 +62998,8 @@
           "format_failures",
           "escalations",
           "escalation_rate",
+          "fallbacks",
+          "fallback_rate",
           "cost_per_call_usd",
           "cascade_only_cost_per_call_usd",
           "max_input_tokens",
@@ -70393,6 +70538,17 @@
             ],
             "title": "Curator Tools"
           },
+          "data_requests": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Requests"
+          },
           "five_tabs": {
             "anyOf": [
               {
@@ -75004,6 +75160,7 @@
           "version_number": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -80037,6 +80194,12 @@
       },
       "PipelineOut": {
         "properties": {
+          "authors_outside_listed_groups": {
+            "default": 0,
+            "description": "Open proposals from authors in none of the groups that keep their own knowledge: they can reach everyone, so an admin may want to add the author to a group.",
+            "title": "Authors Outside Listed Groups",
+            "type": "integer"
+          },
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
@@ -85772,6 +85935,125 @@
           "failed_at"
         ],
         "title": "ReconciliationState",
+        "type": "object"
+      },
+      "RecordKindReport": {
+        "properties": {
+          "anchors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchors"
+          },
+          "below_floor": {
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          },
+          "would_delete": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Delete"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "created",
+          "updated",
+          "unchanged",
+          "deleted",
+          "errors",
+          "below_floor"
+        ],
+        "title": "RecordKindReport",
+        "type": "object"
+      },
+      "RecordReconcileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_large_delete": {
+            "default": false,
+            "title": "Allow Large Delete",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        "title": "RecordReconcileRequest",
+        "type": "object"
+      },
+      "RecordReconcileResult": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/RecordKindReport"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "orphans_deleted": {
+            "title": "Orphans Deleted",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kinds",
+          "orphans_deleted"
+        ],
+        "title": "RecordReconcileResult",
         "type": "object"
       },
       "ReextractResult": {
@@ -124326,7 +124608,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "2026.44.0+2026.10.40939952668"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -133462,6 +133744,79 @@
           }
         },
         "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/records/reconcile": {
+      "post": {
+        "description": "Run the record route's sweep now and report it per source kind. The\nhourly job never takes ``allow_large_delete``: only this route does, and it\nrefuses a credential an agent carries.",
+        "operationId": "graph_records_reconcile_api_admin_graph_records_reconcile_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RecordReconcileRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordReconcileResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Records Reconcile",
         "tags": [
           "admin"
         ]
@@ -155025,7 +155380,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": {
       "get": {
-        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts (``document`` read\nmode, no full-access credential) gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
+        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
         "operationId": "facts_graph_counts_api_admin_sharepoint_connections__connection_id__facts_graph_counts_get",
         "parameters": [
           {
@@ -181415,6 +181770,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -181580,6 +181951,61 @@
           }
         },
         "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/labels": {
+      "get": {
+        "operationId": "list_my_app_labels_api_data_apps_labels_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -181760,7 +182186,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -182651,7 +183077,7 @@
     },
     "/api/data-apps/{slug}/drafts": {
       "post": {
-        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT, browser or Kai-engine caller\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
+        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT, browser or Kai-engine caller, and never for a\nKai engine token of an Admin who does not own the app\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
         "operationId": "create_draft_api_data_apps__slug__drafts_post",
         "parameters": [
           {
@@ -183027,7 +183453,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
+        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nAn Admin reaching someone else's app on an MCP connector, Kai engine or\nchat token gets `403 sandbox_credential_not_allowed`, even when also a\ncollaborator: that credential would carry the owner's identity and outlive\nthe token that asked for it. The app's owner and a collaborator who is not\nan Admin keep this route on those tokens.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -183083,6 +183509,80 @@
           }
         },
         "summary": "Mint Git Credential",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/labels": {
+      "put": {
+        "operationId": "set_my_app_labels_api_data_apps__slug__labels_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppLabelsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -225882,7 +226382,7 @@
     },
     "/api/v1/sessions/{session_id}/files/link": {
       "post": {
-        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing. Only a deliverable can be\nlinked: the file must exist under `outputs/`, so a workspace file the\nagent did not produce answers the same `404` as a missing one.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin; the request's own host is never\nused, and `409 public_url_not_pinned` is returned when no such origin is\nconfigured). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
+        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing. Only a deliverable can be\nlinked: the file must exist under `outputs/`; a path elsewhere answers\n`404 file_not_found` with a hint saying so.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin; the request's own host is never\nused, and `409 public_url_not_pinned` is returned when no such origin is\nconfigured). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
         "operationId": "create_agent_session_file_link_api_v1_sessions__session_id__files_link_post",
         "parameters": [
           {

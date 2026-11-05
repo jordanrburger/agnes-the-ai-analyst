@@ -16,7 +16,6 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
-  friendlySaveError,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -25,10 +24,10 @@ import {
   noteLines,
   notReadyToPublish,
   peopleBody,
-  peopleSaveError,
   removePerson,
   savedToast,
   setPersonLevel,
+  sharingSaveError,
   type Act,
   type Model,
   type OpenRequest,
@@ -292,11 +291,7 @@ export function ShareDialog({
       }
       if (!res.ok) {
         await undoReady()
-        setError(
-          model.agent
-            ? friendlySaveError(res.status, data.detail)
-            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
-        )
+        setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
       const added = model.added

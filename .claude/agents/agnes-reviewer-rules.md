@@ -376,8 +376,11 @@ each principle the diff's UI touches.
 `CONTRIBUTING.md` → *New features ship behind a rollout switch*. A feature is
 something a user, admin or agent can newly see or use, or a changed behaviour
 of an existing capability; bug and security fixes, copy, refactors, tooling,
-tests, docs and behaviour-neutral performance changes are not. When in doubt
-it is a feature.
+tests, docs and behaviour-neutral performance changes are not, nor is an
+additive low-risk improvement to an existing capability (adds a field, link or
+clearer message, removes or changes nothing callers rely on) whose PR
+description says why it needs no switch. Otherwise, when in doubt it is a
+feature.
 
     git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
         | grep '^+' | grep -v '^+++' \
@@ -389,7 +392,8 @@ adds no `Switch` and references no existing one through `switch_value(...)` on
 that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
 `issue` or no `introduced`, is `default=True` without `default_on_since`, or
 gates only the UI while the API, CLI or MCP path stays reachable. Done when the
-diff is not a feature (say which not-a-feature kind) or the path is gated.
+diff is not a feature (say which not-a-feature kind; for the additive
+exemption, quote the PR description's reason) or the path is gated.
 
 ## Output format
 

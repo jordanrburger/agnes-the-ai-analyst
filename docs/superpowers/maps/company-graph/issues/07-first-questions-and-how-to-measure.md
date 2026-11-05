@@ -8,7 +8,8 @@ Blocked by: —
 
 Name the questions that justify this, and the measure of success. Tables and metrics are
 already reachable through the catalog and semantic tools, so a record graph only pays when a
-question crosses sources. This is also the hedge for Test B not having run.
+question crosses sources. Test B could not measure lift (ticket 10), so the rerun of these
+questions is the first evidence of whether a graph helps.
 
 ## Recommendation for Jordan (not a decision)
 
@@ -140,7 +141,8 @@ What follows from that:
   claims rather than a separate lookup table.
 - **Entity resolution and the shared ontology are now on the critical path.** They are tickets 05 and 03. Question
   4 cannot pass without them, so their rulings come next.
-- **Declared claims and extraction stay held** until the record route has run.
+- **Declared claims and extraction stay held** until the record route has run. Ticket 10 has since put "about" links
+  right after organisations.
 - **The measure is these five questions, rerun.** Questions 1 to 3 should pass on the record route alone. Question 4
   should pass once entities resolve, including telling apart a customer that shares a vendor's name. Question 5 stays
   an adoption gap, so it is not used as the measure.

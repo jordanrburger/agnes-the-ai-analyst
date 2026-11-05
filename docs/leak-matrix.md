@@ -52,8 +52,8 @@ no venv, only `src/sql_ident.py`).
 
 ## Source parity for anchored claims
 
-A graph claim can cite a Source Record (an artifact or a table) instead of a
-Document. On every read the source's own access rule decides, so a persona who
+A graph claim can cite a Source Record (an artifact, a table or a metric) instead
+of a Document. On every read the source's own access rule decides, so a persona who
 cannot read the source must not reach a subject evidenced only by it. Declare the
 source on the subject:
 
@@ -64,10 +64,12 @@ fact_subjects:
     visible_to: [analyst-with-package]
   - id: <another>
     source: {kind: table, id: <table id>, name: <its query name>}
+  - id: <another>
+    source: {kind: metric, id: <metric id>}
 ```
 
 For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
-or a `SELECT … LIMIT 1` through `POST /api/query`) and compares the answer with
+`GET /api/metrics/{id}`, or a `SELECT … LIMIT 1` through `POST /api/query`) and compares the answer with
 `GET /api/graph/{id}/claims`. A source refused with anything but a 404 on the
 subject is a `LEAK`; a readable source whose subject 404s is `WRONGLY_DENIED`.
 

@@ -1,3 +1,4 @@
+import { hostedIn } from '../../patterns/leaveGuard'
 import {
   Alert,
   Badge,
@@ -19,6 +20,8 @@ import type {
   OAuthClientConfigRequest,
   OAuthDiscoveryDetail,
 } from './types'
+
+hostedIn('SidePanel')
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
 const NOTE = { color: 'var(--ds-text-secondary)', fontSize: 13, margin: 0 } as const

@@ -17,6 +17,7 @@ import { apiErrorCode, validationMessage } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
+  ConfirmAction,
   FacetChips,
   DisplayMenu,
   FacetFilter,
@@ -93,9 +94,11 @@ import {
   PAGE,
   appDetailsHref,
   appInPlace,
+  appLabelsOn,
   appMatches,
   appToRow,
   mergeRows,
+  mergeTagCounts,
 } from './appRows'
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
@@ -187,7 +190,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
 }
 
 export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean {
-  if (row.app) return false
+  if (row.app) return action === 'tag' && row.my_tags != null
   const trashed = row.status === 'trashed'
   const canEdit = row.capabilities?.edit === true
   if (action === 'watch') return !row.i_watch && !trashed
@@ -195,6 +198,17 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   if (action === 'restore') return canEdit && trashed
   if (action === 'final' || action === 'draft') return canEdit && !trashed && row.status !== action
   return canEdit && !trashed
+}
+
+function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number): string {
+  const labellable = rows.every((row) => !row.app || bulkEligible('tag', row))
+  if (appsChecked === rows.length)
+    return labellable
+      ? 'Apps can only be labelled in bulk. Open one for other changes.'
+      : "Apps can't be changed together yet. Open one to change it."
+  return labellable
+    ? `${pluralize(appsChecked, 'app')} selected: only adding a label changes apps, the other actions change pages only.`
+    : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`
 }
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
@@ -350,6 +364,8 @@ export function ArtifactsFiltersPage({
         [activeView.id]: { search: viewSearch(search), display },
       }))
   }
+  const [viewDraftDirty, setViewDraftDirty] = useState(false)
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
   const [editor, setEditor] = useState<
     { mode: 'create' } | { mode: 'edit'; view: SavedView } | null
   >(null)
@@ -415,7 +431,6 @@ export function ArtifactsFiltersPage({
   }, [])
 
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
-  const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
   const query = listQuery(search)
   const isLibrary = place === 'systems'
@@ -447,6 +462,14 @@ export function ArtifactsFiltersPage({
     staleTime: 30_000,
     enabled: appsMerged,
   })
+  const tags: TagCount[] = useMemo(
+    () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
+    [allPlace.data, apps.data],
+  )
+  const labelledApps = appLabelsOn(apps.data?.apps ?? [])
+  const pageOnlyFacets = labelledApps
+    ? new Set([...PAGE_ONLY_FACETS].filter((key) => key !== 'tags'))
+    : PAGE_ONLY_FACETS
   const appRows = useMemo(
     () =>
       appsPlace
@@ -673,7 +696,7 @@ export function ArtifactsFiltersPage({
   const examplesPlace = place === 'all' || place === 'mine'
   const showExamples = examplesPlace && !filtered && !activeView && settled && !failed
   const guide = useArtifactsGuide(api, !isLibrary)
-  useReturnScroll(settled && !apps.isPending, !isLibrary)
+  useReturnScroll(settled && (!appsMerged || !apps.isPending), !isLibrary)
 
   const serverNarrowed =
     listQuery(search).tag !== undefined ||
@@ -694,13 +717,13 @@ export function ArtifactsFiltersPage({
           : (ofTotal ?? total)
 
   const pageOnlyActive = facets.filter(
-    (f) => PAGE_ONLY_FACETS.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
+    (f) => pageOnlyFacets.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
   )
   const appsHiddenBy =
     pageOnlyActive.length > 0 &&
     applyFacets(
       appRows,
-      facets.filter((f) => !PAGE_ONLY_FACETS.has(f.key)),
+      facets.filter((f) => !pageOnlyFacets.has(f.key)),
       selection,
     ).length > 0
       ? pageOnlyActive.map((f) => f.label)
@@ -933,7 +956,7 @@ export function ArtifactsFiltersPage({
   }, [search.sel])
   const detailsHref = (row: ArtifactRowData, hash?: string) =>
     row.app
-      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}`
+      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`
       : `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
           searchHref({ ...search, sel: undefined }),
         )}${hash ? `#${hash}` : ''}`
@@ -951,6 +974,8 @@ export function ArtifactsFiltersPage({
       const run = (row: ArtifactRowData): Promise<unknown> => {
         if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
+        if (action === 'tag' && row.app)
+          return appsClient.setLabels(row.app.slug, { add: [tag ?? ''] })
         if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
         if (action === 'restore') return api.restore(row.id)
         return api.trash(row.id)
@@ -969,7 +994,7 @@ export function ArtifactsFiltersPage({
       }
     },
     onSuccess: ({ done, noChannel, skipped, failed }, { action, tag, targets }) => {
-      const appsSkipped = targets.filter((row) => row.app).length
+      const appsSkipped = targets.filter((row) => row.app && !bulkEligible(action, row)).length
       const pagesSkipped = skipped - appsSkipped
       const [first, ...rest] = noChannel
       if (first) {
@@ -997,37 +1022,41 @@ export function ArtifactsFiltersPage({
       ].filter(Boolean)
       if (action === 'trash' && done.length > 0)
         notes.push('Restoring them later makes them drafts again')
-      toast.success(`${what}: ${pluralize(done.length, itemNoun)}`, {
-        description: notes.join('. ') || undefined,
-        action:
-          action === 'trash' && done.length > 0
-            ? {
-                label: 'Undo',
-                onClick: () => {
-                  Promise.allSettled(done.map((row) => api.restore(row.id)))
-                    .then((results) => {
-                      const back = results.filter((r) => r.status === 'fulfilled').length
-                      const lost = results.length - back
-                      if (back > 0)
-                        toast.success(
-                          `${pluralWord(back, 'Restored as a draft', 'Restored as drafts')}: ${pluralize(back, 'artifact')}`,
-                          {
-                            description:
-                              lost > 0
-                                ? `${pluralize(lost, 'artifact')} could not be restored`
-                                : undefined,
-                          },
-                        )
-                      else toast.error('Nothing could be restored. Try again from the trash.')
-                    })
-                    .then(refresh)
-                },
-              }
-            : undefined,
-      })
+      toast.success(
+        `${what}: ${pluralize(done.length, done.some((row) => row.app) ? 'item' : itemNoun)}`,
+        {
+          description: notes.join('. ') || undefined,
+          action:
+            action === 'trash' && done.length > 0
+              ? {
+                  label: 'Undo',
+                  onClick: () => {
+                    Promise.allSettled(done.map((row) => api.restore(row.id)))
+                      .then((results) => {
+                        const back = results.filter((r) => r.status === 'fulfilled').length
+                        const lost = results.length - back
+                        if (back > 0)
+                          toast.success(
+                            `${pluralWord(back, 'Restored as a draft', 'Restored as drafts')}: ${pluralize(back, 'artifact')}`,
+                            {
+                              description:
+                                lost > 0
+                                  ? `${pluralize(lost, 'artifact')} could not be restored`
+                                  : undefined,
+                            },
+                          )
+                        else toast.error('Nothing could be restored. Try again from the trash.')
+                      })
+                      .then(refresh)
+                  },
+                }
+              : undefined,
+        },
+      )
       const doneIds = new Set(done.map((row) => row.id))
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
+      if (action === 'tag') void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,
@@ -1389,6 +1418,8 @@ export function ArtifactsFiltersPage({
     )
   }
 
+  const leaveDraft = (go: () => void) =>
+    editor && viewDraftDirty ? setPendingLeave(() => go) : go()
   const openView = (view: SavedView) => {
     setEditor(null)
     leaveView()
@@ -1453,12 +1484,14 @@ export function ArtifactsFiltersPage({
       views={savedViews.views}
       hrefFor={(target) => searchHref(placeSearch(target))}
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
-      onPlace={(target) => {
-        setEditor(null)
-        leaveView()
-        onSearch(placeSearch(target))
-      }}
-      onView={openView}
+      onPlace={(target) =>
+        leaveDraft(() => {
+          setEditor(null)
+          leaveView()
+          onSearch(placeSearch(target))
+        })
+      }
+      onView={(view) => leaveDraft(() => openView(view))}
       onNew={
         isLibrary || place === 'trash' || nothingAtAll
           ? undefined
@@ -1679,9 +1712,7 @@ export function ArtifactsFiltersPage({
           </span>
           {appsChecked > 0 && (
             <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-              {appsChecked === checkedRows.length
-                ? "Apps can't be changed together yet. Open one to change it."
-                : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`}
+              {appsSelectionNote(checkedRows, appsChecked)}
             </span>
           )}
         </div>
@@ -1790,9 +1821,7 @@ export function ArtifactsFiltersPage({
         </span>
         {appsChecked > 0 && (
           <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-            {appsChecked === checkedRows.length
-              ? "Apps can't be changed together yet. Open one to change it."
-              : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`}
+            {appsSelectionNote(checkedRows, appsChecked)}
           </span>
         )}
       </div>
@@ -2123,6 +2152,7 @@ export function ArtifactsFiltersPage({
                   </p>
                 )}
                 <ShownViewBar
+                  onDirtyChange={setViewDraftDirty}
                   editing={editor}
                   takenNames={savedViews.views.map((v) => v.name)}
                   hasChips={appliedCount(selection) > 0}
@@ -2181,6 +2211,20 @@ export function ArtifactsFiltersPage({
                         }
                       : undefined
                   }
+                />
+                <ConfirmAction
+                  open={pendingLeave !== null}
+                  title="Discard your changes to this view?"
+                  body="The name and description you typed are lost."
+                  confirmLabel="Discard"
+                  cancelLabel="Keep editing"
+                  busy={false}
+                  onCancel={() => setPendingLeave(null)}
+                  onConfirm={() => {
+                    const go = pendingLeave
+                    setPendingLeave(null)
+                    go?.()
+                  }}
                 />
               </>
             )}

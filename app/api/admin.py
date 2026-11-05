@@ -506,7 +506,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     features_patch = sections.get("features")
     features_patch = features_patch if isinstance(features_patch, dict) else {}
     switch_patched = "llm_model_routing_enabled" in features_patch
-    touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
+    touched = [key for key in ("tiers", "routes", "cascades", "fallbacks", "prices") if key in patch_ai]
     if not touched and not switch_patched:
         return
     from app.instance_config import coerce_flag_value
@@ -514,6 +514,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
         CLAUDE_ONLY_WORKLOADS,
         TIER_ALIASES,
         TIERS,
+        fallback_targets,
         resolve_target,
         route_key,
         routing_enabled,
@@ -575,9 +576,15 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     tier_config = {"tiers": effective_tier_models}
     effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
     effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
+    effective_fallbacks = _effective_ai_map(current_ai, patch_ai, "fallbacks")
     gateway_models = _named_gateway_models(current_ai, patch_ai)
 
-    for kind in ("routes", "cascades"):
+    def targets_of(kind: str, value: object) -> list[str]:
+        if kind == "fallbacks":
+            return fallback_targets(value)
+        return [value.strip()] if isinstance(value, str) and value.strip() else []
+
+    for kind in ("routes", "cascades", "fallbacks"):
         entries = patch_ai.get(kind)
         if kind not in patch_ai or entries is None:
             continue
@@ -614,46 +621,61 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 )
             if not (isinstance(value, str) and value.strip()):
                 raise _ai_routing_refusal("ai_route_empty_target", field, "a route needs a tier or a model id")
-            target = value.strip().lower()
-            canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
-            if gateway:
-                if canonical_tier is not None and canonical_tier not in effective_tiers:
+            items = [part.strip() for part in value.split(",")] if kind == "fallbacks" else [value.strip()]
+            if not all(items):
+                raise _ai_routing_refusal(
+                    "ai_route_empty_target", field, "each model in a fallback list needs a tier or a model id"
+                )
+            for item in items:
+                target = item.lower()
+                canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
+                if gateway and canonical_tier is not None and canonical_tier not in effective_tiers:
                     raise _ai_routing_refusal(
                         "ai_route_tier_unset_on_gateway",
                         field,
                         f"the {canonical_tier} tier has no model set in ai.tiers, and a gateway cannot use "
                         "the default Claude ids; set it or name the gateway's model here",
                     )
-            if workload in CLAUDE_ONLY_WORKLOADS:
-                effective_model = resolve_target(value, tier_config)
-                if not effective_model.startswith("claude-"):
-                    raise _ai_routing_refusal(
-                        "ai_route_claude_only_workload",
-                        field,
-                        f"{workload} accepts only a Claude model, or a tier whose model is Claude "
-                        f"({value.strip()} resolves to {effective_model})",
-                    )
-            if not gateway:
-                is_claude = canonical_tier is not None or target.startswith("claude-")
-                if not is_claude and not runtime_enabled() and value.strip() not in gateway_models:
-                    raise _ai_routing_refusal(
-                        "ai_route_not_claude_runtime_off",
-                        field,
-                        "a non-Claude model needs the inprocess_llm_runtime switch on",
-                    )
+                if workload in CLAUDE_ONLY_WORKLOADS:
+                    effective_model = resolve_target(item, tier_config)
+                    if not effective_model.startswith("claude-"):
+                        raise _ai_routing_refusal(
+                            "ai_route_claude_only_workload",
+                            field,
+                            f"{workload} accepts only a Claude model, or a tier whose model is Claude "
+                            f"({item} resolves to {effective_model})",
+                        )
+                if not gateway:
+                    is_claude = canonical_tier is not None or target.startswith("claude-")
+                    if not is_claude and not runtime_enabled() and item not in gateway_models:
+                        raise _ai_routing_refusal(
+                            "ai_route_not_claude_runtime_off",
+                            field,
+                            "a non-Claude model needs the inprocess_llm_runtime switch on",
+                        )
             if kind == "cascades" and entry not in effective_routes:
                 raise _ai_routing_refusal(
                     "ai_cascade_without_route", field, f"{entry!r} has a cascade but no route in ai.routes"
+                )
+            if kind == "fallbacks" and entry not in effective_routes:
+                raise _ai_routing_refusal(
+                    "ai_fallback_without_route", field, f"{entry!r} has fallbacks but no route in ai.routes"
                 )
 
     for entry, value in (tiers_patch or {}).items():
         if not isinstance(value, str) or value.strip().lower().startswith("claude-"):
             continue
         tier = str(entry).strip().lower()
-        for kind, mapping in (("routes", effective_routes), ("cascades", effective_cascades)):
+        for kind, mapping in (
+            ("routes", effective_routes),
+            ("cascades", effective_cascades),
+            ("fallbacks", effective_fallbacks),
+        ):
             for key, target in mapping.items():
                 workload = str(key).split("/")[0].strip()
-                if workload in CLAUDE_ONLY_WORKLOADS and isinstance(target, str) and tier_of(target) == tier:
+                if workload in CLAUDE_ONLY_WORKLOADS and any(
+                    tier_of(item) == tier for item in targets_of(kind, target)
+                ):
                     raise _ai_routing_refusal(
                         "ai_route_claude_only_workload",
                         f"ai.tiers.{entry}",
@@ -677,36 +699,40 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
         except ValueError:
             continue
         priced_models.add(str(entry).strip().lower())
-    cascades_patch = patch_ai.get("cascades")
-    patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
     patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
     patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
     prices_cleared = "prices" in patch_ai and prices_patch is None
-    for key, value in effective_cascades.items():
-        if not (isinstance(value, str) and value.strip()):
-            continue
-        model = resolve_target(value, tier_config)
-        if price_table_key(model) is not None or model.lower() in priced_models:
-            continue
-        cascade_tier = tier_of(value)
-        if key in patched_cascades:
-            field = f"ai.cascades.{key}"
-        elif cascade_tier is not None and cascade_tier in patched_tiers:
-            field = f"ai.tiers.{patched_tiers[cascade_tier]}"
-        elif model.lower() in patched_prices:
-            field = f"ai.prices.{patched_prices[model.lower()]}"
-        elif prices_cleared:
-            field = "ai.prices"
-        elif not routing_was_on:
-            field = "features.llm_model_routing_enabled"
-        else:
-            continue
-        message = (
-            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
-        )
-        if field == "features.llm_model_routing_enabled":
-            message += " in the same save that turns on Route AI calls by task"
-        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
+    for kind, mapping in (("cascades", effective_cascades), ("fallbacks", effective_fallbacks)):
+        kind_patch = patch_ai.get(kind)
+        patched_keys = set(kind_patch) if isinstance(kind_patch, dict) else set()
+        for key, value in mapping.items():
+            for item in targets_of(kind, value):
+                model = resolve_target(item, tier_config)
+                if price_table_key(model) is not None or model.lower() in priced_models:
+                    continue
+                item_tier = tier_of(item)
+                if key in patched_keys:
+                    field = f"ai.{kind}.{key}"
+                elif item_tier is not None and item_tier in patched_tiers:
+                    field = f"ai.tiers.{patched_tiers[item_tier]}"
+                elif model.lower() in patched_prices:
+                    field = f"ai.prices.{patched_prices[model.lower()]}"
+                elif prices_cleared:
+                    field = "ai.prices"
+                elif not routing_was_on:
+                    field = "features.llm_model_routing_enabled"
+                else:
+                    continue
+                if kind == "cascades":
+                    code = "ai_cascade_unpriced"
+                    message = f"the cascade for {key} sends escalations to {model}, which has no price"
+                else:
+                    code = "ai_fallback_unpriced"
+                    message = f"the fallbacks for {key} send failed calls to {model}, which has no price"
+                message += f"; add {model} to Admin-set prices"
+                if field == "features.llm_model_routing_enabled":
+                    message += " in the same save that turns on Route AI calls by task"
+                raise _ai_routing_refusal(code, field, message)
 
 
 _PROVIDER_FIELDS = frozenset({"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex"})
@@ -777,8 +803,8 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_key_in_config",
                 f"{path}.{key}",
-                f"a provider's key is never part of the configuration; set it with "
-                f"agnes admin ai-key set --provider {name}",
+                f"a provider's key is never part of the configuration; once the provider is saved, set it on its "
+                f"card under Connections, or with agnes admin ai-key set --provider {name}",
             )
         if key not in _PROVIDER_FIELDS:
             raise _ai_routing_refusal(
@@ -872,11 +898,11 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, resolve_target, tier_of
+    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, fallback_targets, resolve_target, tier_of
     from connectors.llm.runtime import runtime_enabled
 
     before_ai, after_ai = _ai_block(before), _ai_block(prospective)
-    watched = ("providers", "routes", "cascades", "tiers")
+    watched = ("providers", "routes", "cascades", "fallbacks", "tiers")
     if all(before_ai.get(key) == after_ai.get(key) for key in watched):
         return
     raw = after_ai.get("providers")
@@ -908,58 +934,66 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         )
 
     tier_config = {"tiers": after_ai.get("tiers") if isinstance(after_ai.get("tiers"), dict) else {}}
-    for kind in ("routes", "cascades"):
+
+    def targets(kind: str, value: object) -> list[str]:
+        if kind == "fallbacks":
+            return fallback_targets(value)
+        return [value.strip()] if isinstance(value, str) and value.strip() else []
+
+    for kind in ("routes", "cascades", "fallbacks"):
         mapping = after_ai.get(kind)
         if not isinstance(mapping, dict):
             continue
         before_mapping = before_ai.get(kind) if isinstance(before_ai.get(kind), dict) else {}
         for key, value in mapping.items():
             workload = str(key).split("/")[0].strip()
-            if workload not in CLAUDE_ONLY_WORKLOADS or not (isinstance(value, str) and value.strip()):
+            if workload not in CLAUDE_ONLY_WORKLOADS:
                 continue
-            model = resolve_target(value, tier_config)
-            names = owners.get(model, [])
-            if not names:
-                continue
-            tier = tier_of(value)
-            if value != before_mapping.get(key):
-                field = f"ai.{kind}.{key}"
-            elif changed.intersection(names):
-                field = f"ai.providers.{min(changed.intersection(names))}.models"
-            elif tier is not None and before_ai.get("tiers") != after_ai.get("tiers"):
-                field = f"ai.tiers.{tier}"
-            else:
-                continue
-            raise _ai_routing_refusal(
-                "ai_provider_claude_only_workload",
-                field,
-                f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
-                f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
-            )
+            for item in targets(kind, value):
+                model = resolve_target(item, tier_config)
+                names = owners.get(model, [])
+                if not names:
+                    continue
+                tier = tier_of(item)
+                if value != before_mapping.get(key):
+                    field = f"ai.{kind}.{key}"
+                elif changed.intersection(names):
+                    field = f"ai.providers.{min(changed.intersection(names))}.models"
+                elif tier is not None and before_ai.get("tiers") != after_ai.get("tiers"):
+                    field = f"ai.tiers.{tier}"
+                else:
+                    continue
+                raise _ai_routing_refusal(
+                    "ai_provider_claude_only_workload",
+                    field,
+                    f"{workload} calls the Anthropic SDK with the instance's own credentials and never uses a named "
+                    f"provider, so ai.{kind}.{key} cannot send it to {model}, which ai.providers.{names[0]} serves",
+                )
 
     released: dict[str, list[str]] = {}
     for provider in named_providers(before_ai).values():
         for model in provider.models:
             if model not in owners:
                 released.setdefault(model, []).append(provider.name)
-    for kind in ("routes", "cascades"):
+    for kind in ("routes", "cascades", "fallbacks"):
         mapping = after_ai.get(kind) if released else None
         if not isinstance(mapping, dict):
             continue
         for key, value in sorted(mapping.items(), key=lambda item: str(item[0])):
             workload = str(key).split("/")[0].strip()
-            if workload in CLAUDE_ONLY_WORKLOADS or not (isinstance(value, str) and value.strip()):
+            if workload in CLAUDE_ONLY_WORKLOADS:
                 continue
-            model = resolve_target(value, tier_config)
-            if model not in released:
-                continue
-            name = min(released[model])
-            raise _ai_routing_refusal(
-                "ai_provider_model_still_routed",
-                f"ai.providers.{name}" if current.get(name) is None else f"ai.providers.{name}.models",
-                f"ai.{kind}.{key} still sends calls to {model}, which only ai.providers.{name} served; without it "
-                "they would go to the instance's own AI provider. Change or remove that route in the same save",
-            )
+            for item in targets(kind, value):
+                model = resolve_target(item, tier_config)
+                if model not in released:
+                    continue
+                name = min(released[model])
+                raise _ai_routing_refusal(
+                    "ai_provider_model_still_routed",
+                    f"ai.providers.{name}" if current.get(name) is None else f"ai.providers.{name}.models",
+                    f"ai.{kind}.{key} still sends calls to {model}, which only ai.providers.{name} served; without "
+                    "it they would go to the instance's own AI provider. Change or remove that route in the same save",
+                )
 
 
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
@@ -7115,6 +7149,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the proposal's scope. Read on every call."
             ),
         },
+        "knowledge_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
+                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
+                "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,
@@ -7522,9 +7567,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact or a table): on every read the source's "
+                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
+            ),
+        },
+        "record_route": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_route", False),
+            "hint": (
+                "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
+                "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
         "library_read_timeout_s": {
@@ -8528,7 +8581,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Give domain curators the review tools admins have: an Inbox item per curated domain, "
                 "Improvement in the main navigation, their domains' open questions and co-signing "
-                "proposals that name two domains. OFF by default."
+                "proposals that name two domains. ON by default."
             ),
         },
         "connection_agent_tool_grants": {
@@ -8602,6 +8655,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "data_app_labels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_labels_enabled", False),
+            "hint": (
+                "My labels on apps: the private labels Artifacts have, on an app's row in the "
+                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
+            ),
+        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),
@@ -8609,6 +8671,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A dialog or side panel with something typed into it asks before Escape, a click "
                 "outside or its close button discards the input, and before the browser tab closes. "
                 "OFF: dialogs and side panels close at once."
+            ),
+        },
+        "mutation_success_toast": {
+            "kind": "bool",
+            "default": _flag_default("features", "mutation_success_toast", False),
+            "hint": (
+                "An action whose success the page declares (saving a session annotation, starting a "
+                "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
         "product_events_unfinished_turns": {
@@ -8714,6 +8784,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "memory_group_scoped_knowledge": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
+            "hint": (
+                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
+                "reaches only that group. OFF by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {
@@ -9852,6 +9930,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
                 "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
                 "switch is on, a model with a price."
+            ),
+        },
+        "fallbacks": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "For a route key, the tiers or models, comma-separated and tried in order, that a call moves to "
+                "when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+                "route under the same key in ai.routes and, while the llm_model_routing switch is on, models "
+                "with a price."
             ),
         },
         "prices": {
@@ -11444,12 +11534,19 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.switches import switch_value
     from src.sharepoint_access import read_model
     from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
     patch = sections.get("graph")
-    turned_on = isinstance(patch, dict) and bool(patch.get("source_anchors"))
-    return [f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}"] if turned_on and read_model.current() == "document" else []
+    if not isinstance(patch, dict):
+        return []
+    warnings: list[str] = []
+    if patch.get("source_anchors") and read_model.current() == "document":
+        warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
+        warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    return warnings
 
 
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
@@ -19387,6 +19484,10 @@ def unregister_table(
 
         cascade = repo.unregister(table_id)
 
+    from src.record_route import forget_source_record
+
+    forget_source_record("table", table_id)
+
     # Drop the canonical parquet for materialized rows. Path layout:
     # `${DATA_DIR}/extracts/<source_type>/data/<name>.parquet` — the
     # filename is keyed by `table_registry.name` (matches sync_state
@@ -20144,6 +20245,11 @@ def _discover_and_register_tables(
         except Exception as e:
             logger.warning("Failed to register %s: %s", entry["table_id"], e)
             errors += 1
+
+    if table_names:
+        from app.api.v2_catalog import invalidate_all
+
+        invalidate_all()
 
     if plan["existing_drift"]:
         logger.warning(

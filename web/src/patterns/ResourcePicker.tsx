@@ -38,6 +38,7 @@ export interface ResourcePickerProps {
   kinds: readonly PickerKind[]
   noun?: { one: string; other: string }
   unavailable?: (item: PickerItem) => string | null
+  held?: (item: PickerItem) => boolean
   footer?: ReactNode
   submitLabel: (count: number) => string
   busyLabel?: string
@@ -126,6 +127,7 @@ export function ResourcePicker({
   kinds,
   noun = ITEMS,
   unavailable,
+  held,
   footer,
   submitLabel,
   busyLabel = 'Saving…',
@@ -284,7 +286,9 @@ export function ResourcePicker({
             <li key={pickerKey(item)}>
               <Checkbox
                 id={`pick-${pickerKey(item)}`}
-                checked={chosenKeys.has(pickerKey(item))}
+                checked={
+                  chosenKeys.has(pickerKey(item)) || (Boolean(reason) && held?.(item) === true)
+                }
                 disabled={Boolean(reason) || busy}
                 description={[item.meta, reason].filter(Boolean).join(' · ') || undefined}
                 onCheckedChange={(checked) => toggle(item, checked === true)}

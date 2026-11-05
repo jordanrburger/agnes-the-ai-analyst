@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { statusMessage } from '../../api/errorMessages'
 import {
   addGroup,
   addPerson,
@@ -15,6 +16,7 @@ import {
   removePerson,
   savedToast,
   setPersonLevel,
+  sharingSaveError,
 } from './model'
 
 const GROUPS = [
@@ -186,5 +188,12 @@ describe('direct people in the artifact dialog', () => {
       { email: 'bo@x.io', level: 'contribute' },
     ])
     expect(peopleBody(own(true))).toBeNull()
+  })
+})
+
+describe('sharing save refusal', () => {
+  it.each([true, false])('sends an expired session to sign in again (agent=%s)', (agent) => {
+    expect(sharingSaveError(401, undefined, agent)).toBe(statusMessage(401))
+    expect(sharingSaveError(500, undefined, agent)).not.toBe(statusMessage(401))
   })
 })

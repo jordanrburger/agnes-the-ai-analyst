@@ -130,13 +130,29 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
   }, [readerUrl, email, share])
 
   if (share === '' || (query.error instanceof ApiError && query.error.status === 404)) {
-    return <StateView state="not_found" message="This page could not be found." />
+    return (
+      <StateView
+        state="not_found"
+        size="page"
+        titleAs="h1"
+        title="Request access"
+        message="This page could not be found."
+      />
+    )
   }
   if (query.isPending || (readerUrl && !looped)) {
     return <StateView state="loading" message="Loading…" />
   }
   if (query.isError || query.data.state === 'has_access') {
-    return <StateView state="failed" message="Could not load this page. Try again." />
+    return (
+      <StateView
+        state="failed"
+        size="page"
+        titleAs="h1"
+        title="Request access"
+        message="Could not load this page. Try again."
+      />
+    )
   }
 
   const data = query.data

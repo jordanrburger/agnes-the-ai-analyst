@@ -1732,39 +1732,55 @@ def test_a_blank_render_leaves_the_templates_own_instructions_alone(seeded_app, 
 
 
 def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monkeypatch):
-    """The rendered document is RBAC-filtered for the session's USER.
-
-    A co-session is driven by a guest, so it still degrades to the bundled
-    text (the live participant intersection cannot be expressed in a static
-    render; degrade rather than raise because the route's contract is
-    200-or-204). A scope-limited agent session, though, now GETS the render —
-    native parity: `WorkdirManager` seeds every agent session's workdir from
-    the session user's own rendered prompt regardless of agent scope, and the
-    agent's narrower authority is enforced live at the tool seams
-    (`_mint_mcp_access_token` mints the `AgentPrincipal`-resolved token). A
-    deleted agent still falls back, never up.
-    """
     from types import SimpleNamespace
 
+    import duckdb
+
     import app.api.kai as kai_mod
+    import app.chat.session_identity as identity
     import app.chat.workspace_prompt as wp
 
-    monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", lambda *a, **k: "# owner-only\n")
+    readers = []
+
+    def _render(*a, access_reader=None, **k):
+        readers.append(access_reader)
+        return "# owner-only\n"
+
+    monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", _render)
 
     solo = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id=None)
     assert kai_mod._workspace_prompt_for(solo) == "# owner-only\n"
+    assert readers == [None]
 
     guest = SimpleNamespace(user_email="owner@example.com", is_co_session=True, agent_id=None)
     assert kai_mod._workspace_prompt_for(guest) is None
 
     scoped = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id="a1")
+    owner = {"id": "u1", "email": "owner@example.com"}
+    agent = {"id": "a1", "deleted_at": None, "tables_mode": "selected"}
     monkeypatch.setattr(
         "src.repositories.agents_repo",
-        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: {"id": "a1", "deleted_at": None, "tables_mode": "selected"}),
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: agent),
     )
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda _email: owner))
+    narrowed = object()
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: narrowed)
     assert kai_mod._workspace_prompt_for(scoped) == "# owner-only\n"
+    assert readers[-1] is narrowed
 
-    # Deleted agent falls BACK, never up to the owner's view.
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: owner)
+    assert kai_mod._workspace_prompt_for(scoped) == "# owner-only\n"
+    assert readers[-1] is None
+
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: None)
+    assert kai_mod._workspace_prompt_for(scoped) is None
+
+    def _owner_lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=_owner_lookup_down))
+    assert kai_mod._workspace_prompt_for(scoped) is None
+
     monkeypatch.setattr(
         "src.repositories.agents_repo",
         lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: None),
