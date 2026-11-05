@@ -116,8 +116,10 @@ reads of skills and memory:
 
 - The type map, facets and collection summaries get slower. On a graph of millions of claims they
   can pass the time limit, so leave this off on a large graph for now.
-- Library collection counts stay fast for an admin who can read every collection. With the graph
-  visibility mode set to all evidence, they slow down too.
+- Library collection counts stay fast for an admin whose access reaches all collections at once: an
+  admin on a full credential, or a super admin while super admin mode is on. They don't for an admin on
+  a narrowed credential, an ordinary admin while super admin mode is on, or anyone granted collections
+  one by one. With the graph visibility mode set to all evidence, they slow down too.
 - An admin can correct an entity only if they can read its evidence. The corrections list is filtered
   and leaves out entity names, and ingest reports are redacted.
 - SharePoint connections show their graph counts as unavailable.
