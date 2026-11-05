@@ -151,7 +151,7 @@ def _lenders(item: dict[str, Any], already: set[str]) -> list[str]:
 def _actionable(item: dict[str, Any]) -> bool:
     from src.workflows.errors import SWITCH_OFF_ERROR
 
-    if item["run_state"] != item["outcome"]:
+    if item["run_state"] != item["outcome"] or item["artifact_status"] == "trashed":
         return False
     if item["outcome"] == "blocked" and item["error"] == SWITCH_OFF_ERROR:
         return False
@@ -469,7 +469,8 @@ def _deliver(
         for index in range(0, len(mine), PER_NOTICE):
             chunk = mine[index : index + PER_NOTICE]
             body = "\n".join(_line(i, explanations.get(str(i["run_id"])), budget) for i in chunk)
-            title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
+            workflows = len({i["artifact_id"] for i in chunk})
+            title = "A workflow needs a look" if workflows == 1 else f"{workflows} workflows need a look"
             ids = ",".join(sorted(f"{i['run_id']}:{i['generation']}" for i in chunk))
             key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
             link = (

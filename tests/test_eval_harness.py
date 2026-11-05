@@ -1101,6 +1101,31 @@ def test_graph_check_refuses_when_the_graph_is_off_or_empty(tmp_path):
     assert stack.asks == {}
 
 
+def test_graph_tool_use_counts_the_real_engines_tool_names():
+    from scripts.eval.checks import Answer, graph_tool_use
+    from src.tool_call_capture import ToolCall
+
+    def answer(arm: str, tool: str) -> Answer:
+        content = json.dumps({"subjects": [{"id": "x"}]})
+        return Answer(
+            "case",
+            arm,
+            1,
+            "text",
+            tool_results=({"tool": tool, "content": content, "is_error": False},),
+            tool_calls=(ToolCall(name=tool, ordinal=0, arguments={}),),
+        )
+
+    on = answer("candidate", "mcp__host__graph_search")
+    off = answer("baseline", "mcp__host__collections_search")
+    use = graph_tool_use([off], [on], min_candidate_share=0.25)
+    assert use["finding"] == "ok"
+    assert (use["candidate"]["called_graph_tool"], use["candidate"]["got_graph_result"]) == (1, 1)
+    assert use["baseline"]["called_graph_tool"] == 0
+    leaked = graph_tool_use([answer("baseline", "mcp__host__graph_search")], [on], min_candidate_share=0.25)
+    assert leaked["finding"] == "graph_off_arm_used_graph"
+
+
 def test_a_graph_with_the_right_counts_but_other_facts_is_not_the_build():
     from scripts.eval.company_build import identity_problems, load_fixture, pinned_build
 
@@ -1161,3 +1186,29 @@ def test_extraction_score_on_a_known_answer_build():
     assert score["precision_by_emitted_type"]["ships"]["precision"] == 0.5
     assert score["precision_by_emitted_type"]["vendor.city"]["correct"] == 0
     assert score["missed"] == ["supplies/b"]
+    assert score["entities_with_split_ids"] == {}
+
+    store = fact | {"id": "stocks/a", "relation": "stocks", "subject": "store:harbor-street-store", "object": "product:tent", "object_name": "Tent"}
+    rating = fact | {"id": "rating/a", "relation": "rating", "subject": "store:harbor-street-store", "object": "value:4-5-out-of-5", "object_name": "4.5 out of 5"}
+    region = fact | {"id": "region/a", "relation": "region", "subject": "store:harbor-street-store", "object": "value:prairie-region", "object_name": "Prairie region"}
+    shortened = [
+        {
+            "doc_id": "d1",
+            "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4.5"}}],
+            "edges": [
+                {"src": "store:harbor-street", "type": "stocks", "dst": "product:tent"},
+                {"src": "store:harbor-street-store", "type": "in_region", "dst": "region:prairie"},
+            ],
+        }
+    ]
+    split = score_extraction([store, rating, region], shortened)
+    assert split["recall"] == 1.0
+    assert split["entities_with_split_ids"] == {"store:harbor-street-store": ["store:harbor-street", "store:harbor-street-store"]}
+    wrong_value = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "5"}}], "edges": []}]
+    assert score_extraction([rating], wrong_value)["recall"] == 0.0
+    whole_number = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4"}}], "edges": []}]
+    assert score_extraction([rating], whole_number)["recall"] == 0.0
+    too_short = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor", "type": "stocks", "dst": "product:tent"}]}]
+    assert score_extraction([store], too_short)["recall"] == 0.0
+    other_product = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor-street", "type": "stocks", "dst": "product:boot"}]}]
+    assert score_extraction([store], other_product)["recall"] == 0.0

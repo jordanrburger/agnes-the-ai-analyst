@@ -28,6 +28,7 @@ import { foldText, matchesAllTerms } from './quickFilter'
 import { Segmented } from './Segmented'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
+import { pluralize } from './pluralize'
 
 export interface KnowledgeMapNode {
   id: string
@@ -75,6 +76,7 @@ export interface KnowledgeMapProps extends MapData, MapViewChoice {
   bare?: boolean
   loading?: boolean
   failed?: string
+  blocked?: string
   collapsed?: boolean
   onCollapsedChange?: (collapsed: boolean) => void
   onExplore?: () => void
@@ -107,6 +109,8 @@ export interface KnowledgeMapExplorerProps extends MapData, MapViewChoice {
   results?: readonly KnowledgeMapNode[]
   resultsNote?: string
   onAsk?: (question: string) => void
+  failed?: string
+  blocked?: string
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -520,6 +524,7 @@ interface CanvasProps extends MapData {
   inset?: number
   loading?: boolean
   failed?: string
+  blocked?: string
   spotlight?: ReadonlySet<string> | null
   command?: KnowledgeMapCommand | null
   rings?: boolean
@@ -539,6 +544,7 @@ function MapCanvas({
   inset = 0,
   loading = false,
   failed,
+  blocked,
   spotlight = null,
   command = null,
   rings = false,
@@ -813,6 +819,7 @@ function MapCanvas({
   )
 
   const ready = width > 0 && shownHeight > 0
+  const notice = failed ?? blocked
   const top = ranked.slice(0, 24)
   return (
     <>
@@ -821,13 +828,16 @@ function MapCanvas({
         className="knowledge-map__canvas"
         data-variant={variant}
         data-space={space || stage ? '' : undefined}
-        style={height === 'fill' ? undefined : { height: shownHeight }}
-        role="img"
-        aria-label={label}
+        data-notice={notice ? '' : undefined}
+        style={height === 'fill' || notice ? undefined : { height: shownHeight }}
+        role={notice ? undefined : 'img'}
+        aria-label={notice ? undefined : label}
         data-pointer={hover ? 'node' : undefined}
       >
         {failed ? (
           <StateView state="failed" message={failed} />
+        ) : blocked ? (
+          <StateView state="blocked" message={blocked} />
         ) : loading ? (
           <StateView state="loading" message={label} />
         ) : ready && space ? (
@@ -976,9 +986,7 @@ function Legend({
       })}
       {hidden.size > 0 && (
         <li className="knowledge-map__hidden">
-          <span>
-            {hidden.size} {hidden.size === 1 ? 'type' : 'types'} hidden
-          </span>
+          <span>{pluralize(hidden.size, 'type')} hidden</span>
           <Button type="button" variant="inline" size="small" onClick={onReset}>
             Show all
           </Button>
@@ -1002,6 +1010,7 @@ export function KnowledgeMap({
   bare = false,
   loading = false,
   failed,
+  blocked,
   collapsed = false,
   onCollapsedChange,
   onExplore,
@@ -1027,6 +1036,7 @@ export function KnowledgeMap({
       hidden={legend.hidden}
       loading={loading}
       failed={failed}
+      blocked={blocked}
       rings={rings}
       view={view}
     />
@@ -1061,7 +1071,7 @@ export function KnowledgeMap({
         </div>
         <div className="knowledge-map__actions">
           {actions}
-          {onViewChange && spaceOffered && !collapsed && (
+          {onViewChange && spaceOffered && !collapsed && !failed && !blocked && (
             <MapViewSwitch view={view} onChange={onViewChange} />
           )}
           {onExplore && !collapsed && (
@@ -1135,6 +1145,8 @@ export function KnowledgeMapExplorer({
   onAsk,
   view = '2d',
   onViewChange,
+  failed,
+  blocked,
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
   const spaceOffered = useSpaceOffered()
@@ -1211,6 +1223,8 @@ export function KnowledgeMapExplorer({
             inset={inset}
             spotlight={spotlight}
             command={command}
+            failed={failed}
+            blocked={blocked}
             view={view}
           />
         </div>
@@ -1308,35 +1322,37 @@ export function KnowledgeMapExplorer({
           onReset={legend.reset}
           floating
         />
-        <div className="knowledge-explorer__controls">
-          {onViewChange && spaceOffered && <MapViewSwitch view={view} onChange={onViewChange} />}
-          <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Zoom in"
-              onClick={() => zoom('in')}
-            >
-              <Plus />
-            </IconButton>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Zoom out"
-              onClick={() => zoom('out')}
-            >
-              <Minus />
-            </IconButton>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Fit to view"
-              onClick={() => zoom('fit')}
-            >
-              <Scan />
-            </IconButton>
+        {!failed && !blocked && (
+          <div className="knowledge-explorer__controls">
+            {onViewChange && spaceOffered && <MapViewSwitch view={view} onChange={onViewChange} />}
+            <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Zoom in"
+                onClick={() => zoom('in')}
+              >
+                <Plus />
+              </IconButton>
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Zoom out"
+                onClick={() => zoom('out')}
+              >
+                <Minus />
+              </IconButton>
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label="Fit to view"
+                onClick={() => zoom('fit')}
+              >
+                <Scan />
+              </IconButton>
+            </div>
           </div>
-        </div>
+        )}
         {panels.length > 0 && (
           <div className="knowledge-explorer__panels" data-count={panels.length}>
             {panels.map((panel) => (

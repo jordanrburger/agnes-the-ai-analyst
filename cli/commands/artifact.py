@@ -114,9 +114,14 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
 _QUERY_TIMEOUT_S = 300.0
 
 
-_NOT_AN_ARTIFACT_404 = frozenset(
-    {"no_such_query", "feature_disabled", "run_not_found", "artifacts_disabled", "artifact_knowledge_spaces_disabled"}
-)
+_ARTIFACT_MISSING_MESSAGES = frozenset({"no such artifact", "artifact not found"})
+
+
+def _names_missing_artifact(detail) -> bool:
+    if not isinstance(detail, dict):
+        return False
+    message = str(detail.get("message", "")).lower()
+    return detail.get("error") == "artifact_not_found" or message in _ARTIFACT_MISSING_MESSAGES
 
 
 def _fail(resp, *, ref: str | None = None) -> None:
@@ -127,7 +132,7 @@ def _fail(resp, *, ref: str | None = None) -> None:
     except Exception:  # noqa: BLE001 — error rendering must never itself crash
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
-    names_artifact = not (isinstance(detail, dict) and detail.get("error") in _NOT_AN_ARTIFACT_404)
+    names_artifact = _names_missing_artifact(detail)
     if isinstance(detail, dict):
         message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
         typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
@@ -644,7 +649,7 @@ def list_artifacts(
     view: str = typer.Option(
         "all",
         "--view",
-        help="mine | shared | all | instance (instance = every artifact; admins, or super admins when super admin mode is on)",
+        help="mine | shared | all | instance (instance = every artifact; admins on a full-surface token, or super admins when super admin mode is on)",
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
@@ -788,7 +793,7 @@ def facets(
     view: str = typer.Option(
         "all",
         "--view",
-        help="mine | shared | all | instance (instance = admins, or super admins when super admin mode is on)",
+        help="mine | shared | all | instance (instance = admins on a full-surface token, or super admins when super admin mode is on)",
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
@@ -1459,6 +1464,9 @@ def query(
     error = body.get("error")
     if error:
         typer.echo(f"Error: {error}", err=True)
+    connection = body.get("error_connection")
+    if connection:
+        typer.echo(f"Connect {connection['label']}: agnes sources connect {connection['key']}", err=True)
     columns = body.get("columns") or []
     rows = body.get("rows") or []
     if columns:
@@ -2229,14 +2237,21 @@ def export_cmd(
         None, "--output", "-o", help="File to write (default: <artifact id>.zip in the current directory)"
     ),
     force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
+    scope: str = typer.Option(
+        "history",
+        "--scope",
+        help="history: every retained revision and the trashed Pages; current: only each Page's displayed revision",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Download a whole artifact and its history as one ZIP file.
+    """Download a whole artifact as one ZIP file that reads like an Obsidian vault.
 
-    The archive holds all versions, Pages, comments, decisions and settings. Needs
-    Editor access (or admin). People appear by display name only; sharing, links,
-    passwords, webhooks and live-data settings are never included. The archive is
-    checked before it is written, and the command prints its path, size and counts.
+    The archive holds a README, Home.md and one Markdown file per Page, plus the
+    byte-exact history under .agnes/ that an artifact import restores. Comments,
+    decisions and settings are included. Needs Editor access (or admin). People appear
+    by display name only; sharing, links, passwords, webhooks and live-data settings
+    are never included. The archive is checked before it is written, and the command
+    prints its path, size and counts.
 
     Server-only: the archive is built on the server and never assembled locally.
     """
@@ -2245,6 +2260,9 @@ def export_cmd(
 
     from src.artifacts import transfer
 
+    if scope not in ("history", "current"):
+        typer.echo("Error: --scope must be history or current", err=True)
+        raise typer.Exit(2)
     target = output or Path(f"{artifact_id}.zip")
     if target.exists() and not force:
         typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
@@ -2254,7 +2272,9 @@ def export_cmd(
     try:
         with (
             os.fdopen(fd, "wb") as handle,
-            api_get_stream(f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S) as resp,
+            api_get_stream(
+                f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S, params={"scope": scope}
+            ) as resp,
         ):
             if resp.status_code != 200:
                 resp.read()
@@ -2281,6 +2301,7 @@ def export_cmd(
         "path": str(target),
         "bytes": target.stat().st_size,
         "export_id": manifest.export_id,
+        "scope": manifest.scope,
         **manifest.counts(),
     }
     if as_json:
@@ -2379,7 +2400,8 @@ def password(
 
     A password protects a public link only: on a signed-in-only artifact the
     server refuses it (409 password_requires_public_link), because sharing
-    already decides who may open it. --clear works on any artifact.
+    already decides who may open it. A new password needs at least 8 characters.
+    --clear works on any artifact.
     """
     if clear:
         resp = api_delete(f"{_BASE}/{artifact_id}/password")
@@ -2718,9 +2740,9 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 __all__ = ["artifact_app"]
 
-from cli.commands.artifact_collection import collection_app as _collection_app
+from cli.commands.artifact_space import space_app as _space_app
 
-artifact_app.add_typer(_collection_app, name="collection", rich_help_panel=_SECTION_FIND)
+artifact_app.add_typer(_space_app, name="space", rich_help_panel=_SECTION_FIND)
 
 from cli.commands.artifact_page import page_app as _page_app
 

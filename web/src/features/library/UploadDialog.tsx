@@ -2,6 +2,7 @@ import { Alert, Button, FileUpload, FormGroup, Label, Select } from '@keboola/de
 import { DialogShell } from '../../patterns/DialogShell'
 import { Upload } from '@keboola/design/icons'
 import { useState } from 'react'
+import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import type { CreatedCollection, LibraryClient } from './api'
 import type { Entry } from './types'
@@ -95,7 +96,7 @@ function UploadForm({
       setError(
         err instanceof ApiError && err.status === 409
           ? 'You already have a folder with that name. Try another.'
-          : `Could not upload: ${err instanceof Error ? err.message : String(err)}`,
+          : `Could not upload: ${humanError(err)}`,
       )
       setBusy(false)
     }

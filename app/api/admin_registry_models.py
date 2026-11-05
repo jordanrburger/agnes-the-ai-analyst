@@ -87,6 +87,7 @@ class TableRegistryRow(BaseModel):
 
     last_sync_status: str
     last_sync_error: str | None = None
+    precision_notice: list[str] | None = None
     last_sync: str | None = None
     last_sync_display: str | None = None
     rows: int | None = None

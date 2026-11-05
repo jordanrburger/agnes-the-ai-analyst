@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
 import { Link2, Server } from '@keboola/design/icons'
@@ -15,6 +16,7 @@ import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
+import { pluralize } from '../../patterns/pluralize'
 
 function kindBadge(row: DataAppRow) {
   return row.kind === 'linked' ? (
@@ -44,7 +46,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
     header: 'Name',
     cell: (r) => (
       <>
-        <a href={`/apps/detail/${r.slug}`}>{r.name}</a>
+        <AppLink href={`/apps/detail/${r.slug}`}>{r.name}</AppLink>
         {r.visible_as_admin && <Muted> · Visible as admin</Muted>}
       </>
     ),
@@ -67,9 +69,9 @@ export const dataAppColumns: Column<DataAppRow>[] = [
     header: 'Open',
     cell: (r) =>
       r.reachable ? (
-        <a href={r.url} target="_blank" rel="noopener">
+        <AppLink href={r.url} target="_blank" rel="noopener">
           Open ↗
-        </a>
+        </AppLink>
       ) : (
         <Muted>not running</Muted>
       ),
@@ -118,7 +120,7 @@ export function dataAppCard(
     ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
-    ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
+    ...(opens ? [pluralize(opens.total, 'open')] : []),
   ]
   return (
     <IndexCardLink

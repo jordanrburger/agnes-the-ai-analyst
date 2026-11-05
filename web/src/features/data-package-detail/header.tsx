@@ -1,7 +1,9 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { DetailHeader, StripFact } from '../../patterns'
 import { ageAgo, editHref } from './format'
 import type { PackageOverview } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 type Status = NonNullable<DetailHeader['status']>
 
@@ -29,7 +31,7 @@ function headerFacts(overview: PackageOverview): StripFact[] {
     { label: 'Tables', value: tables.length },
     {
       label: 'Shared with',
-      value: `${sharing.length} ${sharing.length === 1 ? 'group' : 'groups'}`,
+      value: pluralize(sharing.length, 'group'),
     },
     { label: 'Reaches', value: reaches },
     {
@@ -56,12 +58,12 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
     facts: headerFacts(overview),
     primaryAction: (
       <Button asChild>
-        <a href={editHref(pkg.id)}>Edit package</a>
+        <AppLink href={editHref(pkg.id)}>Edit package</AppLink>
       </Button>
     ),
     secondaryAction: pkg.slug ? (
       <Button asChild variant="secondary">
-        <a href={`/catalog/p/${pkg.slug}?from=admin`}>Open analyst page</a>
+        <AppLink href={`/catalog/p/${pkg.slug}?from=admin`}>Open analyst page</AppLink>
       </Button>
     ) : undefined,
   }

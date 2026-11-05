@@ -537,7 +537,7 @@ def _hold_asker(
             expires_at=expires,
         )
         return None
-    _repo().add_watch(
+    watch = _repo().add_watch(
         thread_id=thread["id"],
         agent_id=str(agent["id"]),
         owner_user_id=owner_user_id,
@@ -546,7 +546,26 @@ def _hold_asker(
         expires_at=expires,
     )
     until = expires.isoformat() if deadline is not None else f"{settings.wait_days()}d"
-    return wait_task(run_id=str(opened["run"]["id"]), caller_user_id=caller_user_id, until=until, note=note)
+    try:
+        return wait_task(run_id=str(opened["run"]["id"]), caller_user_id=caller_user_id, until=until, note=note)
+    except Exception:
+        _close_watch(str(watch["id"]))
+        _repo().add_watch(
+            thread_id=thread["id"],
+            agent_id=str(agent["id"]),
+            owner_user_id=owner_user_id,
+            task_id=None,
+            after_seq=after_seq,
+            expires_at=expires,
+        )
+        raise
+
+
+def _close_watch(watch_id: str) -> None:
+    from src.repositories import agent_exchanges_pg
+
+    with _tasks_engine().begin() as conn:
+        agent_exchanges_pg.AgentExchangesPgRepository.fire_watch_on(conn, watch_id, now=_now())
 
 
 def _deadline(wait_until: str, owner_user_id: str) -> datetime | None:
@@ -1031,6 +1050,9 @@ def send_direct(*, session_id: str, caller_user_id: str, text: str, sources: lis
         locked = agent_exchanges_pg.AgentExchangesPgRepository.get_on(conn, exchange["id"], lock=True)
         if locked is None or locked["state"] != "asked":
             raise TaskRefusal(409, "exchange_waiting_for_owner")
+        policy = agent_exchanges_pg.AgentExchangesPgRepository.policy_on(conn, str(task["owner_user_id"]))
+        if policy is None or policy.get("approval") != "when_needed" or locked.get("approval") != "when_needed":
+            raise TaskRefusal(409, "approval_required")
         agent_exchanges_pg.AgentExchangesPgRepository.update_on(conn, exchange["id"], state="answered", draft=answer)
     try:
         message = _channels().post_agent_message(
@@ -1418,6 +1440,8 @@ def thread_wait(
     member = channels.get_member(thread["channel_id"], owner_id) or {}
     if member.get("left_at") is not None:
         raise TaskRefusal(404, "thread_not_found")
+    if _private_to_another(thread, owner_id):
+        raise TaskRefusal(404, "thread_not_found")
     refusal = _channel_read_refusal(thread["channel_id"], owner_id)
     if refusal is not None:
         raise TaskRefusal(409, refusal)
@@ -1428,7 +1452,7 @@ def thread_wait(
     ]
     zone = zone_of(user_timezone(owner_id))
     expires = parse_until(until, zone, _now())
-    _repo().add_watch(
+    watch = _repo().add_watch(
         thread_id=thread["id"],
         agent_id=str(agent["id"]),
         owner_user_id=owner_id,
@@ -1436,13 +1460,17 @@ def thread_wait(
         after_seq=max(seen, int(thread["message_seq"])),
         expires_at=expires,
     )
-    receipt = wait_task(
-        run_id=str(opened["run"]["id"]),
-        caller_user_id=caller_user_id,
-        until=until,
-        note=note,
-        arrived_extra=arrived,
-    )
+    try:
+        receipt = wait_task(
+            run_id=str(opened["run"]["id"]),
+            caller_user_id=caller_user_id,
+            until=until,
+            note=note,
+            arrived_extra=arrived,
+        )
+    except Exception:
+        _close_watch(str(watch["id"]))
+        raise
     _audit(
         caller_user_id,
         "agent.thread.wait",
@@ -1568,7 +1596,13 @@ def fire_watches(
     return fired
 
 
+def _private_to_another(thread: dict[str, Any], user_id: str) -> bool:
+    return str(thread.get("member_session_user_id") or user_id) != str(user_id)
+
+
 def _watch_refused(thread: dict[str, Any], watch: dict[str, Any]) -> bool:
+    if _private_to_another(thread, str(watch["owner_user_id"])):
+        return True
     try:
         return _channel_read_refusal(thread["channel_id"], str(watch["owner_user_id"])) is not None
     except Exception:

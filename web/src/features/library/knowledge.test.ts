@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { ApiClient } from '../../api/client'
 import { rankKnowledgeMatches } from '../../patterns'
 import {
   claimsByDocument,
@@ -6,6 +7,8 @@ import {
   mergeMatches,
   entitySummary,
   groupConnections,
+  knowledgeApi,
+  refusedByViewAs,
   subjectFacts,
   type GraphClaim,
   type GraphSubject,
@@ -158,5 +161,39 @@ describe('knowledge panel helpers', () => {
     )
     expect(shown).toHaveLength(8)
     expect(shown.map((n) => n.id)).toContain('acme')
+  })
+})
+
+describe('knowledge overview', () => {
+  const typeMap = {
+    types: [{ type: 'person', count: 2 }],
+    total: 2,
+    edge_types: [
+      { type: 'worked_on', count: 1 },
+      { type: 'leads', count: 1 },
+    ],
+  }
+  const client = (post: (path: string, body: { edge_type?: string }) => unknown) =>
+    ({
+      GET: async () => ({ data: typeMap, response: new Response() }),
+      POST: async (path: string, { body }: { body: { edge_type?: string } }) =>
+        post(path, body) ?? {
+          error: { error: 'view_as_read_only', detail: 'read-only' },
+          response: new Response(null, { status: 403 }),
+        },
+    }) as unknown as ApiClient
+
+  it('rejects when every graph read fails, and keeps what a partial failure still found', async () => {
+    const failing = knowledgeApi(client(() => null)).overview()
+    await expect(failing).rejects.toSatisfy(refusedByViewAs)
+
+    const partial = await knowledgeApi(
+      client((_path, body) =>
+        body.edge_type === 'leads'
+          ? { data: { nodes: [person], edges: [] }, response: new Response() }
+          : null,
+      ),
+    ).overview()
+    expect(partial.nodes.map((n) => n.id)).toEqual(['p1'])
   })
 })

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 NEW_ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory", "nav-activity")
 LIBRARY_ID = "nav-artefacts"
 

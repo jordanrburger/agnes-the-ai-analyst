@@ -2,7 +2,8 @@ import { Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Group } from './api'
 import type { Server } from './lister'
-import { emptied, fullySkipped, keptWords, plural, type FetchState } from './model'
+import { emptied, fullySkipped, keptWords, type FetchState } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PreviewProps {
   server: Server | undefined
@@ -63,7 +64,7 @@ export function Preview({ server, fetch, draining, chosen, groups, appsPage }: P
     return (
       <Empty
         title="None of them could be read"
-        message={`${server.name} listed ${plural(result.skipped, 'app', 'apps')}, but the columns did not match what Agnes expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
+        message={`${server.name} listed ${pluralize(result.skipped, 'app', 'apps')}, but the columns did not match what Agnes expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
       />
     )
   if (emptied(result))

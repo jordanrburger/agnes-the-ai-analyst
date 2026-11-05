@@ -2435,9 +2435,10 @@ class TestFactsExtractionTrigger:
         one partition enqueues several jobs, additively reported
         (``jobs``/``partitions_total``) alongside the SAME ``job_id``/
         ``status`` keys (the first partition's) an existing caller reads."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_FACTS_CONFIG))
+        unlimited = {**_ENABLED_FACTS_CONFIG, "extraction": {"facts": {"enabled": True, "max_documents_per_pass": 0}}}
+        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(unlimited))
         monkeypatch.setattr(
-            "connectors.sharepoint.facts_extraction.count_pending_documents", lambda connection_id: 9000
+            "connectors.sharepoint.facts_extraction.count_pending_documents", lambda connection_id, **_: 9000
         )
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="facts-fanout")

@@ -13,6 +13,7 @@ import { SourceDetail } from '../../features/admin-data-sources/SourceDetail'
 import { WorkspaceHelp } from '../../features/admin-data-sources/WorkspaceHelp'
 import { useSourceActions } from '../../features/admin-data-sources/SourceActions'
 import type { DataSource } from '../../features/admin-data-sources/types'
+import { humanError } from '../../api/errorMessages'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
@@ -64,7 +65,7 @@ function AdminDataSourcesRoute() {
   })
 
   useEffect(() => {
-    if (overview.error) toast('Failed to load sources: ' + overview.error.message, 'error')
+    if (overview.error) toast('Failed to load sources: ' + humanError(overview.error), 'error')
   }, [overview.error])
 
   const canAdd = overview.data?.can_store_secrets ?? false

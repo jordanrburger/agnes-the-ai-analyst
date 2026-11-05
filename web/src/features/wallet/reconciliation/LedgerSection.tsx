@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Select, type SelectItem } from '@keboola/design'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -62,9 +63,9 @@ const LEDGER_COLUMNS: Column<LedgerEntry>[] = [
       if (!e.tx_hash) return 'None'
       if (!e.explorer_url) return shortAddress(e.tx_hash)
       return (
-        <a href={e.explorer_url} target="_blank" rel="noreferrer">
+        <AppLink href={e.explorer_url} target="_blank" rel="noreferrer">
           {shortAddress(e.tx_hash)}
-        </a>
+        </AppLink>
       )
     },
   },
@@ -98,9 +99,9 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
       meta={first && <AsOf at={first.as_of} timezone={first.timezone} />}
       actions={
         <Button asChild variant="secondary" size="small">
-          <a href={ledgerCsvUrl(period, kind)} download>
+          <AppLink href={ledgerCsvUrl(period, kind)} download>
             Download ledger CSV
-          </a>
+          </AppLink>
         </Button>
       }
     >

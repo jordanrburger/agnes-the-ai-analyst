@@ -12,11 +12,14 @@ instance — the exact regression this file exists to prevent.
 
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_connections_link_in_rail_account_menu(seeded_app, monkeypatch):
     """Under the rail chrome the account menu is the page's ONLY entry point
     (the rail renders no topnav header, no command palette, and no global

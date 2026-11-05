@@ -7,7 +7,9 @@ import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { useLookNext } from '../../patterns/look'
+import { copyText } from '../../patterns/useCopy'
 
 export type ExampleKey = SceneKey
 
@@ -123,35 +125,6 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
   })
   const row = data?.data[0]
   return row ? { id: row.id, title: row.title || 'Walkthrough' } : null
-}
-
-function copyText(text: string): Promise<void> {
-  if (navigator.clipboard)
-    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
-  return copyWithSelection(text)
-}
-
-function copyWithSelection(text: string): Promise<void> {
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const host = active?.closest('[role="dialog"]') ?? document.body
-  return new Promise((resolve, reject) => {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    host.appendChild(area)
-    area.select()
-    try {
-      if (document.execCommand('copy')) resolve()
-      else reject(new Error('copy failed'))
-    } catch (error) {
-      reject(error)
-    } finally {
-      host.removeChild(area)
-      active?.focus()
-    }
-  })
 }
 
 function ExampleIcon({ example, size }: { example: ArtifactExample; size: 32 | 40 }) {
@@ -327,7 +300,7 @@ function Hero({
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
           <Button asChild variant="secondary" size="small">
-            <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
+            <AppLink href={LIBRARY_PATH}>Get the Artifacts skills</AppLink>
           </Button>
         </div>
         <p
@@ -340,13 +313,13 @@ function Hero({
             <>
               {' '}
               Other agents can read the same know-how at{' '}
-              <a
+              <AppLink
                 href={`${origin}/skill`}
                 rel="noopener"
                 style={{ color: T.link, overflowWrap: 'anywhere' }}
               >
                 {displayOrigin(origin)}/skill
-              </a>
+              </AppLink>
               .
             </>
           )}
@@ -374,16 +347,16 @@ function TryDialog({
   }
   const copy = () => {
     if (!example) return
-    copyText(example.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(example.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p
@@ -411,19 +384,19 @@ function TryDialog({
               {example.prompt}
             </pre>
             <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-              <a href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+              <AppLink href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
                 Guide: {example.docsLabel}
-              </a>
+              </AppLink>
               {walkthrough && (
                 <>
                   {' '}
                   <span aria-hidden>·</span>{' '}
-                  <a
+                  <AppLink
                     href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
                     style={{ color: T.link }}
                   >
                     Walkthrough: {walkthrough.title}
-                  </a>
+                  </AppLink>
                 </>
               )}
             </p>
@@ -553,9 +526,8 @@ function NextArtifactExamplesButton({
     setCopyState('idle')
   }
   const copy = () => {
-    copyText(picked.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = picked.showsGuide ? guide : null
@@ -578,9 +550,9 @@ function NextArtifactExamplesButton({
         <div className="make-ask__row">
           <span className="make-ask__hint">
             {walkthrough ? (
-              <a href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
+              <AppLink href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
                 Walkthrough: {walkthrough.title}
-              </a>
+              </AppLink>
             ) : copyState === 'failed' ? (
               'Select the prompt to copy it'
             ) : (
@@ -658,9 +630,9 @@ function NextArtifactExamplesButton({
                   }))}
                 />
                 <p className="make-guide__how">
-                  <a href={picked.docs} target="_blank" rel="noopener">
+                  <AppLink href={picked.docs} target="_blank" rel="noopener">
                     How it works: {picked.docsLabel} ↗
-                  </a>
+                  </AppLink>
                 </p>
               </div>
               {!narrow && stage}
@@ -969,16 +941,16 @@ function ClassicTryDialog({
   }
   const copy = () => {
     if (!example) return
-    copyText(example.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(example.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p
@@ -1111,9 +1083,8 @@ export function ClassicArtifactExamplesButton({
     setCopyState('idle')
   }
   const copy = () => {
-    copyText(picked.prompt).then(
-      () => setCopyState('copied'),
-      () => setCopyState('failed'),
+    void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
+      setCopyState(copied ? 'copied' : 'failed'),
     )
   }
   const walkthrough = picked.showsGuide ? guide : null

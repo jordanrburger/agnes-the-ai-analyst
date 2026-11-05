@@ -132,6 +132,22 @@ class TestEnqueueJob:
         listed = seeded_app["client"].get("/api/jobs?kind=agent_run", headers=_auth(seeded_app["admin_token"]))
         assert listed.json()["jobs"] == []
 
+    def test_route_compare_is_refused_even_when_registered(self, seeded_app, monkeypatch):
+        from app.worker.registry import JOB_KINDS, JobKind
+
+        monkeypatch.setitem(
+            JOB_KINDS, "route-compare", JobKind(name="route-compare", handler=lambda p: None, lane="light")
+        )
+        resp = seeded_app["client"].post(
+            "/api/jobs",
+            json={"kind": "route-compare", "payload": {"purpose": "session_facets", "model": "m", "sample": 500}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400
+        assert "/api/admin/telemetry/route-compare" in resp.json()["detail"]
+        listed = seeded_app["client"].get("/api/jobs?kind=route-compare", headers=_auth(seeded_app["admin_token"]))
+        assert listed.json()["jobs"] == []
+
     def test_idempotency_key_dedups(self, seeded_app, fake_kind):
         c = seeded_app["client"]
         headers = _auth(seeded_app["admin_token"])

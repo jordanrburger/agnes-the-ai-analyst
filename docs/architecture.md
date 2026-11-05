@@ -252,16 +252,17 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 
 ### rebuild() — legacy backend
 
-1. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
-2. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
-3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
-4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
-5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). Every edit to a collection extract, this cleanup and the `_meta` row and view a tabular upload, reingest or replace writes alike, replaces the file with an edited copy (`src/extract_edit.py`, the helper data app tables use too; the caller holds `rebuild_mutex`), because DuckDB refuses to open a file for writing while any reader has it attached, in the same process (`Unique file handle conflict`) or another one (`Could not set lock`). A WAL left by an interrupted in-place write is replayed into the copy, and the copy replaces both.
+2. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
+3. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
+4. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
+5. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
+6. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
    Skipped for a source with no registered `query_mode='remote'` row (see above).
-6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
-7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
-8. `CHECKPOINT` and close the temp connection.
-9. **Atomic swap**: `shutil.move(tmp_path, target_path)` — replaces `analytics.duckdb` in-place.
+7. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
+8. Update `sync_state` in `system.duckdb` (full content MD5 of each parquet).
+9. `CHECKPOINT` and close the temp connection.
+10. **Atomic swap**: `shutil.move(tmp_path, target_path)` — replaces `analytics.duckdb` in-place.
 
 ### rebuild_source(source_name) — legacy backend
 
@@ -660,7 +661,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `auth.allowed_domain` in `instance.yaml`. Workspace group memberships are pulled at sign-in (`source='google_sync'`; setup: [`auth-groups.md`](auth-groups.md)). Callback issues JWT cookie. |
 | `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
-| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
+| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.reset_token`; the emailed link opens `GET /auth/email/verify`, a page that creates no session, and its **Sign In** posts `POST /auth/email/verify/confirm` with the `web_csrf` pair to set the session cookie; `POST /auth/email/verify` exchanges a token for a JWT for programmatic clients. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `keboola.py` | Keboola OAuth client + stack URL configured, bound to a project (or a multi-project discovery mode) | Keboola OAuth against the stack; the access token is verified at `/tokens/verify`, and project membership, not `allowed_domain`, is the trust boundary. Separately, `app/auth/keboola_header.py` accepts an `X-StorageApi-Token` header as API auth for existing users only, behind the `keboola_token_header` switch (`auth.keboola.allow_token_header`, off by default). |
 | `sso.py` | Postgres backend + an enabled `sso_config` row with a client secret and an email-domain allowlist | Runtime-configured external Entra ID OIDC login (`/api/admin/sso/*`), read live from the database. |
 | `password.py` | Always registered | Email + password with hashed credentials. `POST /auth/password/login` is the programmatic route: the CLI and the desktop client exchange credentials for a bearer JWT there. |
@@ -716,6 +717,7 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 `POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
+`POST /auth/email/verify/confirm`,
 `POST /auth/password/login`
 
 ### Web UI (`app/web/`)
@@ -860,6 +862,95 @@ groups match its audience and who is granted one of its memory domains. See
 [`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*.
 
 ---
+
+## Source anchors: graph evidence beyond documents
+
+A graph Claim needs a `corpus_file_id`, and every read path decides visibility from
+it. A Claim whose source is a Source Record (an artifact, a table or a metric so far) keeps
+those columns by citing a **source anchor**: a `corpus_files` row with no chunks and
+no blob, in a hidden `anchor_<kind>` collection, with the object's id in
+`corpus_file_sources.source_stable_id`. `sha256` holds a hash of the source's fields.
+`anchor` is a word for code; users and admins see **Source Record**. Switch:
+`graph_source_anchors`. Writer: `source_anchors_repo()`, PG-only.
+
+**Read rule (`src/source_anchors.py`, `ReadScope`).** The source decides on every read:
+
+- `SourceAnchorGate` calls each kind's reader and maps the answer to anchor file ids.
+  `ReadScope` then admits a Claim in an anchor collection only through those ids, or
+  through the whole collection when the reader answers "all". `@prepares_source_anchors`
+  runs this before any public `GraphPgRepository` method that takes a `scope` opens a
+  connection, with no connection held while readers run.
+- A reader that raises, or a kind with no reader, returns nothing. The writer refuses a
+  kind with no reader.
+- Anchor collections are removed from every readable set and refuse grants, so a grant
+  to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
+  routes do not see them, including for admins.
+- Names follow the file through `node_alias_file_sources`, never the collection.
+- A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to. `add_claim` enforces it for every path that writes a Claim: on `anchor_table` a Claim must be a node Claim with no attributes, whose quote equals `table_registry.name` read in the same transaction. Internal tables get no anchor.
+- A metric is readable when every table it names resolves and is readable, as on the metric API, so a metric naming no table is readable by everyone. Only its display name enters the graph.
+- An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
+  (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
+  only while every anchor collection that exists answers "all". A credential that is
+  narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- A `revealed` correction shows attributes but never the name of a source the reader
+  cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
+  document name in a conflict entry when the caller cannot read that document. Document
+  aliases on a revealed subject stay visible, as spec §4 and its S9 test pin.
+- Over `MAX_READABLE_ANCHORS` (10,000, the size the array form was timed at) a caller's
+  anchored Claims are hidden and a warning is logged.
+
+**Off states.** While no anchor collection exists, graph reads are byte-for-byte what
+they were, plus one check for an anchor collection before the read. Once one exists,
+with the switch off or `sharepoint.read_model: document`, anchored Claims are hidden from
+everyone and none can be written. Document mode stays blocked until anchor-only `edges`
+reads fit the time limit there; that read arm is not built.
+
+**Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
+Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
+and calls no model. For each kind it reads the source's own table, hashes the fields its
+Claims come from (the name, the update time and the outgoing relationships) and compares that with the
+anchor: same hash, nothing; different, the anchor's Claims and name are replaced in one
+transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
+created. `sweep_orphans` runs after any change. Relationship types are the constant
+`CORE_EDGE_TYPES` (`artifact uses table`, `artifact uses metric`, `metric computed_from
+table`), and the writer refuses anything else. An edge Claim's quote is always its source's
+own name, never the other end's, and the other end's name only comes from its own anchor,
+so a reader of a shared artifact who cannot read the table sees the relationship with an
+opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
+error, so a failing lookup can't remove its links.
+
+Guards, because a sweep deletes: existence comes from the source's table and never a
+reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
+than `MAX_DELETE_SHARE` of a kind's anchors (or `MIN_DELETE_ALLOWANCE`, if larger) stops
+and reports. `POST /api/admin/graph/records/reconcile` runs a sweep by hand and alone can
+pass `allow_large_delete`, for one named kind; the job ignores its payload, because
+`POST /api/jobs` takes any payload from any admin credential. The route refuses a chat or
+MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration
+and metric deletion delete the anchor and its names after their own commit, with any
+switch state, and never fail the source's operation.
+
+The core ontology is that constant and is not a semantic model: it carries no
+`ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
+it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
+an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
+name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
+with a space or a three-letter metric name can be found.
+
+**Citations.** A readable anchored Claim carries `source_record: {kind, id, url, label:
+"record"}`, where `url` is the source's own page (`/artifacts/<id>`, `/catalog/t/<id>`,
+`/metric-catalog/<id>`), which applies its own rule when opened. The writer sets the URL.
+A metric's `url` is null while metric governance is off, because the metric catalog page
+does not exist then.
+It is absent when the Claim is not readable, including on a `revealed` subject. A file card
+gives an anchored Claim no collection slug, and the Library evidence panel shows the quote
+and a link instead of a preview.
+
+**Read cost.** While anchored Claims are live, type-only search finds readable candidates with
+a join rather than the correlated evidence test, which degrades to one scan per candidate once
+the planner stops hashing it. Any other state keeps the old SQL.
+
+**Still open.** Skills and memory. How a chat answer words a citation is left to the agent,
+which gets the fields above.
 
 ## Hosted Data Apps
 
@@ -1494,7 +1585,7 @@ them.
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
 unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
-below). The `ingest` lane (4 slots) runs no jobs: it drains the telemetry inbox
+below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 (`otlp_inbox`) with its own capacity, so session telemetry processing never
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s
@@ -1749,7 +1840,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. The same call reads a Collections upload (`src/ingest/text_extract.py`), so a format one path can read, both can |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |

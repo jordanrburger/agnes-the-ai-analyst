@@ -153,6 +153,7 @@ def test_an_unreadable_switch_leaves_onboarding_on(monkeypatch):
 # ── what the server renders ─────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_on_the_page_stamps_the_flag_true_and_renders_the_card(chat_rail, admin_cookie, monkeypatch):
     monkeypatch.delenv("AGNES_ONBOARDING_ENABLED", raising=False)
     html = _rail(chat_rail, admin_cookie)
@@ -190,6 +191,7 @@ def test_off_the_checklist_module_is_not_even_imported(chat_rail, admin_cookie, 
     assert "mountJourneyPanel" not in html
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkeypatch):
     """The scope line that matters most: an operator silencing the ANALYST
     walkthrough keeps their own instance-setup progress. Two different

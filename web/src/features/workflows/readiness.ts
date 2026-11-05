@@ -1,4 +1,5 @@
 import type { WorkflowCheck, WorkflowReadiness } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function safeFixPath(link: string | null | undefined): string | null {
   if (typeof link !== 'string' || link === '') return null
@@ -19,7 +20,7 @@ export function isBlocking(check: WorkflowCheck): boolean {
 }
 
 export function checksNeedAttention(count: number): string {
-  return count === 1 ? '1 check needs attention' : `${count} checks need attention`
+  return pluralize(count, 'check needs attention', 'checks need attention')
 }
 
 export interface ReadinessBanner {
@@ -49,7 +50,7 @@ export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
     return {
       tone: 'neutral',
       heading: 'Ready to activate',
-      body: `All checks passed. Confirm ${report.to_confirm_count === 1 ? '1 disclosure' : `${report.to_confirm_count} disclosures`} when activating.`,
+      body: `All checks passed. Confirm ${pluralize(report.to_confirm_count, 'disclosure')} when activating.`,
     }
   if (report.readiness_state === 'active_ok')
     return {

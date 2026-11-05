@@ -15,12 +15,13 @@ import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const ICON = 16
 
@@ -34,7 +35,7 @@ const SECTION_STYLE = {
 
 function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
   const parts = [row.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"]
-  if (fileCount !== undefined) parts.push(fileCount === 1 ? '1 file' : `${fileCount} files`)
+  if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }
 
@@ -146,9 +147,7 @@ export function AppDetailsPanel({
 
   const copyLink = () => {
     if (!row) return
-    void navigator.clipboard
-      .writeText(new URL(row.url, window.location.origin).toString())
-      .then(() => toast('Link copied', 'success'))
+    void copyText(new URL(row.url, window.location.origin).toString(), { copied: 'Link copied' })
   }
   const menu: OverflowMenuItem[] = row
     ? [
@@ -238,7 +237,7 @@ export function AppDetailsPanel({
             )}
             {opens && (
               <Property label="Opens">
-                {opens.total} · {opens.people} {opens.people === 1 ? 'person' : 'people'}
+                {opens.total} · {pluralize(opens.people, 'person', 'people')}
               </Property>
             )}
             <Property label="Edited">

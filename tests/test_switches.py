@@ -413,6 +413,24 @@ class TestActivityLeaderboardSwitch:
         assert sw.switch_value("activity_leaderboard") is True
 
 
+class TestClientNavigationDefaultOn:
+    @pytest.mark.parametrize("config", [{}, {"instance": {}}, {"instance": {"client_navigation": None}}])
+    def test_unset_resolves_on(self, monkeypatch, config):
+        import app.switches as sw
+
+        monkeypatch.setattr("app.instance_config.load_instance_config", lambda: config)
+        assert sw.switch_value("spa_client_navigation") is True
+
+    @pytest.mark.parametrize("raw", [False, "false", "off"])
+    def test_explicit_off_stays_off(self, monkeypatch, raw):
+        import app.switches as sw
+
+        monkeypatch.setattr(
+            "app.instance_config.load_instance_config", lambda: {"instance": {"client_navigation": raw}}
+        )
+        assert sw.switch_value("spa_client_navigation") is False
+
+
 class TestGetSwitch:
     def test_returns_the_entry(self):
         assert get_switch("chat").name == "chat"

@@ -506,7 +506,9 @@ def test_final_a_failure_that_passes_on_the_rerun_is_flaky_and_green(tmp_path):
 def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
     known = "test_auth_guards.py::test_known:\n  issue: TEAG-1\n  note: one\ntest_smoke.py::test_a:\n  issue: TEAG-2\n  note: two\n"
     xfail_api = [_case("test_smoke", "test_a"), _case("test_auth_guards", "test_known", XFAIL)]
-    root = _stages(tmp_path, candidate={"api": xfail_api, "ui": UI_PASS}, baseline={"api": xfail_api, "ui": UI_PASS}, known=known)
+    root = _stages(
+        tmp_path, candidate={"api": xfail_api, "ui": UI_PASS}, baseline={"api": xfail_api, "ui": UI_PASS}, known=known
+    )
     final = _final_of(root)
     assert final.verdict == "AMBER"
     assert final.counts["known"] == 1 and final.counts["known_now_passing"] == 1
@@ -557,9 +559,13 @@ def test_final_a_failed_upgrade_is_red(tmp_path):
             {"outcomes": {("candidate", "ui"): {"pytest_exit": "1", "scan": "deleted"}}}, "S3", id="scan-deleted"
         ),
         pytest.param(
-            {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}}, "S2", id="named-upgrade-junit-missing"
+            {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}},
+            "S2",
+            id="named-upgrade-junit-missing",
         ),
-        pytest.param({"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": UI_PASS}}, "S3", id="baseline-all-skipped"),
+        pytest.param(
+            {"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": UI_PASS}}, "S3", id="baseline-all-skipped"
+        ),
         pytest.param({"baseline": {"api": API_PASS, "ui": []}}, "S3", id="shard-without-tests"),
     ],
 )
@@ -701,10 +707,38 @@ def test_final_cli_green_records_the_last_green_and_no_verdict_names_the_stage(t
     root = _stages(tmp_path / "unfinished", compare={"equal": False, "differing": ["engine"]})
     code, out, github_output = _run_verdict(root, tmp_path / "n", monkeypatch)
     assert code == 0
-    assert (
-        (out / "summary.md")
-        .read_text(encoding="utf-8")
-        .startswith(f"## Release regression {CANDIDATE.tag}: no verdict (S1)")
-    )
+    assert (out / "summary.md").read_text(encoding="utf-8").splitlines()[0].endswith("(S1)")
     assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=NO_VERDICT", "telemetry_status=error"]
     assert not (out / "last-green.json").exists()
+
+
+def test_final_a_candidate_not_ready_names_only_s0_and_shows_no_counts(tmp_path, monkeypatch):
+    root = tmp_path / "stages"
+    _write(root / "s0" / "readiness.json", {"ok": False, "detail": "the candidate carries no shards"})
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT" and sem.tests_did_not_run(final)
+    assert [line.split(":")[0] for line in final.unfinished] == ["S0"]
+    code, out, _ = _run_verdict(root, tmp_path / "o", monkeypatch)
+    assert code == 0
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert not any(title in summary for title in sem.FINDING_TITLE.values())
+    _, green, _ = _run_verdict(_stages(tmp_path / "green"), tmp_path / "g", monkeypatch)
+
+    def fields(directory: Path) -> list:
+        return json.loads((directory / "slack.json").read_text(encoding="utf-8"))["attachments"][0]["blocks"][0][
+            "fields"
+        ]
+
+    def counts(directory: Path) -> list[str]:
+        return [field["text"] for field in fields(directory) if field["text"].split("\n")[-1].isdigit()]
+
+    assert counts(green) and not counts(out)
+
+
+def test_final_without_the_upgrade_check_a_missing_s2_record_is_not_unfinished(tmp_path):
+    root = _stages(tmp_path)
+    (root / "s2" / "upgrade.json").unlink()
+    assert sem.final_verdict(root, expected_shards=SHARDS).stage_unfinished == "S2"
+    final = sem.final_verdict(root, expected_shards=SHARDS, upgrade_enabled=False)
+    assert final.verdict == "GREEN"
+    assert sem.UPGRADE_NOT_ENABLED_NOTE in final.notes

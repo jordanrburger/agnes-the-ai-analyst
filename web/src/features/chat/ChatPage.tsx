@@ -1,7 +1,6 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { ChatDock, chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
-import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -42,6 +41,7 @@ import { useAppPreview } from './useAppPreview'
 import { useWorkflowBridge } from './useWorkflowBridge'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
+import { useCollabMenu } from './collab/useCollabMenu'
 import { useParticipants } from './useParticipants'
 import { useVoiceCall } from './useVoiceCall'
 import { useVoiceFrames } from './useVoiceFrames'
@@ -52,6 +52,7 @@ import { useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
+  useArtifactsReport,
   useHeaderShownReport,
   useHistoryPaintedReport,
   useSessionReport,
@@ -63,6 +64,7 @@ import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
 import { FILE_PREVIEW } from '../../islands/deck-preview/events'
+import { useLookNext } from '../../patterns/look'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
 import { homeDashboardApi } from '../dashboard/api'
@@ -83,10 +85,12 @@ import {
 import { intentOf, type DiscussSearch } from './discussLink'
 import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
-import { useAgentLink } from './useAgentLink'
+import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus } from './api'
+import { chatApi, errorCode, errorStatus, type SessionFile } from './api'
+import { PublishFileDialog } from './PublishFileDialog'
+import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
@@ -95,6 +99,8 @@ import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
+import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
+import type { ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
@@ -136,7 +142,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -154,6 +160,7 @@ export interface ChatPageProps {
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
+  agentProfiles: boolean
   agentConversations: boolean
   link: DiscussSearch
   workflow?: string
@@ -165,6 +172,7 @@ export interface ChatPageProps {
   mediaUpload: MediaUpload | undefined
   pinToHome: boolean
   voice: Bootstrap['voice']
+  agentPanel: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -177,6 +185,7 @@ const greetingFor = (brand: string) =>
   `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
+const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 
 export const ChatPage = ({
   api,
@@ -187,6 +196,7 @@ export const ChatPage = ({
   landingPreview,
   viewer,
   embeddedAgent,
+  agentProfiles,
   agentConversations,
   link,
   workflow,
@@ -198,6 +208,7 @@ export const ChatPage = ({
   mediaUpload,
   pinToHome,
   voice,
+  agentPanel,
   onCreated,
   onOpen,
   onClearLink,
@@ -243,8 +254,10 @@ export const ChatPage = ({
   const agents = useQuery({
     queryKey: ['chat', 'agents', 'picker'],
     queryFn: () => client.agents(),
+    enabled: agentProfiles,
     staleTime: 60_000,
   })
+  const agentsPending = agentProfiles && agents.isPending
   const embeddedProfile = embeddedAgent
     ? agents.data?.find((a) => a.id === embeddedAgent || a.slug === embeddedAgent)
     : undefined
@@ -445,6 +458,8 @@ export const ChatPage = ({
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const paneAgent = agentPanel ? panelAgent : null
+  const openerAgent = panelInParent ? panelAgent : paneAgent
   const pageAgent = parentPanel.agent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
@@ -513,6 +528,7 @@ export const ChatPage = ({
     item.kind === 'message' && item.message.role === 'assistant' ? [item.message.id] : [],
   )
   lastAssistant.current = assistantIds[assistantIds.length - 1] ?? null
+  const lookNext = useLookNext()
   const files = useSessionFiles({
     client,
     chatId,
@@ -635,17 +651,16 @@ export const ChatPage = ({
   })
 
   const feedback: SendFeedback = async (turnId, verdict, comment) => {
-    if (!chatId) return false
+    if (!chatId) throw new Error('No chat to send feedback to')
     try {
       await client.feedback(chatId, turnId, verdict, comment)
-      return true
     } catch (error: unknown) {
       toast.warning(
         errorStatus(error) === 501
           ? 'Feedback needs the Postgres app-state backend.'
           : "Couldn't send feedback.",
       )
-      return false
+      throw error
     }
   }
 
@@ -745,13 +760,13 @@ export const ChatPage = ({
     }
   })
   useEffect(() => {
-    if (!lookingForMain || embeddedAgent === null) return
+    if (!lookingForMain || embeddedAgent === null || agentsPending) return
     let cancelled = false
-    client.mainConversation(embeddedAgent).then(
-      (main) => {
+    findMainConversation(client, embeddedAgent, agents.data).then(
+      (sessionId) => {
         if (cancelled) return
         setMainLooked(embeddedAgent)
-        openCreated.current(main.session_id)
+        if (sessionId) openCreated.current(sessionId)
       },
       () => {
         if (!cancelled) setMainLooked(embeddedAgent)
@@ -760,10 +775,10 @@ export const ChatPage = ({
     return () => {
       cancelled = true
     }
-  }, [lookingForMain, embeddedAgent, client])
+  }, [lookingForMain, embeddedAgent, client, agentsPending, agents.data])
 
   const paneAgentId = panelInParent
-    ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
+    ? (embeddedProfile?.id ?? (agentsPending ? null : embeddedAgent))
     : null
   const transcriptShown = !session.loading && !lookingForMain
   useHeaderShownReport(transcriptShown ? paneAgentId : null)
@@ -780,6 +795,54 @@ export const ChatPage = ({
     }),
   )
   useHistoryPaintedReport(chatId, transcriptShown)
+  useArtifactsReport(
+    lookNext ? paneAgentId : null,
+    chatId,
+    transcriptShown ? session.state.artifacts : NO_ARTIFACTS,
+    discuss.dockAvailable,
+    saves.entries,
+  )
+  const [parentPublishing, setParentPublishing] = useState<SessionFile | null>(null)
+  const fileActions = useRef({
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  })
+  fileActions.current = {
+    openPreview,
+    save: saves.save,
+    discuss,
+    artifacts: session.state.artifacts,
+  }
+  useEffect(() => {
+    if (!panelInParent || !lookNext) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      const data: unknown = event.data
+      if (typeof data !== 'object' || data === null) return
+      if (Reflect.get(data, 'type') !== FILE_ACTION_MESSAGE) return
+      const action = Reflect.get(data, 'action')
+      const now = fileActions.current
+      if (action === 'beside') {
+        const id = Reflect.get(data, 'artifactId')
+        const share = Reflect.get(data, 'shareId') ?? null
+        const item = now.artifacts.find(
+          (row) => row.artifact_id === id && (row.share_id ?? null) === share,
+        )
+        if (item && now.discuss.dockAvailable && targetFrom(item, readerOrigin) !== null)
+          now.discuss.showBeside(item)
+        return
+      }
+      const file = sessionFileOf(Reflect.get(data, 'file'))
+      if (!file) return
+      if (action === 'preview') now.openPreview(file)
+      else if (action === 'save') now.save(file, 'chip')
+      else if (action === 'publish') setParentPublishing(file)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [panelInParent, lookNext, readerOrigin])
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -910,7 +973,7 @@ export const ChatPage = ({
   useAgentLink({
     agentRef: linkedAgent,
     question: link.q,
-    settled: !agents.isPending,
+    settled: !agentsPending,
     agents: agents.data,
     conversations: agentConversations,
     client,
@@ -928,8 +991,10 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
+  const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
   const menu: OverflowMenuItem[] = chatId
     ? [
+        ...collab.items,
         ...(isTopic && !topicClosed
           ? [
               { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
@@ -951,6 +1016,10 @@ export const ChatPage = ({
               },
             ]
           : []),
+        {
+          label: 'Copy transcript',
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
+        },
         ...(threadKind === 'main' && agentId
           ? [
               {
@@ -958,14 +1027,10 @@ export const ChatPage = ({
                 onSelect: () => {
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
-                    (error: unknown) =>
-                      toast.error(
-                        agentStartMessage(
-                          brand,
-                          errorCode(error),
-                          error instanceof Error ? error.message : '',
-                        ),
-                      ),
+                    (error: unknown) => {
+                      const raw = error instanceof Error ? error.message : ''
+                      toast.error(agentStartMessage(brand, errorCode(error), raw))
+                    },
                   )
                 },
               },
@@ -980,10 +1045,10 @@ export const ChatPage = ({
                   }
                 : { label: 'Agent settings', href: '/me/personal-agent' },
             ]
-          : panelAgent && !panelInParent
-            ? [{ label: 'Agent panel', onSelect: () => sidePane.open('agent') }]
-            : []),
-        ...(panelInParent ? parentPanel.menu : []),
+          : []),
+        ...(panelInParent
+          ? parentPanel.menu.map((item, i) => (i === 0 ? { ...item, separator: true } : item))
+          : []),
       ]
     : panelInParent
       ? parentPanel.menu
@@ -1058,24 +1123,45 @@ export const ChatPage = ({
     />
   )
 
+  const artifactDock = discuss.dockAvailable
+    ? {
+        can: (item: ConversationArtifact) => targetFrom(item, readerOrigin) !== null,
+        show: discuss.showBeside,
+      }
+    : null
+
   return (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
+      {chatId && parentPublishing && (
+        <PublishFileDialog
+          api={api}
+          client={client}
+          chatId={chatId}
+          file={parentPublishing}
+          publicLinks={publicLinks}
+          onClose={() => setParentPublishing(null)}
+        />
+      )}
       {session.loading || lookingForMain ? (
-        <StateView state="loading" message="Loading conversation…" />
+        <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
+          <StateView state="loading" message="Loading conversation…" />
+        </div>
       ) : (
         <ChatLayout
-          sideOpen={
-            (sidePane.isOpen('agent') && panelAgent !== null) ||
+          sideKind={
+            (sidePane.isOpen('agent') && paneAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                sidePane.isOpen('files') ||
+                (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
+              ? sidePane.active
+              : null
           }
           side={
             <>
@@ -1084,7 +1170,23 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
-              {chatId && (
+              {chatId && lookNext && !panelInParent && (
+                <ConversationFilesPanel
+                  key={chatId}
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  artifacts={session.state.artifacts}
+                  dock={artifactDock}
+                  files={files}
+                  saves={saves}
+                  publicLinks={publicLinks}
+                  open={sidePane.isOpen('files')}
+                  onOpenChange={(next) => sidePane.set('files', next)}
+                  onPreview={openPreview}
+                />
+              )}
+              {chatId && !lookNext && (
                 <SessionFilesPanel
                   api={api}
                   client={client}
@@ -1102,14 +1204,15 @@ export const ChatPage = ({
                 <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
               )}
               {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
-              {sidePane.isOpen('agent') && panelAgent && (
-                <AgentPane api={api} agentId={panelAgent} onClose={() => sidePane.close('agent')} />
+              {sidePane.isOpen('agent') && paneAgent && (
+                <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
               )}
             </>
           }
         >
+          {collab.dialogs}
           {(chatId || embeddedProfile) && (
-            <div className="tw:px-4 tw:pt-4">
+            <div className="chat-gutter tw:px-4 tw:pt-4">
               <ThreadHeader
                 title={threadHeaderTitle({
                   workflow,
@@ -1128,7 +1231,7 @@ export const ChatPage = ({
                 menu={menu}
                 titleOpensAgent={embeddedAgent !== null}
                 onOpenAgent={
-                  panelAgent
+                  openerAgent
                     ? panelInParent
                       ? parentPanel.show
                       : () => sidePane.open('agent')
@@ -1148,7 +1251,27 @@ export const ChatPage = ({
                           }}
                         />
                       )}
-                      {panelAgent && (
+                      {chatId && !lookNext && (
+                        <FilesButton
+                          count={files.count}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
+                      )}
+                    </>
+                  ) : undefined
+                }
+                panelToggle={
+                  (chatId && lookNext && !panelInParent) || openerAgent ? (
+                    <>
+                      {chatId && lookNext && !panelInParent && (
+                        <FilesPanelButton
+                          count={files.count + session.state.artifacts.length}
+                          open={sidePane.isOpen('files')}
+                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                        />
+                      )}
+                      {openerAgent && (
                         <AgentPanelButton
                           open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                           onClick={
@@ -1158,26 +1281,6 @@ export const ChatPage = ({
                           }
                         />
                       )}
-                      {chatId && (
-                        <>
-                          <FilesButton
-                            count={files.count}
-                            open={sidePane.isOpen('files')}
-                            onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                          />
-                          <Button
-                            variant="invisible"
-                            size="small"
-                            aria-label="Copy transcript"
-                            onClick={() =>
-                              void copyTranscript(client, chatId, title, agent.label, newestFirst)
-                            }
-                          >
-                            <Copy aria-hidden />
-                            <span className="chat-thread-header__label">Copy transcript</span>
-                          </Button>
-                        </>
-                      )}
                     </>
                   ) : undefined
                 }
@@ -1186,7 +1289,7 @@ export const ChatPage = ({
           )}
           {chatId && (
             <div
-              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden"
+              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
               style={chatColumn}
             >
               <ToolsNote
@@ -1242,18 +1345,8 @@ export const ChatPage = ({
                   }}
                 />
               )}
-              {session.state.artifacts.length > 0 && (
-                <ArtifactsStrip
-                  items={session.state.artifacts}
-                  dock={
-                    discuss.dockAvailable
-                      ? {
-                          can: (item) => targetFrom(item, readerOrigin) !== null,
-                          show: discuss.showBeside,
-                        }
-                      : null
-                  }
-                />
+              {!lookNext && session.state.artifacts.length > 0 && (
+                <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
               )}
               {session.state.companionClosed !== null && (
                 <ChatNotice
@@ -1410,7 +1503,7 @@ export const ChatPage = ({
             userMemory?.on &&
             userMemory.agent_id &&
             userMemory.auto_noted.length > 0 && (
-              <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
                 <AutoNoted
                   notes={userMemory.auto_noted}
                   agentId={userMemory.agent_id}
@@ -1419,7 +1512,7 @@ export const ChatPage = ({
               </div>
             )}
           {!showLanding && gap && gap.chatKey === chatId && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
@@ -1428,17 +1521,17 @@ export const ChatPage = ({
             </div>
           )}
           {!showLanding && nudge && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
             </div>
           )}
           {session.line && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
           {earlier && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <EarlierConversationBar
                 onBack={
                   conversation.liveSessionId
@@ -1450,7 +1543,7 @@ export const ChatPage = ({
           )}
           <VoiceCallBar voice={voiceCall} />
           {!showLanding && pendingDecisions.length > 0 && (
-            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <ChatDock label="Waiting for your answer">
                 {pendingDecisions.map((card) => (
                   <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />

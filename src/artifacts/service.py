@@ -125,6 +125,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
+from src.password_policy import MIN_PASSWORD_LEN
 from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
@@ -1315,6 +1316,7 @@ class ArtifactsService:
         self._check_title(title)
         if password is not None:
             self._require_public_for_password(visibility)
+            self._check_password(password)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title, design_repo, self.store)
@@ -1943,9 +1945,9 @@ class ArtifactsService:
             return
         user_id = self._user_id(actor, required=False)
         if user_id and not self._restricted(actor):
-            from app.auth.access import is_user_admin
+            from app.auth.elevation import admin_reach
 
-            if is_user_admin(user_id):
+            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id, rolling_out=True):
                 return
         if level is None:
             raise NotFound("no such artifact")
@@ -2242,6 +2244,9 @@ class ArtifactsService:
             return None
         version = self.repo.get_version(artifact["id"], int(head))
         return self._inherited_queries(version) if version else None
+
+    def head_dependencies(self, artifact: dict) -> dict[str, list[str]]:
+        return self.live_data.dependencies_of(self._head_manifest(artifact))
 
     def tables_unreadable_by(self, artifact: dict, identity_user_id: str) -> list[str]:
         manifest = self._head_manifest(artifact)
@@ -2576,6 +2581,9 @@ class ArtifactsService:
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+        from src.record_route import forget_source_record
+
+        forget_source_record("artifact", artifact_id)
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
         try:
@@ -3215,6 +3223,7 @@ class ArtifactsService:
         base_url: str,
         agnes_version: str,
         readable: Any,
+        scope: Literal["history", "current"] = "history",
     ) -> Any:
         """The whole-artifact ZIP (``src.artifacts.transfer_export``) as a verified
         temp file the caller removes after sending. One unit of the caller's
@@ -3230,6 +3239,7 @@ class ArtifactsService:
             base_url=base_url,
             agnes_version=agnes_version,
             readable=readable,
+            scope=scope,
         )
 
     def charge_transfer(self, client_key: str) -> None:
@@ -3531,9 +3541,6 @@ class ArtifactsService:
         version submit, a comment, a recorded read), and a
         notification-fan-out hiccup must never undo or fail that write.
         """
-        # ``expiry`` is sent by the reminder job alone
-        # (``app.worker.kinds_artifact_expiry``) with its own body, and never
-        # reaches watchers.
         if kind not in WEBHOOK_EVENTS or kind == "expiry":
             return
         self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
@@ -3581,11 +3588,11 @@ class ArtifactsService:
         name); ``None`` means their default channel (``409
         no_default_channel`` when they have none — the artifacts list then
         asks which to use). One watch per (artifact, channel); ``events``
-        (``version``, ``comment``) defaults to new versions.
+        defaults to new versions.
         """
         import sqlalchemy as sa
 
-        from src.artifacts.watches import check_events
+        from src.artifacts.watches import check_events, may_manage
 
         artifact = self._require(artifact_id)
         level = self._level(actor, artifact)
@@ -3607,7 +3614,7 @@ class ArtifactsService:
             chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
         if chosen is None:
             raise NotFound("no such watch channel", hint="create one first with 'agnes artifact channel add'")
-        wanted = check_events(events)
+        wanted = check_events(events, manages=may_manage(level))
         try:
             row = self.watches.create_watch(artifact_id, user_id, channel_id=chosen["id"], events=wanted)
         except sa.exc.IntegrityError:
@@ -4043,14 +4050,23 @@ class ArtifactsService:
         self.repo.clear_chat_agent(agent_id)
         return self._require(artifact_id)
 
-    def _password_hash(self, password: str | None) -> str | None:
-        if password is None:
-            return None
+    @staticmethod
+    def _check_password(password: Any) -> None:
         if not isinstance(password, str) or not password.strip():
             # Refused rather than treated as "clear it": an empty string
             # arriving from a form is a mistake, and silently un-protecting a
             # document is not the forgiving interpretation of it.
             raise InvalidContent("the password must not be empty", hint="send null to remove the password")
+        if len(password.strip()) < MIN_PASSWORD_LEN:
+            raise InvalidContent(
+                f"the password must be at least {MIN_PASSWORD_LEN} characters",
+                hint="choose a longer password, or remove the password",
+            )
+
+    def _password_hash(self, password: str | None) -> str | None:
+        if password is None:
+            return None
+        self._check_password(password)
         return hash_secret(password)
 
     def _check_visibility(self, visibility: str) -> None:

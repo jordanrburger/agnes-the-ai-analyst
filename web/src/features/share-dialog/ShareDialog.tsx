@@ -16,7 +16,6 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
-  friendlySaveError,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -25,10 +24,10 @@ import {
   noteLines,
   notReadyToPublish,
   peopleBody,
-  peopleSaveError,
   removePerson,
   savedToast,
   setPersonLevel,
+  sharingSaveError,
   type Act,
   type Model,
   type OpenRequest,
@@ -42,6 +41,7 @@ import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -220,7 +220,7 @@ export function ShareDialog({
       const ok = await clearDeclines(model)
       setBusy(false)
       if (!ok) return
-      toast(cleared === 1 ? 'Decline cleared.' : 'Declines cleared.', 'success')
+      toast(pluralWord(cleared, 'Decline cleared.', 'Declines cleared.'), 'success')
       onClose()
       return
     }
@@ -291,11 +291,7 @@ export function ShareDialog({
       }
       if (!res.ok) {
         await undoReady()
-        setError(
-          model.agent
-            ? friendlySaveError(res.status, data.detail)
-            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
-        )
+        setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
       const added = model.added

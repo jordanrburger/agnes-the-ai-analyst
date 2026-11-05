@@ -77,7 +77,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -207,7 +207,7 @@ Artifacts list, filters, preview and access requests, design- and content-system
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Space membership [HTTPS]
   - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
@@ -272,6 +272,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
   - ← `kaiAgent` kai-agent engine — Session-scoped broker tickets and the workspace tarball [HTTP]
+  - ← `hostCollector` Host telemetry collector — Scrapes /metrics and probes readyz and /api/health [HTTP]
 
 #### Platform
 
@@ -563,7 +564,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -1129,7 +1130,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
@@ -1183,20 +1184,20 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI, Python*
 
-Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Artifact Collection membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Artifact Collection reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
+Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - → `apiAccess` Access gates — Current parent permissions, independent member access and human-owner delegation checks [in-process]
-  - → `apiRepositories` App-state repositories — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - ← `apiArtifacts` Artifacts API — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - ← `apiArtifactsService` Artifacts service — Checks explicit content editing grants and publishes additional page versions [in-process]
-  - ← `apiMcp` MCP server — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - ← `apiMcp` MCP server — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - ← `apiArtifactsReader` Artifacts reader host — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
-  - ← `cliPublish` Publishing commands — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
-  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - ← `cliPublish` Publishing commands — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
+  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Space membership [HTTPS]
 
 ##### Artifacts API — `apiArtifacts`
 
@@ -1207,7 +1208,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
   - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
@@ -1318,6 +1319,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Watches, grants and mention fan-out [in-process]
   - ← `apiStackApi` Stack and library API — Sharing a Library item also grants artifact access [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Grants and removes members' editor access to the session artifact [in-process]
   - ← `wkDeliveries` Outbound deliveries — Watch merge rules and share_notify email and chat sends [in-process]
 
 ##### Artifacts live data — `apiArtifactsLiveData`
@@ -1562,6 +1564,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiJiraConnector` Jira connector — SLA poll and consistency check [in-process]
   - → `apiSessionPipeline` Session pipeline — Runs session processors on the scheduler's call [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Regenerates knowledge digests on the scheduler's call [in-process]
+  - → `wkGraphRecords` Record Route sweep — Runs the Record Route sweep at an admin's request [in-process]
   - → `apiLlmObservability` LLM observability and cost — Prices token usage [in-process]
   - → `analytics` Analytics plane — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Server-config overlay, upgrade-freeze marker and queued backend-switch jobs [File]
@@ -1630,7 +1633,7 @@ Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usa
 - Uses:
   - → `apiSessionTelemetry` Session telemetry and search — OTLP ingest and session search [in-process]
   - → `wkLlmClient` LLM extraction client — Telemetry ask and facet-model resolution [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — Queues session-facets and session-topics-fit [job queue]
+  - → `wkSessionAnalysis` Session facet analysis — Queues session-facets, session-topics-fit and route-compare [job queue]
   - → `gwChatManager` ChatManager — Chat debug, tail and kill on the local ChatManager [in-process]
   - → `otlpCollector` OTLP collector — Connection test span [HTTPS]
   - → `appState` App state — audit_log, usage, llm_calls, sessions and client telemetry [SQL]
@@ -2057,7 +2060,31 @@ Team conversations with one shared agent, behind the chat_channels switch: chann
   - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
 - Used by:
   - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
+
+##### Contributed channels and Collaborative Sessions — `gwContributedChannels`
+
+*Component · FastAPI, Python*
+
+Behind the channel_shared_context switch, Postgres only: members bring their own items to a channel, each running as its contributor; a conversation is promoted into a session whose invited members lend a read-only part of their harness and get a private member session. src/chat_channels/contributions.py, collaborative.py, member_sessions.py, app/api/chat_channel_contributions.py, collaborative_sessions.py, collaborative_seat.py, collaborative_artifact.py.
+
+- Uses:
+  - → `gwChatChannels` Chat Channels — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
+  - → `appState` App state — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
+  - → `gwGuardRailGate` Guard-rail decision function — Every use of a lent harness and every gated data read [in-process]
+  - → `apiArtifactsSharing` Artifacts sharing — Grants and removes members' editor access to the session artifact [in-process]
+
+##### Guard-rail decision function — `gwGuardRailGate`
+
+*Component · Python*
+
+Decides each use of a lent harness against the lender's guard rails before it runs: fixed rules first, then earlier answers, then the instance's own model; refuses when the model cannot answer. src/chat_channels/guard_rail_gate.py, guard_rail_classifier.py, guard_rail_drafts.py.
+
+- Uses:
+  - → `wkLlmClient` LLM extraction client — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
+- Used by:
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Every use of a lent harness and every gated data read [in-process]
 
 ##### Agent exchanges and handoffs — `gwAgentExchanges`
 
@@ -2324,6 +2351,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
+  - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -2338,7 +2366,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
@@ -2780,6 +2808,9 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - → `anthropic` Anthropic API — Structured extraction [HTTPS]
   - → `vertex` Google Vertex AI — Claude on Vertex with application default credentials [HTTPS]
   - → `openaiCompat` OpenAI-compatible endpoint — Structured output with progressive fallback [HTTPS]
+  - → `geminiApi` Google Gemini API — Gemini models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `openaiApi` OpenAI API — OpenAI models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `appState` App state — Reads the AI key and each named provider's key from system_secrets [SQL]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Base-URL host allowlist [in-process]
   - → `apiLlmObservability` LLM observability and cost — One trace per call [in-process]
 - Used by:
@@ -2792,11 +2823,12 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `apiUsage` Usage and sessions admin API — Telemetry ask and facet-model resolution [in-process]
   - ← `apiSessionPipeline` Session pipeline — Verification and facet extraction [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Purchase-intent consistency check [in-process]
+  - ← `gwGuardRailGate` Guard-rail decision function — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call summary [in-process]
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming and skill drafting [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
@@ -2845,21 +2877,21 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming and skill drafting [in-process]
+  - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
   - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
   - → `apiNotify` Notifications and operator mirrors — Mirrors the issue reports it files for recurring tool failures [in-process]
 - Used by:
-  - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
+  - ← `apiUsage` Usage and sessions admin API — Queues session-facets, session-topics-fit and route-compare [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -2873,6 +2905,18 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 - Used by:
   - ← `apiInstanceAdmin` Instance admin and operations — Runs the session collector on the scheduler's call [in-process]
   - ← `wkRuntime` Job runtime — session-collector [in-process]
+
+##### Record Route sweep — `wkGraphRecords`
+
+*Component · Python*
+
+graph-record-reconcile: hourly, with no model call, writes tables, metrics and artifacts into the knowledge graph as Claims, read from each source's own table, and removes what has gone.
+
+- Uses:
+  - → `appState` App state — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+- Used by:
+  - ← `apiInstanceAdmin` Instance admin and operations — Runs the Record Route sweep at an admin's request [in-process]
+  - ← `wkRuntime` Job runtime — graph-record-reconcile [in-process]
 
 ##### Knowledge packaging and digests — `wkKnowledgePackaging`
 
@@ -2977,6 +3021,28 @@ Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings t
   - → `appState` App state — The migrator copies app state between DuckDB and Postgres [SQL]
   - → `api` role: api — Stops and recreates the app container around a backend switch [Docker socket]
   - → `scheduler` Scheduler — Recreates the scheduler after a backend switch [Docker socket]
+
+### Host telemetry collector — `hostCollector`
+
+*Container · OpenTelemetry Collector, systemd*
+
+Opt-in OpenTelemetry Collector the customer-instance module installs as a host systemd service next to the Datadog agent (otel_collector_enabled): host, container, app, Postgres, HTTP/TLS-check and heartbeat metrics plus the compose containers' and host jobs' logs, masked before they leave the host, sent to the operator's OTLP backend.
+
+- Uses:
+  - → `api` role: api — Scrapes /metrics and probes readyz and /api/health [HTTP]
+  - → `appState` App state — Reads database-level statistics as the monitoring role [SQL]
+  - → `stateDisk` Instance data disk — Reads the heartbeat and backup marker ages [File]
+  - → `otlpBackend` OTLP backend — Sends metrics and masked logs [OTLP over gRPC]
+
+### Database backup jobs — `dbBackupJobs`
+
+*Container · Bash, systemd*
+
+Host systemd timers shipped by the customer-instance module: a daily Postgres dump with a quick restore check, a scheduled full restore into a scratch database, and a 5-minute timer applying the schedules from instance.yaml; the full restore outcome stays in root-only /var/lib/agnes-db-backup on the boot disk
+
+- Uses:
+  - → `appState` App state — Dumps the database and restores it into scratch databases [Docker socket]
+  - → `stateDisk` Instance data disk — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
 
 ### DuckDB-to-Postgres copy — `dataMigrate`
 
@@ -3172,6 +3238,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
+  - ← `dbBackupJobs` Database backup jobs — Dumps the database and restores it into scratch databases [Docker socket]
+  - ← `hostCollector` Host telemetry collector — Reads database-level statistics as the monitoring role [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3251,6 +3319,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
@@ -3273,9 +3342,11 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
+  - ← `wkLlmClient` LLM extraction client — Reads the AI key and each named provider's key from system_secrets [SQL]
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
+  - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
@@ -3347,6 +3418,8 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
   - ← `appsRunner` apps-runner — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
   - ← `nativeRuntimeHost` Native runtime host operations — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
+  - ← `hostCollector` Host telemetry collector — Reads the heartbeat and backup marker ages [File]
+  - ← `dbBackupJobs` Database backup jobs — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - ← `apiManifest` Distribution and sync API — Uploaded session transcripts and CLAUDE.local.md [File]
   - ← `apiJiraConnector` Jira connector — Raw issue JSON and attachments [File]
@@ -3622,7 +3695,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Publishes content systems as Store entities [HTTPS]
@@ -3745,8 +3818,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
-- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
-- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
+- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
+- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
@@ -3755,6 +3828,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
+- **OTLP backend** — `otlpBackend`: Any OpenTelemetry backend an operator points the host collector at (Dash0, Grafana Cloud, a self-hosted collector); it receives the VM's metrics and masked logs. Linked to: `hostCollector`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.

@@ -1,0 +1,19 @@
+{
+  "apply": [
+    "0459_ops_label_model_only",
+    "0460_personal_agent_about",
+    "0461_agent_task_wait",
+    "0462_agent_settings_versions",
+    "0463_agent_exchanges",
+    "0464_ops_turn_outcomes",
+    "0465_agent_exchange_approval",
+    "0466_artifact_space_rename",
+    "0467_home_pin_kind",
+    "0468_data_app_user_tags",
+    "0469_llm_calls_route_hop",
+    "0470_issue_comment_author_team",
+    "0471_ops_turn_outcomes_daily",
+    "0472_channel_shared_context"
+  ],
+  "stamp": "0473_shared_knowledge_reads"
+}

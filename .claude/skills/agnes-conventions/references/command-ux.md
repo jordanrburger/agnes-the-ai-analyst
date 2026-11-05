@@ -39,11 +39,12 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
-| `agnes artifact collection members\|parents` | Artifact Collection membership is server app-state, never pulled locally; output labels server origin. |
-| `agnes artifact collection map` | Collection membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
+| `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
+| `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -63,6 +64,8 @@ work — that is worse than not having the flag.
 | `agnes knowledge-repo shared [search\|read]` | notes other people share with you live only in their owners' repositories in Agnes, never on your computer; every hit is labelled with its owner's repository and who else it is shared with; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (`--scope auto` with the

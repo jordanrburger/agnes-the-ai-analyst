@@ -248,7 +248,7 @@ describe('MyIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     const row = rowOf('Export button does nothing')
-    expect(within(row).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(row).getByText('Waiting for your reply')).toBeInTheDocument()
     expect(within(row).queryByText('Waiting on reporter')).toBeNull()
   })
 
@@ -287,6 +287,7 @@ describe('MyIssuesPage', () => {
     mount({ 'GET /api/issues/mine': () => json({ data: [], count: 0 }) })
     await screen.findByText('You haven’t reported anything yet.')
     expect(screen.getByText('Report a problem', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText(/or in the Help menu, to file one/)).toBeInTheDocument()
   })
 
   it('opens the report dialog from the primary action', async () => {
@@ -366,7 +367,10 @@ describe('MyIssuesPage', () => {
   it('reports a load failure through the shared toast', async () => {
     const view = mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
     await within(view.container).findByText(/Failed to load/)
-    await toastShown('Failed to load: boom', 'error')
+    await toastShown(
+      'Failed to load: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })
 
@@ -1059,6 +1063,14 @@ const THREAD = [
   { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
   { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
   { ...COMMENT, id: 't4', author_kind: 'constructor', author_display_name: 'Who', body: 'Odd' },
+  {
+    ...COMMENT,
+    id: 't5',
+    author_kind: 'admin',
+    author_team: 'Data team',
+    author_display_name: 'Lin',
+    body: 'Team',
+  },
 ]
 
 function cardOf(panel: HTMLElement, body: string) {
@@ -1090,6 +1102,10 @@ describe('MyIssuesPage thread', () => {
     expect(within(ours).getByText('Admin')).toBeInTheDocument()
     expect(within(theirs).getByText('Support')).toBeInTheDocument()
     expect(within(odd).getByText('Other')).toBeInTheDocument()
+    const team = cardOf(panel, 'Team')
+    expect(team).toHaveClass('tw:self-end')
+    expect(within(team).getByText('Data team')).toBeInTheDocument()
+    expect(within(team).queryByText('Admin')).not.toBeInTheDocument()
   })
 
   it('refreshes an open report every 10 s without losing a draft or a pending file', async () => {

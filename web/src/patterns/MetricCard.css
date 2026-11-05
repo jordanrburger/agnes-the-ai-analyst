@@ -130,6 +130,16 @@
 
 .metric-tile[data-disabled] {
   cursor: default;
+}
+
+.metric-tile[data-disabled] > :not(.metric-tile__unavailable),
+.metric-tile[data-disabled]
+  .metric-tile__unavailable
+  > :not(
+    .metric-tile__unavailable-actions,
+    .metric-tile__unavailable-hint,
+    .metric-tile__technical
+  ) {
   opacity: var(--ds-disabled-opacity);
 }
 
@@ -376,7 +386,7 @@
   font-size: var(--fs-13, 13px);
   line-height: 1.4;
   color: var(--ds-text-muted);
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
@@ -401,6 +411,32 @@
 
 .metric-tile__unavailable-actions .landing-card__link {
   margin-left: 0;
+}
+
+.metric-tile__unavailable-hint {
+  margin: 2px 0 0;
+  font-size: var(--fs-12, 12px);
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+}
+
+.metric-tile__technical {
+  position: relative;
+  z-index: 1;
+  max-height: 96px;
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-sunken);
+  font-family: var(--ds-font-mono);
+  font-size: var(--fs-12, 12px);
+  line-height: 1.45;
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
 }
 
 @container metric-tiles (max-width: 759px) {

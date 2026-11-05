@@ -46,7 +46,8 @@ function emptyMessage(search: DecisionSearch, status: string): string {
 function DecisionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const status = search.status ?? 'active'
   const [term, setTerm] = useState(search.q ?? '')

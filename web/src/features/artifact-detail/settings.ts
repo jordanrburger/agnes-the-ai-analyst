@@ -1,5 +1,6 @@
 import type { FormValue, FormValues } from '../../patterns/FormPage'
 import type { ArtifactDetail, ReaderMenuItem, SettingsUpdate } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const text = (value: FormValue | undefined) =>
   typeof value === 'string' ? value : value == null ? '' : String(value)
@@ -83,7 +84,7 @@ export const readersStatus = (
     ...(artifact.reader_menu === false
       ? ['menu off']
       : hidden
-        ? [`${hidden} shortcut${hidden === 1 ? '' : 's'} hidden`]
+        ? [`${pluralize(hidden, 'shortcut')} hidden`]
         : []),
   ].join(' · ')
 

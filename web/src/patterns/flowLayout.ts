@@ -18,7 +18,7 @@ export type FlowGlyph =
   | 'workflow'
   | 'check'
   | 'end'
-  | 'collection'
+  | 'space'
   | 'artifact'
   | 'page'
   | 'locked'

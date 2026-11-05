@@ -267,6 +267,23 @@ def load_instance_config(*, strict: bool = False) -> dict:
     return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
 
 
+RENAMED_FEATURE_KEYS: tuple[tuple[str, str], ...] = (
+    ("artifact_collection_reader", "artifact_space_reader"),
+    ("artifact_collection_map", "artifact_space_map"),
+)
+
+
+def normalize_renamed_feature_keys(layer: Any) -> Any:
+    if not isinstance(layer, dict) or not isinstance(layer.get("features"), dict):
+        return layer
+    features = dict(layer["features"])
+    for old, new in RENAMED_FEATURE_KEYS:
+        if old in features:
+            value = features.pop(old)
+            features.setdefault(new, value)
+    return {**layer, "features": features}
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
@@ -317,7 +334,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     try:
         from config.loader import load_instance_config as _load
 
-        base = _load() or {}
+        base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
     except Exception as e:
@@ -471,7 +488,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             overlay = yaml.safe_load(raw or "") or {}
             from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = resolve_overlay_env_refs(overlay)
+            overlay = normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -1246,10 +1263,15 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
-def get_home_dashboard_enabled() -> bool:
-    from app.switches import switch_value
+def get_home_dashboard_enabled(request: Any = None) -> bool:
+    from app.switches import get_switch, switch_value
+    from app.web.look import look_mode, look_next
 
-    return bool(switch_value("home_dashboard"))
+    if switch_value("home_dashboard"):
+        return True
+    if get_value_with_legacy(*get_switch("home_dashboard").config_keys) is not None:
+        return False
+    return look_next(request) if request is not None else look_mode() != "off"
 
 
 def get_artifacts_apps_merged_enabled() -> bool:
@@ -1258,10 +1280,34 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_labels_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_labels"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_discuss_chat"))
+
+
+def get_unsaved_changes_guard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("unsaved_changes_guard"))
+
+
+def get_mutation_success_toast_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("mutation_success_toast"))
+
+
+def get_watch_channel_edit_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("watch_channel_edit"))
 
 
 def get_plugins_destination_enabled() -> bool:
@@ -1423,8 +1469,7 @@ def get_agent_inbound_triggers_enabled() -> bool:
     — admission is only the trigger's own HMAC signature — so an operator
     opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
     for that. While off the fire route answers ``404`` for every id, exactly
-    like an unknown trigger. The owner-facing management routes stay
-    available so triggers can be prepared before the switch is flipped.
+    like an unknown trigger, and creating a trigger answers ``403``.
 
     Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
     ``agents.inbound_triggers.enabled`` YAML > False — the

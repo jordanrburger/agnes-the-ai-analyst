@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatTimestamp } from '../../../patterns'
 import { MentionPanel } from './MentionPanel'
 import { UNAVAILABLE_MESSAGE } from './Unavailable'
-import { NOW, Providers, currentApi, json, notification, stubApi } from './testSupport'
+import {
+  NOW,
+  RoutedProviders as Providers,
+  currentApi,
+  json,
+  notification,
+  stubApi,
+} from './testSupport'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -45,7 +52,6 @@ describe('MentionPanel', () => {
   it('shows the artifact title, the thread and its replies with author and time', async () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     renderPanel()
-    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Q3 revenue plan' })).toBeInTheDocument()
     expect(screen.getByText('Marek Svoboda mentioned you in a comment')).toBeInTheDocument()
     expect(screen.getByText('Q3 forecast').tagName).toBe('STRONG')

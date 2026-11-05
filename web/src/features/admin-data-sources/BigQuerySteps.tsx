@@ -10,6 +10,7 @@ import {
 import { BQ_SERVICE_ACCOUNT, ENFORCEMENT_MODES, type BqRow, type EnforcementMode } from './bigquery'
 import { useKeyedRows } from './keyedRows'
 import type { SecretsStatus, SourceConnection } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 interface Listing<T> {
   data: T | undefined
@@ -134,7 +135,7 @@ export function BigQueryConnectBody({
       {widen && (
         <>
           <Note tone="danger" heading="Widen BigQuery access?">
-            {`${widen.length === 0 ? 'BigQuery tables on this connection' : widen.length === 1 ? '1 BigQuery table' : `${widen.length} BigQuery tables`} would stop reading as each person and read with the connection’s service identity instead. People may then see rows and columns BigQuery denies them.${widen.length > 0 ? ` Tables: ${widen.join(', ')}.` : ''}`}
+            {`${widen.length === 0 ? 'BigQuery tables on this connection' : pluralize(widen.length, 'BigQuery table')} would stop reading as each person and read with the connection’s service identity instead. People may then see rows and columns BigQuery denies them.${widen.length > 0 ? ` Tables: ${widen.join(', ')}.` : ''}`}
           </Note>
           <Checkbox
             id="ds-bq-widen"
@@ -211,7 +212,7 @@ export function BigQueryTablesBody({
       />
       {registered.size > 0 && (
         <Note tone="neutral">
-          {`${registered.size === 1 ? '1 table is' : `${registered.size} tables are`} already registered in this run. Rows you add now register when you continue.`}
+          {`${pluralize(registered.size, 'table is', 'tables are')} already registered in this run. Rows you add now register when you continue.`}
         </Note>
       )}
     </>

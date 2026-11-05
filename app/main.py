@@ -661,6 +661,7 @@ from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
+from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -718,7 +719,7 @@ from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
-from app.api.artifact_collections import router as artifact_collections_router
+from app.api.artifact_spaces import router as artifact_spaces_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_content_grants import router as artifact_content_grants_router
 from app.api.artifact_decisions import router as artifact_decisions_router
@@ -751,6 +752,7 @@ from app.api.certification_requests import router as certification_requests_rout
 from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
+from app.api.chat_channel_contributions import router as chat_channel_contributions_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
@@ -761,6 +763,9 @@ from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
+from app.api.collaborative_artifact import router as collaborative_artifact_router
+from app.api.collaborative_seat import router as collaborative_seat_router
+from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
@@ -1332,13 +1337,23 @@ async def _close_slack_socket_transport(app) -> None:
             await supervisor
 
 
-async def _reconcile_slack_bot_identity(app) -> None:
+async def _reconcile_slack_bot_identity(app, initial_identity: tuple[str, int, str] | None = None) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
 
     resolved_for: str | None = None
+    resolved_generation: int | None = None
+    resolved_identity: str | None = None
+    if initial_identity is not None:
+        token, generation, identity = initial_identity
+        if identity and identity == app.state.slack_bot_user_id:
+            resolved_for = token
+            resolved_generation = generation
+            resolved_identity = identity
+    pending_identity: tuple[str, int, str] | None = None
     vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
     while True:
+        generation = getattr(app.state, "slack_socket_token_generation", 0)
         try:
             bot_token = await asyncio.to_thread(_read_slack_secret_bounded, "SLACK_BOT_TOKEN", _SLACK_READ_BOUND_S)
             vault_failing = False
@@ -1347,30 +1362,52 @@ async def _reconcile_slack_bot_identity(app) -> None:
                 logger.warning("Slack bot user id not refreshed: the vault could not be read")
             vault_failing = True
             bot_token = None
-        if bot_token is not None and bot_token != resolved_for:
-            if not bot_token:
+        if generation != getattr(app.state, "slack_socket_token_generation", 0):
+            continue
+        if pending_identity is not None:
+            token, token_generation, identity = pending_identity
+            pending_identity = None
+            if bot_token == token and generation == token_generation:
+                app.state.slack_bot_user_id = identity
+                resolved_for = token
+                resolved_generation = generation
+                resolved_identity = identity
+        if bot_token is not None and (bot_token != resolved_for or generation != resolved_generation):
+            if bot_token != resolved_for:
                 app.state.slack_bot_user_id = None
+                resolved_for = None
+                resolved_generation = None
+                resolved_identity = None
+            elif resolved_identity and app.state.slack_bot_user_id is None:
+                app.state.slack_bot_user_id = resolved_identity
+            if not bot_token:
                 resolved_for = bot_token
+                resolved_generation = generation
             else:
                 resolved = await resolve_bot_user_id(bot_token)
                 if resolved:
-                    app.state.slack_bot_user_id = resolved
-                    resolved_for = bot_token
+                    pending_identity = (bot_token, generation, resolved)
+                    continue
                 else:
-                    logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
+                    logger.warning("Slack bot user id could not be refreshed")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(wake.wait(), _slack_recheck_s())
         wake.clear()
 
 
-def _follow_slack_secret_changes(app) -> None:
+def _follow_slack_secret_changes(app, *, initial_identity: tuple[str, str] | None = None) -> None:
     from app.coordination.factory import coordination
     from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
 
     loop = asyncio.get_running_loop()
     app.state.slack_identity_wake = asyncio.Event()
+    initial_binding = (
+        (initial_identity[0], getattr(app.state, "slack_socket_token_generation", 0), initial_identity[1])
+        if initial_identity is not None
+        else None
+    )
     app.state.slack_identity_reconciler = loop.create_task(
-        _reconcile_slack_bot_identity(app), name="slack-identity-reconciler"
+        _reconcile_slack_bot_identity(app, initial_binding), name="slack-identity-reconciler"
     )
 
     def _apply_slack_secret_change(changed_name: str) -> None:
@@ -1379,6 +1416,8 @@ def _follow_slack_secret_changes(app) -> None:
         if changed_name == "SLACK_SIGNING_SECRET":
             return
         app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
+        if changed_name != "SLACK_APP_TOKEN":
+            app.state.slack_bot_user_id = None
         for name in ("slack_socket_wake", "slack_identity_wake"):
             wake = getattr(app.state, name, None)
             if wake is not None:
@@ -2751,6 +2790,7 @@ async def lifespan(app):
 
     # --- SLACK-INIT: resolve bot user id once (mention loop-guard / strip) ---
     app.state.slack_bot_user_id = None
+    startup_identity = None
     try:
         from services.slack_bot.identity import resolve_bot_user_id
 
@@ -2762,6 +2802,7 @@ async def lifespan(app):
             startup_bot_token = ""
         app.state.slack_bot_user_id = await resolve_bot_user_id(startup_bot_token) if startup_bot_token else None
         if app.state.slack_bot_user_id:
+            startup_identity = (startup_bot_token, app.state.slack_bot_user_id)
             logger.info("slack bot user id resolved: %s", app.state.slack_bot_user_id)
     except Exception:
         logger.exception("SLACK-INIT failed (non-fatal); bot user id unresolved")
@@ -2782,7 +2823,7 @@ async def lifespan(app):
         logger.exception("Slack Socket Mode wiring failed (non-fatal)")
     if role_enabled(Role.GATEWAY) or role_enabled(Role.API):
         try:
-            _follow_slack_secret_changes(app)
+            _follow_slack_secret_changes(app, initial_identity=startup_identity)
         except Exception:
             logger.exception("slack-secrets-changed subscribe failed (non-fatal)")
     # --- end SLACK SOCKET MODE -----------------------------------------------
@@ -3868,6 +3909,10 @@ def create_app() -> FastAPI:
     app.include_router(chat_channels_router)
     app.include_router(chat_channels_agent_router)
     app.include_router(chat_channels_admin_router)
+    app.include_router(chat_channel_contributions_router)
+    app.include_router(collaborative_sessions_router)
+    app.include_router(collaborative_artifact_router)
+    app.include_router(collaborative_seat_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
@@ -4057,7 +4102,7 @@ def create_app() -> FastAPI:
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
-    app.include_router(artifact_collections_router)
+    app.include_router(artifact_spaces_router)
     app.include_router(artifact_content_grants_router)
     app.include_router(artifact_pages_router)
     app.include_router(artifacts_access_requests_router)
@@ -4117,6 +4162,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
+    app.include_router(admin_route_compare_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)

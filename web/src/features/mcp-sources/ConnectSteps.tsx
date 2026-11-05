@@ -1,3 +1,5 @@
+import { AppLink } from '../../patterns/AppLink'
+import { hostedIn } from '../../patterns/leaveGuard'
 import {
   Alert,
   Badge,
@@ -19,6 +21,8 @@ import type {
   OAuthClientConfigRequest,
   OAuthDiscoveryDetail,
 } from './types'
+
+hostedIn('SidePanel')
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
 const NOTE = { color: 'var(--ds-text-secondary)', fontSize: 13, margin: 0 } as const
@@ -71,9 +75,9 @@ export function StepError({
         actions={
           link ? (
             <Button asChild variant="secondary" size="small">
-              <a href={link.href} target="_blank" rel="noopener noreferrer">
+              <AppLink href={link.href} target="_blank" rel="noopener noreferrer">
                 {link.label}
-              </a>
+              </AppLink>
             </Button>
           ) : undefined
         }
@@ -112,9 +116,9 @@ export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
       <StepHeading entry={entry} />
       <p style={NOTE}>
         {hostOf(entry.endpoint)} ·{' '}
-        <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
           {entry.name} docs
-        </a>
+        </AppLink>
       </p>
       {entry.auth_type === 'none' && (
         <p style={NOTE}>
@@ -263,9 +267,9 @@ export function GrantStep({
         message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
         action={
           <Button asChild variant="secondary" size="small">
-            <a href="/admin/access" target="_blank" rel="noopener noreferrer">
+            <AppLink href="/admin/access" target="_blank" rel="noopener noreferrer">
               Open Access
-            </a>
+            </AppLink>
           </Button>
         }
       />
@@ -321,9 +325,9 @@ export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
           <div className={STACK}>
             <span>
               {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
-              <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+              <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
                 {entry.name} docs
-              </a>
+              </AppLink>
             </span>
             <CopyValue label="Redirect URL to add" value={signInRedirectUri} />
           </div>
@@ -333,8 +337,8 @@ export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
         An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
         your own account now to pick which tools are on and who can use them right away, or leave it
         for later: anyone can connect from{' '}
-        <a href="/settings/connections">Settings › Connections</a>, and you finish tool selection
-        and access from this source's page once someone has.
+        <AppLink href="/settings/connections">Settings › Connections</AppLink>, and you finish tool
+        selection and access from this source's page once someone has.
       </p>
     </div>
   )
@@ -374,9 +378,9 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
     >
       <p style={NOTE}>
         {`${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`}{' '}
-        <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} target="_blank" rel="noopener noreferrer">
           {entry.name} docs
-        </a>
+        </AppLink>
       </p>
       {detail.redirectUri && (
         <CopyValue label="Redirect URL to give the app" value={detail.redirectUri} />

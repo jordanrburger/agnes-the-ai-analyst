@@ -23,7 +23,7 @@ import {
 import type { DataAppRow } from '../../features/data-apps-index/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import type { OverflowMenuItem } from '../../patterns'
 import {
   AppLink,
@@ -116,9 +116,9 @@ function AppsIndexRoute() {
     items.push({
       label: 'Copy link',
       onSelect: () => {
-        void navigator.clipboard
-          .writeText(new URL(row.url, window.location.origin).toString())
-          .then(() => toast('Link copied', 'success'))
+        void copyText(new URL(row.url, window.location.origin).toString(), {
+          copied: 'Link copied',
+        })
       },
     })
     if (row.kind === 'hosted' && (row.owner_user_id === userId || bootstrap.user.is_admin)) {

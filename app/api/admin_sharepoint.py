@@ -195,6 +195,7 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
+from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
 from src.audit_helpers import log_safe
 from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
@@ -1796,8 +1797,7 @@ def facts_graph_counts(
     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
     flat, indexed `GROUP BY` over `claims`, capped at a 5s
     `statement_timeout` (see that method's own docstring for what it does
-    not account for). A caller the read scope restricts (``document`` read
-    mode, no full-access credential) gets null counts and
+    not account for). A caller the read scope restricts gets null counts and
     ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
@@ -4837,32 +4837,6 @@ async def trigger_subtree_sweep(
     )
 
 
-class FactsExtractionRunOptions(BaseModel):
-    """Optional per-run overrides for one manual facts-extraction trigger.
-    The body itself is optional — a bare ``POST`` runs over the whole
-    corpus with the configured budget, mirroring :class:`ExtractionRunOptions`'s
-    "absent means configured" contract for the crawl trigger."""
-
-    doc_ids: Optional[List[str]] = Field(
-        None,
-        description=(
-            "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) "
-            "— the 'test one document against a prompt change' path, never persisted "
-            "beyond this one run."
-        ),
-    )
-    timeout_s: Optional[int] = Field(
-        None,
-        ge=0,
-        le=86400,
-        description=(
-            "Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — "
-            "see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's "
-            "docstring for why this is never the crawl's extraction.timeout_s."
-        ),
-    )
-
-
 def _facts_extraction_idempotency_key(connection_id: str) -> str:
     """A STABLE per-connection idempotency key for the
     ``sharepoint-facts-extraction`` job — mirrors :func:`_acl_sync_idempotency_key`'s
@@ -4940,7 +4914,10 @@ async def trigger_facts_extraction(
     cleanly — never a job that fails later in a worker — with ``409
     facts_extraction_disabled`` when either of the stage's two switches
     (``extraction.facts.enabled``, ``graph.enabled``) is off; see
-    :func:`_facts_extraction_readiness`.
+    :func:`_facts_extraction_readiness`. ``doc_ids`` runs with
+    ``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the
+    daily spend cap stops extraction. ``reread`` needs a matching
+    ``confirm_documents``; see :class:`FactsExtractionRunOptions`.
 
     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
     #67) idempotency key (:func:`_facts_extraction_idempotency_key`),
@@ -4959,19 +4936,9 @@ async def trigger_facts_extraction(
     """
     _sharepoint_connection_or_404(connection_id)
 
-    usable, error = _facts_extraction_readiness()
-    if not usable:
-        raise HTTPException(status_code=409, detail=error)
-
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
 
-    extra_payload: Dict[str, Any] = {}
-    if options is not None:
-        if options.doc_ids is not None:
-            extra_payload["doc_ids"] = options.doc_ids
-        if options.timeout_s is not None:
-            extra_payload["timeout_s"] = options.timeout_s
-
+    extra_payload, audit_params = facts_run_plan(connection_id, options)
     jobs = enqueue_facts_extraction_passes(connection_id, extra_payload=extra_payload or None)
     if all(job["deduped"] for job in jobs):
         raise HTTPException(
@@ -4989,6 +4956,7 @@ async def trigger_facts_extraction(
         ", ".join(job["id"] for job in jobs),
         len(jobs),
     )
+    audit_facts_run(_user, connection_id, audit_params)
     return {
         "job_id": jobs[0]["id"],
         "status": jobs[0]["status"],

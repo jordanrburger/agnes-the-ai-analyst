@@ -86,11 +86,13 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
+_INTERVAL_MAX_MINUTES = 365 * 24 * 60
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
+_RAN_STATUSES = frozenset({"enqueued", "backlogged"})
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -145,6 +147,8 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
+    if out.get("last_status") not in _RAN_STATUSES:
+        out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
@@ -184,8 +188,11 @@ def _validate_schedule(schedule: str) -> str:
         )
     if schedule.strip().lower() in ("on_change", "manual"):
         raise _err(400, "invalid_schedule", "an agent schedule needs a cadence: on_change and manual are not supported")
-    if parse_interval_minutes(schedule) == 0:
+    interval = parse_interval_minutes(schedule)
+    if interval == 0:
         raise _err(400, "invalid_schedule", "an interval of zero would run the agent on every sweep")
+    if interval is not None and interval > _INTERVAL_MAX_MINUTES:
+        raise _err(400, "invalid_schedule", "an interval cannot be longer than one year")
     return schedule
 
 

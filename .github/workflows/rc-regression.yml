@@ -1,0 +1,1097 @@
+name: Release regression
+
+run-name: Release regression ${{ inputs.candidate_tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: "The candidate's immutable build tag, e.g. v2026.42.0"
+        type: string
+        required: true
+      candidate_digest:
+        description: "The image digest of the candidate, sha256:<64 hex>"
+        type: string
+        required: true
+      candidate_commit:
+        description: "The commit the candidate was built from (40 hex characters)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc-instance-rc-qa-and-qa-baseline
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+  CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
+  CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+  RC_TEST_TIMEOUT_MINUTES: "120"
+  RC_PURGE_TIMEOUT_MINUTES: "10"
+  RC_LLM: "1"
+  RC_VOLUME: heavy
+  RC_UI_BROWSERS: chromium,firefox,webkit
+  RC_CODEX_VERSION: "0.159.0"
+  RC_VERSION_ATTEMPTS: "5"
+  RC_VERSION_DELAY_S: "15"
+  RC_VERSION_TIMEOUT_S: "20"
+  RC_GITHUB_TIMEOUT_S: "30"
+  RC_SLACK_TIMEOUT_S: "30"
+  RC_SLACK_GREEN: "#2EB67D"
+  RC_SLACK_AMBER: "#ECB22E"
+  RC_SLACK_RED: "#E01E5A"
+  RC_SLACK_NONE: "#8A8D91"
+  RC_SUMMARY_MAX_ITEMS: "10"
+  RC_SUMMARY_MAX_MESSAGE_CHARS: "160"
+  RC_ARTIFACT_RETENTION_DAYS: "30"
+  RC_LAST_GREEN_RETENTION_DAYS: "90"
+  RC_PYYAML_VERSION: "6.0.3"
+
+jobs:
+  readiness:
+    name: S0 readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      OUT: rc-out
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      prev_version: ${{ steps.prev.outputs.version }}
+      shards: ${{ steps.plan.outputs.shards }}
+      exclusive: ${{ steps.plan.outputs.exclusive }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse malformed inputs and missing configuration
+        id: config
+        env:
+          RC_QA_URL: ${{ vars.RC_QA_URL }}
+          RC_QA_ADMIN_PAT: ${{ secrets.RC_QA_ADMIN_PAT }}
+          RC_BASELINE_URL: ${{ vars.RC_BASELINE_URL }}
+          RC_BASELINE_ADMIN_PAT: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${OUT}/s0"
+          status=0
+          python3 scripts/rc/candidate_inputs.py --candidate-tag "${CANDIDATE_TAG}" \
+            --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" || status=1
+          python3 scripts/rc/require_config.py --https-var RC_QA_URL --https-var RC_BASELINE_URL \
+            --secret RC_QA_ADMIN_PAT --secret RC_BASELINE_ADMIN_PAT \
+            --purpose "the release regression" || status=1
+          exit "${status}"
+
+      - name: Require rc-qa to run the candidate
+        id: version
+        env:
+          RC_QA_URL: ${{ vars.RC_QA_URL }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/instance_version.py --url "${RC_QA_URL}" --out "${OUT}/s0/version-rc-qa.json" \
+            --expect-build-tag "${CANDIDATE_TAG}" --digest "${CANDIDATE_DIGEST}" \
+            --attempts "${RC_VERSION_ATTEMPTS}" --delay-s "${RC_VERSION_DELAY_S}" --timeout-s "${RC_VERSION_TIMEOUT_S}"
+
+      - name: Read the release qa-baseline runs
+        id: prev
+        env:
+          RC_BASELINE_URL: ${{ vars.RC_BASELINE_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/instance_version.py --url "${RC_BASELINE_URL}" --out "${OUT}/s0/version-qa-baseline.json" \
+            --attempts "${RC_VERSION_ATTEMPTS}" --delay-s "${RC_VERSION_DELAY_S}" --timeout-s "${RC_VERSION_TIMEOUT_S}"
+          raw_version="$(jq -r '.version // ""' "${OUT}/s0/version-qa-baseline.json")"
+          build_tag="$(jq -r '.build_tag // ""' "${OUT}/s0/version-qa-baseline.json")"
+          image_tag="$(jq -r '.image_tag // ""' "${OUT}/s0/version-qa-baseline.json")"
+          if [[ "${build_tag}" == "${CANDIDATE_TAG}" || "${image_tag}" == "${CANDIDATE_TAG}" ]]; then
+            echo "::error::qa-baseline runs the candidate '${CANDIDATE_TAG}' itself; it must run the previous release"
+            exit 1
+          fi
+          version="${raw_version%%+*}"
+          version="${version#v}"
+          if [[ ! "${version}" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            echo "::error::qa-baseline reports no release version (got '${version}'); there is no previous release to compare tests with"
+            exit 1
+          fi
+          if [[ "${build_tag}" == v* && "${build_tag}" != "v${version}" ]]; then
+            echo "::error::qa-baseline's version '${version}' and build tag '${build_tag}' disagree"
+            exit 1
+          fi
+          ref="refs/tags/v${version}"
+          if [[ "${raw_version}" == *+* ]]; then
+            run_id="${raw_version##*.}"
+            if [[ ! "${run_id}" =~ ^[0-9]+$ ]]; then
+              echo "::error::qa-baseline's version '${raw_version}' names no Release run id"
+              exit 1
+            fi
+            ref="$(gh run view "${run_id}" -R "${GITHUB_REPOSITORY}" --json headSha --jq .headSha)"
+            if [[ ! "${ref}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Release run ${run_id} names no commit for qa-baseline's build"
+              exit 1
+            fi
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out the candidate's tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Require the candidate to carry the release regression
+        id: carries
+        run: |
+          set -euo pipefail
+          missing=()
+          for path in tests/remote/shards.yaml scripts/rc/shards.py; do
+            if [ ! -f "candidate/${path}" ]; then
+              missing+=("${path}")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::the candidate's tree has no ${missing[*]}: it was cut before the release regression reached its branch, so the tests cannot run on it"
+            exit 1
+          fi
+
+      - name: Check out the previous release's tests
+        id: previous_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.prev.outputs.ref }}
+          path: previous
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: Take the shard definition from the candidate
+        id: plan
+        run: |
+          set -euo pipefail
+          cp candidate/tests/remote/shards.yaml "${OUT}/shards.yaml"
+          shards="$(python3 scripts/rc/shards.py matrix --shards "${OUT}/shards.yaml" | jq -c '.include')"
+          exclusive="$(python3 scripts/rc/shards.py exclusive --shards "${OUT}/shards.yaml" | jq -c '.include')"
+          echo "shards=${shards}" >> "${GITHUB_OUTPUT}"
+          echo "exclusive=${exclusive}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check the shards against the candidate's tests
+        id: shard_check
+        working-directory: candidate
+        run: python3 scripts/rc/shards.py check
+
+      - name: List the tests of the previous release
+        id: collect
+        working-directory: previous
+        run: |
+          set -euo pipefail
+          python -m pytest tests/remote -o addopts=--strict-markers --collect-only -q -p no:xdist -p no:cacheprovider \
+            | grep '^tests/remote/.*::' > "${GITHUB_WORKSPACE}/${OUT}/prev_release_nodes.txt"
+
+      - name: Fetch the newest culprits of the daily run
+        id: culprits
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          answer="$(python3 scripts/rc/runs.py artifact --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}" \
+            --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --name l2-culprits)"
+          run_id="$(sed -n 's/^run_id=//p' <<< "${answer}")"
+          if [ -n "${run_id}" ]; then
+            gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" --name l2-culprits --dir l2-culprits
+            cp l2-culprits/l2-culprits.json "${OUT}/l2-culprits.json"
+          fi
+
+      - name: Record the readiness
+        if: always()
+        env:
+          CONFIG: ${{ steps.config.outcome }}
+          VERSION_CHECK: ${{ steps.version.outcome }}
+          PREV: ${{ steps.prev.outcome }}
+          CARRIES: ${{ steps.carries.outcome }}
+          PREVIOUS_CHECKOUT: ${{ steps.previous_checkout.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          PLAN: ${{ steps.plan.outcome }}
+          SHARD_CHECK: ${{ steps.shard_check.outcome }}
+          COLLECT: ${{ steps.collect.outcome }}
+          PREV_VERSION: ${{ steps.prev.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${OUT}/s0"
+          detail=""
+          ok=true
+          check() {
+            if [ "$2" != "success" ]; then
+              ok=false
+              if [ "$2" != "skipped" ]; then
+                detail="${detail:+${detail}; }$1 ($2)"
+              fi
+            fi
+          }
+          check "the check of the inputs and the configuration" "${CONFIG}"
+          check "the check that rc-qa runs the candidate" "${VERSION_CHECK}"
+          check "reading the release qa-baseline runs" "${PREV}"
+          check "the check that the candidate carries the release regression (its release branch was cut before tests/remote/shards.yaml reached it)" "${CARRIES}"
+          check "checking out the previous release" "${PREVIOUS_CHECKOUT}"
+          check "installing the suite" "${INSTALL}"
+          check "reading the candidate's shard definition" "${PLAN}"
+          check "checking that every test of the candidate is in exactly one shard" "${SHARD_CHECK}"
+          check "listing the tests of the previous release" "${COLLECT}"
+          if [ "${ok}" = false ] && [ -z "${detail}" ]; then
+            detail="a readiness step was skipped"
+          fi
+          jq -n --argjson ok "${ok}" --arg detail "${detail}" --arg previous "${PREV_VERSION}" \
+            '{ok: $ok, detail: $detail, previous_version: $previous}' > "${OUT}/s0/readiness.json"
+          if [ -f candidate/tests/remote/known_issues.yaml ]; then
+            cp candidate/tests/remote/known_issues.yaml "${OUT}/known_issues.yaml"
+          fi
+          echo "S0 readiness: ok=${ok} previous release v${PREV_VERSION:-unknown}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the readiness
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s0
+          path: ${{ env.OUT }}
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Fail the job when the candidate is not ready
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ "$(jq -r '.ok' "${OUT}/s0/readiness.json")" != "true" ]; then
+            echo "::error::the release regression is not ready: $(jq -r '.detail' "${OUT}/s0/readiness.json")"
+            exit 1
+          fi
+
+  align:
+    name: S1 align
+    needs: [readiness]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      OUT: rc-out
+    outputs:
+      aligned: ${{ steps.compare.outputs.aligned }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the candidate's tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: Remove what earlier attempts of this run left on rc-qa
+        continue-on-error: true
+        env:
+          AGNES_RC_URL: ${{ vars.RC_QA_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 $((GITHUB_RUN_ATTEMPT - 1))); do
+            AGNES_RC_RUN_ID="gh-${GITHUB_RUN_ID}-${attempt}" python -m tests.remote._purge
+          done
+
+      - name: Remove what earlier attempts of this run left on qa-baseline
+        continue-on-error: true
+        env:
+          AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 $((GITHUB_RUN_ATTEMPT - 1))); do
+            AGNES_RC_RUN_ID="gh-${GITHUB_RUN_ID}-${attempt}" python -m tests.remote._purge
+          done
+
+      - name: Align rc-qa with the profile and fingerprint it
+        id: align_candidate
+        env:
+          AGNES_RC_URL: ${{ vars.RC_QA_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
+        run: |
+          set -uo pipefail
+          mkdir -p "${OUT}/s1"
+          code=0
+          python3 scripts/rc/apply_profile.py --apply --check || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+          if [ "${code}" = "0" ]; then
+            python3 scripts/rc/fingerprint.py --out "${OUT}/s1/candidate.fp.json"
+          elif [ "${code}" != "3" ]; then
+            exit "${code}"
+          fi
+
+      - name: Align qa-baseline with the profile and fingerprint it
+        id: align_baseline
+        env:
+          AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -uo pipefail
+          mkdir -p "${OUT}/s1"
+          code=0
+          python3 scripts/rc/apply_profile.py --apply --check || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+          if [ "${code}" = "0" ]; then
+            python3 scripts/rc/fingerprint.py --out "${OUT}/s1/baseline.fp.json"
+          elif [ "${code}" != "3" ]; then
+            exit "${code}"
+          fi
+
+      - name: Compare the two fingerprints
+        id: compare
+        if: always()
+        env:
+          CANDIDATE_ALIGN: ${{ steps.align_candidate.outcome }}
+          BASELINE_ALIGN: ${{ steps.align_baseline.outcome }}
+          CANDIDATE_EXIT: ${{ steps.align_candidate.outputs.exit }}
+          BASELINE_EXIT: ${{ steps.align_baseline.outputs.exit }}
+        run: |
+          set -uo pipefail
+          mkdir -p "${OUT}/s1"
+          if [ "${CANDIDATE_ALIGN}" != "success" ] || [ "${BASELINE_ALIGN}" != "success" ]; then
+            echo "aligned=false" >> "${GITHUB_OUTPUT}"
+            echo "S1 align: an instance could not be aligned with the profile" >> "${GITHUB_STEP_SUMMARY}"
+            rm -f "${OUT}/s1/compare.json"
+            exit 1
+          fi
+          pending='[]'
+          if [ "${CANDIDATE_EXIT}" = "3" ]; then
+            pending="$(jq -c '. + ["profile applied, restart pending on rc-qa"]' <<< "${pending}")"
+          fi
+          if [ "${BASELINE_EXIT}" = "3" ]; then
+            pending="$(jq -c '. + ["profile applied, restart pending on qa-baseline"]' <<< "${pending}")"
+          fi
+          if [ "${pending}" != "[]" ]; then
+            jq -n --argjson differing "${pending}" '{equal: false, differing: $differing}' > "${OUT}/s1/compare.json"
+            echo "aligned=false" >> "${GITHUB_OUTPUT}"
+            echo "S1 align: the profile is applied but a restart is pending; no instance was restarted" >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          code=0
+          python3 scripts/rc/fingerprint.py compare "${OUT}/s1/candidate.fp.json" "${OUT}/s1/baseline.fp.json" \
+            > "${OUT}/s1/compare.txt" || code=$?
+          differing="$(sed -n 's/^differs: //p' "${OUT}/s1/compare.txt" | jq -R . | jq -cs .)"
+          if [ "${code}" = "0" ]; then equal=true; else equal=false; fi
+          jq -n --argjson equal "${equal}" --argjson differing "${differing}" \
+            '{equal: $equal, differing: $differing}' > "${OUT}/s1/compare.json"
+          rm -f "${OUT}/s1/compare.txt"
+          echo "aligned=${equal}" >> "${GITHUB_OUTPUT}"
+          echo "S1 align: instances equal=${equal}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the alignment
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s1
+          path: ${{ env.OUT }}
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+          overwrite: true
+
+  suite:
+    name: S3 ${{ matrix.instance }} ${{ matrix.shard.shard }}
+    needs: [readiness, align]
+    if: needs.align.outputs.aligned == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        instance: [candidate, baseline]
+        shard: ${{ fromJSON(needs.readiness.outputs.shards) }}
+    env:
+      INSTANCE: ${{ matrix.instance }}
+      SHARD: ${{ matrix.shard.shard }}
+      SHARD_PATHS: ${{ matrix.shard.paths }}
+      SHARD_MARKERS: ${{ matrix.shard.markers }}
+      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
+      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse missing configuration
+        id: config
+        env:
+          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          python3 scripts/rc/require_config.py --https-var RC_INSTANCE_URL --secret RC_INSTANCE_ADMIN_PAT \
+            --purpose "the ${INSTANCE} ${SHARD} shard"
+
+      - name: Check out the candidate's tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: Install the browsers
+        if: matrix.shard.shard == 'ui'
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2046
+          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+
+      - name: Install the Codex CLI
+        if: matrix.shard.shard == 'codex'
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Run the shard
+        id: pytest
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          code=0
+          # shellcheck disable=SC2086
+          pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
+            --junitxml="${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the shard left on the instance
+        if: always() && steps.config.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
+
+      - name: Redact the report and delete it when it cannot be cleared
+        id: scan
+        if: always()
+        run: |
+          set -uo pipefail
+          report="${RESULT_DIR}/junit.xml"
+          if [ ! -f "${report}" ]; then
+            echo "status=missing" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py "${report}"; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py --redact-in-place "${report}"; then
+            echo "status=redacted" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::junit.xml could not be cleared by the secret scanner; it is deleted and not uploaded"
+            rm -f "${report}"
+            echo "status=leaked" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Record what the shard did
+        if: always()
+        env:
+          CONFIG: ${{ steps.config.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          PYTEST_EXIT: ${{ steps.pytest.outputs.exit }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg config "${CONFIG}" --arg install "${INSTALL}" --arg pytest_exit "${PYTEST_EXIT}" --arg scan "${SCAN}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
+
+      - name: Keep the shard's results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}
+          path: rc-out
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Fail the job when the shard did not finish or leaked
+        if: always()
+        env:
+          EXIT: ${{ steps.pytest.outputs.exit }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          if [ "${EXIT:-}" != "0" ] && [ "${EXIT:-}" != "1" ]; then
+            echo "::error::the ${INSTANCE} ${SHARD} shard did not finish (pytest exit '${EXIT:-none}'); the semaphore names the shard"
+            exit 1
+          fi
+          if [ "${SCAN}" != "clean" ] && [ "${SCAN}" != "redacted" ]; then
+            echo "::error::the junit report is ${SCAN}"
+            exit 1
+          fi
+
+  suite-exclusive:
+    name: S3 exclusive ${{ matrix.instance }} ${{ matrix.shard.shard }}
+    needs: [readiness, align, suite]
+    if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        instance: [candidate, baseline]
+        shard: ${{ fromJSON(needs.readiness.outputs.exclusive) }}
+    env:
+      INSTANCE: ${{ matrix.instance }}
+      SHARD: ${{ matrix.shard.shard }}
+      SHARD_PATHS: ${{ matrix.shard.paths }}
+      SHARD_MARKERS: ${{ matrix.shard.markers }}
+      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
+      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse missing configuration
+        id: config
+        env:
+          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          python3 scripts/rc/require_config.py --https-var RC_INSTANCE_URL --secret RC_INSTANCE_ADMIN_PAT \
+            --purpose "the ${INSTANCE} ${SHARD} shard"
+
+      - name: Check out the candidate's tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: Run the shard alone on the instance
+        id: pytest
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+        run: |
+          set -uo pipefail
+          code=0
+          # shellcheck disable=SC2086
+          pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
+            --junitxml="${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the shard left on the instance
+        if: always() && steps.config.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
+
+      - name: Redact the report and delete it when it cannot be cleared
+        id: scan
+        if: always()
+        run: |
+          set -uo pipefail
+          report="${RESULT_DIR}/junit.xml"
+          if [ ! -f "${report}" ]; then
+            echo "status=missing" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py "${report}"; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py --redact-in-place "${report}"; then
+            echo "status=redacted" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::junit.xml could not be cleared by the secret scanner; it is deleted and not uploaded"
+            rm -f "${report}"
+            echo "status=leaked" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Record what the shard did
+        if: always()
+        env:
+          CONFIG: ${{ steps.config.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          PYTEST_EXIT: ${{ steps.pytest.outputs.exit }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg config "${CONFIG}" --arg install "${INSTALL}" --arg pytest_exit "${PYTEST_EXIT}" --arg scan "${SCAN}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
+
+      - name: Keep the shard's results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}
+          path: rc-out
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Fail the job when the shard did not finish or leaked
+        if: always()
+        env:
+          EXIT: ${{ steps.pytest.outputs.exit }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          if [ "${EXIT:-}" != "0" ] && [ "${EXIT:-}" != "1" ]; then
+            echo "::error::the ${INSTANCE} ${SHARD} shard did not finish (pytest exit '${EXIT:-none}'); the semaphore names the shard"
+            exit 1
+          fi
+          if [ "${SCAN}" != "clean" ] && [ "${SCAN}" != "redacted" ]; then
+            echo "::error::the junit report is ${SCAN}"
+            exit 1
+          fi
+
+  rerun:
+    name: S4 rerun ${{ matrix.instance }}
+    needs: [align, suite, suite-exclusive]
+    if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        instance: [candidate, baseline]
+    env:
+      INSTANCE: ${{ matrix.instance }}
+      RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}
+      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse missing configuration
+        id: config
+        env:
+          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          python3 scripts/rc/require_config.py --https-var RC_INSTANCE_URL --secret RC_INSTANCE_ADMIN_PAT \
+            --purpose "the ${INSTANCE} re-run"
+
+      - name: Check out the candidate's tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Download the candidate's shard results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-candidate-*
+          merge-multiple: true
+          path: shard-results
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: List the failures of the candidate
+        id: failed
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          reports=(shard-results/s3/candidate/*/junit.xml)
+          : > failed-nodes.txt
+          if [ "${#reports[@]}" -gt 0 ]; then
+            python3 scripts/rc/junit_tools.py failed "${reports[@]}" > failed-nodes.txt
+          fi
+          echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')" >> "${GITHUB_OUTPUT}"
+          echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)" >> "${GITHUB_OUTPUT}"
+          echo "has_codex=$(grep -c '^tests/remote/codex/' failed-nodes.txt || true)" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the browsers
+        if: steps.failed.outputs.has_ui != '0'
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2046
+          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+
+      - name: Install the Codex CLI
+        if: steps.failed.outputs.has_codex != '0'
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Run the failures twice
+        id: pytest
+        if: steps.failed.outputs.count != '0'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
+          mkdir -p "${GITHUB_WORKSPACE}/${RESULT_DIR}" "${GITHUB_WORKSPACE}/passes"
+          finished=1
+          for pass in 1 2; do
+            code=0
+            pytest "${ids[@]}" -p no:cacheprovider \
+              --junitxml="${GITHUB_WORKSPACE}/passes/pass-${pass}.xml" || code=$?
+            if [ "${code}" != "0" ] && [ "${code}" != "1" ]; then
+              finished=0
+            fi
+          done
+          if [ "${finished}" = "1" ]; then
+            python3 "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" merge \
+              --out "${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" \
+              "${GITHUB_WORKSPACE}/passes/pass-1.xml" "${GITHUB_WORKSPACE}/passes/pass-2.xml"
+          fi
+          echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the re-run left on the instance
+        if: always() && steps.config.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
+
+      - name: Redact the report and delete it when it cannot be cleared
+        id: scan
+        if: always()
+        run: |
+          set -uo pipefail
+          report="${RESULT_DIR}/junit.xml"
+          if [ ! -f "${report}" ]; then
+            echo "status=missing" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py "${report}"; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py --redact-in-place "${report}"; then
+            echo "status=redacted" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::junit.xml could not be cleared by the secret scanner; it is deleted and not uploaded"
+            rm -f "${report}"
+            echo "status=leaked" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Record the re-run
+        if: always()
+        env:
+          COUNT: ${{ steps.failed.outputs.count }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          echo "S4 rerun on ${INSTANCE}: ${COUNT:-0} failure(s) of the candidate re-run twice, report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the re-run results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s4-${{ matrix.instance }}
+          path: rc-out
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Fail the job when the re-run did not finish
+        if: always()
+        env:
+          COUNT: ${{ steps.failed.outputs.count }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
+        run: |
+          set -euo pipefail
+          if [ "${COUNT:-0}" != "0" ] && [ "${FINISHED:-0}" != "1" ]; then
+            echo "::error::the ${INSTANCE} re-run did not finish; the semaphore reports no verdict"
+            exit 1
+          fi
+
+  semaphore:
+    name: S6 semaphore
+    needs: [readiness, align, suite, suite-exclusive, rerun]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the semaphore's configuration
+        id: config
+        continue-on-error: true
+        env:
+          RC_SEMAPHORE_SLACK_WEBHOOK: ${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}
+          KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
+          KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}
+        run: >-
+          python3 scripts/rc/require_config.py --secret RC_SEMAPHORE_SLACK_WEBHOOK
+          --secret KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL --secret KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL
+          --purpose "the semaphore"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install PyYAML
+        run: python -m pip install "pyyaml==${RC_PYYAML_VERSION}"
+
+      - name: Download every stage's results
+        id: stages_artifact
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-*
+          merge-multiple: true
+          path: stages
+
+      - name: Merge the candidate's reports for telemetry and scan the result
+        id: report_scan
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p stages semaphore
+          shopt -s nullglob
+          reports=(stages/s3/candidate/*/junit.xml)
+          if [ "${#reports[@]}" -gt 0 ]; then
+            python3 scripts/rc/junit_tools.py merge --out semaphore/candidate-junit.xml "${reports[@]}" \
+              || rm -f semaphore/candidate-junit.xml
+          fi
+          if [ -f semaphore/candidate-junit.xml ] && python3 scripts/rc/scan_secrets.py semaphore/candidate-junit.xml; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          else
+            rm -f semaphore/candidate-junit.xml
+            echo "status=withheld" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Download the last green digest
+        id: last_green
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          answer="$(python scripts/rc/runs.py artifact --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}" \
+            --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --name rc-last-green)"
+          run_id="$(sed -n 's/^run_id=//p' <<< "${answer}")"
+          if [ -n "${run_id}" ]; then
+            gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" --name rc-last-green --dir previous-last-green
+          fi
+
+      - name: Colour the run
+        id: verdict
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p stages semaphore
+          args=()
+          if [ -f previous-last-green/last-green.json ]; then
+            args+=(--previous-last-green previous-last-green/last-green.json)
+          fi
+          shards_file=stages/shards.yaml
+          if [ ! -f "${shards_file}" ]; then
+            shards_file=tests/remote/shards.yaml
+          fi
+          python scripts/rc/semaphore.py verdict --stages-dir stages --shards "${shards_file}" \
+            --candidate-tag "${CANDIDATE_TAG}" --candidate-digest "${CANDIDATE_DIGEST}" \
+            --candidate-commit "${CANDIDATE_COMMIT}" --run-url "${RUN_URL}" \
+            --commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}" \
+            --slack-green "${RC_SLACK_GREEN}" --slack-amber "${RC_SLACK_AMBER}" --slack-red "${RC_SLACK_RED}" \
+            --slack-none "${RC_SLACK_NONE}" --no-upgrade-check "${args[@]}" \
+            --max-items "${RC_SUMMARY_MAX_ITEMS}" --max-message-chars "${RC_SUMMARY_MAX_MESSAGE_CHARS}" \
+            --summary-out semaphore/summary.md --slack-out semaphore/slack.json \
+            --result-out semaphore/result.json --last-green-out semaphore/last-green.json
+
+      - name: Write the run summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f semaphore/summary.md ] && python3 scripts/rc/scan_secrets.py semaphore/summary.md; then
+            cat semaphore/summary.md >> "${GITHUB_STEP_SUMMARY}"
+          else
+            rm -f semaphore/summary.md
+            echo "## Release regression ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Send the semaphore to Slack
+        id: slack
+        if: always() && steps.verdict.outcome == 'success'
+        env:
+          RC_SEMAPHORE_SLACK_WEBHOOK: ${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload semaphore/slack.json
+          --webhook-env RC_SEMAPHORE_SLACK_WEBHOOK --timeout-s "${RC_SLACK_TIMEOUT_S}"
+
+      - name: Keep the semaphore
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-semaphore
+          path: |
+            semaphore/summary.md
+            semaphore/result.json
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Keep the last green digest
+        if: always() && steps.verdict.outputs.verdict == 'GREEN'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-last-green
+          path: semaphore/last-green.json
+          retention-days: ${{ env.RC_LAST_GREEN_RETENTION_DAYS }}
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Report the run to test telemetry
+        if: always()
+        uses: keboola/test-telemetry-action@d9665156e4b9e1dcb6c6fed0aecf780837ad4621 # v0.0.0
+        with:
+          report-path: semaphore/candidate-junit.xml
+          framework: junit
+          scope: e2e
+          suite: rc-regression
+          service: agnes-rc-regression
+          env: rc-qa
+          artifacts-safe: ${{ steps.report_scan.outputs.status == 'clean' }}
+          status: ${{ steps.verdict.outputs.telemetry_status || 'error' }}
+          keboola-runs-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
+          keboola-results-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}
+
+      - name: Fail when the semaphore did not go out everywhere
+        if: always()
+        env:
+          CONFIG: ${{ steps.config.outcome }}
+          VERDICT: ${{ steps.verdict.outcome }}
+          SLACK: ${{ steps.slack.outcome }}
+        run: |
+          set -euo pipefail
+          status=0
+          if [ "${CONFIG}" != "success" ]; then
+            echo "::error::a secret the semaphore needs is missing (named in the configuration step)"
+            status=1
+          fi
+          if [ "${VERDICT}" != "success" ]; then
+            echo "::error::the semaphore could not colour the run (see its step)"
+            status=1
+          fi
+          if [ "${SLACK}" != "success" ]; then
+            echo "::error::the semaphore was not sent to Slack (${SLACK})"
+            status=1
+          fi
+          exit "${status}"

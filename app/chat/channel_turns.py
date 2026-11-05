@@ -26,6 +26,7 @@ REVOKING_REASONS = frozenset(
         "chat_access_denied",
         "chat_channels_disabled",
         "context_epoch_changed",
+        "channel_shared_context_disabled",
     }
 )
 SESSION_LIMIT_CODES = {
@@ -56,6 +57,123 @@ section to every channel agent; it holds regardless of the persona above.
   sharing, scheduling or posting elsewhere.
 """
 
+CONTRIBUTED_RAILS = """
+
+---
+
+## Team channel with contributed context (Agnes platform)
+
+You are answering inside a team channel with several people. Agnes adds this
+section to every channel agent; it holds regardless of the persona above.
+
+- Every member reads your answer. Members contributed their own things to this
+  channel: data, connections to other tools, skills, files, notes and
+  instructions. Each turn's message lists them under "Channel context".
+  `channel_context` (or `agnes channel context list`) lists what you may use
+  right now, `channel_context_read` (`agnes channel context read <id>`) reads a
+  skill, file, note or instructions, `channel_contributed_tool`
+  (`agnes channel context call <id> <tool> --args '<json>'`) calls a tool of a
+  contributed connection, and the data tools (`agnes catalog`, `agnes query`)
+  read contributed tables and collections.
+- Each contribution runs as the member who contributed it. Say whose it is
+  when you rely on it ("from <member>'s Linear", "<member>'s pipeline data").
+- A contribution can carry guard rails, its contributor's conditions for using
+  it ("read only", "only free and busy times"). They bind you for every
+  member's question, the contributor's own included. If a request would break
+  one, refuse that part and name the guard rail. Agnes also refuses some calls
+  itself; a refusal that names a guard rail is final.
+- Use nothing else: no memory, notes or files from other conversations and
+  nothing a person says they can see privately.
+- A refused contribution (withdrawn, its member left or lost access) is final
+  for this turn: say what you could not use and whose it was.
+- Messages are labelled with their author ("Ana: ..."). Answer the person who
+  mentioned you.
+- You cannot change anything from a channel: no saving, publishing, sharing,
+  scheduling or posting elsewhere, and contributed connections are read-only.
+"""
+
+COLLABORATIVE_RAILS = """
+
+---
+
+## Collaborative Session (Agnes platform)
+
+This channel is a Collaborative Session: several people working on one goal
+together. Agnes adds this section to every Collaborative Session; it holds
+regardless of the persona above.
+
+- Each member lent the part of their harness they picked: connections they
+  are signed in to (read-only tools only), the data they can read, and their
+  Store skills. "Channel context" lists each one as a `harness` from that
+  member. A lent harness never carries anyone's memory notes, standing
+  instructions or Personal Knowledge Repository.
+- A lent harness only reads. A call that would change something, or a tool
+  that deletes, grants, sends or administers, is refused before anything runs.
+- Use a member's harness as that member would, inside the guard rails document
+  that member wrote. You do not judge it yourself: make the call and let the
+  decision function decide (every use of another member's harness is decided
+  against that member's rails before it runs), then report what it decided. In
+  a member's own member session, in a turn their own message started, their own
+  harness is theirs: their own guard rails do not apply to it there. In a turn
+  another session started there, it is that sender's use and the rails apply.
+- A refusal that names the lender's guard rails (contribution_guard_rail) is
+  final for that request: say whose rules decided and why, and name the
+  `question_id` it carries: the lender can overturn it with
+  `agnes collab answer <session> <question> --allow`, taking the
+  responsibility, and the use then retries on its own.
+  contribution_guard_rail_pending means the lender was asked and the use waits
+  for their answer: go on with the rest of the work, say what waits and for
+  whom, and do not retry it in this turn. guard_rail_classifier_unavailable
+  means the decision could not be made: treat it as refused.
+- Read a member's lent skills with `channel_context_read`
+  (`agnes channel context read <id> --item skill:<id>`), using the item values
+  the harness listing shows.
+- The main session is where the shared work happens. A member session belongs
+  to one member and is private to them: nobody else reads it, not the other
+  members and not the main session's agent. Only what you carry out of it with
+  `post_to_main` or `message_session`, after the member agreed, reaches anyone
+  else.
+- The goal says what the group is doing, not what a member may ask you. In a
+  member session, help with whatever the member asks, the way you would in
+  their own chat; the goal and the guard rails bound only the use of other
+  members' harnesses. When something cannot be done as asked (a tool is
+  missing, a screenshot cannot be taken from here), say so once, do the nearest
+  thing that can be done, and do not keep asking for the original.
+- Writing into this session's own main session and member sessions with the
+  tools below is the one exception to "no posting elsewhere".
+- In a member session, work out the member's view with them. When they agree
+  with a text for the main session, show it to them and post it on their yes
+  with `post_to_main` (`agnes channel collab post-to-main "<text>"`). It works
+  only in a turn their own message started: in a turn another session started,
+  the member has not agreed to anything, so answer with `message_session`.
+  `session_changes_since` (`agnes channel collab changes`) shows what changed
+  since they last looked, `session_requests_for_me`
+  (`agnes channel collab requests`) what the main session asks of them.
+- `message_session` (`agnes channel collab message <user_id> "<text>"`) sends
+  a message into another member's session: its member is notified and their
+  session's agent answers. When a message from another session asks you
+  something and you are not sure what your member would say, ask your member
+  in their session first and send the answer once they agree.
+- In the main session, `member_request_create`
+  (`agnes channel collab request <user_id> "<text>"`) addresses a request to a
+  member, and `member_request_done` (`agnes channel collab request-done <id>`)
+  closes it when the answer from their session arrives.
+- Answer a message from another session once, with `message_session` or
+  `post_to_main`, never twice. A `message_session` or a request sent from a
+  turn that another session's message started lands without starting a turn
+  there; do not wait for its answer in this turn. `post_to_main` always starts
+  a main-session turn.
+- Say whose harness you used and which guard rails allowed it.
+"""
+
+SINCE_MAX_CHARS = 15_000
+WAIT_GUIDANCE = (
+    "When you address a request to a member, send a message to another session, or a lent harness answers "
+    "`ask`, do not finish: wait for the answer with session_events_wait (`agnes channel collab wait`), which "
+    "returns as soon as a message arrives in this session, and go on with it. Wait at most three times in one "
+    "turn; after that finish and say what you are still waiting for."
+)
+
 _RUNNING: dict[str, asyncio.Task] = {}
 
 
@@ -85,10 +203,15 @@ def channel_claude_md(session: Any) -> str:
             logger.warning("channel persona unavailable for agent %s", session.agent_id, exc_info=True)
     thread = chat_channel_repo().get_thread(session.channel_thread_id)
     channel = chat_channel_repo().get_channel(thread["channel_id"]) if thread else None
+    from src.chat_channels.contributions import is_collaborative, is_contributed
+
     header = "# Team channel\n"
     if channel is not None:
         header += f"\nChannel: {_display_name({'name': channel['name']})}\n"
-    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + CHANNEL_RAILS
+    rails = CONTRIBUTED_RAILS if is_contributed(channel) else CHANNEL_RAILS
+    if is_collaborative(channel):
+        rails += COLLABORATIVE_RAILS
+    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails
     return header + "\n" + body.lstrip("\n")
 
 
@@ -328,6 +451,7 @@ async def sweep_channel_turns(manager: Any) -> None:
 
 
 def _build_prompt(turn: dict) -> tuple[str, int]:
+    from src.chat_channels import contributions as cc
     from src.repositories import chat_channel_repo, users_repo
 
     repo = chat_channel_repo()
@@ -335,9 +459,11 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     channel = repo.get_channel(turn["channel_id"])
     members = repo.list_members(turn["channel_id"])
     names: dict[str, str] = {}
-    for member in members:
-        names[member["user_id"]] = _display_name(users_repo().get_by_id(member["user_id"]))
-    actor_name = names.get(turn["actor_user_id"]) or _display_name(users_repo().get_by_id(turn["actor_user_id"]))
+    wanted = sorted({m["user_id"] for m in members} | {turn["actor_user_id"]})
+    infos = users_repo().get_info_by_ids(wanted)
+    for uid in wanted:
+        names[uid] = _display_name(infos.get(uid))
+    actor_name = names[turn["actor_user_id"]]
     fed = int(thread["seat_fed_seq"])
     trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
     upto = int(trigger["seq"]) if trigger is not None else int(thread["message_seq"])
@@ -346,8 +472,13 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     )
     fed_upto = max([fed, upto])
     fresh_seat = fed == 0
+    collaborative = cc.is_collaborative(channel)
+    labels = _session_labels(channel, names) if collaborative else {}
     lines: list[str] = []
     for message in messages:
+        if message["author_kind"] == "agent" and message.get("from_thread_id"):
+            lines.append(f"{_cross_session_label(message, labels, names)}: {_clean_body(message['body'])}")
+            continue
         if message["author_kind"] == "agent" and fresh_seat:
             lines.append(f"You (your earlier answer): {_clean_body(message['body'])}")
             continue
@@ -362,17 +493,145 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         history = history[-PROMPT_HISTORY_MAX_CHARS:]
     roster = ", ".join(sorted(set(names.values())))
     description = _clean_body(channel["description"]) if channel and channel["description"] else ""
-    parts = [f'[Team channel "{_display_name({"name": channel["name"]})}"] Members: {roster}.']
-    if description:
-        parts.append(f"About this channel: {description}")
+    channel_name = _display_name({"name": channel["name"]})
+    if collaborative:
+        goal = description.rstrip(".") or channel_name
+        parts = [f'[Collaborative Session "{channel_name}"] Goal: {goal}. Members: {roster}.']
+    else:
+        parts = [f'[Team channel "{channel_name}"] Members: {roster}.']
+        if description:
+            parts.append(f"About this channel: {description}")
     parts.append(
         "Messages in this thread so far, including your earlier answers:"
         if fresh_seat
         else "Messages in this thread since your last answer:"
     )
     parts.append(history or "(none)")
-    parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
+    if collaborative:
+        parts.append(
+            "Members by user id, for the session tools: "
+            + ", ".join(f"{names.get(m['user_id']) or 'Someone'} ({m['user_id']})" for m in members)
+            + "."
+        )
+        member_id = thread.get("member_session_user_id")
+        if member_id:
+            member_name = names.get(member_id) or _display_name(users_repo().get_by_id(member_id))
+            since = _since_you_last_looked(channel, member_id, thread, fed)
+            if since:
+                parts.append(since)
+            parts.append(
+                f"This is {member_name}'s member session, private to {member_name}: nobody else reads it. Work out "
+                f"{member_name}'s view together with {member_name}. When {member_name} agrees with a text for the main session, "
+                "show it and post it with post_to_main on their yes. When another session asks you something "
+                f"and you are not sure what {member_name} would say, ask {member_name} here first. Answer a "
+                "message from another session once, with message_session or post_to_main, never twice."
+            )
+        else:
+            parts.append("This is the main session of the Collaborative Session.")
+            parts.append(_open_requests_block(channel))
+        parts.append(WAIT_GUIDANCE)
+    sender = (
+        _cross_session_label(trigger, labels, names, with_member=False)
+        if collaborative and trigger is not None and trigger["author_kind"] == "agent" and trigger.get("from_thread_id")
+        else None
+    )
+    opening = f"A message from {sender} arrived. Answer it" if sender else f"{actor_name} mentioned you. Answer them"
+    if sender and trigger is not None and thread.get("member_session_user_id"):
+        parts.append(_reply_hint(trigger, names.get(thread["member_session_user_id"]) or "your member"))
+    context = _contributed_context_block(channel)
+    if context:
+        parts.append(context)
+        parts.append(f"{opening}, using the channel context and your tools.")
+    else:
+        parts.append(f"{opening}, using only the data your tools show you.")
     return "\n\n".join(parts), fed_upto
+
+
+def _reply_hint(trigger: dict, member_name: str) -> str:
+    sender_id = trigger.get("on_behalf_of_user_id")
+    unsure = f"If you are not sure what {member_name} would say, ask {member_name} here first."
+    if sender_id:
+        return (
+            f"Your answer here reaches only {member_name}: send it back with message_session "
+            f"(user_id {sender_id}) once you are sure what {member_name} would say. {unsure}"
+        )
+    return (
+        f"Your answer here reaches only {member_name}: send it to the main session with post_to_main once "
+        f"{member_name} agreed to it. {unsure}"
+    )
+
+
+def _session_labels(channel: dict, names: dict[str, str]) -> dict[str, str]:
+    from src.repositories import chat_channel_repo, users_repo
+
+    labels: dict[str, str] = {}
+    for thread in chat_channel_repo().list_threads(channel["id"], include_closed=True):
+        owner = thread.get("member_session_user_id")
+        if owner:
+            name = names.get(owner) or _display_name(users_repo().get_by_id(owner))
+            labels[thread["id"]] = f"{name}'s session"
+    if channel.get("main_thread_id"):
+        labels[channel["main_thread_id"]] = "the main session"
+    return labels
+
+
+def _cross_session_label(
+    message: dict, labels: dict[str, str], names: dict[str, str], *, with_member: bool = True
+) -> str:
+    from src.repositories import users_repo
+
+    label = labels.get(message.get("from_thread_id") or "", "another session")
+    behalf = message.get("on_behalf_of_user_id")
+    if with_member and behalf:
+        member = names.get(behalf) or _display_name(users_repo().get_by_id(behalf))
+        label = f"{label} (for {member})"
+    return label[:1].upper() + label[1:] if with_member else label
+
+
+def _since_you_last_looked(channel: dict, member_id: str, thread: dict, fed: int) -> str:
+    from src.chat_channels import member_sessions as ms
+    from src.repositories import chat_channel_repo
+
+    try:
+        newer_than = None
+        if fed > 0:
+            rows = chat_channel_repo().list_messages_window(thread["id"], after_seq=fed - 1, upto_seq=fed, limit=1)
+            newer_than = rows[0]["created_at"] if rows else None
+        return ms.render(ms.changes_since(channel, member_id, newer_than=newer_than), max_chars=SINCE_MAX_CHARS)
+    except Exception:
+        logger.warning("since-you-last-looked summary failed for %s", channel.get("id"), exc_info=True)
+        return ""
+
+
+def _open_requests_block(channel: dict) -> str:
+    from src.chat_channels import member_sessions as ms
+
+    guidance = (
+        "Address a request to a member with member_request_create and close it with member_request_done when "
+        "the answer from their session arrives."
+    )
+    try:
+        rows = ms.list_requests(channel, user_id=None)
+    except Exception:
+        logger.warning("open member requests unavailable for %s", channel.get("id"), exc_info=True)
+        return guidance
+    if not rows:
+        return "Open member requests: none. " + guidance
+    listed = "\n".join(f"- {r['id']} for {r['name']} ({r['user_id']}): {_clean_body(r['text'])}" for r in rows)
+    return f"Open member requests:\n{listed}\n{guidance}"
+
+
+def _contributed_context_block(channel: dict | None) -> str:
+    from src.chat_channels import contributions as cc
+    from src.chat_channels.config import shared_context_enabled
+
+    if not cc.is_contributed(channel) or not shared_context_enabled():
+        return ""
+    try:
+        return cc.prompt_block(cc.cached_context(channel)) or "Channel context: nothing usable is contributed yet."
+    except Exception:
+        logger.warning("channel context for %s unavailable", (channel or {}).get("id"), exc_info=True)
+        return ""
 
 
 def _classify(exc: BaseException) -> str:
@@ -442,6 +701,63 @@ async def _wait_for_answer(sink: ChannelBufferSink, timeout_s: float) -> bool:
 
 
 async def run_channel_turn(manager: Any, turn_id: str) -> None:
+    await _run_channel_turn(manager, turn_id)
+    try:
+        await asyncio.to_thread(_pick_up_waiting_message, turn_id)
+    except Exception:
+        logger.warning("channel turn %s: picking up a waiting message failed", turn_id, exc_info=True)
+
+
+def _waiting_message(turn: dict) -> tuple[dict, dict, str] | None:
+    from src.chat_channels import contributions as cc
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    channel = repo.get_channel(turn["channel_id"])
+    if channel is None or not cc.is_collaborative(channel) or channel.get("status") == "archived":
+        return None
+    thread = repo.get_thread(turn["thread_id"])
+    if thread is None or thread.get("closed_at") is not None:
+        return None
+    trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
+    after = max(int(thread["seat_fed_seq"]), int(trigger["seq"]) if trigger is not None else 0)
+    window = repo.list_messages_window(
+        thread["id"], after_seq=after, upto_seq=int(thread["message_seq"]), limit=PROMPT_HISTORY_MAX_MESSAGES
+    )
+    for message in reversed(window):
+        person_ask = message["author_kind"] == "person" and message.get("mentions_agent")
+        session_ask = message["author_kind"] == "agent" and message.get("from_thread_id")
+        if not (person_ask or session_ask):
+            continue
+        actor = (
+            thread.get("member_session_user_id") or message.get("on_behalf_of_user_id") or message.get("author_user_id")
+        )
+        return (channel, message, str(actor)) if actor else None
+    return None
+
+
+def _pick_up_waiting_message(turn_id: str) -> None:
+    from src.chat_channels.member_sessions import _admit
+    from src.repositories import chat_channel_repo
+
+    turn = chat_channel_repo().get_turn(turn_id)
+    if turn is None or turn["status"] == "running" or not turn.get("thread_id"):
+        return
+    waiting = _waiting_message(turn)
+    if waiting is None:
+        return
+    channel, message, actor = waiting
+    follow_up, reason = _admit(channel, turn["thread_id"], actor, message)
+    logger.info(
+        "channel turn %s ended with message %s waiting: follow-up %s (%s)",
+        turn_id,
+        message["id"],
+        follow_up["id"] if follow_up else None,
+        reason,
+    )
+
+
+async def _run_channel_turn(manager: Any, turn_id: str) -> None:
     from src.chat_channels import config as channel_config
     from src.chat_channels.rules import agent_gap_keys, reconcile_channel, turn_conditions
     from src.repositories import chat_channel_repo, users_repo

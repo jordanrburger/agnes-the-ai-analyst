@@ -151,6 +151,8 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
         out["principal"] = user
     if isinstance(user, dict) and user.get("pat_kind") == "agent_pat":
         out["pat_kind"] = "agent_pat"
+    if isinstance(user, dict) and "credential_surface" in user:
+        out["credential_surface"] = user["credential_surface"]
     if level is not None:
         out["level"] = level
     return out
@@ -461,6 +463,11 @@ def _list_filters(
         if pub_access.admin_level_withheld(user):
             raise super_admin_refusal(
                 "With super admin mode on, only a super admin sees every artifact on this instance."
+            )
+        if pub_access.admin_level_narrowed(user):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "admin_required", "message": pub_access.NARROWED_ADMIN_MESSAGE},
             )
         raise HTTPException(
             status_code=403,
@@ -1242,10 +1249,22 @@ def get_knowledge(
     dependencies=[Depends(_require_knowledge_spaces)],
 )
 def export_artifact(
-    request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+    request: Request,
+    scope: Literal["history", "current"] = Query(
+        default="history",
+        description=(
+            "`history` carries every retained revision and the trashed pages; "
+            "`current` only each page's displayed revision."
+        ),
+    ),
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
 ) -> TempFileResponse:
-    """Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
-    all comments, replies and form responses, decisions, related links, the cover and the settings.
+    """Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`
+    and one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.
+    Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
+    replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
+    revision each page displays, with all comments and decisions.
 
     Editor (``manage``) access or admin, because the archive carries every comment and form response.
     People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
@@ -1266,6 +1285,7 @@ def export_artifact(
             base_url=public_base_url(request=request),
             agnes_version=APP_VERSION,
             readable=lambda other: links_view.readable(user, other),
+            scope=scope,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1273,7 +1293,12 @@ def export_artifact(
         user_id=human_id(user),
         action="artifact.exported",
         resource=pub["id"],
-        params={"export_id": result.manifest.export_id, "bytes": result.size, **result.manifest.counts()},
+        params={
+            "export_id": result.manifest.export_id,
+            "scope": scope,
+            "bytes": result.size,
+            **result.manifest.counts(),
+        },
     )
     return TempFileResponse(result.path, filename=result.filename, size=result.size, lock=result.lock)
 

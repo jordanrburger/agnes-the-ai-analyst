@@ -11,6 +11,7 @@ import { proposalTitle } from '../../improvement/proposal-columns'
 import { reviewQueueSummary } from '../../improvement/proposalList'
 import type { NotificationItem } from '../api'
 import { PageLink } from '../PageLink'
+import { pluralize } from '../../../patterns/pluralize'
 
 export interface ReviewQueuePanelProps {
   api: ApiClient
@@ -45,7 +46,7 @@ export function ReviewQueuePanel({ api, item, onOpenPage, onMarkRead }: ReviewQu
   return (
     <OutcomeView
       mark={<KindTile kind="memory" size={44} />}
-      title={total === 1 ? '1 proposal waits for review' : `${total} proposals wait for review`}
+      title={pluralize(total, 'proposal waits for review', 'proposals wait for review')}
       description={total > rows.length ? `The ${rows.length} newest are below.` : undefined}
       actions={
         <PageLink

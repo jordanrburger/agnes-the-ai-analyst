@@ -345,7 +345,7 @@ def artefacts_candidates(as_json: bool = typer.Option(False, "--json")):
     if not items:
         total = body.get("total_accessible", 0)
         if total == 0:
-            typer.echo("No collections exist yet — create one first (`agnes` web UI → /library).")
+            typer.echo("No collections are shared with you yet. Create one in the web UI at /library.")
         else:
             typer.echo("All collections you can access are already in your Stack.")
         return

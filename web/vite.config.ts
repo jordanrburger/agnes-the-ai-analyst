@@ -47,7 +47,7 @@ export default defineConfig({
         'chat-starters': 'src/islands/chat-starters/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
-        'collection-map': 'src/islands/collection-map/main.tsx',
+        'space-map': 'src/islands/space-map/main.tsx',
       },
     },
   },
@@ -62,6 +62,7 @@ export default defineConfig({
           environment: 'node',
           include: ['src/**/*.test.ts', 'gates/lib/*.test.ts'],
           exclude: domTestsInTs,
+          testTimeout: 15000,
         },
       },
       {

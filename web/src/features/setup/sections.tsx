@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { CodeBlock, CopyValue } from '../../patterns'
 import type { DetailSection } from '../../patterns/DetailPage'
@@ -53,8 +54,9 @@ function signedInQuickInstall(setup: SetupInstall, brand: string, script: string
             One click copies the setup script to your clipboard. Paste the result into Claude Code
             to finish. The script reads your login token from <code>~/.agnes/token</code> and this
             page doesn't create it — save one from step 1 of{' '}
-            <a href="/home#cli">the install guide</a> first. That step stays available whether or
-            not you have onboarded already, so it is also the way to set up a second machine.
+            <AppLink href="/home#cli">the install guide</AppLink> first. That step stays available
+            whether or not you have onboarded already, so it is also the way to set up a second
+            machine.
           </p>
           <CopyValue
             label="Setup a new Claude Code"
@@ -126,14 +128,14 @@ function tokenSection(): DetailSection {
         <p>
           Tokens let the CLI, CI jobs, and Claude Code talk to the server without a browser session.
           For a normal Claude Code install you do not need this page: step 1 of{' '}
-          <a href="/home#cli">the install guide</a> mints a token and saves it to{' '}
+          <AppLink href="/home#cli">the install guide</AppLink> mints a token and saves it to{' '}
           <code>~/.agnes/token</code> in one click. Mint one by hand here when you want a second
           token for CI, or a shell-scoped one for the commands below.
         </p>
         <p>
-          <a href="/settings/api">
+          <AppLink href="/settings/api">
             Open Settings › API &amp; CLI <span aria-hidden="true">→</span>
-          </a>
+          </AppLink>
         </p>
         <div className={LABEL}>After generating your token</div>
         <p>
@@ -157,7 +159,8 @@ function manualInstallSection(setup: SetupInstall): DetailSection {
     body: (
       <ol className={`${STACK} tw:list-decimal tw:pl-5`}>
         <li>
-          Download the wheel from <a href="/cli/download">{setup.server_url}/cli/download</a>.
+          Download the wheel from{' '}
+          <AppLink href="/cli/download">{setup.server_url}/cli/download</AppLink>.
         </li>
         <li>
           <Stack>
@@ -176,9 +179,13 @@ function manualInstallSection(setup: SetupInstall): DetailSection {
             <p>
               On macOS (Homebrew) or recent Debian/Ubuntu, <code>pip install --user</code> is
               blocked by{' '}
-              <a href="https://peps.python.org/pep-0668/" target="_blank" rel="noopener noreferrer">
+              <AppLink
+                href="https://peps.python.org/pep-0668/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 PEP 668
-              </a>{' '}
+              </AppLink>{' '}
               — prefer <code>uv tool install</code> above. The <code>pip</code> command is for users
               with an activated virtualenv.
             </p>
@@ -217,7 +224,7 @@ function headlessSection(setup: SetupInstall): DetailSection {
     body: (
       <p>
         Running in CI or a headless environment? Skip the browser sign-in: create a personal access
-        token in <a href="/settings/api">Settings › API &amp; CLI</a>, then set{' '}
+        token in <AppLink href="/settings/api">Settings › API &amp; CLI</AppLink>, then set{' '}
         <code>AGNES_SERVER={setup.server_url}</code> and <code>AGNES_TOKEN</code> in the job's
         environment. On a fresh runner also set <code>AGNES_LOCAL_DIR</code> so{' '}
         <code>agnes pull</code> has a workspace to download into.

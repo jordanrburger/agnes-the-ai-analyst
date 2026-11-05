@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from connectors.llm.cascade import CascadeExtractor
-from connectors.llm.exceptions import LLMFormatError
+from connectors.llm.exceptions import LLMFormatError, LLMUpstreamError
 from connectors.llm.factory import (
     DEFAULT_MODEL,
     MODEL_TIERS,
@@ -124,7 +124,6 @@ def test_routed_extractor_switch_off_matches_overlay():
     assert routed.decision.source == "legacy"
 
 
-
 def test_routed_extractor_switch_on_builds_the_cascade():
     ai = {
         "provider": "anthropic",
@@ -175,6 +174,7 @@ def test_routed_extractor_keeps_a_missing_model_unset():
     assert str(routed.value) == str(expected.value)
     assert "ai.model is required" in str(routed.value)
 
+
 def test_cascade_call_keeps_purpose():
     first = _Recorder(raises=LLMFormatError("bad"))
     second = _Recorder()
@@ -187,3 +187,159 @@ def test_cascade_call_keeps_purpose():
 
 def test_route_source_reaches_the_span():
     assert LlmCallContext(route_source="route:x").span_attributes()["agnes.route_source"] == "route:x"
+
+
+def test_fallbacks_resolve_in_order_without_the_route_model():
+    cfg = {
+        "routes": {"builder": "light"},
+        "fallbacks": {"builder": "standard, light, gemini-2.5-flash, standard"},
+        "tiers": {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+    }
+    d = resolve_route("builder", "agent_builder_turn", ai_config=cfg, enabled=True)
+    assert d.fallback_models == ("claude-sonnet-5-5", "gemini-2.5-flash")
+    assert resolve_route("builder", ai_config=cfg, enabled=False).fallback_models == ()
+    assert resolve_route("builder", ai_config=cfg, agent_model="claude-opus-5-5", enabled=True).fallback_models == ()
+    assert resolve_route("builder", ai_config={**cfg, "routes": {}}, enabled=True).fallback_models == ()
+
+
+def test_a_failed_cascade_call_falls_back(monkeypatch):
+    answers = {"m-light": LLMFormatError("bad"), "m-heavy": LLMUpstreamError("500"), "m-spare": {"ok": True}}
+    seen = []
+
+    class Hop:
+        def __init__(self, model):
+            self._model = model
+
+        def extract_json(self, *args, **kwargs):
+            seen.append((self._model, current_llm_context().route_hop))
+            answer = answers[self._model]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(
+        "connectors.llm.factory.create_extractor_from_env_or_config", lambda settings, model=None: Hop(model)
+    )
+    ai = {
+        "provider": "anthropic",
+        "routes": {"builder": "m-light"},
+        "cascades": {"builder": "m-heavy"},
+        "fallbacks": {"builder": "m-spare"},
+    }
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        routed = create_routed_extractor("builder", purpose="agent_builder_turn", ai_config=ai)
+    assert routed.extract_json("p", 10, {}, "s") == {"ok": True}
+    assert seen == [("m-light", None), ("m-heavy", "cascade"), ("m-spare", "fallback")]
+    assert routed.model == "m-spare"
+
+
+_GW_AI = {
+    "provider": "anthropic",
+    "model": "claude-haiku-5-5",
+    "providers": {
+        "gw": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1", "models": ["mistral-large-2"]}
+    },
+    "routes": {"knowledge": "mistral-large-2"},
+}
+
+
+def _innermost(extractor):
+    while getattr(extractor, "_inner", None) is not None:
+        extractor = extractor._inner
+    return extractor
+
+
+def _key_and_url(extractor):
+    spec = getattr(extractor, "_spec", None)
+    if spec is not None:
+        return spec.api_key, spec.base_url
+    return extractor._client.api_key, str(extractor._client.base_url).rstrip("/")
+
+
+@pytest.mark.parametrize("runtime", [False, True])
+def test_a_route_to_a_listed_model_builds_on_its_provider(monkeypatch, runtime):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.runtime_enabled", return_value=runtime),
+        patch("connectors.llm.factory.page_ai_key", return_value="sk-ant-instance-0000"),
+        patch("connectors.llm.factory.provider_key", side_effect={"gw": "sk-gw-0000"}.get),
+    ):
+        routed = create_routed_extractor("knowledge", ai_config=_GW_AI)
+        unrouted = create_routed_extractor("builder", ai_config=_GW_AI)
+    assert (routed.decision.provider, unrouted.decision.provider) == ("gw", None)
+    assert _key_and_url(_innermost(routed)) == ("sk-gw-0000", "https://gw.example.com/v1")
+    assert _innermost(unrouted)._model == "claude-haiku-5-5"
+
+
+def test_a_named_provider_never_takes_the_instance_key(monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.page_ai_key", return_value="sk-ant-instance-0000"),
+        patch("connectors.llm.factory.provider_key", return_value=""),
+        pytest.raises(ValueError, match=r"ai\.providers\.gw has no key"),
+    ):
+        create_routed_extractor("knowledge", ai_config=_GW_AI)
+
+
+def test_a_named_vertex_provider_keeps_its_own_region():
+    ai = {
+        "provider": "anthropic",
+        "providers": {
+            "eu": {
+                "provider": "vertex",
+                "vertex": {"project_id": "p-eu", "region": "europe-west1"},
+                "models": ["claude-sonnet-5-5"],
+            }
+        },
+        "routes": {"knowledge": "claude-sonnet-5-5"},
+    }
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.runtime_enabled", return_value=False),
+        patch(
+            "connectors.llm.vertex_provider._configured_model_regions",
+            return_value={"claude-sonnet-5-5": "us-east5"},
+        ),
+    ):
+        routed = create_routed_extractor("knowledge", ai_config=ai)
+    client = _innermost(routed)._client
+    assert (client.project_id, client.region) == ("p-eu", "europe-west1")
+
+
+def test_named_providers_are_inert_with_routing_off(monkeypatch):
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=False),
+        patch("connectors.llm.factory.page_ai_key", return_value="sk-ant-instance-0000"),
+    ):
+        routed = create_routed_extractor("knowledge", ai_config=_GW_AI)
+    assert routed.decision.provider is None
+    assert _innermost(routed)._model == "claude-haiku-5-5"
+
+
+def test_a_model_listed_twice_fails_instead_of_picking_a_provider(monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    twice = {**_GW_AI, "providers": {**_GW_AI["providers"], "gw2": _GW_AI["providers"]["gw"]}}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.provider_key", return_value="sk-gw-0000"),
+    ):
+        assert resolve_route("knowledge", ai_config=twice, enabled=True).provider is None
+        with pytest.raises(ValueError, match="gw, gw2"):
+            create_routed_extractor("knowledge", ai_config=twice)
+
+
+def test_a_cascade_whose_provider_cannot_be_built_leaves_the_route_answering(monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    ai = {**_GW_AI, "routes": {"knowledge": "claude-haiku-5-5"}, "cascades": {"knowledge": "mistral-large-2"}}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=True),
+        patch("connectors.llm.factory.runtime_enabled", return_value=False),
+        patch("connectors.llm.factory.page_ai_key", return_value="sk-ant-instance-0000"),
+        patch("connectors.llm.factory.provider_key", return_value=""),
+    ):
+        routed = create_routed_extractor("knowledge", ai_config=ai)
+    assert routed.decision.cascade_provider == "gw"
+    assert not isinstance(routed._inner, CascadeExtractor)
+    assert routed._inner._model == "claude-haiku-5-5"

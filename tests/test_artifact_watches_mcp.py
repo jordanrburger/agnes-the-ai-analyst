@@ -55,10 +55,10 @@ def test_watch_tools_registered():
         (
             "artifact_watch_channel_update",
             ("my hook",),
-            {"active": False},
+            {"active": False, "url": "https://receiver.example.com/moved"},
             "patch",
             "/api/me/artifact-watch-channels/my%20hook",
-            {"active": False},
+            {"active": False, "url": "https://receiver.example.com/moved"},
         ),
         ("artifact_watch_channel_test", ("policy",), {}, "post", "/api/me/artifact-watch-channels/policy/test", None),
         (

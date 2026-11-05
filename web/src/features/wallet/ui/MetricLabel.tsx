@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { ButtonInline } from '@keboola/design'
 import { useId, useState } from 'react'
 import { BASIS_TEXT, DOCUMENTATION_PATH, METRIC_DEFINITIONS, type MetricId } from './definitions'
@@ -25,7 +26,7 @@ export function MetricLabel({ id }: MetricLabelProps) {
       {open && (
         <span id={panelId} role="note" className="tw:text-muted-foreground tw:text-sm">
           <span>{metric.definition}</span> <span>{BASIS_TEXT[metric.basis]}</span>{' '}
-          <a href={`${DOCUMENTATION_PATH}#${metric.anchor}`}>More about this figure</a>
+          <AppLink href={`${DOCUMENTATION_PATH}#${metric.anchor}`}>More about this figure</AppLink>
         </span>
       )}
     </span>

@@ -59,6 +59,7 @@ from app.api.broker_vertex import (
     messages_to_vertex,
     parse_vertex_path,
     sanitize_beta_header,
+    strip_unsupported_thinking_fields,
     validate_vertex_target,
     vertex_upstream_base,
 )
@@ -2068,6 +2069,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     if vertex_mode:
         if vertex_target is not None:
             outbound_path = vertex_target.upstream_path
+            outbound_body = strip_unsupported_thinking_fields(raw_body)
         else:
             project_id = getattr(chat_cfg, "vertex_project_id", "")
             region = getattr(chat_cfg, "vertex_region", "")

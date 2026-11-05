@@ -28,20 +28,20 @@ def visible_subject_ids(scope: ReadScope, subject_ids: list[str]) -> set[str]:
 
 
 def subject_visible(scope: ReadScope, subject_id: str) -> bool:
-    if not scope.sp_active:
+    if scope.admin_surface_open:
         return True
     return subject_id in visible_subject_ids(scope, [subject_id])
 
 
 def filter_corrections(scope: ReadScope, corrections: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not scope.sp_active:
+    if scope.admin_surface_open:
         return corrections
     visible = visible_subject_ids(scope, [c["subject_id"] for c in corrections])
     return [{**c, "natural_keys": None} for c in corrections if c["subject_id"] in visible]
 
 
 def redact_ingest_runs(scope: ReadScope, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not scope.sp_active or not runs:
+    if scope.admin_surface_open or not runs:
         return runs
     from src.repositories import corpus_files_repo
 

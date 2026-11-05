@@ -858,6 +858,13 @@ def test_an_agent_step_may_carry_its_own_dollar_bound_and_a_bad_one_is_refused()
     assert "schema" in _codes(raw)
 
 
+def test_a_workflow_budget_outside_the_storable_range_is_refused():
+    for usd in (0, 1e-7, 1e30, 100000000):
+        raw = _base()
+        raw["budget"] = {"usd": usd}
+        assert "schema" in _codes(raw)
+
+
 def test_a_default_beside_switch_says_it_is_a_list_item():
     raw = _base()
     raw["do"][3]["route"]["default"] = "end"

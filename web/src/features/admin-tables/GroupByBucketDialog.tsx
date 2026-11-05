@@ -8,10 +8,11 @@ import { ListSearch } from '../../patterns/LongList'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
-import { plural } from './model'
+
 import { packageApi } from './packageApi'
 import { planBuckets, type BucketPlan } from './packageModel'
 import type { RegistryRow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function GroupByBucketDialog({
   open,
@@ -54,7 +55,7 @@ export function GroupByBucketDialog({
     const pkg = await client.create(
       p.bucket,
       p.slug,
-      `Auto-grouped from bucket \`${p.bucket}\` — ${plural(p.tableIds.length, 'table', 'tables')}.`,
+      `Auto-grouped from bucket \`${p.bucket}\` — ${pluralize(p.tableIds.length, 'table', 'tables')}.`,
     )
     const results = await Promise.allSettled(p.tableIds.map((id) => client.addTable(pkg.id, id)))
     return results.filter((r) => r.status === 'rejected').length
@@ -84,7 +85,7 @@ export function GroupByBucketDialog({
       return
     }
     toast.success(
-      `Created ${plural(created.length, 'package', 'packages')}${lost ? `, but ${plural(lost, 'table', 'tables')} could not be added — add them from the table's row menu` : ''}.`,
+      `Created ${pluralize(created.length, 'package', 'packages')}${lost ? `, but ${pluralize(lost, 'table', 'tables')} could not be added — add them from the table's row menu` : ''}.`,
     )
     onDone?.()
     onClose()
@@ -132,7 +133,7 @@ export function GroupByBucketDialog({
                 onCheckedChange={() => toggle(p.bucket)}
               />
             }
-            meta={plural(p.tableIds.length, 'table', 'tables')}
+            meta={pluralize(p.tableIds.length, 'table', 'tables')}
           />
         ))}
       </>
@@ -162,7 +163,7 @@ export function GroupByBucketDialog({
                   : undefined
             }
           >
-            {busy ? 'Creating…' : `Create ${plural(picks.length, 'package', 'packages')}`}
+            {busy ? 'Creating…' : `Create ${pluralize(picks.length, 'package', 'packages')}`}
           </Button>
         </>
       }

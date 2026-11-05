@@ -316,11 +316,11 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agnes_data_app_refresh",
         "artifact_access_requests",
         "artifact_agent_content_grants",
-        "artifact_collection_curation",
-        "artifact_collection_index",
-        "artifact_collection_map",
-        "artifact_collection_members",
-        "artifact_collections",
+        "artifact_space_curation",
+        "artifact_space_index",
+        "artifact_space_map",
+        "artifact_space_members",
+        "artifact_spaces",
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
@@ -455,6 +455,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_status",
         "workflow_approvals",
         "workflow_tasks",
+        "collaborative_session_get",
+        "collaborative_session_guard_rails_get",
+        "collaborative_session_questions",
+        "collaborative_sessions_list",
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
@@ -4103,6 +4107,9 @@ async def _real_agent_loop(
     )
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
+
+    if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded

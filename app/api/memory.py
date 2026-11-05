@@ -252,6 +252,11 @@ class UnbackedEvidenceOut(BaseModel):
 
 class PipelineOut(BaseModel):
     days: int
+    authors_outside_listed_groups: int = Field(
+        default=0,
+        description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
+        "everyone, so an admin may want to add the author to a group.",
+    )
     stages: list[StageOut]
     cost: list[CostRowOut]
     check_budget_usd: float

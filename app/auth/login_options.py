@@ -85,6 +85,7 @@ def login_error_message(code: str, brand: str) -> str | None:
             f"This account has been deactivated. Contact your {brand} administrator if you believe this is in error."
         ),
         "invalid": "Incorrect email or password. Check them and try again.",
+        "session_expired": "This sign-in page expired. Enter your details and sign in again.",
         "auth_internal": "Sign-in failed because of a server error. Please try again in a moment.",
         "oauth_failed": "Google sign-in failed. Please try again.",
         "no_email": "Google didn’t return an email for this account.",

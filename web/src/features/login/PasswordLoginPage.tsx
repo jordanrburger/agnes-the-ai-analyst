@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Alert, AuthLayout, Button, Link } from '@keboola/design'
 import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
@@ -10,6 +11,7 @@ export interface PasswordLoginPageProps {
   next: string
   googleUrl: string | null
   error: string | null
+  csrfToken: string
 }
 
 type EmailProps = { email: string; onEmailChange: (email: string) => void }
@@ -19,11 +21,12 @@ export function PasswordLoginPage({
   next,
   googleUrl,
   error,
+  csrfToken,
 }: PasswordLoginPageProps) {
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
-      <AuthLayout.Content>
+      <div className="tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col tw:gap-6">
         <LoginCard>
           {googleUrl ? (
             <LoginHeading
@@ -50,7 +53,14 @@ export function PasswordLoginPage({
               {
                 id: 'signin',
                 title: 'Sign In',
-                content: <SignInForm next={next} email={email} onEmailChange={setEmail} />,
+                content: (
+                  <SignInForm
+                    next={next}
+                    csrfToken={csrfToken}
+                    email={email}
+                    onEmailChange={setEmail}
+                  />
+                ),
               },
               {
                 id: 'signup',
@@ -63,25 +73,30 @@ export function PasswordLoginPage({
             <>
               <Divider />
               <Button asChild block variant="secondary">
-                <a href={googleUrl}>
+                <AppLink href={googleUrl}>
                   <GoogleIcon />
                   Internal user? Sign in with Google
-                </a>
+                </AppLink>
               </Button>
             </>
           ) : null}
         </LoginCard>
-      </AuthLayout.Content>
+      </div>
     </AuthLayout>
   )
 }
 
-function SignInForm({ next, email, onEmailChange }: EmailProps & { next: string }) {
+function SignInForm({
+  next,
+  csrfToken,
+  email,
+  onEmailChange,
+}: EmailProps & { next: string; csrfToken: string }) {
   const { form, formProps } = useNativeForm({
     action: '/auth/password/login/web',
     label: 'Sign in',
     defaultValues: { email, password: '' },
-    values: { next },
+    values: { next, csrf_token: csrfToken },
   })
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">

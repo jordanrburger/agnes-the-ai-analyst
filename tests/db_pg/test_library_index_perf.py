@@ -534,6 +534,13 @@ def _seed_facet_graph(pg_engine) -> None:
             ),
             {"rows": json.dumps(claims)},
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_alias_sources (type, natural_key, corpus_id) "
+                "SELECT a.type, a.natural_key, c.corpus_id "
+                "FROM node_aliases a JOIN claims c ON c.fact_id = a.fact_id"
+            )
+        )
 
 
 def _facet_option_counts(rows: list[dict]) -> dict:
