@@ -124,3 +124,4 @@
   empty line says so. Selected text gets a bar with Turn into, the marks, Link (also Cmd/Ctrl+K) and Agnes;
   a table you're in gets its own bar. Undo, Redo and Page settings are quiet icons in the header, and
   Preview, Show as slides and Discard are in the title menu (on a phone, all of them are).
+  The formatting bar over a selection starts where the selection starts, so it is never cut off at the edge.

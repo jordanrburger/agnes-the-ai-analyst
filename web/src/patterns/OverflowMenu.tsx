@@ -1,7 +1,7 @@
 import { DropdownMenu } from '@keboola/design'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
-import { Fragment, useRef, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type ReactNode } from 'react'
 
 export interface OverflowMenuItem {
   label: string
@@ -24,7 +24,15 @@ export interface OverflowMenuProps {
   align?: 'start' | 'end'
 }
 
-function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () => void }) {
+function Item({
+  item,
+  onKeepFocus,
+  onDone,
+}: {
+  item: OverflowMenuItem
+  onKeepFocus: () => void
+  onDone: () => void
+}) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
   if (item.items && item.items.length > 0) {
     return (
@@ -32,9 +40,9 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
         <DropdownMenu.SubTrigger disabled={item.disabled}>{item.label}</DropdownMenu.SubTrigger>
         <DropdownMenu.SubContent>
           {item.items.map((child, i) => (
-            <Fragment key={`${i}-${child.label}`}>
+            <Fragment key={i}>
               {child.separator && i > 0 && <DropdownMenu.Separator />}
-              <Item item={child} onKeepFocus={onKeepFocus} />
+              <Item item={child} onKeepFocus={onKeepFocus} onDone={onDone} />
             </Fragment>
           ))}
         </DropdownMenu.SubContent>
@@ -62,6 +70,7 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
+        onDone()
       }}
       asModalTrigger
     >
@@ -85,11 +94,12 @@ export function OverflowMenu({
   align = 'end',
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
+  const [open, setOpen] = useState(false)
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
         {trigger ?? (
           <IconButton variant={variant} size="icon" label={label}>
@@ -101,29 +111,32 @@ export function OverflowMenu({
         align={align}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
-          if (keepFocus.current) event.preventDefault()
+          if (keepFocus.current || document.querySelector('[role="dialog"], [role="alertdialog"]'))
+            event.preventDefault()
           keepFocus.current = false
         }}
       >
         {safe.map((item, i) => (
-          <Fragment key={`${i}-${item.label}`}>
+          <Fragment key={i}>
             {item.separator && i > 0 && <DropdownMenu.Separator />}
             <Item
               item={item}
               onKeepFocus={() => {
                 keepFocus.current = true
               }}
+              onDone={() => setOpen(false)}
             />
           </Fragment>
         ))}
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
           <Item
-            key={`danger-${i}-${item.label}`}
+            key={`danger-${i}`}
             item={item}
             onKeepFocus={() => {
               keepFocus.current = true
             }}
+            onDone={() => setOpen(false)}
           />
         ))}
       </DropdownMenu.Content>
