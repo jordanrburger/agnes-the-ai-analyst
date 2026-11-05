@@ -43,6 +43,7 @@ EXCLUDED_FROM_SWEEP = {
     "copilot_gateway_foreground": "changes fresh Copilot execution and requires isolated owner, capacity, credential and verified-shutdown acceptance across every gateway",
     "chat_early_admission": "requires Postgres durable turns and compatible admission/dispatch consumers on every gateway; enabling changes live question admission, and accepted rows must drain or settle before rollback",
     "agent_schedule_result_posts": "enabling it publishes completed scheduled results into real owner conversations and may notify them; covered by isolated closed-browser schedule acceptance",
+    "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
@@ -171,6 +172,7 @@ SWEEP: dict[str, SweptFlag] = {
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
+    "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -251,6 +253,7 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
@@ -310,6 +313,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -453,6 +457,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "otlp_grouped_drain": SweptFlag(("features", "otlp_grouped_drain")),
     "knowledge_repository_sharing": SweptFlag(
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
     ),
@@ -511,6 +516,7 @@ SWEEP: dict[str, SweptFlag] = {
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
     "graph_record_route": SweptFlag(("graph", "record_route")),
+    "graph_exact_answers": SweptFlag(("graph", "exact_answers")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
 }

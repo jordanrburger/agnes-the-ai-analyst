@@ -3,7 +3,27 @@
     "0472_channel_shared_context",
     "0473_home_pin_metric_kind",
     "0474_shared_knowledge_reads",
-    "0475_graph_merge_log"
+    "0475_graph_merge_log",
+    "0476_artifact_working_copy_page",
+    "0477_artifact_import_schema",
+    "0478_wc_draft_pages",
+    "0479_artifact_import_state_guard",
+    "0480_artifact_space_rename",
+    "0481_artifact_search_sections",
+    "0482_artifact_home_page",
+    "0483_artifact_page_aliases",
+    "0484_artifact_page_comments",
+    "0485_artifact_page_metadata",
+    "0486_artifact_revision_links",
+    "0487_artifact_revision_outlines",
+    "0488_artifact_assets",
+    "0489_artifact_rev_properties",
+    "0490_artifact_media_conversions",
+    "0491_artifact_visits",
+    "0492_artifact_page_tree",
+    "0493_artifact_original_dates",
+    "0494_artifact_origin",
+    "0495_artifact_visits_reader"
   ],
-  "stamp": "0477_copilot_background_runs"
+  "stamp": "0497_copilot_background_runs"
 }

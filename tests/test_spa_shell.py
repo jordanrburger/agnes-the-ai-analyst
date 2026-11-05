@@ -901,6 +901,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
         "space_reader_enabled": reader_on,
+        "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,

@@ -3568,6 +3568,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="better_search",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-03",
+        config_keys=("features", "better_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Better artifact search: match any query word instead of all, snippets from the current version. "
+            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
+            "and falls back to word matching when the model is unavailable."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,
@@ -3654,6 +3672,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_settings_redesign",
+        purpose="rollout",
+        issue=5318,
+        introduced="2026-10-31",
+        config_keys=("features", "artifact_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Focused artifact settings with explicit saves and direct sharing. Final marks a completed creation "
+            "phase while content, pages and Spaces remain editable. An opt-in final webhook can notify "
+            "downstream processes of the current published version. Off preserves the existing layout and Final "
+            "content protection. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -3710,6 +3747,29 @@ SWITCHES: tuple[Switch, ...] = (
             "within a size budget that lists what it left out and how to read it. Later knowledge-space "
             "features ship behind the same switch. Off: the route answers `404 "
             "artifact_knowledge_spaces_disabled` and the MCP tool is hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="confluence_import",
+        purpose="rollout",
+        issue=6640,
+        introduced="2026-11-05",
+        config_keys=("features", "confluence_import"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Confluence import with the page tree, original dates and Origin. The page tree lets an "
+            "artifact's pages sit under one another: moving a page (`POST /api/artifacts/{id}/pages/{page}/move`, "
+            "MCP `artifact_page_move`, `agnes artifact page move`) and creating a page under a parent. Off: move "
+            "and create-with-parent answer `404 confluence_import_disabled`, the page list keeps its flat order, "
+            "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
+            "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
+            "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
+            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3886,6 +3946,27 @@ SWITCHES: tuple[Switch, ...] = (
             "person can mark a session private in any folder, and remove the copy in the Agnes workspace. "
             "Off: the command is installed in the workspace folder only, as before; a user-level copy "
             "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
+            "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
+        ),
+    ),
+    Switch(
+        name="telemetry_honours_content_export",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-05",
+        config_keys=("features", "telemetry_honours_content_export"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Make `session_content_export: false` reach live session telemetry: a session started in a workspace "
+            "with that policy is marked private as it starts, so the server erases its content and keeps its usage, "
+            "and a group's telemetry requirement is still met. Sessions in other folders are unaffected, and content "
+            "sent in the seconds before the mark is erased by it, not prevented. Off: the policy governs `agnes push` "
+            "only, as before. Advertised to the CLI as the `telemetry-honours-content-export` token of the "
             "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
         ),
     ),
@@ -4140,6 +4221,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="otlp_grouped_drain",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-11-05",
+        config_keys=("features", "otlp_grouped_drain"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Grouped telemetry inbox processing: each `ingest` worker slot claims up to 32 waiting batches, "
+            "decodes them outside the database transaction and stores them in one transaction with a fixed "
+            "number of set-based statements, instead of one transaction and about thirty statements per batch. "
+            "Sessions, events, owners, private marks and raw batch copies come out as when the batches are "
+            "processed one by one in received order; a session's revision moves once per group. A batch tried "
+            "before, or one that cannot be decoded, is processed on its own in its place among the others, and "
+            "a group that fails is tried once more or its batches are processed one by one. Off: one batch per "
+            "transaction, as before. Needs `otlp_store_first` to have filled the inbox. Postgres only. Read on "
+            "every claim."
+        ),
+    ),
+    Switch(
         name="knowledge_repository_capture",
         purpose="rollout",
         issue=5117,
@@ -4389,6 +4494,25 @@ SWITCHES: tuple[Switch, ...] = (
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_exact_answers",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "exact_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Exact counts, sums, averages, medians, minimums and maximums over the graph, computed only over what the "
+            "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
+            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
+            "because that mode's timing hasn't been measured."
         ),
     ),
     Switch(

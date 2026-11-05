@@ -164,6 +164,7 @@ export interface TranscriptState {
   liveStanding: readonly LiveStanding[]
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
+  restartInterruptedTurn: boolean
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -176,4 +177,5 @@ export const emptyTranscript: TranscriptState = {
   liveStanding: [],
   artifacts: [],
   companionClosed: null,
+  restartInterruptedTurn: false,
 }

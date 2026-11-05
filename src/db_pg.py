@@ -55,6 +55,20 @@ class Base(DeclarativeBase):
     """
 
 
+def compare_column_type(
+    _context: object,
+    _inspected_column: object,
+    _metadata_column: object,
+    inspected_type: object,
+    metadata_type: object,
+) -> bool | None:
+    """Alembic ``compare_type`` hook: a model type that accepts more than one backend type says so itself."""
+    matches = getattr(metadata_type, "matches_backend", None)
+    if matches is None:
+        return None
+    return not matches(inspected_type)
+
+
 _engine: Optional[sa.Engine] = None
 _session_factory: Optional[sessionmaker] = None
 _lock = threading.Lock()
@@ -399,10 +413,14 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         if slots is None or _reserved_loop is None or _on_reserved_loop():
             hold.phase = _HOLD_CONNECTING
             return super().connect()
-        if not slots.acquire(timeout=max(self._timeout, 0)):
+        timeout = max(self._timeout, 0)
+        budget = statement_budget_ms()
+        if budget is not None:
+            timeout = min(timeout, budget / 1000)
+        if not slots.acquire(timeout=timeout):
             raise sa.exc.TimeoutError(
                 f"no database connection is free off the app's event loop; the pool keeps "
-                f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {self._timeout}s",
+                f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {timeout:g}s",
                 code="3o7r",
             )
         hold.phase = _HOLD_CONNECTING
@@ -434,16 +452,30 @@ def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
     _release_connection_on_checkin(dbapi_connection, connection_record)
 
 
-_statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
+_statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "agnes_pg_statement_deadline", default=None
+)
 
 
 @contextlib.contextmanager
 def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    token = _statement_bound_ms.set(max(0, int(timeout_ms)))
+    outer = _statement_deadline.get()
+    deadline = outer
+    if int(timeout_ms) > 0:
+        own = time.monotonic() + int(timeout_ms) / 1000
+        deadline = own if outer is None else min(own, outer)
+    token = _statement_deadline.set(deadline)
     try:
         yield
     finally:
-        _statement_bound_ms.reset(token)
+        _statement_deadline.reset(token)
+
+
+def statement_budget_ms() -> int | None:
+    deadline = _statement_deadline.get()
+    if deadline is None:
+        return None
+    return max(0, int((deadline - time.monotonic()) * 1000))
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
@@ -453,16 +485,68 @@ def exceeded_statement_bound(exc: BaseException) -> bool:
     return getattr(getattr(exc, "orig", exc), "sqlstate", None) in STATEMENT_BOUND_SQLSTATES
 
 
-def _apply_statement_bound(conn: sa.Connection) -> None:
-    timeout_ms = _statement_bound_ms.get()
-    if timeout_ms > 0:
-        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {timeout_ms}")
-        conn.exec_driver_sql(f"SET LOCAL statement_timeout = {timeout_ms}")
+def _apply_statement_bound(conn, cursor, statement, parameters, context, executemany) -> None:
+    remaining = statement_budget_ms()
+    if remaining is None:
+        return
+    timeout_ms = max(1, remaining)
+    try:
+        with cursor.connection.cursor() as setter:
+            setter.execute(
+                f"SELECT set_config('lock_timeout', '{timeout_ms}', true),"
+                f" set_config('statement_timeout', '{timeout_ms}', true)"
+            )
+    except Exception:
+        logging.getLogger(__name__).debug("db_pg: the statement bound was not applied", exc_info=True)
+
+
+_bound_connection: contextvars.ContextVar[sa.Connection | None] = contextvars.ContextVar(
+    "agnes_pg_bound_connection", default=None
+)
+
+
+@contextlib.contextmanager
+def bound_connection(conn: sa.Connection) -> Iterator[None]:
+    token = _bound_connection.set(conn)
+    try:
+        yield
+    finally:
+        _bound_connection.reset(token)
+
+
+class _Borrowed:
+    def __init__(self, conn: sa.Connection) -> None:
+        self._conn = conn
+
+    def __enter__(self) -> sa.Connection:
+        return self._conn
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def close(self) -> None:
+        return None
+
+    def __getattr__(self, name: str):
+        return getattr(self._conn, name)
+
+
+class _BoundAwareEngine(sa.Engine):
+    def connect(self):
+        bound = _bound_connection.get()
+        if bound is not None and bound.engine is self and not bound.closed:
+            return _Borrowed(bound)
+        return super().connect()
+
+
+def _install_bound_awareness(engine: sa.Engine) -> None:
+    if type(engine) is sa.Engine:
+        engine.__class__ = _BoundAwareEngine
 
 
 def install_statement_bounds(engine: sa.Engine) -> None:
-    if not sa.event.contains(engine, "begin", _apply_statement_bound):
-        sa.event.listen(engine, "begin", _apply_statement_bound)
+    if not sa.event.contains(engine, "before_cursor_execute", _apply_statement_bound):
+        sa.event.listen(engine, "before_cursor_execute", _apply_statement_bound)
 
 
 def get_engine() -> sa.Engine:
@@ -507,6 +591,7 @@ def get_engine() -> sa.Engine:
                 instrument_engine(_engine)
             except Exception:
                 pass
+        _install_bound_awareness(_engine)
         return _engine
 
 

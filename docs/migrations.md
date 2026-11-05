@@ -446,6 +446,15 @@ real head. `assert_pg_at_head()` — the check-only path used where
 `ensure_pg_at_head()` doesn't run — never applies this repair itself; it only
 names it.
 
+The published Copilot branch ending at `0479_llm_call_intents` is one such
+case: its four revisions now follow `0495_artifact_visits_reader` as
+`0496_chat_early_admission` through `0499_llm_call_intents`. Its repair
+applies only the twenty artifact revisions from `0476_artifact_working_copy_page`
+through `0495_artifact_visits_reader`, then stamps `0499_llm_call_intents`.
+It preserves the already applied admission, background-run, executor and
+call-intent schema and rows. Earlier published Copilot revision ids retain
+their own repair routes to the same current chain.
+
 The repair tolerates objects that already exist, because an operator may have
 applied some of the DDL by hand or the stranded id's own revision may have
 created the same object. Each statement a listed revision issues through

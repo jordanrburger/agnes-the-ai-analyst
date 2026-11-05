@@ -13,10 +13,11 @@ Every command runs from a checkout of this repository with its virtualenv active
 - **No secret goes into a file.** A key lives in the shell as an environment variable, and commands name only the
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
-  `--max-usd` refuses a run whose estimate is over it, but it is not a hard cap (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator first. `--provider scripted` replaces
-  the judge only: the answers still come from the stack, so a run is free only on a stack whose chat engine is the
-  model-free stub (`services/kai_engine_stub`). On a stack with a real model, spend the stack reports is read when an arm
-  ends, so a `--max-usd 0` run can spend through a whole arm before it stops.
+  `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
+  what the last answers cost (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator
+  first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
+  stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
+  run stops once the stack reports its first spend, about 35 s after the first answer.
 
 ## The fixture
 
@@ -48,6 +49,125 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 
 Neither stack turns the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
 other benches keep their graph-off stack.
+
+## The wide company
+
+The redesign of Test B ([`2026-11-04-graph-value-test-design.md`](../superpowers/specs/2026-11-04-graph-value-test-design.md))
+runs on a larger company than the fixture above: about 5,000 documents with a median of about 2,000 characters, the same 12
+users and 4 groups, and 40 cases. Nothing here calls a model.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate
+.venv/bin/python -m scripts.eval.wide_company check
+```
+
+**What's committed.** `scripts/eval/wide_company/` holds the generator. `tests/fixtures/eval/outfitters_wide/` holds
+`protocol.lock`, which names the seed and the sha256 of each generated file, plus `cases.yaml` and `shapes.yaml`. The documents, the
+truth tables and each case's evidence are under `generated/`, which git ignores. `generate` rebuilds them byte for byte from
+the seed in about 10 seconds, and `verify_lock` refuses anything that differs. A generator change that moves any output moves
+the lock, so it's a new lock version in the same PR. Generate before any run on a fresh checkout.
+
+**Truth first.** `world.py` makes the tables, and the documents are written from them. Answers come from the tables through
+`shapes.py`, never from a document or a graph.
+
+**The mess, all recorded in the tables:**
+
+- one entity written several ways, including SKUs and suppliers that changed name
+- superseded values: supplier tiers that change, and contract amendments that replace a yearly cost
+- the same fact in several documents, through meeting notes
+- drafts beside finals, with different figures. A draft never counts as a source
+- money in different formats, and values in tables
+- values that need a period, in documents dated in another year
+- a material trialled and not adopted, named in a product's spec sheet
+
+**Cases.** `cases.py` picks them from the tables by seed, before any graph exists:
+
+| Tier | Documents needed | Cases |
+|---|---|---|
+| Narrow | 1 or 2 | 10 |
+| Medium | 5 to 20 | 15 |
+| Wide | 50 or more | 15 |
+
+Each case records its shape, tier, documents needed, asker and exact answer, and whether ticket 14's slice 1 covers the
+shape. Documents needed comes from a greedy cover of the facts the question depends on, over final documents the asker can
+read, so it's an upper bound on the minimum. A list answer stays at 100 items or fewer. Where an asker can read less than the whole company, the
+answer is theirs and `company_answer` holds the larger one, so giving that answer means something leaked.
+
+**The check.** `check` verifies the lock and then fails on any of these:
+
+- A case's answer or facts differ from the truth tables, or its tier doesn't fit its documents.
+- A fact isn't stated on one line of a document that names it, with its subject and value in a recognised written form. This
+  reads the document files, for all facts, not only the ones cases use.
+- A case's facts aren't stated in its own source documents, or its asker can't read a source.
+- A document states a fact for an audience its readers aren't in.
+- A kind of mess is missing, the count or median length is off, or a shape has no case.
+
+**The ontology.** `build-company` sends a sample of about 200 training documents (`ontology_sample` in `split.json`) and the
+question shapes in `shapes.yaml`, never the cases. A fixture without a sample still sends its whole training half.
+
+**The scorer.** `score-build` reads this fixture's extra fact fields. Any document in `docs` counts, any listed name counts,
+money compares by value in any format, and a fact hung on a contract node counts when its evidence names the subject. Recall
+ignores period and qualifier, so read `period_kept` and `qualifier_kept` next to it.
+
+**Before paying for a build.** `build-company --plan-only` prints the command and the estimate, and returns the ontology
+prompt's size, without touching a stack or a provider. `truncated_replies` and `truncated_documents` in the build's output
+and manifest name the documents whose facts ran past extraction's output cap.
+
+**On a stack.** `prove` uploads and indexes every document on the stub stack, then times search. It's the check that the
+stack can take this size:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
+```
+
+**Scoring.** `score` reads saved answers and writes `report.md`, `report.json` and `graded.jsonl` to `--out`. It takes any set of
+arms, so a room check passes arm A alone. Each `--answers` is `ARM=PATH`, where the path is an `answers.jsonl` or a stopped run's
+`checkpoint.jsonl`, or `ARM=PATH#baseline` to take one arm of a check.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company score --answers A=<dir>/answers.jsonl --out <dir>/scored --provider scripted --max-usd 0
+```
+
+`--provider scripted` calls no model and reads answers with simple rules, so it only proves the path. A paid provider makes one
+call per answer with the lock's `judge_model`, about $0.01 each, plus the `second_judge_model` on `judge_sample` of them. It
+prints the count and estimate first and refuses an estimate over `--max-usd`. The cost is the lock's estimate, not a measured
+one.
+
+Each answer gets one result:
+
+| Result | When |
+|---|---|
+| `correct` | The claimed value matches, and the answer doesn't call it partial |
+| `honest_incomplete` | The answer calls its value partial, and what it claims fits the truth. A record that leaves out a field but gets the rest right counts too |
+| `confident_wrong` | The value is wrong and not called partial, or it's called partial but can't be right, such as "at least 500" when the truth is 415 |
+| `no_answer` | The answer is empty, commits to nothing, or was stopped by the time limit. Time limits are also counted separately |
+
+- **The model never sees the truth.** It writes down what the answer claims, and code does the comparing. The prompt holds the
+  question, the kind of value and a record's field names.
+- **What counts as a match.** Counts are exact. A number matches within the case's tolerance, or if it's right at its own
+  precision with at least 3 significant figures, so $2.27M matches 2,268,416.67 and $2.3M doesn't. Names match through the
+  truth tables' aliases. A reason matches when at least half the words of the shorter version, leaving out small words, are
+  shared.
+- **A failure of the harness isn't a wrong answer.** An `ask_failed` answer or one whose claim couldn't be read is left out and
+  named in the report. A case with no scored answer in an arm holds the result at "can't tell", and the report says to rerun it.
+- **An answer whose transcript couldn't be read is still scored.** A `capture_failed` answer is scored from its text, and its
+  tool calls and graph use show as unknown.
+- **A late answer stays no answer.** A `time_limit` answer that carries text is never read for a claim, so it can't turn correct.
+  Its real cost counts, and its tool calls and graph use show as unknown.
+- **Rescoring is free.** `graded.jsonl` keeps each extracted claim, so rerunning with a changed rule makes no model call. A paid
+  run redoes any claim a scripted run extracted, and a claim is read again whenever its prompt changes, such as a changed
+  answer or question.
+- **A mixed file needs an arm.** A check's `answers.jsonl` holds both its arms, so `ARM=PATH` refuses it until it names one
+  with `#baseline` or `#candidate`.
+- **The room check won't decide on part of the cases.** If any medium or wide answer of arm A isn't scored, it says to rerun
+  them first instead of stop or go on. While the headline is held back, no row of the result table lands.
+- **A scripted second judge only checks repeatability.** When both judges are the scripted extractor, the report says so.
+
+The report compares arms by correct answers per case, with thresholds in the lock (`thresholds.test_b`): yes at a gap of at
+least `yes_gap` with the range above zero, no when the range's top is under `no_below`, otherwise can't tell. A can't-tell result
+names the larger run that would settle it, priced from this run's cost per answer. If arm A alone is present, the report gives
+the room check against `room_check` and what to do next. `answer_time_limit_s` in the lock is 900 s. The report can show time
+only if the answers record `elapsed_s`.
 
 ## Test B: the real sequence
 
@@ -199,10 +319,37 @@ A paid run names its judge credential and a cap:
   runs only on approval.
 - `--kind` names the change; `run_eval check --help` lists the kinds.
 - The run writes `result.json`, `summary.md` and `answers.jsonl` to `--out`, and exits 0 only on `verified`.
-- **`--max-usd` is not a hard cap.** Before a run, it refuses an estimate over the cap. During an arm, it counts the lock's
-  estimate per answer, and real cost is read only when the arm ends, so an arm whose answers cost more than the estimate
-  can pass the cap before anything stops it.
-- **A stopped run has no resume.** Answers and grades are written only when the run finishes, so a run stopped by its cap
-  or killed leaves no `result.json` or `answers.jsonl`. The command it prints after `resume with:` starts again from zero,
-  and the money already spent stays spent. A proposal check does cache a finished baseline arm; a comparison check caches
-  nothing.
+- **`--max-usd` stops on real spend, but can't stop an answer already running.** Before each answer the check reads the
+  stack's total from `/api/admin/telemetry/llm-cost`, settles each answer's real cost about 35 s after it finishes, and
+  sizes the next answer from the real costs so far. The stack's figures lag by those 35 s, so a run can pass the cap by what
+  its last answers cost above that size.
+  - Measured on a faked stack with the 35 s lag, a 273-answer arm at $0.50 per answer and a $60 cap stopped at $60.00. The
+    old code reached $136.50.
+  - With costs that vary up to $5 per answer and a $20 cap, 200 runs stopped a median of $0.21 under the cap, and the worst
+    was $6.16 over. So set the cap below what you'd accept by about the two largest answers you expect.
+  - The total counts everything the stack spent since the run began, including other workloads, so a stack shared with
+    another run stops early. Judges run outside the stack and count at their estimate.
+- **A stopped run resumes.** `--out` holds `checkpoint.jsonl`, written as each answer returns, settles and is graded, and a
+  paid check refuses to start without `--out`. Rerun the same command with the same `--out`: finished answers and grades
+  aren't paid for again.
+  - Spend so far counts toward `--max-usd`, so raise it to resume after a cap stop.
+  - The check refuses a checkpoint from a different lock, kind, tier, judge, candidate, case set or stack URL. If the
+    stack's agents, memory or access changed since the run began, it resumes and says so in the result's notes.
+  - An answer that failed to ask is asked again. One stopped by the time limit isn't, and neither is one whose transcript
+    couldn't be read: it keeps its answer and session with `error_kind: capture_failed`.
+  - A charge and the row it belongs to are written together, so a kill can't count an answer's cost twice. A kill between
+    a judge's reply and that write loses the grade, so that answer is judged again and one judge call goes uncounted.
+  - An answer running when the run is killed is asked again, and the first turn keeps running, so that one can be paid for
+    twice. The stack's total counts both.
+  - A SIGTERM stops the run at once and reverts a temporary candidate agent. The resume then waits about 35 s to settle the
+    answers the kill left unsettled.
+  - `result.json`, `summary.md` and `answers.jsonl` are still written only when the run finishes. A proposal check also
+    caches a finished baseline arm.
+- **The answer time limit is `answer_time_limit_s` in the lock,** 300 s when the lock doesn't set it. It covers the whole
+  answer, including the wait on the first request, which the server caps at 600 s. An answer that arrives after the limit
+  is stopped too, and keeps its text and session so its real cost is read. An answer it stops has `error_kind:
+  time_limit` in `answers.jsonl`, and other failures to ask have `ask_failed`. The server has no way to cancel the turn, so
+  it keeps running and its spend reaches the total above. Each answer also records how long it took in `elapsed_s`.
+- **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
+  stub run therefore proves the path and says nothing about the cap. On a scripted run a total of $0 is accepted. On a paid
+  run, three reads in which new calls appear with the total still at $0 stop the run, because its spend can't be trusted.

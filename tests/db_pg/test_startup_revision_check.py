@@ -740,9 +740,33 @@ def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_und
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
-@pytest.mark.parametrize("stranded", ["0465_chat_early_admission", "0466_copilot_background_runs"])
+@pytest.mark.parametrize(
+    ("stranded", "base", "branch_revisions"),
+    [
+        (
+            "0465_chat_early_admission",
+            "0463_agent_exchanges",
+            ["0464_ops_turn_outcomes", "0496_chat_early_admission"],
+        ),
+        (
+            "0466_copilot_background_runs",
+            "0463_agent_exchanges",
+            ["0464_ops_turn_outcomes", "0496_chat_early_admission", "0497_copilot_background_runs"],
+        ),
+        (
+            "0479_llm_call_intents",
+            "0475_graph_merge_log",
+            [
+                "0496_chat_early_admission",
+                "0497_copilot_background_runs",
+                "0498_copilot_gateway_foreground",
+                "0499_llm_call_intents",
+            ],
+        ),
+    ],
+)
 def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_ancestors(
-    pg_under_app, stranded, caplog
+    pg_under_app, stranded, base, branch_revisions, caplog
 ):
     import json
 
@@ -756,11 +780,8 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     from src.db_pg import ensure_pg_at_head
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "0463_agent_exchanges")
+    command.upgrade(cfg, base)
     script = ScriptDirectory.from_config(cfg)
-    branch_revisions = ["0464_ops_turn_outcomes", "0476_chat_early_admission"]
-    if stranded == "0466_copilot_background_runs":
-        branch_revisions.append("0477_copilot_background_runs")
     with pg_under_app.begin() as conn:
         context = MigrationContext.configure(conn, environment_context=EnvironmentContext(cfg, script))
         with Operations.context(context):
@@ -807,7 +828,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             {"payload": json.dumps({"goal": "finish"})},
         )
         preserved = ["users", "chat_sessions", "chat_messages", "chat_turns", "jobs"]
-        if stranded == "0466_copilot_background_runs":
+        if "0497_copilot_background_runs" in branch_revisions:
             conn.execute(
                 sa.text(
                     "INSERT INTO copilot_background_runs (job_id, run_id, parent_session_id, parent_turn_id, "
@@ -831,6 +852,14 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                 )
             )
             preserved.extend(["copilot_background_runs", "agent_job_deliveries"])
+        if "0499_llm_call_intents" in branch_revisions:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+                    "VALUES ('repair-call', 'repair-chat', 'repair-parent-turn', 'auto')"
+                )
+            )
+            preserved.append("llm_call_intents")
         before = {
             table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
         }
@@ -855,5 +884,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
     assert "kind" in {c["name"] for c in inspector.get_columns("home_pins")}
     assert "route_hop" in {c["name"] for c in inspector.get_columns("llm_calls")}
+    assert {"user_id", "reader_binding"} <= {c["name"] for c in inspector.get_columns("artifact_visits")}
     assert _current_revision(pg_under_app) == script.get_current_head()
     assert "looks already applied" not in caplog.text
+    assert "skips what already exists" not in caplog.text

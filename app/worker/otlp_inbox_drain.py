@@ -6,6 +6,7 @@ import functools
 import logging
 import os
 import threading
+from collections.abc import Sequence
 from concurrent.futures import Executor
 from typing import Any
 
@@ -19,6 +20,8 @@ from src.session_telemetry.otlp import UndecodableBatch
 logger = logging.getLogger(__name__)
 
 CLAIM_SIZE = 4
+GROUP_SIZE = 32
+GROUP_BYTES = 8 * 1024 * 1024
 LEASE_SECONDS = 120
 MAX_ATTEMPTS = 12
 IDLE_POLL_SECONDS = 2.0
@@ -41,15 +44,15 @@ def describe(exc: BaseException) -> str:
 
 
 @contextlib.contextmanager
-def _keep_claimed(repo: Any, row: Any):
+def _keep_claimed(repo: Any, rows: Sequence[Any]):
     stop = threading.Event()
 
     def renew_until_done() -> None:
         while not stop.wait(LEASE_SECONDS / 3):
-            if not repo.renew(row, LEASE_SECONDS):
+            if not [row for row in rows if repo.renew(row, LEASE_SECONDS)]:
                 return
 
-    keeper = threading.Thread(target=renew_until_done, name=f"otlp-inbox-lease-{row.id}", daemon=True)
+    keeper = threading.Thread(target=renew_until_done, name=f"otlp-inbox-lease-{rows[0].id}", daemon=True)
     keeper.start()
     try:
         yield
@@ -67,7 +70,7 @@ def _drain_row(repo: Any, row: Any) -> None:
     if not repo.renew(row, LEASE_SECONDS):
         return
     try:
-        with _keep_claimed(repo, row):
+        with _keep_claimed(repo, [row]):
             result = inbox.process(row)
     except inbox.ClaimLost:
         logger.info("otlp inbox: row %s was taken over by another drain; leaving it to that one", row.id)
@@ -104,8 +107,96 @@ def _drain_row(repo: Any, row: Any) -> None:
         enqueue_projections(result.changed_sessions, paced=True)
 
 
+def _stopping(stop: threading.Event | None) -> bool:
+    return stop is not None and stop.is_set()
+
+
+def _prepared(row: Any, owners: dict[str, Any]) -> Any:
+    if row.attempts > 1:
+        return None
+    try:
+        return inbox.prepare(row, owners)
+    except Exception:
+        logger.debug("otlp inbox: row %s is processed on its own", row.id, exc_info=True)
+        return None
+
+
+def _process_group(rows: Sequence[Any], batches: Sequence[Any]) -> Any:
+    try:
+        return inbox.process_group(rows, batches)
+    except Exception as exc:
+        if not inbox.is_transient(exc):
+            raise
+        logger.info("otlp inbox: a group of %d rows hit %s; trying it once more", len(rows), describe(exc))
+    return inbox.process_group(rows, batches)
+
+
+def _store_group(repo: Any, run: Sequence[tuple[Any, Any]], stop: threading.Event | None) -> None:
+    if not run:
+        return
+    rows = [row for row, _ in run]
+    try:
+        result = _process_group(rows, [batch for _, batch in run])
+    except Exception as exc:
+        message = describe(exc)
+        if inbox.is_transient(exc):
+            logger.warning(
+                "otlp inbox: a group of %d rows failed twice (%s); retrying it later", len(rows), message, exc_info=True
+            )
+            for row in rows:
+                repo.release(row, error=message, retry_in_seconds=backoff_seconds(row.attempts))
+            return
+        logger.warning(
+            "otlp inbox: a group of %d rows failed (%s); processing them one by one", len(rows), message, exc_info=True
+        )
+        for row in rows:
+            if _stopping(stop):
+                repo.abandon(row)
+            else:
+                _drain_row(repo, row)
+        return
+    for row, conflicts in zip(rows, result.conflicts, strict=True):
+        record_outcome(row.signal, "processed")
+        if conflicts:
+            logger.warning(
+                "otlp inbox: token %s sent %d session(s) owned by another account; their events were skipped",
+                row.token_id,
+                conflicts,
+            )
+    if result.changed_sessions:
+        enqueue_projections(result.changed_sessions, paced=True)
+
+
+def _drain_group(repo: Any, stop: threading.Event | None) -> int:
+    rows = repo.claim(limit=GROUP_SIZE, lease_seconds=LEASE_SECONDS, max_bytes=GROUP_BYTES)
+    if not rows:
+        return 0
+    with _keep_claimed(repo, rows):
+        owners: dict[str, Any] = {}
+        run: list[tuple[Any, Any]] = []
+        size = 0
+        for index, row in enumerate(rows):
+            if _stopping(stop):
+                for unfinished in [*(claimed for claimed, _ in run), *rows[index:]]:
+                    repo.abandon(unfinished)
+                return len(rows)
+            batch = _prepared(row, owners)
+            if run and (batch is None or size + len(batch.body) > GROUP_BYTES):
+                _store_group(repo, run, stop)
+                run, size = [], 0
+            if batch is None:
+                _drain_row(repo, row)
+            else:
+                run.append((row, batch))
+                size += len(batch.body)
+        _store_group(repo, run, stop)
+    return len(rows)
+
+
 def drain_once(repo: Any = None, stop: threading.Event | None = None) -> int:
     repo = repo or otlp_inbox_repo()
+    if inbox.grouped_drain_enabled():
+        return _drain_group(repo, stop)
     rows = repo.claim(limit=CLAIM_SIZE, lease_seconds=LEASE_SECONDS)
     for index, row in enumerate(rows):
         if stop is not None and stop.is_set():

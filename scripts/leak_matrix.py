@@ -555,6 +555,8 @@ def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings:
                         Finding(WRONGLY_DENIED, p.name, surface, "expected subject missing from its facet", subject_id)
                     )
 
+        _probe_edges(client, p, entry, subject_id, may_exist, findings)
+        _probe_exact_answer(client, p, entry, subject_id, may_exist, findings)
         if not name:
             p.skipped.append(f"POST /api/graph/search [{subject_id}] (no `name` declared for the subject)")
             continue
@@ -645,6 +647,74 @@ def _probe_library_typeahead(
         findings.append(
             Finding(WRONGLY_DENIED, p.name, surface, f"the typeahead did not offer the name {name!r}", subject_id)
         )
+
+
+def _probe_edges(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
+    edge_type = entry.get("edge_type")
+    if not edge_type:
+        return
+    surface = "POST /api/graph/edges"
+    p.probed.append(surface)
+    status, body = client.call("POST", "/api/graph/edges", p.token, {"edge_type": edge_type, "limit": 100})
+    if status != 200 or not isinstance(body, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+        return
+    edges = [edge for edge in body.get("edges") or [] if isinstance(edge, dict)]
+    hit = any(subject_id in (str(edge.get("src")), str(edge.get("dst"))) for edge in edges)
+    cut = bool((body.get("truncated") or {}).get("result"))
+    if hit and not may_exist:
+        findings.append(Finding(LEAK, p.name, surface, f"a `{edge_type}` edge disclosed this subject", subject_id))
+    elif not hit and may_exist and cut:
+        findings.append(Finding(GAP, p.name, surface, "the page was cut, so the absence proves nothing", subject_id))
+    elif not hit and may_exist:
+        findings.append(Finding(WRONGLY_DENIED, p.name, surface, f"no `{edge_type}` edge at this subject", subject_id))
+    aggregate = "POST /api/graph/aggregate"
+    status, answer = client.call(
+        "POST", "/api/graph/aggregate", p.token, {"metric": "count", "edge_type": edge_type, "of": "edge", "limit": 100}
+    )
+    if status == 404:
+        p.skipped.append(f"{aggregate} [{edge_type}] (graph.exact_answers is off)")
+        return
+    if status != 200 or not isinstance(answer, dict):
+        findings.append(Finding(GAP, p.name, aggregate, f"unexpected status {status}: {_short(answer)}", subject_id))
+        return
+    counted = {str(row.get("id")) for row in answer.get("rows") or [] if isinstance(row, dict)}
+    listed = {str(edge.get("id")) for edge in edges}
+    if not cut and not answer.get("rows_truncated") and counted != listed:
+        findings.append(
+            Finding(
+                DISAGREEMENT,
+                p.name,
+                aggregate,
+                f"counted {len(counted)} `{edge_type}` edges where the row read lists {len(listed)}",
+                subject_id,
+            )
+        )
+
+
+def _probe_exact_answer(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
+    surface = "POST /api/graph/aggregate"
+    if not entry.get("type"):
+        p.skipped.append(f"{surface} [{subject_id}] (no `type` declared for the subject)")
+        return
+    request = {"metric": "count", "type": entry["type"], "limit": 1000}
+    status, body = client.call("POST", "/api/graph/aggregate", p.token, request)
+    if status == 404:
+        p.skipped.append(f"{surface} [{subject_id}] (graph.exact_answers is off)")
+        return
+    p.probed.append(surface)
+    if status != 200 or not isinstance(body, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+        return
+    hit = subject_id in {str(row.get("id")) for row in body.get("rows") or [] if isinstance(row, dict)}
+    if hit and not may_exist:
+        findings.append(Finding(LEAK, p.name, surface, "an exact answer counted this subject", subject_id))
+    elif not hit and may_exist and body.get("rows_truncated"):
+        findings.append(
+            Finding(GAP, p.name, surface, "the page was cut, so the subject's absence proves nothing", subject_id)
+        )
+    elif not hit and may_exist:
+        findings.append(Finding(WRONGLY_DENIED, p.name, surface, "expected subject missing from its rows", subject_id))
 
 
 def sweep_persona(

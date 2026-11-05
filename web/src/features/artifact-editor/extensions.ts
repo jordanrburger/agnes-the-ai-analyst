@@ -9,8 +9,13 @@ import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
 import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
+import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
+import { MarkdownOrderedList } from './orderedList'
+import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
+import { PendingUpload } from './pendingUpload'
+import { isAssetMarker } from './assets'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
 export { IMAGE_DATA_URL }
@@ -27,19 +32,37 @@ const BlockSafeParagraph = Paragraph.extend({
 
 export interface ExtensionOptions {
   getMode?: () => EditorMode
+  onEditFormula?: (target: FormulaTarget) => void
+  getLinkTargets?: () => readonly LinkTarget[]
+  getArtifactId?: () => string | null
 }
 
-export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtension[] {
+export function editorExtensions({
+  getMode,
+  onEditFormula,
+  getLinkTargets,
+  getArtifactId,
+}: ExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       underline: false,
       gapcursor: false,
       paragraph: false,
+      orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
-      link: { openOnClick: false, autolink: false, linkOnPaste: true },
+      link: {
+        openOnClick: false,
+        autolink: false,
+        linkOnPaste: true,
+        isAllowedUri: (url, context) =>
+          isPageHref(url)
+            ? pageLinkId(url) !== null
+            : isAssetMarker(url) || context.defaultValidate(url),
+      },
     }),
     Markdown,
     BlockSafeParagraph,
+    MarkdownOrderedList,
     Table.configure({
       HTMLAttributes: { style: 'border-collapse:collapse' },
     }),
@@ -48,10 +71,18 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     TableCell.extend({ content: 'paragraph' }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    ResizableImage.configure({ allowBase64: true, inline: true }),
+    ResizableImage.configure({
+      allowBase64: true,
+      inline: true,
+      artifactId: getArtifactId ?? (() => null),
+    }),
     OpaqueBlock,
+    PendingUpload,
+    MathInline.configure({ onEdit: onEditFormula }),
+    MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
+    pageLinkTitles(getLinkTargets ?? (() => [])),
     ...assistantExtensions(),
     ...pageExtensions(),
   ]

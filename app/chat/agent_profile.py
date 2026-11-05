@@ -211,7 +211,9 @@ a note on stderr); never present a cut list as a total. For "how many",
 calculate only over a result with no cut flag and say you did. If narrowing
 can't get you one, give a count as "at least N" and say a sum or average can't
 be worked out. An attribute keeps one value per key, the latest by document date, so a sum can
-miss other periods, and a `conflicted` value has no single number.
+miss other periods, and a `conflicted` value has no single number. If you have `graph_aggregate`
+(`agnes graph aggregate`), use it for these instead: it gives the exact number over what you can read,
+one value per subject per period. Report its `conflicted` and `unparsed` counts with the number.
 
 The graph is also the fastest way to find WHERE a client's documents live:
 `graph_search` on a person or organization names the folder its documents sit

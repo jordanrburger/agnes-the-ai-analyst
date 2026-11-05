@@ -1,0 +1,553 @@
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import math
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from app.instance_config import get_value
+from src.graph_read_bounds import read_timeout_hint
+from src.sharepoint_access.scope import ReadScope, Sql, gated_edges_select, merge_params
+from src.source_anchors import without_source_node_keys
+
+METRICS = ("count", "sum", "avg", "median", "min", "max")
+RANGE_OPS = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+FILTER_OPS = ("eq", *RANGE_OPS)
+EDGE_SIDES = ("src", "dst", "edge")
+MAX_FILTERS = 5
+MAX_PAGE = 1000
+DEFAULT_PAGE = 50
+MAX_CONCURRENT_DEFAULT = 4
+MAX_CONCURRENT_CEILING = 15
+SCOPE_NOTE = (
+    "Exact over what this caller can read, not the company's true number: evidence this caller can't read isn't in "
+    "the answer, and nothing here says whether any exists."
+)
+PLAIN_NUMBER = "^[+-]?[0-9]{1,30}([.][0-9]{1,30})?$"
+_COUNTED, _CONFLICTED, _UNPARSED, _NO_VALUE, _FILTERED = range(5)
+
+
+class AggregateBusy(RuntimeError):
+    reason = "graph_aggregate_busy"
+
+
+class AggregateUnavailable(RuntimeError):
+    reason = "graph_aggregate_unavailable"
+
+
+@dataclass(frozen=True)
+class Period:
+    attribute: str
+    value: str
+
+
+@dataclass(frozen=True)
+class AttributeRef:
+    name: str
+    on: str = "node"
+    period: Period | None = None
+
+
+@dataclass(frozen=True)
+class RangeFilter:
+    attribute: AttributeRef
+    op: str
+    value: Any
+
+
+@dataclass(frozen=True)
+class GroupBy:
+    attribute: AttributeRef | None = None
+    node: str | None = None
+
+
+@dataclass(frozen=True)
+class AggregateSpec:
+    metric: str
+    node_type: str | None = None
+    edge_type: str | None = None
+    src_type: str | None = None
+    dst_type: str | None = None
+    src_id: str | None = None
+    dst_id: str | None = None
+    of: str = "node"
+    attribute: str | None = None
+    divided_by: str | None = None
+    period: Period | None = None
+    filters: tuple[RangeFilter, ...] = ()
+    group_by: GroupBy | None = None
+    limit: int = DEFAULT_PAGE
+    rows_after: str | None = None
+    groups_after: str | None = None
+
+
+def validate(spec: AggregateSpec) -> None:
+    if spec.metric not in METRICS:
+        raise ValueError(f"metric must be one of {', '.join(METRICS)}")
+    if bool(spec.node_type) == bool(spec.edge_type):
+        raise ValueError("name exactly one of `type` (a node type) or `edge_type` (one hop)")
+    sides = ("node",) if spec.node_type else EDGE_SIDES
+    if spec.of not in sides:
+        raise ValueError(f"`of` must be one of {', '.join(sides)} for this read")
+    if spec.metric == "count" and spec.attribute:
+        raise ValueError("`count` counts subjects and takes no `attribute`; use a filter to narrow them")
+    if spec.metric != "count" and not spec.attribute:
+        raise ValueError(f"`{spec.metric}` needs an `attribute`")
+    if spec.divided_by and (not spec.attribute or spec.metric == "count"):
+        raise ValueError("`divided_by` needs an `attribute` and a metric other than `count`")
+    if spec.period is not None and not spec.attribute:
+        raise ValueError("`period` applies to `attribute`; a filter or group-by names its own")
+    if len(spec.filters) > MAX_FILTERS:
+        raise ValueError(f"too many filters (max {MAX_FILTERS})")
+    refs = [f.attribute for f in spec.filters]
+    for item in spec.filters:
+        if item.op not in FILTER_OPS:
+            raise ValueError(f"filter op must be one of {', '.join(FILTER_OPS)}")
+        if item.op in RANGE_OPS and (isinstance(item.value, bool) or not isinstance(item.value, (int, float))):
+            raise ValueError("a range filter compares against a plain number")
+    if spec.group_by is not None:
+        if bool(spec.group_by.attribute) == bool(spec.group_by.node):
+            raise ValueError("group by exactly one of an attribute or an endpoint (`src` or `dst`)")
+        if spec.group_by.node and (spec.node_type or spec.group_by.node not in ("src", "dst")):
+            raise ValueError("grouping by an endpoint needs `edge_type` and `src` or `dst`")
+        if spec.group_by.attribute:
+            refs.append(spec.group_by.attribute)
+    for ref in refs:
+        if ref.on not in sides:
+            raise ValueError(f"an attribute's `on` must be one of {', '.join(sides)} for this read")
+    if not 1 <= spec.limit <= MAX_PAGE:
+        raise ValueError(f"limit must be between 1 and {MAX_PAGE}")
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_exact_answers"))
+
+
+def _period(raw: Any) -> Period | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw.get("attribute") or raw.get("value") is None:
+        raise ValueError("a period names an `attribute` and a `value`")
+    return Period(str(raw["attribute"]), str(raw["value"]))
+
+
+def _reference(raw: dict[str, Any], default_on: str) -> AttributeRef:
+    if not raw.get("attribute"):
+        raise ValueError("name an `attribute`")
+    return AttributeRef(str(raw["attribute"]), str(raw.get("on") or default_on), _period(raw.get("period")))
+
+
+def parse_spec(payload: dict[str, Any]) -> AggregateSpec:
+    node_type = payload.get("type")
+    default_on = "node" if node_type else "edge"
+    filters = tuple(
+        RangeFilter(_reference(item, default_on), str(item.get("op") or ""), item.get("value"))
+        for item in payload.get("filters") or ()
+    )
+    raw_group = payload.get("group_by")
+    group_by = None
+    if raw_group is not None:
+        group_by = GroupBy(
+            attribute=_reference(raw_group, default_on) if raw_group.get("attribute") else None,
+            node=raw_group.get("node"),
+        )
+    return AggregateSpec(
+        metric=str(payload.get("metric") or ""),
+        node_type=node_type,
+        edge_type=payload.get("edge_type"),
+        src_type=payload.get("src_type"),
+        dst_type=payload.get("dst_type"),
+        src_id=payload.get("src_id"),
+        dst_id=payload.get("dst_id"),
+        of=str(payload.get("of") or default_on),
+        attribute=payload.get("attribute"),
+        divided_by=payload.get("divided_by"),
+        period=_period(payload.get("period")),
+        filters=filters,
+        group_by=group_by,
+        limit=int(payload.get("limit") or DEFAULT_PAGE),
+        rows_after=payload.get("rows_after"),
+        groups_after=payload.get("groups_after"),
+    )
+
+
+_slots_lock = threading.Lock()
+_slots_used = 0
+
+
+def max_concurrent() -> int:
+    configured = get_value("graph", "aggregate_max_concurrent", default=MAX_CONCURRENT_DEFAULT)
+    if isinstance(configured, bool) or not isinstance(configured, int) or configured < 1:
+        return MAX_CONCURRENT_DEFAULT
+    return min(configured, MAX_CONCURRENT_CEILING)
+
+
+@contextmanager
+def _slot() -> Iterator[None]:
+    global _slots_used
+    allowed = max_concurrent()
+    with _slots_lock:
+        if _slots_used >= allowed:
+            raise AggregateBusy(
+                f"The server is already running {allowed} exact-answer reads, the most it runs at once. "
+                "Nothing was computed. Retry in a few seconds."
+            )
+        _slots_used += 1
+    try:
+        yield
+    finally:
+        with _slots_lock:
+            _slots_used -= 1
+
+
+class _Builder:
+    def __init__(self, scope: ReadScope, spec: AggregateSpec) -> None:
+        self.scope = scope
+        self.spec = spec
+        self.params: dict[str, Any] = {}
+        self.ctes: list[str] = []
+        self.joins: list[str] = []
+        self.conflicted: list[str] = []
+        self.unparsed: list[str] = []
+        self.missing: list[str] = []
+        self.failed: list[str] = []
+        self.count = 0
+
+    def _column(self, on: str) -> str:
+        return {"node": "p.unit", "src": "p.src", "dst": "p.dst", "edge": "p.edge_id", "unit": "p.unit"}[on]
+
+    def _bind(self, value: Any, prefix: str) -> str:
+        name = f"ag_{prefix}{len(self.params)}"
+        self.params[name] = value
+        return name
+
+    def _value_cte(self, ref: AttributeRef) -> str:
+        alias = f"v{self.count}"
+        self.count += 1
+        attr_bind = self._bind(ref.name, "attr")
+        period_clause = ""
+        if ref.period is not None:
+            period_attr = self._bind(ref.period.attribute, "pa")
+            period_value = self._bind(str(ref.period.value), "pv")
+            period_clause = f" AND c.attrs ->> :{period_attr} = :{period_value}"
+        kind = "edge" if ref.on == "edge" else "fact"
+        column = {"node": "unit", "src": "src", "dst": "dst", "edge": "edge_id"}[ref.on]
+        claims = self.scope.attribute_claims(
+            kind=kind,
+            subjects=f"SELECT DISTINCT {column} AS subject_id FROM population",
+            attr_bind=attr_bind,
+            period_clause=period_clause,
+        )
+        self.params.update(claims.params)
+        self.ctes.append(f"{alias}_claims AS MATERIALIZED ({claims})")
+        self.ctes.append(
+            f"""{alias}_parsed AS MATERIALIZED (
+                SELECT subject_id, val,
+                       CASE
+                         WHEN jsonb_typeof(val) = 'number' THEN (val #>> ARRAY[]::text[])::numeric
+                         WHEN jsonb_typeof(val) = 'string' AND (val #>> ARRAY[]::text[]) ~ '{PLAIN_NUMBER}'
+                           THEN (val #>> ARRAY[]::text[])::numeric
+                       END AS num
+                FROM {alias}_claims
+            )"""
+        )
+        self.ctes.append(
+            f"""{alias} AS MATERIALIZED (
+                SELECT subject_id,
+                       COUNT(DISTINCT COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS n,
+                       MIN(COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS canon,
+                       MIN(num) AS num
+                FROM {alias}_parsed
+                GROUP BY subject_id
+            )"""
+        )
+        self.joins.append(f"LEFT JOIN {alias} ON {alias}.subject_id = {self._column(ref.on)}")
+        self.conflicted.append(f"{alias}.n > 1")
+        return alias
+
+    def _population(self, edge_gate: Callable[..., Sql]) -> None:
+        spec = self.spec
+        if spec.node_type:
+            self.params["ag_node_type"] = spec.node_type
+            candidates = self.scope.nodes_of_type_candidates("ag_node_type")
+            visible = self.scope.node_visible("x.id")
+            self.params.update(merge_params(candidates, visible))
+            self.ctes.append(f"typed_nodes AS MATERIALIZED ({candidates})")
+            self.ctes.append(f"population AS MATERIALIZED (SELECT x.id AS unit FROM typed_nodes x WHERE {visible})")
+            return
+        gate = edge_gate(
+            self.scope,
+            all_collections=True,
+            materialized=True,
+            pin=self.scope.edges_of_type_candidates(spec.edge_type or "", spec.src_id, spec.dst_id),
+        )
+        selected = gated_edges_select(spec.src_type, spec.dst_type)
+        endpoint = self.scope.node_visible("x.id")
+        self.params.update(merge_params(gate, selected, endpoint))
+        unit = {"edge": "ge.id", "src": "ge.src", "dst": "ge.dst"}[spec.of]
+        self.ctes.append(str(gate).strip())
+        self.ctes.append(f"gated AS MATERIALIZED ({selected})")
+        self.ctes.append("endpoints AS MATERIALIZED (SELECT src AS id FROM gated UNION SELECT dst FROM gated)")
+        self.ctes.append(f"visible_endpoints AS MATERIALIZED (SELECT x.id FROM endpoints x WHERE {endpoint})")
+        self.ctes.append(
+            f"""population AS MATERIALIZED (
+                SELECT {unit} AS unit, ge.id AS edge_id, ge.src, ge.dst
+                FROM gated ge
+                JOIN visible_endpoints vs ON vs.id = ge.src
+                JOIN visible_endpoints vd ON vd.id = ge.dst
+            )"""
+        )
+
+    def _filter(self, item: RangeFilter) -> None:
+        alias = self._value_cte(item.attribute)
+        self.missing.append(f"{alias}.subject_id IS NULL")
+        bind = self._bind(item.value, "fv")
+        if item.op in RANGE_OPS:
+            self.unparsed.append(f"{alias}.num IS NULL")
+            self.failed.append(f"({alias}.n = 1 AND NOT ({alias}.num {RANGE_OPS[item.op]} CAST(:{bind} AS numeric)))")
+        elif isinstance(item.value, (int, float)) and not isinstance(item.value, bool):
+            self.failed.append(f"({alias}.n = 1 AND {alias}.num IS DISTINCT FROM CAST(:{bind} AS numeric))")
+        else:
+            self.params[bind] = str(item.value).lower() if isinstance(item.value, bool) else str(item.value)
+            self.failed.append(f"({alias}.n = 1 AND {alias}.canon <> :{bind})")
+
+    def build(self, edge_gate: Callable[..., Sql]) -> sa.TextClause:
+        spec = self.spec
+        self._population(edge_gate)
+        measure = "NULL::numeric"
+        if spec.attribute:
+            on = "node" if spec.node_type else spec.of
+            alias = self._value_cte(AttributeRef(spec.attribute, on, spec.period))
+            self.missing.append(f"{alias}.subject_id IS NULL")
+            self.unparsed.append(f"{alias}.num IS NULL")
+            measure = f"{alias}.num"
+            if spec.divided_by:
+                divisor = self._value_cte(AttributeRef(spec.divided_by, on, spec.period))
+                self.missing.append(f"{divisor}.subject_id IS NULL")
+                self.unparsed.extend((f"{divisor}.num IS NULL", f"{divisor}.num = 0"))
+                measure = f"{alias}.num / NULLIF({divisor}.num, 0)"
+        for item in spec.filters:
+            self._filter(item)
+        group = "NULL::text"
+        if spec.group_by is not None and spec.group_by.attribute is not None:
+            group = f"{self._value_cte(spec.group_by.attribute)}.canon"
+        elif spec.group_by is not None:
+            group = self._column(spec.group_by.node or "")
+
+        def any_of(clauses: list[str]) -> str:
+            return " OR ".join(clauses) or "FALSE"
+
+        src_dst = (
+            "p.edge_id, p.src, p.dst"
+            if spec.edge_type
+            else "NULL::text AS edge_id, NULL::text AS src, NULL::text AS dst"
+        )
+        self.ctes.append(
+            f"""classified AS MATERIALIZED (
+                SELECT p.unit, {group} AS grp, {measure} AS value, {src_dst},
+                       CASE
+                         WHEN {any_of(self.failed)} THEN {_FILTERED}
+                         WHEN {any_of(self.conflicted)} THEN {_CONFLICTED}
+                         WHEN {any_of(self.missing)} THEN {_NO_VALUE}
+                         WHEN {any_of(self.unparsed)} THEN {_UNPARSED}
+                         ELSE {_COUNTED}
+                       END AS status
+                FROM population p
+                {" ".join(self.joins)}
+            )"""
+        )
+        self.ctes.append(
+            f"""facts AS MATERIALIZED (
+                SELECT unit, grp, MIN(status) AS status, MIN(value) FILTER (WHERE status = {_COUNTED}) AS value,
+                       MIN(edge_id) AS edge_id, MIN(src) AS src, MIN(dst) AS dst
+                FROM classified GROUP BY unit, grp
+            )"""
+        )
+        self.ctes.append(
+            """units AS MATERIALIZED (
+                SELECT unit, MIN(status) AS status, MIN(value) AS value FROM facts GROUP BY unit
+            )"""
+        )
+        metric = _metric_sql(spec.metric)
+        self.params["ag_page"] = spec.limit + 1
+        group_after = _decode_cursor(spec.groups_after) if spec.groups_after else None
+        self.params["ag_groups_paged"] = spec.groups_after is not None
+        self.params["ag_groups_after_set"] = group_after is not None
+        self.params["ag_groups_after"] = group_after or ""
+        unit_after, row_group_after = _decode_cursor(spec.rows_after) if spec.rows_after else (None, None)
+        self.params["ag_rows_after_unit"] = unit_after
+        self.params["ag_rows_after_group_set"] = row_group_after is not None
+        self.params["ag_rows_after_group"] = row_group_after or ""
+        self.ctes.append(
+            f"""group_stats AS (
+                SELECT grp,
+                       COUNT(*) FILTER (WHERE status = {_COUNTED}) AS counted,
+                       COUNT(*) FILTER (WHERE status = {_CONFLICTED}) AS conflicted,
+                       COUNT(*) FILTER (WHERE status = {_UNPARSED}) AS unparsed,
+                       COUNT(*) FILTER (WHERE status = {_NO_VALUE}) AS no_value,
+                       trim_scale(({metric})::numeric)::text AS value
+                FROM facts WHERE status <> {_FILTERED} GROUP BY grp
+            )"""
+        )
+        self.ctes.append(
+            """group_page AS (
+                SELECT * FROM group_stats
+                WHERE NOT CAST(:ag_groups_paged AS boolean)
+                   OR (grp IS NOT NULL, COALESCE(grp, ''))
+                      > (CAST(:ag_groups_after_set AS boolean), CAST(:ag_groups_after AS text))
+                ORDER BY grp IS NOT NULL, COALESCE(grp, '')
+                LIMIT :ag_page
+            )"""
+        )
+        self.ctes.append(
+            f"""row_page AS (
+                SELECT unit, grp, trim_scale(value)::text AS value, edge_id, src, dst
+                FROM facts
+                WHERE status = {_COUNTED}
+                  AND (CAST(:ag_rows_after_unit AS text) IS NULL
+                       OR (unit, grp IS NOT NULL, COALESCE(grp, ''))
+                          > (CAST(:ag_rows_after_unit AS text), CAST(:ag_rows_after_group_set AS boolean),
+                             CAST(:ag_rows_after_group AS text)))
+                ORDER BY unit, grp IS NOT NULL, COALESCE(grp, '')
+                LIMIT :ag_page
+            )"""
+        )
+        names = self.scope.readable_alias_names("rp.unit") if spec.of != "edge" else Sql("NULL::jsonb")
+        self.params.update(names.params)
+        row_json = (
+            f"jsonb_build_object('id', rp.unit, 'group', rp.grp, 'value', rp.value, "
+            f"'src', rp.src, 'dst', rp.dst, 'aliases', {names})"
+        )
+        group_json = (
+            "jsonb_build_object('group', gp.grp, 'value', gp.value, 'counted', gp.counted, "
+            "'conflicted', gp.conflicted, 'unparsed', gp.unparsed, 'no_value', gp.no_value)"
+        )
+        return sa.text(
+            f"""WITH {", ".join(self.ctes)}
+            SELECT
+              (SELECT COUNT(*) FROM units WHERE status = {_COUNTED}) AS counted,
+              (SELECT COUNT(*) FROM units WHERE status = {_CONFLICTED}) AS conflicted,
+              (SELECT COUNT(*) FROM units WHERE status = {_UNPARSED}) AS unparsed,
+              (SELECT COUNT(*) FROM units WHERE status = {_NO_VALUE}) AS no_value,
+              (SELECT trim_scale(({metric})::numeric)::text FROM units) AS value,
+              (SELECT COUNT(*) FROM group_stats) AS group_count,
+              (SELECT COALESCE(jsonb_agg({group_json} ORDER BY gp.grp IS NOT NULL, COALESCE(gp.grp, '')), '[]'::jsonb) FROM group_page gp) AS groups,
+              (SELECT COALESCE(jsonb_agg({row_json} ORDER BY rp.unit, rp.grp IS NOT NULL, COALESCE(rp.grp, '')), '[]'::jsonb) FROM row_page rp) AS rows
+            """
+        )
+
+
+def _metric_sql(metric: str) -> str:
+    counted = f"status = {_COUNTED}"
+    if metric == "count":
+        return f"COUNT(*) FILTER (WHERE {counted})"
+    if metric == "median":
+        ordered = f"array_agg(value ORDER BY value) FILTER (WHERE {counted})"
+        n = f"COUNT(*) FILTER (WHERE {counted})"
+        return f"(({ordered})[(({n} + 1) / 2)::int] + ({ordered})[(({n} + 2) / 2)::int]) / 2"
+    return f"{metric.upper()}(value) FILTER (WHERE {counted})"
+
+
+def _encode_cursor(value: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> Any:
+    try:
+        return json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("that paging cursor isn't valid; use the one from the last answer") from exc
+
+
+def row_cursor(row: dict[str, Any]) -> str:
+    return _encode_cursor([row["id"], row.get("group")])
+
+
+def group_cursor(group: dict[str, Any]) -> str:
+    return _encode_cursor(group.get("group"))
+
+
+def _number(text: str | None) -> int | float | str | None:
+    if text is None:
+        return None
+    value = Decimal(text)
+    if value == value.to_integral_value():
+        return int(value)
+    as_float = float(value)
+    return as_float if math.isfinite(as_float) else text
+
+
+def _clean_row(row: dict[str, Any], *, edge_unit: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": row["id"]}
+    if row.get("value") is not None:
+        out["value"] = _number(row["value"])
+    if row.get("group") is not None:
+        out["group"] = row["group"]
+    if edge_unit:
+        out["src"], out["dst"] = row.get("src"), row.get("dst")
+    elif row.get("aliases") is not None:
+        out["aliases"] = without_source_node_keys(row["aliases"] or [])
+    return out
+
+
+def read(engine: Engine, scope: ReadScope, spec: AggregateSpec, *, edge_gate: Callable[..., Sql]) -> dict[str, Any]:
+    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS
+
+    validate(spec)
+    if scope.sp_enforced:
+        raise AggregateUnavailable(
+            "Exact answers aren't available while the SharePoint read model is `document`; its timing hasn't been "
+            "measured. Use `graph_search` or `graph_edges` for rows."
+        )
+    builder = _Builder(scope, spec)
+    statement = builder.build(edge_gate)
+    with _slot(), read_timeout_hint("aggregate read", "graph_aggregate_timeout"), engine.begin() as conn:
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+        row = conn.execute(statement, builder.params).mappings().one()
+    return _result(spec, row)
+
+
+def _decoded(value: Any) -> list[dict[str, Any]]:
+    return json.loads(value) if isinstance(value, str) else list(value)
+
+
+def _result(spec: AggregateSpec, row: Any) -> dict[str, Any]:
+    edge_unit = spec.of == "edge"
+    raw_rows = _decoded(row["rows"])
+    page, more_rows = raw_rows[: spec.limit], len(raw_rows) > spec.limit
+    rows = [_clean_row(r, edge_unit=edge_unit) for r in page]
+    result: dict[str, Any] = {
+        "metric": spec.metric,
+        "value": _number(row["value"]),
+        "counted": int(row["counted"]),
+        "conflicted": int(row["conflicted"]),
+        "unparsed": int(row["unparsed"]),
+        "no_value": int(row["no_value"]),
+        "exact_over": "caller_readable",
+        "scope_note": SCOPE_NOTE,
+        "rows": rows,
+        "rows_truncated": more_rows,
+        "next_rows_after": row_cursor(rows[-1]) if more_rows and rows else None,
+    }
+    if spec.group_by is not None:
+        raw_groups = _decoded(row["groups"])
+        groups = [{**g, "value": _number(g.get("value"))} for g in raw_groups[: spec.limit]]
+        more_groups = len(raw_groups) > spec.limit
+        result.update(
+            group_count=int(row["group_count"]),
+            groups=groups,
+            groups_truncated=more_groups,
+            next_groups_after=group_cursor(groups[-1]) if more_groups and groups else None,
+        )
+    return result

@@ -184,6 +184,13 @@ class ObjectStore(Protocol):
 
     def last_modified(self, key: str) -> datetime | None: ...
 
+    def iter_range(
+        self, key: str, start: int, end_inclusive: int, chunk_size: int = _READ_CHUNK_BYTES
+    ) -> Iterator[bytes]:
+        """Stream bytes ``start..end_inclusive`` of *key* without reading and
+        discarding the prefix. Raises ``KeyError(key)`` when the object is absent."""
+        ...
+
 
 def _normalize_key(prefix: str, key: str) -> str:
     """Join *prefix* and *key* with exactly one ``/`` between segments,
@@ -374,6 +381,37 @@ class S3ObjectStore:
                 with contextlib.suppress(Exception):
                     close()
 
+    def iter_range(
+        self, key: str, start: int, end_inclusive: int, chunk_size: int = _READ_CHUNK_BYTES
+    ) -> Iterator[bytes]:
+        if start < 0 or end_inclusive < start:
+            raise ValueError("invalid byte range")
+        try:
+            resp = self._client.get_object(
+                Bucket=self.bucket, Key=self._key(key), Range=f"bytes={start}-{end_inclusive}"
+            )
+        except Exception as exc:
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            if _is_unsatisfiable_range(exc):
+                return
+            raise
+        body = resp["Body"]
+        try:
+            iter_chunks = getattr(body, "iter_chunks", None)
+            if callable(iter_chunks):
+                for chunk in iter_chunks(chunk_size):
+                    if chunk:
+                        yield chunk
+            else:
+                while chunk := body.read(chunk_size):
+                    yield bytes(chunk)
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+
     def last_modified(self, key: str) -> datetime | None:
         try:
             response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
@@ -419,6 +457,15 @@ def _no_flexible_checksums_config() -> Config:
         )
     except (TypeError, ValueError):
         return _Config()
+
+
+def _is_unsatisfiable_range(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    error = response.get("Error", {}) or {}
+    status = (response.get("ResponseMetadata", {}) or {}).get("HTTPStatusCode")
+    return str(error.get("Code", "")) == "InvalidRange" or status == 416
 
 
 def _is_not_found(exc: Exception) -> bool:

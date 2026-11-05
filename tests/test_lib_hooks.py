@@ -676,3 +676,34 @@ def test_an_older_session_end_push_is_replaced_by_the_workspace_aware_one(tmp_pa
     settings.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": old}]}]}}))
     install_claude_hooks(tmp_path)
     assert _commands_for(json.loads(settings.read_text()), "SessionEnd") == [SESSION_END_PUSH_HOOK_CMD]
+
+
+def _advertise(tmp_path, monkeypatch, features):
+    from cli.lib.server_features import store_server_features
+
+    config = tmp_path / "agnes"
+    config.mkdir(exist_ok=True)
+    (config / "config.yaml").write_text("server: http://localhost:9\n", encoding="utf-8")
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(config))
+    store_server_features(features)
+
+
+def test_the_content_policy_hook_follows_the_server_capability(tmp_path, monkeypatch):
+    from cli.lib.hooks import CONTENT_POLICY_HOOK_CMD, workspace_has_content_policy_hook
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT
+
+    workspace = tmp_path / "workspace"
+    _advertise(tmp_path, monkeypatch, {"session-gzip"})
+    install_claude_hooks(workspace)
+    off = (workspace / ".claude" / "settings.json").read_text()
+    assert CONTENT_POLICY_HOOK_CMD not in off
+    assert not workspace_has_content_policy_hook(workspace)
+
+    _advertise(tmp_path, monkeypatch, {"session-gzip", TELEMETRY_HONOURS_CONTENT_EXPORT})
+    assert maybe_refresh_claude_hooks(workspace)
+    assert _commands_for(_read_settings(workspace), "SessionStart")[2] == CONTENT_POLICY_HOOK_CMD
+    assert workspace_has_content_policy_hook(workspace)
+
+    _advertise(tmp_path, monkeypatch, {"session-gzip"})
+    assert maybe_refresh_claude_hooks(workspace)
+    assert (workspace / ".claude" / "settings.json").read_text() == off

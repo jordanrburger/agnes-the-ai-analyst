@@ -3279,6 +3279,7 @@ _TOOL_LABELS: dict[str, str] = {
     "graph_search": "Searched the knowledge graph",
     "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
+    "graph_aggregate": "Worked out an exact number",
     "graph_claims": "Read the evidence",
     # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
     # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a

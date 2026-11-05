@@ -529,8 +529,63 @@
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
     if (data.type === "pub-anchors") { applyAnchors(data.anchors || []); }
+    if (data.type === "pub-preselect" && event.source === window.parent && event.origin === ORIGIN) {
+      preselectPassage(data);
+    }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
   });
+
+  function bestTies(hay, needle, prefix, suffix) {
+    var best = -1;
+    var ties = 0;
+    var from = 0;
+    for (;;) {
+      var at = hay.indexOf(needle, from);
+      if (at < 0) { break; }
+      var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
+        overlap(hay.slice(at + needle.length, at + needle.length + CTX), suffix, false);
+      if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      from = at + 1;
+    }
+    return ties;
+  }
+
+  function tiedBest(text, spec) {
+    var raw = bestTies(text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""));
+    if (raw > 0) { return raw > 1; }
+    var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
+    if (!needle) { return false; }
+    return bestTies(collapseFlat(text).text, needle, collapseText(spec.prefix), collapseText(spec.suffix)) > 1;
+  }
+
+  function preselectPassage(data) {
+    var spec = {
+      exact: typeof data.exact === "string" ? data.exact.slice(0, MAX_EXACT) : "",
+      prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : ""
+    };
+    var range = null;
+    if (spec.exact.replace(/\s+/g, "")) {
+      var flat = flatten();
+      var span = locate(flat.text, spec);
+      range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
+      if (range && tiedBest(flat.text, spec)) {
+        post({ type: "pub-preselect-ambiguous" });
+        return;
+      }
+    }
+    var selection = window.getSelection();
+    if (!range || !selection) { post({ type: "pub-preselect-missing" }); return; }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    var holder = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
+    if (holder && holder.scrollIntoView) { holder.scrollIntoView({ block: "center" }); }
+    var quote = readQuote();
+    if (!quote) { post({ type: "pub-preselect-missing" }); return; }
+    quote.requested = true;
+    reported = true;
+    post(quote);
+  }
 
   var revealTimer = null;
   function reveal(tid) {

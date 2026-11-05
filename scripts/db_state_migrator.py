@@ -713,7 +713,7 @@ def copy_pg_to_pg(
             if not source_inspector.has_table(tname):
                 continue
             source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
-            cols = [c.name for c in table.columns if c.name in source_cols]
+            cols = [c.name for c in table.columns if c.name in source_cols and c.computed is None]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)
             default_cols = _not_null_columns_with_default(tname)
