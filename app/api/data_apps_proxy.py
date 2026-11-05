@@ -219,16 +219,15 @@ def _cookie_leaves_app_host(
     explicit_path = False
     for attribute in attributes:
         key, _, value = attribute.partition("=")
-        key = key.strip().lower()
+        key = key.strip(" \t").lower()
         domain = value.strip().lstrip(".").lower()
         if key == "domain" and domain and (app_path is not None or domain != host):
             return True
-        path = value.strip()
+        path = value.strip(" \t")
         if app_path is not None and key == "path":
             if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
                 return True
-            if len(value.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES:
-                explicit_path = path.startswith("/")
+            explicit_path = path.startswith("/") and len(path.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES
     return app_path is not None and not explicit_path and not default_path_in_app
 
 
