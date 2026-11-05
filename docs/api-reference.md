@@ -7869,6 +7869,18 @@ recomputes the whole graph, an operator decision no analyst query needs.
 
 - /api/admin/graph/stats/rebuild
 
+`POST /api/admin/graph/records/reconcile` (admin) runs the Record Route's sweep now and
+returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "updated",
+"unchanged", "deleted", "errors", "below_floor"}], "orphans_deleted": n}`. A kind's `status`
+is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
+`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
+`{"kind": "table"|"metric"|"artifact", "allow_large_delete": false}`; `allow_large_delete`
+needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
+graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
+
+- /api/admin/graph/records/reconcile
+
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for
 aliases written before alias provenance was kept per document. A document

@@ -7567,9 +7567,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact or a table): on every read the source's "
+                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
+            ),
+        },
+        "record_route": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_route", False),
+            "hint": (
+                "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
+                "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
         "library_read_timeout_s": {
@@ -11518,12 +11526,19 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.switches import switch_value
     from src.sharepoint_access import read_model
     from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
     patch = sections.get("graph")
-    turned_on = isinstance(patch, dict) and bool(patch.get("source_anchors"))
-    return [f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}"] if turned_on and read_model.current() == "document" else []
+    if not isinstance(patch, dict):
+        return []
+    warnings: list[str] = []
+    if patch.get("source_anchors") and read_model.current() == "document":
+        warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
+        warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    return warnings
 
 
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
@@ -19460,6 +19475,10 @@ def unregister_table(
             )
 
         cascade = repo.unregister(table_id)
+
+    from src.record_route import forget_source_record
+
+    forget_source_record("table", table_id)
 
     # Drop the canonical parquet for materialized rows. Path layout:
     # `${DATA_DIR}/extracts/<source_type>/data/<name>.parquet` — the

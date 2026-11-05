@@ -1312,6 +1312,15 @@ class LiveDataService:
                     missing.append(table_id)
         return missing
 
+    def dependencies_of(self, manifest: Manifest | None) -> dict[str, list[str]]:
+        tables: list[str] = []
+        metrics: list[str] = []
+        for query in manifest.queries if manifest is not None else ():
+            tables.extend(self._query_table_ids(query))
+            if query.metric is not None:
+                metrics.append(query.metric_id)
+        return {"tables": tables, "metrics": metrics}
+
     def _query_table_ids(self, query: Any) -> list[str]:
         if query.metric is not None or query.certified is not None:
             tables = query.pinned_tables
