@@ -1027,6 +1027,7 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    selection_comment: bool = False,
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
@@ -1126,6 +1127,8 @@ def reader_menu_script_tag(
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if may_comment and selection_comment:
+        attrs += ' data-selection-comment="1"'
     if status:
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
@@ -1909,6 +1912,7 @@ older version may no longer match this text.</p>
 <button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
 <button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
+<p class="rv-live rv-note" id="rv-note" role="status" hidden></p>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
 published.</span>

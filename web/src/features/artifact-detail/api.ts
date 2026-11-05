@@ -179,8 +179,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   detail: (id: string): Promise<ArtifactDetail> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}', path(id))),
-  context: (id: string): Promise<PageContext> =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/page-context', path(id))),
+  context: (id: string, page?: string): Promise<PageContext> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/page-context', {
+        params: { path: { artifact_id: id }, ...(page ? { query: { page } } : {}) },
+      }),
+    ),
   versions: (id: string): Promise<VersionsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/versions', path(id))),
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,

@@ -1889,6 +1889,7 @@ def _menu_tail(
     reading it off ``ctx`` alone would show the head version even on a
     numbered ``/v/{n}`` route.
     """
+    from app.artifacts.knowledge import enabled as knowledge_enabled
     from app.instance_config import artifact_chat_enabled, get_instance_brand_short
 
     pub = ctx.artifact
@@ -1950,12 +1951,18 @@ def _menu_tail(
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
                 from app.artifacts.edit_entry import edit_entry
 
-                entry = edit_entry(request.app, ctx.user, pub, ctx.level) if page is None else None
+                entry = None
+                if page is None:
+                    entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                elif number is not None and page.get("head_version") == number:
+                    entry = edit_entry(request.app, ctx.user, pub, ctx.level, page)
                 if entry is not None and entry.state == "edit":
                     if entry.route == "agnes" and entry.agnes_url:
                         edit_url = origin + entry.agnes_url
-                    else:
+                    elif page is None:
                         edit_url = manage_url + "?edit=1"
+                    else:
+                        edit_url = manage_url + "?" + urlencode({"edit": "1", "page": str(page["id"])})
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
@@ -1978,6 +1985,8 @@ def _menu_tail(
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx) and (page is None or _page_comments_enabled()),
+        selection_comment=knowledge_enabled()
+        and (page is not None or number is None or number == pub.get("head_version")),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),

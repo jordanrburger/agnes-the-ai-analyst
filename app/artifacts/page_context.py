@@ -185,9 +185,9 @@ def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
     }
 
 
-def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, page_id: str | None = None) -> dict:
     from app.api.artifacts import _actor
-    from app.artifacts.edit_entry import edit_entry
+    from app.artifacts.edit_entry import edit_entry, page_edit_entry
     from app.artifacts.reach_summary import reach_summary_for
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
@@ -220,6 +220,9 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     actor = _actor(user, level=level)
     comments = svc.list_comments(actor=actor, artifact_id=pub["id"], all_pages=True)
     entry = edit_entry(request.app, user, pub, level)
+    page_entry = None
+    if page_id is not None and knowledge_spaces_enabled:
+        page_entry = page_edit_entry(request.app, user, pub, level, page_id)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
@@ -241,6 +244,14 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         "edit": None
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
+        "page_edit": None
+        if page_entry is None
+        else {
+            "state": page_entry.state,
+            "route": page_entry.route,
+            "reason": page_entry.reason,
+            "agnes_url": page_entry.agnes_url,
+        },
         "reach": reach,
         "shared_groups": _shared_groups(shared_with),
         "shared_people": people if level in NAMES_PEOPLE_LEVELS else [],

@@ -16777,6 +16777,17 @@
             "title": "Owner Label",
             "type": "string"
           },
+          "page_edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactEditEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The edit entry of the Page named by the page query parameter; null when it cannot be edited."
+          },
           "public_links": {
             "title": "Public Links",
             "type": "boolean"
@@ -174819,6 +174830,23 @@
             "schema": {
               "title": "Artifact Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
             }
           },
           {

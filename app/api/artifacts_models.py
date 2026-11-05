@@ -1516,6 +1516,10 @@ class ArtifactPageContext(_Out):
         default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
     )
     edit: ArtifactEditEntry | None = None
+    page_edit: ArtifactEditEntry | None = Field(
+        default=None,
+        description="The edit entry of the Page named by the page query parameter; null when it cannot be edited.",
+    )
     reach: ArtifactReach
     chat_switch: bool = False
     remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")

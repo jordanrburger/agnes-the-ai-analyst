@@ -427,7 +427,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
-    mutationFn: () => client.openEditor(artifactId),
+    mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
@@ -435,13 +435,21 @@ export function useArtifactDetailPage(
   })
 
   const context = page.data?.context
+  const editedPage = search.edit ? search.page : undefined
+  const pageEntry = useQuery({
+    queryKey: [...KEYS.detail(artifactId), 'page-edit', editedPage],
+    enabled: Boolean(editedPage),
+    retry: false,
+    queryFn: () => client.context(artifactId, editedPage),
+  })
   useEffect(() => {
     if (!search.edit || !context) return
+    if (editedPage && pageEntry.isPending) return
     void navigate({ to: '.', search: (prev) => ({ ...prev, edit: undefined }), replace: true })
-    const entry = context.edit
+    const entry = editedPage ? pageEntry.data?.page_edit : context.edit
     if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
       window.location.assign(entry.agnes_url)
-    else if (entry?.state === 'edit') editor.mutate()
+    else if (entry?.state === 'edit') editor.mutate(editedPage)
     else
       toast(
         context.settings_redesign_enabled
@@ -449,7 +457,7 @@ export function useArtifactDetailPage(
           : 'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
         'warning',
       )
-  }, [search.edit, context, navigate, editor])
+  }, [search.edit, context, navigate, editor, editedPage, pageEntry.isPending, pageEntry.data])
 
   const openConfirm = (kind: ConfirmKind) => {
     setProblem(undefined)
@@ -578,7 +586,11 @@ export function useArtifactDetailPage(
               </AppLink>
             </Button>
           ) : (
-            <Button variant="secondary" disabled={editor.isPending} onClick={() => editor.mutate()}>
+            <Button
+              variant="secondary"
+              disabled={editor.isPending}
+              onClick={() => editor.mutate(undefined)}
+            >
               {editor.isPending ? 'Opening…' : 'Edit'}
             </Button>
           )

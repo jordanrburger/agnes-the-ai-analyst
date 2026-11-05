@@ -42,6 +42,17 @@ def edit_chat_path(title: object, artifact_id: str, page: dict | None = None) ->
     return "/chat?q=" + quote(prompt, safe="")
 
 
+def page_edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page_id: str) -> EditEntry | None:
+    from src.repositories import artifact_pages_repo
+
+    if not at_least(level, "manage"):
+        return None
+    page = artifact_pages_repo().get(artifact["id"], page_id)
+    if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
+        return None
+    return edit_entry(app, user, artifact, level, page)
+
+
 def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dict | None = None) -> EditEntry | None:
     from app.api.chat import user_may_start_chat
     from app.instance_config import artifact_chat_enabled
