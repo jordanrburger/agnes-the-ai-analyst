@@ -91,6 +91,12 @@ Files that a chat only kept in its working area and never saved to
 {{ brand }} copies what it can before letting it go. Save anything you want
 to keep as an output.
 
+Some switches need your administrator to move each conversation's files over
+by hand. Until they have moved a conversation, opening it and sending a
+message tells you it was started before the upgrade and can't continue yet.
+Its history stays readable, and your message is not lost: start a new
+conversation and ask there.
+
 ### Automatic model choice
 
 When your administrator enables automatic model choice, {{ brand }} can use

@@ -56,12 +56,10 @@ each artifact publishes its entities and connections as part of publishing.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
-- **Exact answers (ticket 14): slice 0 is done and slice 1 is being built.** Ticket 16 reported that today's graph tools can't
-  give exact answers about anything common, and the missing piece is the read tool. Jordan ruled on 5 Nov to build slices 0 and 1
-  alongside the record route, and to decide slices 2 and 3 once slice 1 reports. Slice 1's bar is questions 1, 3, 4, 5, 6, 7 and
-  9. Questions 10, 11, 12 and 15 need a second hop, so they join 2, 8, 13, 14 and 16 in the next decision. 10, 11 and 12 are ones
-  customers asked for directly, so two-hop filters deserve a place when that's sized. The frontier query lists ticket 14, but
-  nobody should pick it up unasked.
+- **Exact answers (ticket 14): slices 0 and 1 are done, and a bounded second hop is being built.** Slice 1 answered all 84 runs
+  of its 7 questions exactly and ships off by default. Jordan chose a bounded second hop next, for questions 10, 11, 12 and 15,
+  which customers asked for directly. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
+  unasked.
 - **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
   re-extraction waits for the cheaper-model work.
 - **Ticket 15 is partly ruled** and waits on `<instance>`'s trial, not on a ticket, so the frontier query lists it, but nobody

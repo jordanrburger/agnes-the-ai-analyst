@@ -4,11 +4,20 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slice 0 is done and slice 1 is being built, so don't start anything here unasked.** Jordan ruled on 5 Nov to build slices 0
-and 1 alongside the record route, and to decide slices 2 and 3 once slice 1 reports. #6564 shipped slice 0, and #6568 shipped the
-narrower starting set slice 1 reuses. The frontier query still lists this ticket, but the Company brain coordinator holds the
-build cards. The Knowledge Graph Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This
-map owns the tool build.
+**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+- **Slice 0:** #6564 shipped it.
+- **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
+  set it reuses.
+- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+  `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
+  optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
+  someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
+  different hidden-row cost on two types comes back to him as a new question.
+- **Slice 3:** Jordan hasn't decided it. The recommendation is to time document mode only, and not build on it until ticket 13
+  moves.
+
+The frontier query still lists this ticket, but the Company brain coordinator holds the build cards. The Knowledge Graph
+Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
 
 ## Question
 
@@ -46,7 +55,8 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16, and 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. |
+| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Its plan times the shapes first. |
+| Later | Three hops, unions and negation, for questions 2, 8, 13, 14 and 16. Held until someone asks. | Not sized. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
 **Slice 1 is done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for

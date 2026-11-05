@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
+import { readOnlyCopy } from './errorCopy'
 import {
   emptyTranscript,
   type ChatMessage,
@@ -447,21 +448,26 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it('goes read-only on session_plugins_changed without a second notice from the close', () => {
-    const state = run([
-      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
-      frame({
-        type: 'error',
-        kind: 'session_plugins_changed',
-        client_msg_id: 'm1',
-        persisted: false,
-      }),
-      { type: 'readOnly', text: 'read only' },
-    ])
-    expect(state.readOnly).toBe(true)
-    expect(notices(state)).toHaveLength(1)
-    expect(messages(state)[0]?.status).toBe('failed')
-  })
+  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+    'goes read-only on %s without a second notice from the close',
+    (kind) => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+        frame({
+          type: 'error',
+          kind,
+          client_msg_id: 'm1',
+          persisted: false,
+        }),
+        { type: 'readOnly', text: 'read only' },
+      ])
+      expect(state.readOnly).toBe(true)
+      expect(notices(state)).toEqual([
+        expect.objectContaining({ text: readOnlyCopy(kind), retry: false }),
+      ])
+      expect(messages(state)[0]?.status).toBe('failed')
+    },
+  )
 
   it.each([
     ['half', false],
