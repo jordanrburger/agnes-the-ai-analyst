@@ -1047,6 +1047,43 @@ def test_kill_between_a_charge_and_its_row_charges_it_once_on_resume(tmp_path, m
     assert sum(a["cost_usd"] for a in answers) == pytest.approx(14.0)
 
 
+@pytest.mark.parametrize("torn_type", ["answer", "update"])
+def test_kill_during_a_checkpoint_write_drops_the_torn_row_and_counts_what_was_paid(tmp_path, monkeypatch, torn_type):
+    from scripts.eval.checks import Checkpoint, judge_estimate, settings_from
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack, out = FakeStack(), tmp_path / "out"
+    stack.answer_cost = 0.5
+    paid = {"provider": "anthropic", "max_usd": 100.0, "judge": lambda **_: True, "out": out}
+    append = Checkpoint._append
+    seen = {"rows": 0}
+
+    def tear_the_write(self, row):
+        if row.get("type") == torn_type:
+            seen["rows"] += 1
+            if seen["rows"] == 5:
+                whole = json.dumps(row, sort_keys=True, default=str)
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(whole[: len(whole) // 2])
+                raise SystemExit(143)
+        append(self, row)
+
+    monkeypatch.setattr(Checkpoint, "_append", tear_the_write)
+    with pytest.raises(SystemExit):
+        _check(tmp_path, stack, prompt, **paid)
+    monkeypatch.setattr(Checkpoint, "_append", append)
+    assert not (out / "checkpoint.jsonl").read_text().endswith("\n")
+
+    result = _check(tmp_path, stack, prompt, **paid)
+
+    assert sum(stack.asks.values()) == (29 if torn_type == "answer" else 28)
+    judge = judge_estimate(settings_from(load_lock(MINI / "protocol.lock")))
+    assert result.cost_usd == pytest.approx(sum(stack.asks.values()) * 0.5 + 28 * judge, abs=0.001)
+    answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
+    assert len(answers) == 28
+
+
 def test_a_paid_answer_whose_transcript_read_fails_is_kept_and_not_asked_again(tmp_path):
     from scripts.eval import checks
 
