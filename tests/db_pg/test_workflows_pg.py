@@ -223,6 +223,8 @@ def test_trash_pauses_and_a_transfer_bumps_the_epoch_in_the_same_transaction(svc
     other = _save(svc)
     svc.trash(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
     assert workflows_repo().get(saved["artifact_id"])["paused_reason"] == "trashed"
+    listed = {row["artifact_id"] for row in workflows.list_workflows(OWNER_ACTOR)}
+    assert other["artifact_id"] in listed and saved["artifact_id"] not in listed
 
     with pg_engine.begin() as conn:
         workflows_repo().handover_in(conn, other["artifact_id"], OTHER)

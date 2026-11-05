@@ -903,6 +903,20 @@ start when it was switched off. Read on every call, so a save in
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
 
+### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Telemetry inbox limit, in MiB | `session_telemetry.inbox_limit_mib` | `512` (valid 64 to 32768) | `src.session_telemetry.inbox.inbox_limit_bytes()` |
+
+While the batches waiting in the telemetry inbox add up to more than the limit,
+the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
+value outside the range or one that is not a whole number means 512. The
+receiver refreshes it together with its pending-total read (at most every two
+seconds), so a save in `/admin/server-config` applies without a restart.
+
+---
+
 ### Super admin mode: `access.super_admins` and `access.super_admin_enabled`
 
 | Knob | `instance.yaml` path | Default | Read by |

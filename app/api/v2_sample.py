@@ -140,13 +140,6 @@ def _not_synced_detail(table_id: str, *, registry_name: str | None = None) -> st
 
 
 def _sanitize_for_json(obj):
-    """Recursively replace NaN / ±inf floats with None so the response
-    survives JSON serialization. FastAPI's default encoder rejects these
-    (``ValueError: Out of range float values are not JSON compliant``)
-    even though Python's stdlib ``json`` accepts them by default. NaNs
-    show up routinely in DuckDB / BigQuery scans (NULL → NaN through the
-    pandas DataFrame round-trip), so the endpoint must sanitize at the
-    data-prep boundary rather than rely on the serializer."""
     if isinstance(obj, float):
         if math.isnan(obj) or math.isinf(obj):
             return None
@@ -719,12 +712,6 @@ def build_sample(
                     table_name=row["name"],
                     source_sql=f"read_parquet('{escaped_parquet}', union_by_name=true, hive_partitioning=true)",
                 )
-                # Read-path guard (§17): DESCRIBE the policy relation itself —
-                # a masking policy that re-derives a column `*` still emits has
-                # duplicate output names and leaks the plaintext copy (pandas
-                # `.to_dict` below renames the 2nd dup, hiding it under the
-                # expected key). The outer `SELECT * FROM (...)` would dedup
-                # and mask the collision, so DESCRIBE `from_sql` directly.
                 try:
                     _out_cols = [r[0] for r in c.execute(f"DESCRIBE {from_sql}", relation.params).fetchall()]
                     assert_unique_output_columns(_out_cols, relation.table_id)

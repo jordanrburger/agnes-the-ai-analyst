@@ -1275,6 +1275,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
         "session telemetry arriving before they are listed as gone quiet.",
     },
+    "session_telemetry.inbox_limit_mib": {
+        "label": "Telemetry inbox limit (MiB)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How much unprocessed session telemetry (64-32768 MiB, 512 by default) the inbox holds before the "
+        "server asks clients to retry a second later. Raise it when the background worker cannot keep up at peak.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -2637,8 +2645,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "The AI model that picks a responder for each new issue report. "
-        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "help": "The AI model that picks a responder for each new issue report. A model set here wins, "
+        "unless Model routes has a route for issue triage. "
+        "Blank uses Claude Sonnet 5.5 on Anthropic or Vertex, or the default AI model when Sonnet 5.5 isn't "
+        "available there, and the default AI model on any other provider.",
         "control": "model",
     },
     "issue_triage.confidence_threshold": {
