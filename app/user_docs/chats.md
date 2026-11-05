@@ -30,9 +30,11 @@ A few things on the new-chat page are worth knowing:
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
-  starts over. It says what it is about ("Discussing: …"), and if the
-  artifact's Editor wrote suggested questions they appear as chips there
-  while the conversation is empty. Clicking one fills the question into the
+  starts over. It says what it is about ("Discussing: …") and, while it is
+  empty, opens on the message box alone, without the new-chat greeting or the
+  general starter questions. If the artifact's Editor wrote suggested
+  questions they appear right under the message box (in a chat with an agent,
+  under the "Discussing" line). Clicking one fills the question into the
   message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
