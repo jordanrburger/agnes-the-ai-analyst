@@ -359,37 +359,31 @@ def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_ful
 
 
 def test_the_receiver_refuses_once_pending_bytes_pass_the_configured_inbox_limit(
-    monkeypatch, otlp_client, telemetry_token, store_first
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
 ):
     from app import instance_config
-    from src.repositories import otlp_inbox_repo
     from src.session_telemetry import inbox
 
-    real_get_value = instance_config.get_value
+    config = instance_config.load_instance_config()
     monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: 64 if keys == ("session_telemetry", "inbox_limit_mib") else real_get_value(*keys, default=default),
+        instance_config, "_instance_config", {**config, "session_telemetry": {"inbox_limit_mib": 64}}
     )
-    pending = [60 * inbox.MIB]
-
-    class Pending:
-        def __init__(self, repo):
-            self._repo = repo
-
-        def pending_bytes(self):
-            return pending[0]
-
-        def __getattr__(self, name):
-            return getattr(self._repo, name)
-
-    monkeypatch.setattr(inbox, "otlp_inbox_repo", lambda: Pending(otlp_inbox_repo()))
+    with pg_engine.begin() as conn:
+        row_id = conn.execute(
+            sa.text(
+                "insert into otlp_inbox (received_at, signal, user_id, body, size_bytes, next_attempt_at) "
+                "values (now(), 'logs', 'analyst1', :body, :size, now()) returning id"
+            ),
+            {"body": b"x", "size": 60 * inbox.MIB},
+        ).scalar_one()
     signal, body = _logs_body()
     assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
-    pending[0] = 65 * inbox.MIB
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("update otlp_inbox set size_bytes = :size where id = :id"), {"size": 65 * inbox.MIB, "id": row_id})
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
     refused = _post(otlp_client, signal, body, telemetry_token)
     assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
-    assert inbox._limit_bytes == 64 * inbox.MIB
 
 
 def test_an_undecodable_batch_is_answered_200_kept_as_failed_and_tried_again_after_a_deploy(
