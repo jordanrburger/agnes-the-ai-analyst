@@ -27,7 +27,7 @@ fact_subjects:
     existence_visible_to: [user-without-package, analyst-with-package]
     findings_visible_to: [analyst-with-package]
   - id: <opaque subject id>
-    source: {kind: artifact, id: <artifact id>}
+    source: {kind: artifact, id: <artifact id>}  # or {kind: table, id: <table id>, name: <query name>}, or {kind: metric, id: <metric id>}
     visible_to: [analyst-with-package]
 
 personas:

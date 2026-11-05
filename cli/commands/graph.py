@@ -358,6 +358,9 @@ def _edge_table_lines(edges: List[dict]) -> List[str]:
             lines.append(
                 f"    [{c.get('id', '?')}] {doc.get('name', '?')} ({c.get('document_date') or 'undated'}): {quote}{suffix}"
             )
+            record = c.get("source_record")
+            if record:
+                lines.append(f"    {record['kind']} {record['label']}: {record['url'] or record['id']}")
     return lines
 
 
@@ -485,6 +488,9 @@ def facts_claims(
     for c in claims:
         doc = c.get("document") or {}
         lines.append(f"[{c['id']}] {doc.get('name', '?')} ({c.get('document_date') or 'undated'})")
+        record = c.get("source_record")
+        if record:
+            lines.append(f"  {record['kind']} {record['label']}: {record['url'] or record['id']}")
         quote = c.get("quote") or ""
         lines.append(f"  {quote}" if quote else "  (quote withheld)")
         attrs = c.get("attrs")

@@ -2295,6 +2295,12 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     return backfill_missing_embeddings()
 
 
+def _run_graph_record_reconcile(payload: dict) -> dict:
+    from src.record_route import run_reconcile_job
+
+    return run_reconcile_job(payload)
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -3668,6 +3674,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-embed",
             handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="graph-record-reconcile",
+            handler=_run_graph_record_reconcile,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

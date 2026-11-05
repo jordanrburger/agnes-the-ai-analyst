@@ -421,6 +421,7 @@ apiInstanceAdmin -> wkSnowflake "Discovery and extract init on register" "in-pro
 apiInstanceAdmin -> apiJiraConnector "SLA poll and consistency check" "in-process"
 apiInstanceAdmin -> apiSessionPipeline "Runs session processors on the scheduler's call" "in-process"
 apiInstanceAdmin -> wkKnowledgePackaging "Regenerates knowledge digests on the scheduler's call" "in-process"
+apiInstanceAdmin -> wkGraphRecords "Runs the Record Route sweep at an admin's request" "in-process"
 apiInstanceAdmin -> apiLlmObservability "Prices token usage" "in-process"
 apiInstanceAdmin -> analytics "Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role" "DuckDB"
 apiInstanceAdmin -> stateDisk "Server-config overlay, upgrade-freeze marker and queued backend-switch jobs" "File"
