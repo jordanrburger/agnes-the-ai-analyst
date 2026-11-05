@@ -1793,12 +1793,12 @@ def facts_graph_counts(
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
     edges_for_collections`` are one query PER corpus_id; on an instance with
     ~390 collections one of them ran 250-316s and starved the shared
-    Postgres pool (production incident, 2026-09-03). An unrestricted caller
-    therefore reads ``graph_repo().approximate_counts_for_collections`` — one
-    flat, indexed `GROUP BY` over `claims`, capped at a 5s
-    `statement_timeout` (see that method's own docstring for what it does
-    not account for). A caller the read scope restricts gets null counts and
-    ``graph_counts_kind: "unavailable"``: the exact count is the incident.
+    Postgres pool (production incident, 2026-09-03). An admin who reads every
+    collection reads ``graph_repo().approximate_counts_for_collections`` — one
+    flat, indexed `GROUP BY` over `claims`, capped at a 5s `statement_timeout`,
+    also while a Source Record kind refuses, since these are document counts.
+    Any other caller, or all-evidence mode while a kind refuses, gets null
+    counts and ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
