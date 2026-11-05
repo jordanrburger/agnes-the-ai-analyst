@@ -24,6 +24,9 @@ GENERATED = "generated"
 DOCUMENTS_DIR = f"{GENERATED}/documents"
 LOCK_NAME = "protocol.lock"
 VERSION = "outfitters-wide-1"
+ANSWER_TIME_LIMIT_S = 900
+TEST_B_THRESHOLDS = {"yes_gap": 0.15, "no_below": 0.20, "room_check": 0.70, "narrow_guard": 0.10}
+SCORE_ESTIMATE = {"score_input_tokens": 2000, "score_output_tokens": 600}
 ONTOLOGY_SAMPLE_SIZE = 200
 LOCK_FILES = {
     "documents": DOCUMENTS_DIR,
@@ -113,7 +116,13 @@ def _shapes_rows() -> list[dict[str, Any]]:
 
 def _lock_settings() -> dict[str, Any]:
     thresholds = {k: v for k, v in LOCK_SETTINGS["thresholds"].items() if k != "test_bars"}
-    return {**LOCK_SETTINGS, "version": VERSION, "thresholds": thresholds}
+    return {
+        **LOCK_SETTINGS,
+        "version": VERSION,
+        "answer_time_limit_s": ANSWER_TIME_LIMIT_S,
+        "thresholds": {**thresholds, "test_b": TEST_B_THRESHOLDS},
+        "estimate": {**LOCK_SETTINGS["estimate"], **SCORE_ESTIMATE},
+    }
 
 
 def write_fixture(out: Path, seed: int = SEED) -> Lock:
