@@ -43,7 +43,7 @@ A pinned number is one named query of an [artifact](/documentation/artifacts) th
 - **Pick one** lists every such query you can read; pick one and it becomes a tile.
 - **Ask {{ brand }}** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
 
-Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home. When your admin has turned on guided number adding, Home keeps **Your numbers** with its **Add a number** button in view before your first number instead, and **Start here** doesn't repeat it.
+With guided number adding turned on, both ways to ask open the list with a field where you type what you want to follow, such as weekly sales by region; **Ask {{ brand }}** then opens a new chat with the full request already sent, so you see {{ brand }} start on it. Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home. When your admin has turned on guided number adding, Home keeps **Your numbers** with its **Add a number** button in view before your first number instead, and **Start here** doesn't repeat it.
 
 **Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again. The card offers the way out that fits the failure:
 
