@@ -4867,8 +4867,11 @@ un-stamped, logged, and the sweep continues to the next table rather than
 letting one transient error 500 the whole tick and abandon the rest of the
 batch.
 
+Uncovered tables the `semantic-drafter` identity cannot read are never
+drafted or stamped; `unreadable` counts them.
+
 Returns `{"triggered", "applied", "no_apply_call", "timed_out",
-"skipped_cap", "errored", "remaining"}`. No CLI/MCP surface —
+"skipped_cap", "errored", "remaining", "unreadable"}`. No CLI/MCP surface —
 scheduler/admin maintenance trigger, same class as the `/api/admin/run-*`
 jobs below.
 
