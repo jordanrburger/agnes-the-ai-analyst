@@ -2908,15 +2908,6 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
-    "features.chat_user_message_echo": {
-        "label": "Show a question in every open tab of a chat",
-        "area": "chat",
-        "group": "Web chat",
-        "tier": "advanced",
-        "help": "Shows a question typed in one browser tab to every other tab attached to the same "
-        "conversation. Off, only the tab that sent it shows it until the conversation is reloaded.",
-        "control": "toggle",
-    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
