@@ -535,7 +535,7 @@ export function useArtifactDetailPage(
           action: atLeast(context.level, 'manage')
             ? { label: 'Review publication and validity', href: '#lifecycle' }
             : artifact.url
-              ? { label: 'Open artifact', href: artifact.url, target: '_blank' }
+              ? { label: 'Open artifact', href: artifact.url, external: true }
               : undefined,
         })
       const urgentNotes = items.length ? <Note items={byUrgency(items)} /> : null
