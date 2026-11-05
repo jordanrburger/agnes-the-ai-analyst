@@ -1006,22 +1006,31 @@ def _shared_artifact(env):
 
 def test_an_editor_gets_reads_until_the_role_is_lowered(env, monkeypatch, pg_engine):
     import src.artifacts.watches as w
-    from app.artifacts.watch_delivery import deliver_digest
+    from app.artifacts.watch_delivery import MANAGER_EVENTS_OFF, MANAGER_ONLY, deliver_digest
+    from src.repositories import artifact_watches_repo
 
     _manager_events(monkeypatch)
     posts = _capture_posts(monkeypatch)
     pub = _shared_artifact(env)
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
-    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", "read"])
+    watch = env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", "read"])
 
     env.notify_changed(pub["id"], "read")
     deliver_digest({"channel_id": ch["id"]})
     assert [c["kinds"] for p in posts for c in p["changes"]] == [["read"]]
 
     env.notify_changed(pub["id"], "read")
+    _manager_events(monkeypatch, on=False)
+    deliver_digest({"channel_id": ch["id"]})
+    assert len(posts) == 1
+    assert artifact_watches_repo().get_watch(watch["id"])["last_error"] == MANAGER_EVENTS_OFF
+
+    _manager_events(monkeypatch)
+    env.notify_changed(pub["id"], "read")
     _set_level(env, pub["id"], "read")
     deliver_digest({"channel_id": ch["id"]})
     assert len(posts) == 1
+    assert artifact_watches_repo().get_watch(watch["id"])["last_error"] == MANAGER_ONLY
     queued = len(_jobs(pg_engine, "artifact-watch-deliver"))
     env.notify_changed(pub["id"], "read")
     assert len(_jobs(pg_engine, "artifact-watch-deliver")) == queued

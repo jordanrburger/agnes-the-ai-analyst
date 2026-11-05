@@ -156,6 +156,11 @@ def dispatch_agent_run(
 
 
 MANAGER_ONLY = "reads and expiry go only to the artifact's owner and Editors"
+MANAGER_EVENTS_OFF = "reads and expiry on watches are turned off on this instance"
+
+
+def _manager_events_skip() -> str:
+    return MANAGER_ONLY if w.manager_events_enabled() else MANAGER_EVENTS_OFF
 
 
 def _subscriber_level(user: dict, artifact: dict) -> str | None:
@@ -221,7 +226,7 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
         kept = [k for k in change["kinds"] if k in allowed]
         if not kept:
             if change.get("watch_id") and any(k in w.MANAGER_WATCH_EVENTS for k in change["kinds"]):
-                repo.record_watch_status(change["watch_id"], "skipped", MANAGER_ONLY)
+                repo.record_watch_status(change["watch_id"], "skipped", _manager_events_skip())
             continue
         change["kinds"] = kept
         head = change.get("head_version") or pub.get("head_version")
@@ -386,7 +391,7 @@ def deliver_expiry(payload: dict) -> None:
     if artifact is None or user is None or user.get("active") is False:
         return
     if "expiry" not in w.allowed_events(w.may_manage(_subscriber_level(user, artifact))):
-        repo.record_watch_status(watch["id"], "skipped", MANAGER_ONLY)
+        repo.record_watch_status(watch["id"], "skipped", _manager_events_skip())
         return
     try:
         _post(channel, payload.get("body") or {})
