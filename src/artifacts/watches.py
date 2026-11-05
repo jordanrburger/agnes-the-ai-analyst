@@ -38,11 +38,8 @@ from src.artifacts.secrets import new_signing_key
 
 log = logging.getLogger(__name__)
 
-#: The change kinds a watch may subscribe to: a new version and a new (or
-#: changed) comment. ``read`` stays an owner-webhook kind
-#: (``src.artifacts.service.WEBHOOK_EVENTS``; a test pins that these are a
-#: subset of it) — who read an artifact is not a reader's business.
-WATCH_EVENTS: tuple[str, ...] = ("version", "comment")
+WATCH_EVENTS: tuple[str, ...] = ("version", "comment", "read", "expiry")
+MANAGER_WATCH_EVENTS: tuple[str, ...] = ("read", "expiry")
 #: A reader cares about the content: new versions, unless they ask for more.
 DEFAULT_WATCH_EVENTS: tuple[str, ...] = ("version",)
 TARGET_KINDS: tuple[str, ...] = ("url", "agent")
@@ -250,15 +247,28 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def check_events(events: Any) -> list[str]:
+def manager_events_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_watch_manager_events"))
+
+
+def allowed_events(manages: bool) -> tuple[str, ...]:
+    if manages and manager_events_enabled():
+        return WATCH_EVENTS
+    return tuple(e for e in WATCH_EVENTS if e not in MANAGER_WATCH_EVENTS)
+
+
+def check_events(events: Any, *, manages: bool = False) -> list[str]:
     """``events`` validated: a non-empty subset of :data:`WATCH_EVENTS`
     (``None`` means the default, new versions)."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
-    if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS for e in events):
+    allowed = allowed_events(manages)
+    if not isinstance(events, list) or not events or any(e not in allowed for e in events):
         raise InvalidContent(
-            f"events must be a non-empty subset of {', '.join(WATCH_EVENTS)}",
-            hint="reads are reported to the owner's webhooks only",
+            f"events must be a non-empty subset of {', '.join(allowed)}",
+            hint="reads and expiry reminders go only to the artifact's owner and Editors",
         )
     return list(dict.fromkeys(events))
 
@@ -433,6 +443,7 @@ def list_channels(user_id: str) -> dict:
         "surfaces": {name: state == "ready" for name, state in status.items()},
         "surface_status": status,
         "max_channels": max_channels_per_user(),
+        "manager_events": manager_events_enabled(),
     }
 
 
@@ -643,6 +654,8 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
     thread: always while comments are visible to everyone; otherwise only
     Editors and the thread's author (``comment_author``)."""
     repo = repo if repo is not None else _repo()
+    if kind in MANAGER_WATCH_EVENTS and not manager_events_enabled():
+        return
     try:
         watches = [
             w
@@ -654,24 +667,12 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
         return
     if kind not in WATCH_EVENTS:
         return
-    if kind == "comment" and not artifact.get("comments_visible", True):
+    if kind in MANAGER_WATCH_EVENTS:
+        watches = managing_watches(watches, artifact)
+    elif kind == "comment" and not artifact.get("comments_visible", True):
         # Hidden comments: an Editor sees every thread, anyone else only the
         # ones they started — a watch never tells a reader more than that.
-        sees: dict[str, bool] = {}
-        kept = []
-        for watch in watches:
-            uid = watch["user_id"]
-            if uid not in sees:
-                try:
-                    sees[uid] = (comment_author is not None and uid == comment_author) or may_manage(
-                        watcher_level(uid, artifact)
-                    )
-                except Exception:
-                    log.exception("watch fan-out: level check failed for user=%s", uid)
-                    sees[uid] = False
-            if sees[uid]:
-                kept.append(watch)
-        watches = kept
+        watches = managing_watches(watches, artifact, also=comment_author)
     ts = datetime.now(UTC).isoformat()
     for watch in watches:
         event_id = prefixed("evt")
@@ -688,6 +689,22 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
             schedule_digest(watch["channel_id"], int(watch.get("digest_minutes") or 0), event_id)
         except Exception:
             log.exception("watch fan-out: could not queue a change for channel=%s", watch.get("channel_id"))
+
+
+def managing_watches(watches: list[dict], artifact: dict, *, also: str | None = None) -> list[dict]:
+    manages: dict[str, bool] = {}
+    kept = []
+    for watch in watches:
+        uid = watch["user_id"]
+        if uid not in manages:
+            try:
+                manages[uid] = (also is not None and uid == also) or may_manage(watcher_level(uid, artifact))
+            except Exception:
+                log.exception("watch fan-out: level check failed for user=%s", uid)
+                manages[uid] = False
+        if manages[uid]:
+            kept.append(watch)
+    return kept
 
 
 def merge_changes(changes: list[dict]) -> list[dict]:

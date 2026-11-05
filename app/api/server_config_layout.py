@@ -4273,6 +4273,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_watch_manager_events": {
+        "label": "Read and Expiry on watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An artifact's owner and Editors can get Read and Expiry events through one of their saved watch "
+        "channels instead of adding a webhook to every artifact. Readers never get them.",
+        "control": "toggle",
+    },
     "features.artifact_space_reader": {
         "label": "Published Spaces",
         "area": "integrations",

@@ -1196,6 +1196,13 @@ be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
 
+When your admin has turned it on, a watch on an artifact you own or edit can
+also tell you about **Read** and **Expiry** through one of your saved channels,
+so you don't paste the same URL into every artifact's webhooks. The watch
+dialog offers the two only on artifacts you can manage. If someone removes
+your Editor role, that watch keeps telling you about new versions and comments
+and stops telling you about reads and expiry.
+
 ### An artifact's details page
 
 Select **Open settings** (or **Open details**, if you cannot edit the
