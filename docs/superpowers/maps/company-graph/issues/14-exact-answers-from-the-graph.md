@@ -56,6 +56,11 @@ slice 1. Checking the harness's truth SQL showed that 10, 11, 12 and 15 can't be
 brain coordinator set the bar at these 7 on 5 Nov. Jordan decides slices 2 and 3 from slice 1's report. Document mode is added
 to that run in slice 3.
 
+**Where that stands (5 Nov).** With 10,038 corrections live, 84 of 84 answers were exact on the 7 questions. One read timed out at
+20 s once, on a first touch of its data, and didn't reproduce in 5 cold attempts, 2 of them replays of the original order. A cold
+cache adds about 6 s to that read. A cold read during a load spike is plausible and not proved. Whether that fails the bar is
+Jordan's call. The numbers are in #6662.
+
 ### The biggest risk: nothing has timed the full gate
 
 Ticket 16's direct SQL timings apply `claim_visible` only, with no anchored claims in the data. Three costs would come on top:
