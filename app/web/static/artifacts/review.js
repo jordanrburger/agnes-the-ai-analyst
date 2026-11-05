@@ -380,6 +380,7 @@
     box.addEventListener("click", function (event) { event.stopPropagation(); });
     box.addEventListener("blur", function () { window.setTimeout(close, 150); });
     box.addEventListener("keydown", function (event) {
+      if (FLOW && event.key === "Enter" && (event.metaKey || event.ctrlKey)) { close(); return; }
       if (!popup || !options.length) { return; }
       if (event.key === "ArrowDown") { selected = (selected + 1) % options.length; paint(); event.preventDefault(); }
       else if (event.key === "ArrowUp") { selected = (selected + options.length - 1) % options.length; paint(); event.preventDefault(); }
