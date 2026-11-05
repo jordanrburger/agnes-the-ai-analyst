@@ -12,11 +12,11 @@
 
 **Enforcement:**
 
-- spa: the route owns the state through its search params (`validateSearch` plus `navigate({ search, replace: true })`). Guard: `web/src/patterns/ux-list-state-in-url.test.ts` fails, in routes and features, a list `search` whose `onChange` writes a `useState` setter, unless the file is a `debt` entry in `web/ux-exemptions.json` whose `count` covers it; the total only goes down.
+- spa: the route owns the state through its search params (`validateSearch` plus `navigate({ search, replace: true })`). Guard: `web/src/patterns/ux-list-state-in-url.test.ts` fails, in routes and features, a list `search` whose `onChange` writes a `useState` setter, and a search control (`ListSearch`, `SearchInput`) or a setter named for a search (`setTerm`, `setQuery`, `setSearch`) fed by `useState`, unless the file is a `debt` entry in `web/ux-exemptions.json` whose `count` covers it, or `not-a-page` (a search inside a picker, dialog, popover or side panel); the total debt only goes down.
 - jinja: review only.
 
 **Known gaps:**
 
-- 34 files with 39 lists are `debt`. Each moves to the URL with one shared hook; promoting `useListState` from `features/improvement` into `web/src/patterns` needs the frontend lead's approval (D47) and comes first.
+- 72 files with 80 lists are `debt`. Each moves to the URL with one shared hook; promoting `useListState` from `features/improvement` into `web/src/patterns` needs the frontend lead's approval (D47) and comes first.
 - Filters, view tabs and ordering held in component state are not detected yet; only the search term is.
-- A search inside a dialog or panel that the guard reads as a list is exempted by hand with a reason.
+- A search inside a dialog or panel is exempted by hand as `not-a-page`. The guard counts findings per file, so a new search that replaces an old one in a listed file keeps the count and passes.

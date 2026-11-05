@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-state-in-url'
-const DEBT_CEILING = 39
+const DEBT_CEILING = 80
 
 interface Exemption {
   kind: string
@@ -29,10 +29,12 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
+const SEARCH_CONTROL = /^(ListSearch|SearchInput)$/
+const SEARCH_SETTER = /^set\w*(Term|Search|Query)$/
+
 export function searchInComponentState(source: string): Finding[] {
   const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const setters = new Set<string>()
-  const found: Finding[] = []
   const collect = (node: ts.Node): void => {
     if (
       ts.isVariableDeclaration(node) &&
@@ -47,9 +49,15 @@ export function searchInComponentState(source: string): Finding[] {
     ts.forEachChild(node, collect)
   }
   collect(sf)
-  const feeds = (node: ts.Node): boolean => {
-    if (ts.isIdentifier(node) && setters.has(node.text)) return true
-    return ts.forEachChild(node, feeds) ?? false
+  const fed = (node: ts.Node | undefined): string | undefined => {
+    if (!node) return undefined
+    if (ts.isIdentifier(node) && setters.has(node.text)) return node.text
+    return ts.forEachChild(node, fed)
+  }
+  const reported = new Map<string, number>()
+  const report = (setter: string | undefined, node: ts.Node) => {
+    if (!setter || reported.has(setter)) return
+    reported.set(setter, sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
   }
   const visit = (node: ts.Node): void => {
     const search =
@@ -63,16 +71,43 @@ export function searchInComponentState(source: string): Finding[] {
           : undefined
     if (search && ts.isObjectLiteralExpression(search)) {
       const onChange = search.properties.find((p) => p.name?.getText(sf) === 'onChange')
-      if (onChange && feeds(onChange))
-        found.push({
-          what: 'a list search kept in component state',
-          line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
-        })
+      report(fed(onChange), node)
+    }
+    const head = ts.isJsxSelfClosingElement(node)
+      ? node
+      : ts.isJsxElement(node)
+        ? node.openingElement
+        : undefined
+    if (head && SEARCH_CONTROL.test(head.tagName.getText(sf)))
+      for (const attr of head.attributes.properties)
+        if (
+          ts.isJsxAttribute(attr) &&
+          ['onChange', 'onValueChange'].includes(attr.name.getText(sf))
+        )
+          report(fed(attr), node)
+    const handed =
+      ts.isShorthandPropertyAssignment(node) ||
+      (ts.isPropertyAssignment(node) && ts.isIdentifier(node.initializer)) ||
+      (ts.isJsxAttribute(node) &&
+        node.initializer &&
+        ts.isJsxExpression(node.initializer) &&
+        node.initializer.expression &&
+        ts.isIdentifier(node.initializer.expression))
+    if (handed) {
+      const name = ts.isShorthandPropertyAssignment(node)
+        ? node.name.text
+        : ts.isPropertyAssignment(node)
+          ? node.initializer.getText(sf)
+          : (node as ts.JsxAttribute).initializer!.getText(sf).replace(/[{}]/g, '')
+      if (setters.has(name) && SEARCH_SETTER.test(name)) report(name, node)
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return found
+  return [...reported.values()].map((line) => ({
+    what: 'a list search kept in component state',
+    line,
+  }))
 }
 
 let scanned: Map<string, Finding[]> | null = null
@@ -83,7 +118,7 @@ function offendingFiles(): Map<string, Finding[]> {
   for (const dir of SCANNED)
     for (const file of sourceFiles(join(SRC, dir))) {
       const source = readFileSync(file, 'utf8')
-      if (!source.includes('useState') || !source.includes('search')) continue
+      if (!source.includes('useState')) continue
       const hits = searchInComponentState(source)
       if (hits.length > 0) found.set(relative(SRC, file).split('\\').join('/'), hits)
     }
@@ -110,6 +145,19 @@ function Other() { const [q, setQ] = useState('') }`
     expect(searchInComponentState(source).map((f) => f.line)).toEqual([3, 5])
   })
 
+  it('flags a search control or a search setter handed to another component', () => {
+    const source = `function Page() {
+  const [term, setTerm] = useState('')
+  const [skillTerm, setSkillTerm] = useState('')
+  const [open, setOpen] = useState(false)
+  return <>
+    <ListSearch count={1} noun={n} value={term} onChange={setTerm} />
+    {sections({ skillTerm, setSkillTerm, setOpen })}
+  </>
+}`
+    expect(searchInComponentState(source).map((f) => f.line)).toEqual([6, 7])
+  })
+
   it('accepts a search written to the URL', () => {
     const source = `function Page() {
   const search = Route.useSearch()
@@ -123,7 +171,7 @@ describe('list-state-in-url: web/src routes and features', () => {
   it('a list search lives in the URL, or the file is debt', () => {
     const listed = exemptions()
     const missing = [...offendingFiles()].flatMap(([file, hits]) =>
-      hits.length <= (listed[file]?.count ?? 0)
+      listed[file]?.kind === 'not-a-page' || hits.length <= (listed[file]?.count ?? 0)
         ? []
         : [
             `${file}: ${hits.map((h) => `${h.what} at line ${h.line}`).join(', ')}. Keep the term in the route's search params (validateSearch + navigate with replace), so reload, Back and a copied link return to the same list — see docs/ux-principles/${PRINCIPLE}.md.`,
@@ -137,6 +185,7 @@ describe('list-state-in-url: web/src routes and features', () => {
     const stale = Object.entries(exemptions()).flatMap(([file, entry]) => {
       const left = offending.get(file)?.length ?? 0
       if (left === 0) return [`${file}: nothing left to exempt — remove its exemption`]
+      if (entry.kind === 'not-a-page') return []
       return left < (entry.count ?? 0)
         ? [`${file}: only ${left} left — lower its count to ${left}`]
         : []
@@ -146,17 +195,20 @@ describe('list-state-in-url: web/src routes and features', () => {
 
   it('every exemption is debt with a count and a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>
-      entry.kind === 'debt' && (entry.count ?? 0) > 0 && entry.reason.trim().length > 10
+      ((entry.kind === 'debt' && (entry.count ?? 0) > 0) || entry.kind === 'not-a-page') &&
+      entry.reason.trim().length > 10
         ? []
         : [
-            `${file}: needs kind "debt", a count above zero and a reason of more than ten characters`,
+            `${file}: needs kind "debt" with a count above zero, or "not-a-page", and a reason of more than ten characters`,
           ],
     )
     expect(bad).toEqual([])
   })
 
   it('only ever lowers the debt ceiling', () => {
-    const debt = Object.values(exemptions()).reduce((sum, e) => sum + (e.count ?? 0), 0)
+    const debt = Object.values(exemptions())
+      .filter((e) => e.kind === 'debt')
+      .reduce((sum, e) => sum + (e.count ?? 0), 0)
     expect(debt).toBeLessThanOrEqual(DEBT_CEILING)
     expect(
       debt,
