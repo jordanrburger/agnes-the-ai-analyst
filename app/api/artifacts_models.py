@@ -152,6 +152,22 @@ class ArtifactOut(ArtifactReaderUrls):
     public_snapshot_allowed: bool | None = None
     created_at: Stamp | None = None
     updated_at: Stamp | None = None
+    original_created_at: Stamp | None = Field(
+        default=None, description="When an imported artifact was first created at its source; absent for one made here."
+    )
+    original_updated_at: Stamp | None = Field(
+        default=None, description="When an imported artifact last changed at its source; absent for one made here."
+    )
+    last_edited_at: Stamp | None = Field(
+        default=None, description="The last real publish after an import; absent until one happens."
+    )
+    effective_created_at: Stamp | None = Field(
+        default=None, description="original_created_at when the import switch is on and it is set, else created_at."
+    )
+    effective_updated_at: Stamp | None = Field(
+        default=None,
+        description="last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+    )
     imported_from: dict[str, Any] | None = Field(
         default=None, description="Where an imported artifact came from; absent for one made here."
     )
@@ -1497,6 +1513,7 @@ class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
+    imported_first: bool = False
     confluence_import_enabled: bool = False
     is_space: bool = False
     has_pages: bool = False

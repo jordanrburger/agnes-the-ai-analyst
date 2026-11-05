@@ -104,7 +104,8 @@ _DECISION_COLUMNS = (
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
-    "cover_key, cover_sha256, created_at, imported_from FROM artifacts WHERE id = :id"
+    "cover_key, cover_sha256, created_at, imported_from, original_created_at, original_updated_at, last_edited_at "
+    "FROM artifacts WHERE id = :id"
 )
 
 
@@ -229,7 +230,8 @@ def snapshot(
                 "pages": _rows(
                     conn,
                     budget,
-                    "SELECT id, title, position, parent_page_id, trashed_at, latest_version, head_version FROM artifact_pages "
+                    "SELECT id, title, position, parent_page_id, trashed_at, latest_version, head_version, "
+                    "original_created_at, original_updated_at, last_edited_at FROM artifact_pages "
                     "WHERE artifact_id = :id AND kind = 'page'"
                     + live_pages
                     + " ORDER BY tree_position NULLS LAST, position, created_at, id",
@@ -753,6 +755,9 @@ def _build_manifest(
                     latest_revision=page.get("latest_version"),
                     aliases=aliases.get(page["id"], []),
                     parent_id=tree_parents.get(page["id"]),
+                    original_created_at=_iso(page.get("original_created_at")),
+                    original_updated_at=_iso(page.get("original_updated_at")),
+                    last_edited_at=_iso(page.get("last_edited_at")),
                 ),
                 row,
                 trashed,
@@ -933,6 +938,11 @@ def _build_manifest(
         )
         for item in snap["related"]
     ]
+    has_dates = any(
+        row.get(key) is not None
+        for row in (art, *snap["pages"])
+        for key in ("original_created_at", "original_updated_at", "last_edited_at")
+    )
     return Manifest(
         scope=scope,
         export_id=export_id,
@@ -942,6 +952,7 @@ def _build_manifest(
             *(["properties"] if any(r.properties for r in revisions) else []),
             *(["assets"] if asset_entries else []),
             *(["page_tree"] if tree_parents else []),
+            *(["original_dates"] if has_dates else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
@@ -963,6 +974,9 @@ def _build_manifest(
             space=space,
             imported_from=ImportedFrom.model_validate(art["imported_from"]) if art.get("imported_from") else None,
             created_at=_iso(art.get("created_at")),
+            original_created_at=_iso(art.get("original_created_at")),
+            original_updated_at=_iso(art.get("original_updated_at")),
+            last_edited_at=_iso(art.get("last_edited_at")),
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
         ),

@@ -12990,7 +12990,10 @@ def register_foundation_tools(
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
-        "verifiable_numbers", ...}, ...], "total", "limit", "offset", "view"}``.
+        "verifiable_numbers", "effective_created_at", "effective_updated_at",
+        ...}, ...], "total", "limit", "offset", "view"}``.
+        ``effective_*`` are the dates the list sorts and shows: an imported
+        artifact keeps its source dates until someone publishes here.
         ``verifiable_numbers`` counts the current version's bound queries
         (a report has at least one). ``opens_*`` is
         ``null`` where you may not see the artifact's open counts.

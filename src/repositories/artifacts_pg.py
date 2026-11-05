@@ -31,7 +31,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids
+from src.artifacts import ids, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
@@ -47,7 +47,7 @@ _PUB_COLS = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
-    "imported_from, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, imported_from, created_at, updated_at"
 )
 
 _REFERENCED_KEYS_SQL = (
@@ -141,13 +141,19 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORTS = {
-    "updated": "p.updated_at DESC",
-    "created": "p.created_at DESC",
-    "title": "lower(p.title) ASC",
-    "opens": "opens_total DESC NULLS LAST, p.updated_at DESC",
-    "relevance": "search_rank DESC, p.updated_at DESC",
-}
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+
+
+def _list_sort(sort: str) -> str:
+    updated = original_dates.updated_sql()
+    return {
+        "updated": f"{updated} DESC",
+        "created": f"{original_dates.created_sql()} DESC",
+        "title": "lower(p.title) ASC",
+        "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
+        "relevance": f"search_rank DESC, {updated} DESC",
+    }[sort]
+
 
 #: The caller is an Editor of the row: admin, owner, a ``manage`` group
 #: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
@@ -946,12 +952,45 @@ class ArtifactsPgRepository:
             {"id": artifact_id, "key": key, "sha": sha256},
         )
 
+    def set_import_dates(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        original_created_at: datetime | None,
+        original_updated_at: datetime | None,
+        last_edited_at: datetime | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET original_created_at = :created, original_updated_at = :updated, "
+                "last_edited_at = :edited WHERE id = :id AND import_state = 'importing'"
+            ),
+            {
+                "id": artifact_id,
+                "created": original_created_at,
+                "updated": original_updated_at,
+                "edited": last_edited_at if original_updated_at is not None else None,
+            },
+        )
+
+    def stamp_edited(self, conn: Connection, artifact_id: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET last_edited_at = current_timestamp "
+                "WHERE id = :id AND original_updated_at IS NOT NULL AND import_state IS NULL"
+            ),
+            {"id": artifact_id},
+        )
+
     def finish_import_pages(self, conn: Connection, artifact_id: str, pages: list[dict[str, Any]]) -> None:
         for page in pages:
             conn.execute(
                 sa.text(
                     "UPDATE artifact_pages SET title = :title, position = :position, head_version = :head, "
                     "parent_page_id = :parent, tree_position = :tree_position, "
+                    "original_created_at = :original_created, original_updated_at = :original_updated, "
+                    "last_edited_at = :last_edited, "
                     "trashed_at = :trashed_at, updated_at = current_timestamp "
                     "WHERE id = :page AND artifact_id = :id AND kind = 'page'"
                 ),
@@ -962,6 +1001,9 @@ class ArtifactsPgRepository:
                     "position": page["position"],
                     "parent": page.get("parent_page_id"),
                     "tree_position": page.get("tree_position"),
+                    "original_created": page.get("original_created_at"),
+                    "original_updated": page.get("original_updated_at"),
+                    "last_edited": page.get("last_edited_at") if page.get("original_updated_at") is not None else None,
                     "head": page["head_version"],
                     "trashed_at": page["trashed_at"],
                 },
@@ -1131,7 +1173,7 @@ class ArtifactsPgRepository:
         see, only narrows it, exactly like ``view``/``status``/``tag``.
         Returns ``(rows, total)``.
         """
-        if sort not in _LIST_SORTS:
+        if sort not in _LIST_SORT_KEYS:
             raise ValueError(f"unknown sort: {sort!r}")
         where, params, personal = self._list_view_where(
             user_id,
@@ -1232,13 +1274,14 @@ class ArtifactsPgRepository:
                   FROM artifact_reads r WHERE r.artifact_id = p.id AND (:opens_for_all OR r.named)
               ) rd ON TRUE
              WHERE {where}
-             ORDER BY {_LIST_SORTS[sort]}, p.id
+             ORDER BY {_list_sort(sort)}, p.id
              LIMIT :limit OFFSET :offset
         """
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {**params, "opens_for_all": bool(opens_for_all)}).mappings().all()
         out: list[dict[str, Any]] = []
         total = 0
+        dates_on = original_dates.enabled()
         for r in rows:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
@@ -1256,7 +1299,7 @@ class ArtifactsPgRepository:
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             row.pop("search_rank", None)
-            out.append(row)
+            out.append(original_dates.with_effective(row, dates_on))
         if searching and out:
             snippets = self.search_snippets([r["id"] for r in out], q.strip())  # type: ignore[union-attr]
             for row in out:
@@ -1306,7 +1349,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      p.updated_at DESC, p.id
+                      {original_dates.updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -3854,7 +3897,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )

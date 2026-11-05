@@ -60,7 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import asset_refs, covers, ids, usage_telemetry
+from src.artifacts import asset_refs, covers, ids, original_dates, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -1074,6 +1074,7 @@ class ArtifactsService:
                     inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
+                self.repo.stamp_edited(conn, artifact_id)
                 record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
                 record_outline(conn, artifact_id, home_page_id(artifact_id), number, base_version, revision_outline)
                 asset_refs.record(conn, artifact_id, home_page_id(artifact_id), number, revision_assets)
@@ -4430,6 +4431,7 @@ class ArtifactsService:
         from app.instance_config import artifact_chat_enabled
 
         row = dict(artifact)
+        original_dates.with_effective(row)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)

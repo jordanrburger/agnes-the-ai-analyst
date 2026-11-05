@@ -7021,6 +7021,36 @@ the sibling order when it completes, in the same transaction as the page states.
 `confluence_import` is off, an archive that needs `page_tree` is refused as
 `422 unsupported_content` instead of being imported flat.
 
+**Original dates.** An imported artifact or page keeps the dates it had at its source.
+`artifacts` and `artifact_pages` carry `original_created_at`, `original_updated_at` and
+`last_edited_at`, all null for anything made here. The effective created date is
+`COALESCE(original_created_at, created_at)` and the effective changed date is
+`COALESCE(last_edited_at, original_updated_at, updated_at)`; API rows carry both as
+`effective_created_at` and `effective_updated_at`, next to the unchanged `created_at` and
+`updated_at`. While `confluence_import` is on, the list sorts (updated, created, opens and
+relevance tie-breaks), the lexical search tie-break, the list and detail pages, the CLI and
+the reader use the effective dates; while it is off they use `created_at` and `updated_at`
+and the effective fields equal them. Import itself never counts as an edit: import
+completion writes the originals (the artifact's `original_updated_at` is the newest of the
+archive's artifact and page dates) and leaves `last_edited_at` null. `last_edited_at` is
+stamped only inside the successful finalize transaction of a real publish (a home version or
+a page version, which also stamps the artifact), and only on a row whose
+`original_updated_at` is set, so a metadata change, a replayed publish or a failed one does
+not move an imported artifact, and an artifact that was never imported keeps all three
+columns null and sorts by `updated_at` exactly as before. The stamping stays on whatever the
+switch says. Expression indexes on the artifacts table back the two effective sorts.
+
+**Original dates in archives.** `ArtifactEntry` and `PageEntry` carry `original_created_at`,
+`original_updated_at` and `last_edited_at`, each omitted when null, and the manifest lists
+the required capability `original_dates` only when some entry carries one; the home page
+takes the artifact's dates. `last_edited_at` needs `original_updated_at` on the same entry,
+and a declared capability that does not match the fields present, in either direction, makes
+the archive invalid. The artifact's `created_at` in the manifest stays ignored. Import writes
+the dates when it completes, in the same transaction as the page states. While
+`confluence_import` is off, an archive that needs `original_dates` is refused as
+`422 unsupported_content`. With the switch on, comments of an artifact that has original
+dates lead with the imported author and date and name the local importer second.
+
 `POST /api/artifacts/imports` takes the ZIP made by the export (the request body
 is the archive itself, `application/zip`, streamed to a temp file and capped by
 `artifacts.limits.max_transfer_bytes`) and creates a NEW artifact owned by the

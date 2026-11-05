@@ -12442,6 +12442,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -12452,6 +12468,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -12631,6 +12663,22 @@
             ],
             "title": "Instance Audience"
           },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -12652,6 +12700,38 @@
               }
             ],
             "title": "Next Version"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_user_id": {
             "anyOf": [
@@ -15197,6 +15277,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -15207,6 +15303,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -15412,6 +15524,22 @@
             ],
             "title": "Instance Audience"
           },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -15491,6 +15619,38 @@
               }
             ],
             "title": "Opens Unique"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_email": {
             "anyOf": [
@@ -16144,6 +16304,22 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
           "effective_expiry_reminder_days": {
             "anyOf": [
               {
@@ -16154,6 +16330,22 @@
               }
             ],
             "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
           },
           "expires_at": {
             "anyOf": [
@@ -16297,6 +16489,22 @@
             ],
             "title": "Instance Audience"
           },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -16318,6 +16526,38 @@
               }
             ],
             "title": "Next Version"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
           },
           "owner_user_id": {
             "anyOf": [
@@ -16733,6 +16973,11 @@
               }
             ],
             "description": "The design system the head version was written with; null when it has none."
+          },
+          "imported_first": {
+            "default": false,
+            "title": "Imported First",
+            "type": "boolean"
           },
           "is_owner": {
             "title": "Is Owner",
@@ -80344,6 +80589,30 @@
             ],
             "title": "Canonical Id"
           },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Created At"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Updated At"
+          },
           "head_pinned": {
             "anyOf": [
               {
@@ -80392,6 +80661,18 @@
             ],
             "title": "Kind"
           },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Edited At"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -80402,6 +80683,30 @@
               }
             ],
             "title": "Latest Version"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Updated At"
           },
           "parent_page_id": {
             "anyOf": [

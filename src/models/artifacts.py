@@ -191,6 +191,9 @@ class Artifact(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
+    original_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    original_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_from: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     import_state: Mapped[str | None] = mapped_column(String, nullable=True)
     import_digest: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -210,6 +213,13 @@ class Artifact(Base):
         ),
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
+        Index(
+            "ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")
+        ),
+        CheckConstraint(
+            "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifacts_last_edited_original"
+        ),
         Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
         CheckConstraint(
             "import_state IS NULL OR import_state IN ('importing', 'failed')", name="ck_artifacts_import_state"
@@ -1361,6 +1371,9 @@ class ArtifactPage(Base):
             "AND parent_page_id <> 'ap_' || md5('home:' || artifact_id))",
             name="ck_artifact_pages_tree_parent",
         ),
+        CheckConstraint(
+            "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifact_pages_last_edited_original"
+        ),
         CheckConstraint("kind IN ('home', 'page')", name="ck_artifact_pages_kind"),
         CheckConstraint(
             "(kind = 'home') = (id = 'ap_' || md5('home:' || artifact_id))", name="ck_artifact_pages_home_id"
@@ -1377,6 +1390,9 @@ class ArtifactPage(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     parent_page_id: Mapped[str | None] = mapped_column(Text)
     tree_position: Mapped[int | None] = mapped_column(Integer)
+    original_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    original_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     head_version: Mapped[int | None] = mapped_column(Integer)
     latest_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

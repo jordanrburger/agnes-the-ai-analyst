@@ -41,7 +41,7 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates"})
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
     "image/png": "png",
@@ -238,6 +238,17 @@ class RevisionEntry(_Model):
     files: RevisionFiles
 
 
+DATE_FIELDS = ("original_created_at", "original_updated_at", "last_edited_at")
+
+
+def _drop_none(data: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(data, dict):
+        for key in keys:
+            if data.get(key) is None:
+                data.pop(key, None)
+    return data
+
+
 class PageEntry(_Model):
     id: str
     title: str
@@ -250,13 +261,13 @@ class PageEntry(_Model):
     projection: FileRef | None = None
     aliases: list[str] = Field(default_factory=list, max_length=MAX_PAGE_ALIASES)
     parent_id: str | None = Field(default=None, max_length=100)
+    original_created_at: AwareDatetime | None = None
+    original_updated_at: AwareDatetime | None = None
+    last_edited_at: AwareDatetime | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_empty_parent(self, handler: Any) -> Any:
-        data = handler(self)
-        if isinstance(data, dict) and data.get("parent_id") is None:
-            data.pop("parent_id", None)
-        return data
+    def _omit_empty_optionals(self, handler: Any) -> Any:
+        return _drop_none(handler(self), ("parent_id", *DATE_FIELDS))
 
 
 class RevisionTarget(_Model):
@@ -360,6 +371,13 @@ class ArtifactEntry(_Model):
     cover: FileRef | None = None
     cover_sha256: str | None = None
     imported_from: ImportedFrom | None = None
+    original_created_at: AwareDatetime | None = None
+    original_updated_at: AwareDatetime | None = None
+    last_edited_at: AwareDatetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_dates(self, handler: Any) -> Any:
+        return _drop_none(handler(self), DATE_FIELDS)
 
 
 class Manifest(_Model):
@@ -965,6 +983,19 @@ def _check_page_tree(manifest: Manifest, pages: dict[str, PageEntry], numbers: d
         raise _inconsistent(problem)
 
 
+def _check_original_dates(manifest: Manifest) -> None:
+    entries: list[ArtifactEntry | PageEntry] = [manifest.artifact, *manifest.pages]
+    present = any(getattr(e, f) is not None for e in entries for f in DATE_FIELDS)
+    if present != ("original_dates" in manifest.required_capabilities):
+        raise _inconsistent("the archive's original dates do not match its declared original_dates capability")
+    for entry in entries:
+        if entry.last_edited_at is not None and entry.original_updated_at is None:
+            raise _inconsistent("last_edited_at needs original_updated_at")
+    for page in manifest.pages:
+        if page.id == HOME_PAGE_ID and any(getattr(page, f) is not None for f in DATE_FIELDS):
+            raise _inconsistent("the home page takes the artifact's dates")
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
@@ -993,6 +1024,7 @@ def check_consistency(manifest: Manifest) -> None:
             raise _inconsistent(f"revision {revision.page_id}:{revision.number} appears more than once")
         numbers[revision.page_id].add(revision.number)
     _check_page_tree(manifest, pages, numbers)
+    _check_original_dates(manifest)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files
