@@ -53,9 +53,10 @@ Three things follow:
    Remove the 8 unpinned reads on open. What a first-time viewer sees is a design question for Zena.
 2. **Filter with ticket 14's read, not a new one.** Slice 1's request already says "this type, through this edge, to this node":
    `edge_type`, `src_type`, `dst_id`, plus range filters and paged rows, under one visibility gate and a limit on how many run at
-   once. "Projects with this tool" is one hop. A third read would be a third copy of that gate. The Map needs a different answer
-   (nodes and edges to draw, capped, with a clear "showing N of M") and no total, so add a result shape, not a read. This has to
-   wait until slice 1 merges.
+   once. "Projects with this tool" is one hop. A third read would be a third copy of that gate. The Map needs nodes and edges to
+   draw, capped, so add a result shape, not a read. It keeps that read's count, which gives an exact "showing N of M" over what the
+   caller can read. The type map's totals can't supply M for a filter, and the Map doesn't need sums or averages. This has to wait
+   until slice 1 merges.
 3. **Start with a structured filter, not free text.** Type, relationship and node, each offered from what the caller can see, with no
    LLM call. Free text needs a model to turn words into that request, which adds a cost per keystroke or query. If Jordan wants free
    text, it comes second, and it should go through the same request so it can't reach anything more.
