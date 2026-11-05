@@ -18,6 +18,7 @@ import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
   channelItems,
+  describeChannel,
   initialChannel,
   NEW_CHANNEL,
   WATCH_CHANNEL_KEYS,
@@ -132,7 +133,7 @@ function WatchForm({
   onSecret,
   onDone,
 }: WatchFormProps) {
-  const ids = { channel: useId(), events: useId() }
+  const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
@@ -152,6 +153,7 @@ function WatchForm({
 
   const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
   const isNew = picked === NEW_CHANNEL
+  const pickedChannel = known.find((c) => c.id === picked)
 
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
@@ -201,7 +203,13 @@ function WatchForm({
               value={picked ?? ''}
               disabled={!channels}
               onValueChange={setChannel}
+              aria-describedby={pickedChannel ? ids.target : undefined}
             />
+            {pickedChannel && (
+              <FormGroup.Help id={ids.target}>
+                <span className="tw:wrap-anywhere">{describeChannel(pickedChannel)}</span>
+              </FormGroup.Help>
+            )}
           </FormGroup>
 
           {isNew && <ChannelFields draft={draft} />}

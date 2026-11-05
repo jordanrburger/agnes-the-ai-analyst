@@ -131,6 +131,16 @@ describe('WatchChannelDialog', () => {
     })
   })
 
+  it('names the default URL channel in the picker and shows its URL beneath it', async () => {
+    const url = `https://script.example.com/macros/s/${'x'.repeat(80)}/exec`
+    mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([{ ...EXISTING, url }], 'ch-1'),
+    })
+    const picker = await screen.findByRole('combobox', { name: 'Where changes go' })
+    await waitFor(() => expect(picker).toHaveTextContent(/^Ops hook \(default\)$/))
+    expect(picker).toHaveAccessibleDescription(`a signed POST to ${url}, hourly`)
+  })
+
   it('reports nothing as watched when the server refuses the watch', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({

@@ -129,7 +129,7 @@ export function channelItems(
   return [
     ...channels.map((c) => ({
       value: c.id,
-      label: `${c.name ?? ''}${c.id === defaultId ? ' (default)' : ''} — ${describeChannel(c)}`,
+      label: `${c.name ?? ''}${c.id === defaultId ? ' (default)' : ''}`,
     })),
     { value: NEW_CHANNEL, label: 'Set up a new one…' },
   ]
