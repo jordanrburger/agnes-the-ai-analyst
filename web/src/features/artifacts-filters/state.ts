@@ -96,10 +96,6 @@ export function originLabel(origin: string): string {
   return ORIGIN_LABELS[origin] ?? origin.charAt(0).toUpperCase() + origin.slice(1)
 }
 
-export function originSlug(label: string): string | undefined {
-  return Object.keys(ORIGIN_LABELS).find((slug) => ORIGIN_LABELS[slug] === label)
-}
-
 export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
@@ -314,8 +310,7 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
   const origins = splitValues(search.origin)
-  const origin = origins.length === 1 ? originSlug(origins[0] ?? '') : undefined
-  if (origin) query.origin = origin
+  if (origins.length === 1 && origins[0]) query.origin = origins[0]
   return query
 }
 

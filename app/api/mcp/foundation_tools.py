@@ -13031,7 +13031,7 @@ def register_foundation_tools(
             params["watching"] = True
         if report:
             params["report"] = True
-        if origin:
+        if origin is not None:
             params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
@@ -13088,7 +13088,7 @@ def register_foundation_tools(
             params["include_trashed"] = False
         if report:
             params["report"] = True
-        if origin:
+        if origin is not None:
             params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)

@@ -161,7 +161,7 @@ class ArtifactOut(ArtifactReaderUrls):
     last_edited_at: Stamp | None = Field(
         default=None, description="The last real publish after an import; absent until one happens."
     )
-    origin: str = Field(default="person", description="Where it came from: person, agent, confluence or notion.")
+    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence or notion.")
     effective_created_at: Stamp | None = Field(
         default=None, description="original_created_at when the import switch is on and it is set, else created_at."
     )

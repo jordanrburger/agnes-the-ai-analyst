@@ -757,7 +757,7 @@ def list_artifacts(
         params["watching"] = True
     if reports:
         params["report"] = True
-    if origin:
+    if origin is not None:
         params["origin"] = origin
     if exclude_trashed:
         params["include_trashed"] = False
@@ -890,7 +890,7 @@ def facets(
         params["watching"] = True
     if reports:
         params["report"] = True
-    if origin:
+    if origin is not None:
         params["origin"] = origin
     resp = api_get(f"{_BASE}/facets", params=params)
     if resp.status_code != 200:

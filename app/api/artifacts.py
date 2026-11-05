@@ -36,6 +36,7 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Literal
 
@@ -90,9 +91,8 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
-from src.artifacts import covers, semantic_search
+from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
-from src.artifacts import page_tree
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -482,11 +482,16 @@ def _list_filters(
     made_by_agents: bool,
     origin: str | None = None,
 ) -> dict:
-    if origin:
+    if origin is not None:
         try:
             page_tree.require_enabled()
         except ArtifactError as exc:
             raise _translate(exc) from exc
+        if not re.fullmatch(ORIGIN_PATTERN, origin):
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_origin", "message": "origin is a lowercase slug such as person or agent"},
+            )
     scope = pub_access.restricted_principal_scope(user)
     sees_every_artifact = pub_access.admin_sees_every_artifact(user)
     if view == "instance" and not sees_every_artifact:
@@ -521,7 +526,7 @@ def _list_filters(
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
         "made_by_agents": made_by_agents,
-        "origin": origin or None,
+        "origin": origin,
     }
     if scope is not None:
         out["principal_ids"], out["principal_agent_id"] = scope
@@ -587,7 +592,7 @@ def list_artifacts(
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
     id: str | None = Query(default=None, max_length=200),
-    origin: str | None = Query(default=None, pattern=ORIGIN_PATTERN),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,
@@ -743,7 +748,7 @@ def list_facets(
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
-    origin: str | None = Query(default=None, pattern=ORIGIN_PATTERN),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,

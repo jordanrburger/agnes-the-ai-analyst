@@ -154,7 +154,6 @@ import {
   isSentToMe,
   listQuery,
   originFacetQuery,
-  originLabel,
   ownerIdsToNames,
   YOU,
   REPORT,
@@ -647,7 +646,7 @@ export function ArtifactsFiltersPage({
         ? {
             ...f,
             counts: Object.fromEntries(
-              (originCounts.data?.origins ?? []).map((o) => [originLabel(o.origin), o.count]),
+              (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
             ),
           }
         : f,

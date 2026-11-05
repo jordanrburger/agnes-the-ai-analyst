@@ -129,7 +129,8 @@ export function rowFacets(
     {
       key: 'origin',
       label: 'Origin',
-      values: (row) => [originLabel(row.origin ?? 'person')],
+      values: (row) => [row.origin ?? 'person'],
+      display: originLabel,
       single: true,
     },
     {
