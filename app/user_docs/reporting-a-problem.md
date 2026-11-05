@@ -32,9 +32,10 @@ support replies, resolves your report, waits for your answer or closes it to
 replies.
 
 A report marked **Waiting for your reply** needs an answer from you. The
-support team, your admins or the team that answers it can mark it, and you
-and everyone added to the report get a notification with the same words. When
-the team or an admin asked, a reply from any of you sets it back to Open.
+support team can mark it, and so, if your admin has turned this on, can your
+admins or the team that answers it. You and everyone added to the report get a
+notification with the same words. When the team or an admin asked, a reply
+from any of you sets it back to Open.
 
 You can't close your own report. If the problem is sorted, reply and say so.
 
@@ -53,8 +54,8 @@ ticket.
 
 ## Duplicates
 
-If your report is about the same problem as another one, the team that
-answers it or an admin can mark it a duplicate. Your report is then Resolved, shows
+If your admin has turned on duplicates, the team that answers your report or
+an admin can mark it a duplicate of another one about the same problem. Your report is then Resolved, shows
 **Replies closed** and a note naming the original, and **Open #N** opens the
 original. You are added to the original, so it is also under **Shared with
 me**, and you get a "You were added to this report" notification. If you could

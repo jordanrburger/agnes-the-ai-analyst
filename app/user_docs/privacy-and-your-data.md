@@ -326,8 +326,13 @@ off. How to file one is in
 Your admins, the team that answers the report and the people added to it see
 all of it. If it goes to a support team, they get it too, with your email
 address. If your admins post new reports to a chat channel, everyone in it
-sees the title, the start of your text and your email address; on Google Chat
-they can also open the screenshot without signing in for 30 days.
+sees the title, the start of your text, your email address, the page, your
+version and the chat it came from; on Google Chat they can also open the
+screenshot without signing in for 30 days.
+
+If your instance uses your organization's own reporting form instead, a report
+goes to that form's service, with your name and email address, the same
+details and a screenshot of the page.
 
 ## What the people who run the instance can see
 

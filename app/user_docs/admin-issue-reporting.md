@@ -60,7 +60,8 @@ triage and team queues on (see [Decisions](#decisions)).
 
 Issue triage shows how many open reports each team holds and how long the
 oldest has waited, the reports still waiting for triage, and how often triage
-was unsure or failed over the last 7 days. Its **Responder history** shows,
+was unsure or failed over the last 7 days, or since the rubric was last
+saved. Its **Responder history** shows,
 for a period you pick, what each team and the support team received, passed
 on, declined or had withdrawn, and resolved, and each move with who made it
 and when.
@@ -78,9 +79,11 @@ resolve it.
 
 The **External tracker** panel on the report names the ticket. If sending the
 report kept failing, it says **Never filed** instead: {{ brand }} stopped
-trying. **Clear external link**, with a reason, releases the report from the
-support team. An open report is then sent again; a resolved one stays
-resolved. From the command line:
+trying. **Clear external link**, with a reason, clears the link to the
+ticket, for a ticket that is wrong or gone. An open report is then sent to
+the support team again, and a resolved one stays resolved; if the support
+team still has the ticket, it links back on their next update. From the
+command line:
 `agnes admin issue unlink 42 --reason "<why>"`.
 
 ## Decisions
@@ -124,9 +127,9 @@ super admin mode is on.
 
 ## Duplicates and participants
 
-A report can be marked a duplicate only of an open report that is not itself
-a duplicate, and only by someone who may add people to that original: its
-reporter, its team or an admin. A report with duplicates of its own can't be
+An admin or the team holding a report can mark it a duplicate of an open
+report that is not itself a duplicate, if they may also add people to that
+original: as its reporter, its team or an admin. A report with duplicates of its own can't be
 marked one.
 
 A report filed from a page that needs a right, such as a conversation
@@ -189,7 +192,8 @@ whole previous one each time, and is set only from the command line.
 
 Two settings next to the switches tune triage:
 
-- **Issue triage model** (`issue_triage.model`): a model set here wins. Left
+- **Issue triage model** (`issue_triage.model`): a model set here wins,
+  unless **Model routes** has a route for issue triage. Left
   blank, triage uses Claude Sonnet 5.5 when your instance's AI provider is
   Anthropic or Vertex, or your instance's default AI model when Sonnet 5.5
   isn't available there; on any other provider, your instance's default AI
