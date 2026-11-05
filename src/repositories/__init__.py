@@ -297,6 +297,11 @@ __all__ = [
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "artifact_pages_repo",
+    "artifact_revision_links_repo",
+    "artifact_assets_repo",
+    "artifact_revision_outlines_repo",
+    "artifact_media_conversions_repo",
+    "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
     "artifact_spaces_repo",
     "product_events_repo",
@@ -308,6 +313,7 @@ __all__ = [
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
     "artifact_data_repo",
     "artifact_reads_repo",
+    "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "data_app_user_tags_repo",
@@ -1178,6 +1184,19 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_agent_content_grants_pg", "ArtifactAgentContentGrantsPgRepository")
     },
     "artifact_pages": {PG: ("src.repositories.artifact_pages_pg", "ArtifactPagesPgRepository")},
+    "artifact_revision_links": {
+        PG: ("src.repositories.artifact_revision_links_pg", "ArtifactRevisionLinksPgRepository")
+    },
+    "artifact_assets": {PG: ("src.repositories.artifact_assets_pg", "ArtifactAssetsPgRepository")},
+    "artifact_revision_outlines": {
+        PG: ("src.repositories.artifact_revision_outlines_pg", "ArtifactRevisionOutlinesPgRepository")
+    },
+    "artifact_media_conversions": {
+        PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
+    },
+    "artifact_search_sections": {
+        PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
+    },
     "artifact_spaces": {PG: ("src.repositories.artifact_spaces_pg", "ArtifactSpacesPgRepository")},
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
@@ -1220,6 +1239,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_reads": {
         PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_visits": {
+        PG: ("src.repositories.artifact_visits_pg", "ArtifactVisitsPgRepository"),
     },
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
@@ -2352,6 +2374,11 @@ def artifact_reads_repo() -> Any:
     return _build("artifact_reads")
 
 
+def artifact_visits_repo() -> Any:
+    """Measured public-link document loads (PG-only)."""
+    return _build("artifact_visits")
+
+
 def artifact_webhooks_repo() -> Any:
     """Per-artifact change webhooks (PG-only)."""
     return _build("artifact_webhooks")
@@ -2696,6 +2723,26 @@ def voice_dtmf_failures_repo() -> Any:
 
 def artifact_pages_repo() -> Any:
     return _build("artifact_pages")
+
+
+def artifact_revision_links_repo() -> Any:
+    return _build("artifact_revision_links")
+
+
+def artifact_assets_repo() -> Any:
+    return _build("artifact_assets")
+
+
+def artifact_revision_outlines_repo() -> Any:
+    return _build("artifact_revision_outlines")
+
+
+def artifact_media_conversions_repo() -> Any:
+    return _build("artifact_media_conversions")
+
+
+def artifact_search_sections_repo() -> Any:
+    return _build("artifact_search_sections")
 
 
 def artifact_spaces_repo() -> Any:

@@ -22,6 +22,7 @@ export interface WebhooksSectionProps {
   apiClient: ApiClient
   artifact: { id: string; title: string }
   trashed: boolean
+  finalEventsEnabled?: boolean
 }
 
 type Removing = { kind: 'webhook'; row: Webhook } | { kind: 'watch'; row: ArtifactWatch }
@@ -45,7 +46,13 @@ function removeCopy(removing: Removing): { title: string; body: string } {
   }
 }
 
-export function WebhooksSection({ client, apiClient, artifact, trashed }: WebhooksSectionProps) {
+export function WebhooksSection({
+  client,
+  apiClient,
+  artifact,
+  trashed,
+  finalEventsEnabled = false,
+}: WebhooksSectionProps) {
   const queryClient = useQueryClient()
   const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
   const [removing, setRemoving] = useState<Removing | null>(null)
@@ -133,6 +140,7 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
             </span>
           </div>
           <WebhookForm
+            finalEventsEnabled={finalEventsEnabled}
             busy={create.isPending}
             error={create.error ? `Could not create the webhook: ${create.error.message}` : null}
             onTestUrl={(url, header) => client.testWebhookUrl(artifact.id, url, header)}

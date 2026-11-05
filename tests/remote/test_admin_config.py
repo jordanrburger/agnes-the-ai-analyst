@@ -39,6 +39,7 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
+    "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
@@ -62,6 +63,7 @@ EXCLUDED_FROM_SWEEP = {
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
+    "chat_merge_follow_ups": "stops answers mid-turn when a second web message arrives while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
     "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
@@ -163,6 +165,7 @@ SWEEP: dict[str, SweptFlag] = {
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
+    "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -244,6 +247,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
+    "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -302,6 +306,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -327,6 +332,7 @@ SWEEP: dict[str, SweptFlag] = {
     "channel_shared_context": SweptFlag(
         ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
     ),
+    "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (

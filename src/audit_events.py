@@ -391,6 +391,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
     ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
+    "chat.context_cleared": AuditEvent(
+        "chat.context_cleared",
+        "mutation",
+        "A person cleared a conversation's context with /clear: its sandbox started afresh without the earlier messages.",
+    ),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.session_segment_renewed": AuditEvent(
         "chat.session_segment_renewed",
@@ -867,6 +872,15 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "search.api_key.set": AuditEvent(
+        "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
+    ),
+    "search.api_key.clear": AuditEvent(
+        "search.api_key.clear", "mutation", "The API key sent to the search models was cleared from the vault."
+    ),
+    "search.api_key.read": AuditEvent(
+        "search.api_key.read", "read", "Whether the search models' API key is stored was read."
+    ),
     "push.secret.set": AuditEvent(
         "push.secret.set", "mutation", "An APNs signing key for push notifications was set/rotated in the vault."
     ),
@@ -3793,6 +3807,13 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.page.trash": AuditEvent("artifact.page.trash", "mutation", "An artifact page was moved to the bin."),
     "artifact.page.restore": AuditEvent("artifact.page.restore", "mutation", "An artifact page was restored."),
+    "artifact.page.move": AuditEvent("artifact.page.move", "mutation", "An artifact page was moved in the page tree."),
+    "artifact.asset.uploaded": AuditEvent(
+        "artifact.asset.uploaded", "mutation", "An image, video, audio clip or file was stored as an artifact asset."
+    ),
+    "artifact.asset.deleted": AuditEvent(
+        "artifact.asset.deleted", "mutation", "An unused artifact asset was marked for deletion."
+    ),
     "artifact.agent_content.grant": AuditEvent(
         "artifact.agent_content.grant", "mutation", "An artifact owner granted an agent content editing access."
     ),
@@ -3963,6 +3984,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.import_requested": AuditEvent(
+        "artifact.import_requested",
+        "mutation",
+        "A person uploaded an artifact ZIP for import; the row names the new artifact, never any content.",
+    ),
+    "artifact.imported": AuditEvent(
+        "artifact.imported",
+        "mutation",
+        "An artifact import finished and the imported artifact became visible; the row records the export id "
+        "and the counts of versions, pages, comments and decisions, never any content.",
+    ),
     "artifact.exported": AuditEvent(
         "artifact.exported",
         "read",
@@ -3990,6 +4022,9 @@ CATALOG: dict[str, AuditEvent] = {
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(
         "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
+    ),
+    "artifact.visits.read": AuditEvent(
+        "artifact.visits.read", "read", "A manager read an artifact's measured public-link visits."
     ),
     "artifact.webhook.create": AuditEvent(
         "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."

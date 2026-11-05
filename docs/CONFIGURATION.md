@@ -450,6 +450,41 @@ than silently ranking an arbitrary `LIMIT`-sized slice. At or under the cap,
 behavior is unchanged. `0` has no "unlimited" meaning here (unlike the
 retention knobs below) — a non-positive value clamps to `1`.
 
+### Artifact search models
+
+Semantic artifact search (rollout switch `better_search`, see
+[`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
+instance's own network. All keys live in the `search:` section, are editable in
+`/admin/server-config` (Integrations → Artifact search) and are read on every
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
+`.model` empty, search stays word matching. Both URLs must name a host in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
+on save and before every call. The `vector` extension is optional: the
+migration creates it when it can; without it the section vectors are stored as
+arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`.
+
+| Knob | `instance.yaml` path | Default |
+|------|----------------------|---------|
+| Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
+| Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
+| Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
+| Vector length; changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
+| Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
+| Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
+| Results re-ranked | `search.reranker.top_n` | `20` |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
+| Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
+
+The optional API key both servers receive as `Authorization: Bearer` is the
+vault row `search/api_key`, set with `agnes admin search-key set` (or
+`PUT /api/admin/search/api-key`) and read on every call.
+
 ### SQL text size
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -578,6 +613,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `llm_calls` retention (days, `0` = keep forever) | `retention.llm_calls_days` | `0` | `get_llm_calls_retention_days()` |
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
+| Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |

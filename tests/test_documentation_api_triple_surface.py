@@ -561,6 +561,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
@@ -586,6 +587,19 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/move": ("artifact page move", "artifact_page_move"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/links": ("artifact page links", "artifact_page_links"),
+    "/api/artifacts/{artifact_id}/assets": ("artifact asset list", "artifact_asset_list"),
+    "/api/artifacts/{artifact_id}/assets/{sha256}": ("artifact asset show", "artifact_asset_get"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/outline": ("artifact page outline", "artifact_page_outline"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
+        "artifact page convert-media",
+        "artifact_page_convert_media",
+    ),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": (
+        "artifact page section",
+        "artifact_page_section_read",
+    ),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -1928,6 +1942,14 @@ _EXEMPT: dict[str, str] = {
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
     ),
+    "/api/artifacts/imports": (
+        "whole-artifact ZIP upload, reached by `agnes artifact import`; no MCP tool by design: the request "
+        "body is a binary archive an agent cannot hand over as a tool argument"
+    ),
+    "/api/artifacts/imports/{artifact_id}": (
+        "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
+        "no MCP tool by design: it only exists to follow the binary upload above"
+    ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
         "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
@@ -2930,6 +2952,13 @@ _EXEMPT: dict[str, str] = {
         "(presence-only) is the 'operator security-posture diagnostics' standing "
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
+    ),
+    "/api/admin/search/api-key": (
+        "the search embedding and re-ranking models' API key presence/set/clear - write-only "
+        "vault write; CLI-reachable via `agnes admin search-key status|set|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
+        "one (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
@@ -4956,6 +4985,11 @@ _EXEMPT: dict[str, str] = {
         "session and answers the `/chat` URL to open. A companion only ever existed on "
         "the interactive web surface, so a CLI or MCP caller never holds one to copy; "
         "the full chat itself is what `agnes chat` and the MCP session tools already reach"
+    ),
+    "/api/artifacts/{artifact_id}/assets/{sha256}/preview": (
+        "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
+        "published, a browser image request an agent or script has no use for. Their reading path is "
+        "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "

@@ -1,6 +1,7 @@
 import type {
   ApprovalRequestFrame,
   AssistantMessageFrame,
+  ContextClearedFrame,
   QuestionRequestFrame,
   ErrorFrame,
   JsonValue,
@@ -26,6 +27,7 @@ import type {
   ApprovalDecision,
   ChatMessage,
   ChatNotice,
+  ContextCleared,
   DecisionCard,
   QuestionSpec,
   HistoryMessage,
@@ -68,6 +70,7 @@ export type TranscriptAction =
   | { type: 'decisionSending'; requestId: string; sending: boolean; submitted?: 'allow' | 'deny' }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
@@ -96,7 +99,7 @@ const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
 const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
   APPROVAL_DECISIONS.find((d) => d === value)
 
-const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
+const fromStoredPart = (part: StoredPart | FramePart): MessagePart =>
   part.type === 'text'
     ? { type: 'text', text: part.text }
     : {
@@ -119,7 +122,9 @@ const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({
 
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
-  const stored = row.parts?.map(fromStoredPart) ?? []
+  const stored =
+    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
+    []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>
@@ -192,7 +197,20 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
 
+const isClearedRow = (row: HistoryMessage) =>
+  row.role === 'system' && (row.parts ?? []).some((part) => part.type === 'context_cleared')
+
+const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
+
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  if (isClearedRow(row))
+    return [
+      clearedItem({
+        id: row.id,
+        createdAt: row.created_at ?? undefined,
+        clientMsgId: row.client_msg_id ?? undefined,
+      }),
+    ]
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
   const contentIsFallback = (row.parts ?? []).length === 0
@@ -316,6 +334,12 @@ const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
       item.kind === 'message' &&
       item.message.role === 'user' &&
       item.message.clientMsgId === clientMsgId,
+  )
+
+const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter(
+    (i) =>
+      !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
   )
 
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
@@ -617,7 +641,31 @@ const setDelivery = (
 
 const knownMessage = (items: readonly TranscriptItem[], id: string | null | undefined) =>
   !!id &&
-  items.some((i) => i.kind === 'message' && (i.message.persistedId === id || i.message.id === id))
+  items.some((i) =>
+    i.kind === 'cleared'
+      ? i.cleared.id === id
+      : i.kind === 'message' && (i.message.persistedId === id || i.message.id === id),
+  )
+
+const onContextCleared = (state: TranscriptState, frame: ContextClearedFrame): TranscriptState => {
+  const id = frame.message_id ?? frame.id ?? `cleared-${state.items.length}`
+  if (knownMessage(state.items, id)) return state
+  const items = frame.client_msg_id
+    ? mapMessages(
+        state.items,
+        (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
+        () => null,
+      )
+    : [...state.items]
+  return endTurn(state, [
+    ...closeOpenAssistant(items),
+    clearedItem({
+      id,
+      createdAt: frame.created_at ?? undefined,
+      clientMsgId: frame.client_msg_id ?? undefined,
+    }),
+  ])
+}
 
 const answeredTurn = (items: readonly TranscriptItem[], turnId: string | null | undefined) =>
   !!turnId &&
@@ -631,6 +679,24 @@ const answeredTurn = (items: readonly TranscriptItem[], turnId: string | null | 
 
 const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: string) => {
   const kind = frame.kind
+  if (kind === 'context_clear_refused') {
+    const items = frame.client_msg_id
+      ? mapMessages(
+          state.items,
+          (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
+          () => null,
+        )
+      : [...state.items]
+    const refused = [
+      ...items,
+      noticeItem({
+        id: `notice-${frame.id ?? frame.seq ?? now}`,
+        tone: 'info',
+        text: chatErrorCopy(brand, frame.message ?? '', kind),
+      }),
+    ]
+    return frame.reason === 'turn_running' ? { ...state, items: refused } : endTurn(state, refused)
+  }
   if (kind === 'agent_access') {
     const delivered =
       frame.client_msg_id && frame.persisted === false
@@ -844,6 +910,8 @@ const onFrame = (
         ],
       }
     }
+    case 'turn_merged':
+      return { ...state, activity: null, items: dropOpenAssistant(state.items) }
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
@@ -864,12 +932,15 @@ const onFrame = (
       )
     case 'error':
       return onError(state, frame, now, brand)
+    case 'context_cleared':
+      return onContextCleared(state, frame)
     case 'user_message_ack':
       return {
         ...state,
         items: setDelivery(state.items, frame.client_msg_id, undefined, frame.message_id),
       }
     case 'user_message_nack': {
+      if (frame.reason === 'context_clear_refused') return state
       const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
@@ -918,8 +989,14 @@ const onFrame = (
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
 
-const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
-  const known = new Set(loaded.flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])))
+const keepUnsent = (
+  items: readonly TranscriptItem[],
+  loaded: readonly ChatMessage[],
+  cleared: readonly ContextCleared[],
+) => {
+  const known = new Set(
+    [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
@@ -937,8 +1014,13 @@ const keepLiveAnswer = (items: readonly TranscriptItem[], loaded: readonly ChatM
   return persisted ? [] : [item]
 }
 
-const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
+const keepOlder = (
+  items: readonly TranscriptItem[],
+  loaded: readonly ChatMessage[],
+  cleared: readonly ContextCleared[],
+) => {
   const ids = new Set(loaded.flatMap((m) => (m.persistedId ? [m.persistedId] : [])))
+  const clearedIds = new Set(cleared.map((c) => c.id))
   const firstShared = items.findIndex(
     (i) => i.kind === 'message' && !!i.message.persistedId && ids.has(i.message.persistedId),
   )
@@ -949,7 +1031,9 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         .filter((i) =>
           i.kind === 'message'
             ? i.message.persistedId !== undefined
-            : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
+            : i.kind === 'cleared'
+              ? !clearedIds.has(i.cleared.id)
+              : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
         )
 }
 
@@ -1074,13 +1158,14 @@ export const transcriptReducer = (
       const rows = keepKeys(state.items, historyRowItems(action.messages, action.brand))
       const withDecisions = keepDecisionParts(state.items, rows)
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
+      const cleared = withDecisions.flatMap((i) => (i.kind === 'cleared' ? [i.cleared] : []))
       return {
         ...state,
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
-          ...keepOlder(state.items, loaded),
+          ...keepOlder(state.items, loaded, cleared),
           ...carryStoppedNotices(state.items, withDecisions),
-          ...keepUnsent(state.items, loaded),
+          ...keepUnsent(state.items, loaded, cleared),
           ...keepLiveAnswer(state.items, loaded),
           ...keepRestartNotice(state.items),
         ]),
@@ -1097,7 +1182,7 @@ export const transcriptReducer = (
         ...state,
         turnInFlight: true,
         items: [
-          ...closeOpenAssistant(state.items),
+          ...(state.turnInFlight ? state.items : closeOpenAssistant(state.items)),
           messageItem({
             id: `local-${action.clientMsgId}`,
             role: 'user',

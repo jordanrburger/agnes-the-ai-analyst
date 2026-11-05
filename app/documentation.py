@@ -159,6 +159,12 @@ def _gate_agent_conversations() -> bool:
     return bool(switch_value("agent_conversations")) and _gate_agent_profiles()
 
 
+def _gate_chat_clear_command() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_clear_command"))
+
+
 def _gate_agent_topics() -> bool:
     from app.switches import switch_value
 
@@ -311,6 +317,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_artifact_knowledge_spaces() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled()
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -354,6 +366,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
+    "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
@@ -377,6 +390,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
+    "chat_clear_command": _gate_chat_clear_command,
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,

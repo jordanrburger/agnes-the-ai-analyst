@@ -15,20 +15,46 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_serializer,
+)
 
 from src.artifacts.errors import ArtifactError, TooLarge
 
 FORMAT_NAME = "agnes-artifact-export"
 SCHEMA_VERSION = 3
+LEGACY_SCHEMA_VERSION = 2
+_LEGACY_LINK_KINDS = {"collection_member": "space_member", "collection_member_of": "space_member_of"}
 MANIFEST_NAME = ".agnes/manifest.json"
 LEGACY_MANIFEST_NAME = "manifest.json"
 HISTORY_ROOT = ".agnes/history"
 TRASH_ROOT = ".agnes/trash"
 HOME_PAGE_ID = "home"
 README_NAME = "README.md"
+COMMENTS_NAME = "Comments.md"
+DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset()
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates"})
+ASSET_ROOT = "assets"
+ASSET_EXTENSIONS = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "audio/mpeg": "mp3",
+    "audio/ogg": "ogg",
+}
+DEFAULT_MAX_ASSET_BYTES = 209715200
+_ASSET_PATH = re.compile(r"assets/([0-9a-f]{64})\.[a-z0-9]{1,5}")
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 MAX_ENTRIES = 100_000
@@ -44,6 +70,7 @@ EXCLUDED: tuple[str, ...] = (
     "password",
     "webhooks",
     "reads",
+    "visits",
     "follows",
     "watches",
     "events",
@@ -86,6 +113,8 @@ EXCLUDED: tuple[str, ...] = (
 _TEXT_ROLES = ("html", "source", "queries")
 _COVER_PATH = r"cover\.[a-z0-9]{1,5}"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+ALIAS_FORMAT = re.compile(r"ap_[0-9a-f]{32}")
+MAX_PAGE_ALIASES = 256
 _ALLOWED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -183,7 +212,18 @@ class RevisionEntry(_Model):
     summary: str | None = None
     keywords: list[str] | None = None
     summary_source: str | None = None
-    properties: dict[str, Any] = Field(default_factory=dict, max_length=0)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("properties")
+    @classmethod
+    def _properties_valid(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from src.artifacts.errors import InvalidContent
+        from src.artifacts.properties import validate_properties
+
+        try:
+            return validate_properties(value) or {}
+        except InvalidContent as exc:
+            raise ValueError(str(exc)) from exc
     cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None
@@ -198,6 +238,17 @@ class RevisionEntry(_Model):
     files: RevisionFiles
 
 
+DATE_FIELDS = ("original_created_at", "original_updated_at", "last_edited_at")
+
+
+def _drop_none(data: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(data, dict):
+        for key in keys:
+            if data.get(key) is None:
+                data.pop(key, None)
+    return data
+
+
 class PageEntry(_Model):
     id: str
     title: str
@@ -208,6 +259,15 @@ class PageEntry(_Model):
     latest_revision: int | None = None
     head_mode: Literal["latest", "pinned"] | None = None
     projection: FileRef | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=MAX_PAGE_ALIASES)
+    parent_id: str | None = Field(default=None, max_length=100)
+    original_created_at: AwareDatetime | None = None
+    original_updated_at: AwareDatetime | None = None
+    last_edited_at: AwareDatetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_optionals(self, handler: Any) -> Any:
+        return _drop_none(handler(self), ("parent_id", *DATE_FIELDS))
 
 
 class RevisionTarget(_Model):
@@ -267,16 +327,20 @@ class RelatedLink(_Model):
     kind: Literal["related", "space_member_of", "space_member"] = "related"
 
 
+def asset_path(sha256: str, media_type: str) -> str:
+    return f"{ASSET_ROOT}/{sha256}.{ASSET_EXTENSIONS.get(media_type, 'bin')}"
+
+
 class AssetEntry(_Model):
     id: Sha256
-    media_type: str
+    media_type: str = Field(max_length=100)
     size: int = Field(ge=0)
     path: str
     referenced_by: list[RevisionTarget] = Field(default_factory=list)
 
 
 class ProjectionEntry(FileRef):
-    kind: Literal["page", "readme", "trash"]
+    kind: Literal["page", "readme", "trash", "comments", "decisions"]
     page_id: str | None = None
 
 
@@ -307,6 +371,13 @@ class ArtifactEntry(_Model):
     cover: FileRef | None = None
     cover_sha256: str | None = None
     imported_from: ImportedFrom | None = None
+    original_created_at: AwareDatetime | None = None
+    original_updated_at: AwareDatetime | None = None
+    last_edited_at: AwareDatetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_dates(self, handler: Any) -> Any:
+        return _drop_none(handler(self), DATE_FIELDS)
 
 
 class Manifest(_Model):
@@ -317,7 +388,7 @@ class Manifest(_Model):
     exported_at: AwareDatetime
     source: SourceInfo
     required_capabilities: list[str] = Field(default_factory=list)
-    link_rewrite: Literal["none"] = "none"
+    link_rewrite: Literal["none", "projections"] = "none"
     complete: bool = True
     omissions: list[str] = Field(default_factory=list)
     artifact: ArtifactEntry
@@ -342,6 +413,8 @@ class Manifest(_Model):
             ):
                 if ref is not None:
                     yield role, ref
+        for asset in self.assets:
+            yield "asset", FileRef(path=asset.path, sha256=asset.id, size=asset.size)
         for projection in self.projections:
             yield "projection", projection
 
@@ -381,6 +454,7 @@ class TransferLimits:
     max_file_bytes: int
     max_manifest_bytes: int = MAX_MANIFEST_BYTES
     max_entries: int = MAX_ENTRIES
+    max_asset_bytes: int = DEFAULT_MAX_ASSET_BYTES
 
     @classmethod
     def from_config(cls) -> TransferLimits:
@@ -391,6 +465,7 @@ class TransferLimits:
             max_transfer_bytes=int(limits["max_transfer_bytes"]),
             max_file_bytes=int(limits["max_html_bytes"]),
             max_manifest_bytes=int(limits["max_transfer_manifest_bytes"]),
+            max_asset_bytes=int(limits["max_asset_bytes"]),
         )
 
 
@@ -461,6 +536,14 @@ class ArchiveWriter:
                 digest.update(chunk)
                 out.write(chunk)
         return FileRef(path=path, sha256=digest.hexdigest(), size=size)
+
+    @property
+    def max_file_bytes(self) -> int:
+        return self._max_file_bytes
+
+    @property
+    def max_bytes(self) -> int:
+        return self._max_bytes
 
     def add_bytes(self, path: str, data: bytes, *, compress: bool = True, file_cap: int | None = None) -> FileRef:
         return self.add_stream(path, (data,), compress=compress, file_cap=file_cap)
@@ -750,6 +833,19 @@ def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> Non
         raise ArchiveInvalid("the ZIP entry count does not match its directory", reason="bad_directory")
 
 
+def _upgrade_legacy_manifest(raw: dict[str, Any]) -> None:
+    raw["schema"] = SCHEMA_VERSION
+    artifact = raw.get("artifact")
+    if isinstance(artifact, dict) and "collection" in artifact and "space" not in artifact:
+        artifact["space"] = artifact.pop("collection")
+    links = raw.get("links")
+    if isinstance(links, list):
+        for link in links:
+            kind = link.get("kind") if isinstance(link, dict) else None
+            if isinstance(kind, str) and kind in _LEGACY_LINK_KINDS:
+                link["kind"] = _LEGACY_LINK_KINDS[kind]
+
+
 def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limits: TransferLimits) -> Manifest:
     if info.file_size > limits.max_manifest_bytes:
         raise ArchiveInvalid(
@@ -771,6 +867,9 @@ def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limit
         if not isinstance(raw, dict) or raw.get("format") != FORMAT_NAME:
             raise ArchiveInvalid("this is not an Agnes artifact export", reason="wrong_format", member=MANIFEST_NAME)
         schema = raw.get("schema")
+        if type(schema) is int and schema == LEGACY_SCHEMA_VERSION:
+            _upgrade_legacy_manifest(raw)
+            schema = SCHEMA_VERSION
         if type(schema) is not int or schema != SCHEMA_VERSION:
             raise UnsupportedSchema(
                 f"unsupported export schema {schema!r}; this server reads schema {SCHEMA_VERSION}. "
@@ -830,8 +929,12 @@ def _check_projection(projection: ProjectionEntry, pages: dict[str, PageEntry]) 
     page = pages.get(projection.page_id or "")
     if projection.kind == "readme":
         ok = path == README_NAME
+    elif projection.kind == "comments":
+        ok = path == COMMENTS_NAME
+    elif projection.kind == "decisions":
+        ok = path == DECISIONS_NAME
     elif projection.kind == "page":
-        ok = "/" not in path and not path.startswith(".") and path != README_NAME
+        ok = "/" not in path and not path.startswith(".") and path not in (README_NAME, COMMENTS_NAME, DECISIONS_NAME)
         ok = ok and page is not None and not page.trashed
     else:
         head, _, leaf = path.rpartition("/")
@@ -847,19 +950,71 @@ def _dangling(kind: str, owner: str, revision: int | None, present: set[int], de
         raise _inconsistent(f"{owner} points at a revision the archive does not hold")
 
 
+def _check_aliases(pages: list[PageEntry]) -> None:
+    page_ids = {p.id for p in pages}
+    seen: set[str] = set()
+    for page in pages:
+        for alias in page.aliases:
+            where = f"pages[{page.id}].aliases"
+            if not ALIAS_FORMAT.fullmatch(alias):
+                raise ArchiveInvalid("a page alias is not a page id", reason="inconsistent_manifest", member=where)
+            if alias in page_ids or alias in seen:
+                raise ArchiveInvalid(
+                    "a page alias collides with a page id or another alias",
+                    reason="inconsistent_manifest",
+                    member=where,
+                )
+            seen.add(alias)
+
+
+def _check_page_tree(manifest: Manifest, pages: dict[str, PageEntry], numbers: dict[str, set[int]]) -> None:
+    from src.artifacts import page_tree
+
+    links = {p.id: p.parent_id for p in manifest.pages if p.parent_id is not None}
+    if bool(links) != ("page_tree" in manifest.required_capabilities):
+        raise _inconsistent("the archive's page tree does not match its declared page_tree capability")
+    problem = page_tree.check_archive_links(
+        links,
+        {page_id: page.trashed for page_id, page in pages.items()},
+        {page_id for page_id, found in numbers.items() if found},
+        HOME_PAGE_ID,
+    )
+    if problem is not None:
+        raise _inconsistent(problem)
+
+
+def _check_original_dates(manifest: Manifest) -> None:
+    entries: list[ArtifactEntry | PageEntry] = [manifest.artifact, *manifest.pages]
+    present = any(getattr(e, f) is not None for e in entries for f in DATE_FIELDS)
+    if present != ("original_dates" in manifest.required_capabilities):
+        raise _inconsistent("the archive's original dates do not match its declared original_dates capability")
+    for entry in entries:
+        if entry.last_edited_at is not None and entry.original_updated_at is None:
+            raise _inconsistent("last_edited_at needs original_updated_at")
+    for page in manifest.pages:
+        if page.id == HOME_PAGE_ID and any(getattr(page, f) is not None for f in DATE_FIELDS):
+            raise _inconsistent("the home page takes the artifact's dates")
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
+    _check_aliases(manifest.pages)
     for page in manifest.pages:
         if not _SAFE_ID.fullmatch(page.id):
             raise _inconsistent("a page id is not a plain identifier")
     home = pages.get(HOME_PAGE_ID)
     if home is None or home.trashed:
         raise _inconsistent("the archive has no live home page")
-    if manifest.assets:
-        raise ArchiveInvalid(
-            "this server cannot read archives that carry assets", reason="unsupported_capability", member="assets"
-        )
+    _unique("asset id", [a.id for a in manifest.assets])
+    if manifest.assets and "assets" not in manifest.required_capabilities:
+        raise _inconsistent("the archive carries assets but does not declare the assets capability")
+    for asset in manifest.assets:
+        found = _ASSET_PATH.fullmatch(asset.path)
+        if found is None or found.group(1) != asset.id:
+            raise ArchiveInvalid(
+                f"{asset.path} is not the canonical path of asset {asset.id[:12]}", reason="bad_path", member=asset.path
+            )
     _canonical_cover(manifest.artifact.cover, ".agnes/")
     numbers: dict[str, set[int]] = {page_id: set() for page_id in pages}
     for revision in manifest.revisions:
@@ -868,6 +1023,8 @@ def check_consistency(manifest: Manifest) -> None:
         if revision.number in numbers[revision.page_id]:
             raise _inconsistent(f"revision {revision.page_id}:{revision.number} appears more than once")
         numbers[revision.page_id].add(revision.number)
+    _check_page_tree(manifest, pages, numbers)
+    _check_original_dates(manifest)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files
@@ -890,7 +1047,7 @@ def check_consistency(manifest: Manifest) -> None:
         if target.page_id not in pages:
             raise _inconsistent(f"comment {comment.id} points at a page the archive does not list")
         _dangling("comment_version", comment.id, target.revision, numbers[target.page_id], declared)
-        _dangling("comment_addressed_in", comment.id, comment.addressed_in_revision, numbers[HOME_PAGE_ID], declared)
+        _dangling("comment_addressed_in", comment.id, comment.addressed_in_revision, numbers[target.page_id], declared)
     decision_ids = _unique("decision id", [d.id for d in manifest.decisions])
     supersedes: dict[str, str] = {}
     for decision in manifest.decisions:
@@ -926,7 +1083,7 @@ def check_consistency(manifest: Manifest) -> None:
         listed = by_path.get(page.projection.path)
         if (
             listed is None
-            or listed.kind == "readme"
+            or listed.kind not in ("page", "trash")
             or listed.page_id != page.id
             or (listed.sha256, listed.size) != (page.projection.sha256, page.projection.size)
         ):
@@ -1007,7 +1164,7 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
                 fh,
                 by_name[file_path],
                 size,
-                file_cap=limits.max_file_bytes,
+                file_cap=limits.max_asset_bytes if role == "asset" else limits.max_file_bytes,
                 budget=budget,
                 text=role in _TEXT_ROLES,
                 keep=False,

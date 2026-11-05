@@ -6,6 +6,7 @@
    Its own tokens are moved off :root by src/build-plugins/scope-design-tokens.ts —
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';
+@import 'katex/dist/katex.min.css';
 
 [data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal], .tailwindcss-preflight) {
   --skeleton: var(--border);

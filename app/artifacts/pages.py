@@ -772,9 +772,7 @@ def space_context_query(parent: dict) -> dict[str, str]:
     query = {"space": parent["share_id"]}
     if parent.get("path"):
         query["space_path"] = parent["path"]
-    query.update(
-        {"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
-    )
+    query.update({"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
     return query
 
 
@@ -788,6 +786,7 @@ def space_reader_script_tag(
     navigation_enabled: bool = True,
     current_title: str | None = None,
     page_title: str | None = None,
+    page_trail: list[dict] | None = None,
     space_scope: bool = False,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
@@ -824,6 +823,10 @@ def space_reader_script_tag(
         if parent is not None:
             href += "?" + urlencode(space_context_query(parent))
         crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        crumbs.extend(
+            f'<a href="{html.escape(step["url"], quote=True)}">{html.escape(step["title"])}</a>'
+            for step in page_trail or []
+        )
         title = page_title
     crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
     header = (
@@ -847,7 +850,9 @@ def reader_document_list(
     q: str = "",
 ) -> str:
     rows = "".join(
-        '<li><a href="'
+        "<li"
+        + (f' class="d{min(int(item["depth"]), 11)}"' if item.get("depth") else "")
+        + '><a href="'
         + html.escape(item["url"], quote=True)
         + '">'
         + html.escape(item["title"])
@@ -884,7 +889,7 @@ def reader_document_list(
         )
     return _page(
         title,
-        "",
+        "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
         "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
     )
 
@@ -1029,6 +1034,7 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    selection_comment: bool = False,
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
@@ -1128,6 +1134,8 @@ def reader_menu_script_tag(
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if may_comment and selection_comment:
+        attrs += ' data-selection-comment="1"'
     if status:
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
@@ -1167,7 +1175,7 @@ def reader_menu_script_tag(
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str, version: int | None = None) -> str:
+def ask_page_path(ref: str, version: int | None = None, page: dict | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -1180,7 +1188,12 @@ def ask_page_path(ref: str, version: int | None = None) -> str:
     can add a path segment.
     """
     path = f"/artifacts/{quote(str(ref), safe='')}/ask"
-    return path if version is None else f"{path}?v={int(version)}"
+    params: list[tuple[str, str]] = []
+    if version is not None:
+        params.append(("v", str(int(version))))
+    if page is not None:
+        params += [("page", str(page["id"])), ("page_title", str(page.get("title") or ""))]
+    return f"{path}?{urlencode(params)}" if params else path
 
 
 def _html_attr(name: str, value: str) -> str:
@@ -1289,6 +1302,27 @@ def read_notice_script_tag() -> str:
     still says "Reads are recorded". It takes no parameters on purpose.
     """
     return '<script src="/_static/read-notice.js"></script>'
+
+
+def engagement_script_tag(
+    share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
+) -> str:
+    """The engagement tag, appended like the menu above.
+
+    The UTM labels are reader input, so they ride as JSON in an escaped
+    ``data-*`` attribute; ``engagement.js`` reads them back with ``JSON.parse``
+    and only ever puts them into a URL through ``URLSearchParams``.
+    """
+    labels = json.dumps(utm, ensure_ascii=True, separators=(",", ":"))
+    return (
+        '<script src="/_static/engagement.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
+        f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
+        f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
 
 
 def live_data_script_tag(
@@ -1437,6 +1471,13 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     author = version.get("author")
     if author:
         bits.append(html.escape(str(author)))
+    imported_name = str(version.get("imported_author_name") or "").strip()
+    imported_at = version.get("imported_created_at")
+    if imported_name or imported_at:
+        origin = "Originally" + (f" {html.escape(imported_name)}" if imported_name else "")
+        if imported_at:
+            origin += ("," if imported_name else "") + f" {_when(imported_at)}"
+        bits.append(origin)
     if created:
         bits.append(_when(created))
     if isinstance(size, int):
@@ -1738,6 +1779,9 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    page_id: str | None = None,
+    revision: int | None = None,
+    head_revision: int | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1756,7 +1800,22 @@ def review_page(
     their place, so a reader who may not comment is never invited to.
     """
     safe_id = html.escape(share_id, quote=True)
-    frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    page_attrs = ""
+    doc_base = f"/p/{safe_id}"
+    versions_href = f"/p/{safe_id}/versions?format=html"
+    markdown_href = f"/p/{safe_id}/export/markdown"
+    if page_id is not None and revision is not None:
+        safe_page = html.escape(quote(page_id, safe=""), quote=True)
+        doc_base = f"/p/{safe_id}/pages/{safe_page}"
+        frame_src = f"{doc_base}/review/frame?v={int(revision)}"
+        versions_href = f"{doc_base}/versions?format=html"
+        markdown_href = f"{doc_base}/export/markdown?version={int(revision)}"
+        page_attrs = (
+            f' data-page="{html.escape(page_id, quote=True)}" data-revision="{int(revision)}"'
+            f' data-head="{int(head_revision if head_revision is not None else revision)}"'
+        )
+    else:
+        frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
 
     body = f"""<div class="rv" id="rv-root">
@@ -1764,9 +1823,9 @@ def review_page(
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
 <span class="spacer"></span>
-<a class="btn btn-sm" href="/p/{safe_id}">Open document</a>
-<a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
-<a class="btn btn-sm" href="/p/{safe_id}/export/markdown">Markdown</a>
+<a class="btn btn-sm" href="{doc_base}">Open document</a>
+<a class="btn btn-sm" href="{versions_href}">Versions</a>
+<a class="btn btn-sm" href="{markdown_href}">Markdown</a>
 <button type="button" class="btn btn-sm" id="rv-toggle">Comments</button>
 </header>
 <div class="rv-body">
@@ -1860,6 +1919,7 @@ older version may no longer match this text.</p>
 <button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
 <button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
+<p class="rv-live rv-note" id="rv-note" role="status" hidden></p>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
 published.</span>
@@ -1871,7 +1931,7 @@ it</button>
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"
+<script src="/_static/review.js" data-share="{safe_id}"{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)

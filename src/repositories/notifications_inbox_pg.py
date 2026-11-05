@@ -12,7 +12,11 @@ _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, creat
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
-_OFF_INBOX = "kind NOT IN ('agent_schedule_attention')"
+_OFF_INBOX = (
+    "kind NOT IN ('agent_schedule_attention') AND NOT (target_type = 'artifact' AND target_id IS NOT NULL "
+    "AND EXISTS (SELECT 1 FROM artifacts hidden WHERE hidden.id = notifications.target_id "
+    "AND hidden.import_state IS NOT NULL))"
+)
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 

@@ -131,6 +131,17 @@ def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _prune_artifact_visits(days: int, repo: Optional[Any] = None) -> int:
+    if repo is None:
+        from src.repositories import RequiresPostgresBackend, artifact_visits_repo
+
+        try:
+            repo = artifact_visits_repo()
+        except RequiresPostgresBackend:
+            return 0
+    return repo.prune_older_than(days)
+
+
 def _client_sessions_repo() -> Any | None:
     from src.repositories import RequiresPostgresBackend, client_sessions_repo
 
@@ -204,6 +215,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
+    "artifact_visits": _prune_artifact_visits,
     "session_transcripts": _prune_session_transcripts,
     "telemetry_batches": _prune_telemetry_batches,
     "otlp_inbox": _prune_otlp_inbox,

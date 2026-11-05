@@ -1,6 +1,16 @@
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { z } from 'zod'
+
+const reminderAgentList = z.union([
+  z.object({
+    data: z.array(
+      z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() }),
+    ),
+  }),
+  z.array(z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() })),
+])
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
 export type PageContext = components['schemas']['ArtifactPageContext']
@@ -27,6 +37,8 @@ export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
+export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
+export type Visit = components['schemas']['ArtifactVisit']
 export type Webhook = components['schemas']['ArtifactWebhook']
 export type WebhookCreate = components['schemas']['WebhookCreate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
@@ -52,6 +64,7 @@ export type SpacePage = components['schemas']['PageItem']
 export type SpacePageContent = components['schemas']['PageContent']
 
 const ACCESS_REQUEST_PAGE = 100
+export const VISITS_PAGE = 50
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -70,6 +83,7 @@ export const KEYS = {
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
+  visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
   share: (id: string) => ['artifact-detail', id, 'share'] as const,
@@ -79,6 +93,16 @@ export const KEYS = {
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
+  reminderAgents: async () => {
+    const result = reminderAgentList.parse(
+      await unwrap(
+        api.GET('/api/v1/agents', {
+          params: { query: { runnable: true, view: 'picker' } },
+        }),
+      ),
+    )
+    return Array.isArray(result) ? result : result.data
+  },
   pages: async (id: string, includeTrashed = false) =>
     (
       await unwrap(
@@ -155,8 +179,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   detail: (id: string): Promise<ArtifactDetail> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}', path(id))),
-  context: (id: string): Promise<PageContext> =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/page-context', path(id))),
+  context: (id: string, page?: string): Promise<PageContext> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/page-context', {
+        params: { path: { artifact_id: id }, ...(page ? { query: { page } } : {}) },
+      }),
+    ),
   versions: (id: string): Promise<VersionsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/versions', path(id))),
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,
@@ -223,6 +251,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   reads: (id: string): Promise<ReadsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/reads', path(id))),
+  visits: (id: string): Promise<VisitsResponse> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/visits', {
+        params: { path: { artifact_id: id }, query: { limit: VISITS_PAGE, offset: 0 } },
+      }),
+    ),
   transferOwnership: (id: string, newOwner: string) =>
     unwrap(
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
@@ -286,6 +320,13 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     ),
   shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
+  setSharing: (id: string, body: components['schemas']['SetSharesRequest']) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body,
+      }),
+    ),
   removeGroup: (id: string, groupId: string) =>
     unwrap(
       api.PUT('/api/sharing/{resource_type}/{resource_id}', {
@@ -416,8 +457,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
         versionPath(id, number),
       ),
     ),
-  openEditor: (id: string) =>
-    unwrap(api.POST('/api/artifacts/working-copies', { body: { artifact_id: id } })),
+  openEditor: (id: string, pageId?: string) =>
+    unwrap(
+      api.POST('/api/artifacts/working-copies', {
+        body: { artifact_id: id, ...(pageId ? { page_id: pageId } : {}) },
+      }),
+    ),
 })
 
 export type ArtifactDetailApi = ReturnType<typeof artifactDetailApi>

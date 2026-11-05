@@ -29,6 +29,7 @@ import {
   SidePanel,
   StateView,
   useFacetMenu,
+  LoadMore,
   LoadMoreOnScroll,
   ViewBar,
 } from '../../patterns'
@@ -104,6 +105,14 @@ import {
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
+import { SearchModeBadge } from './SearchModeBadge'
+import {
+  collapsedRows,
+  collapsesSearch,
+  expandedCount,
+  moreResultsLabel,
+  SEARCH_VISIBLE,
+} from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -950,7 +959,23 @@ export function ArtifactsFiltersPage({
     setChecked(new Set())
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
-  const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
+  const [expanded, setExpanded] = useState<string | null>(null)
+  useEffect(() => {
+    setExpanded(null)
+    setReveal({ key: scopeKey, count: RENDER_STEP })
+  }, [scopeKey])
+  const searchMode =
+    list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
+  const searchCollapsed = collapsesSearch(
+    searchMode !== null,
+    expanded === scopeKey,
+    appRows.length,
+  )
+  const shownCount = searchCollapsed
+    ? SEARCH_VISIBLE
+    : reveal.key === scopeKey
+      ? reveal.count
+      : RENDER_STEP
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
@@ -1077,8 +1102,9 @@ export function ArtifactsFiltersPage({
     },
     onError: fail,
   })
-  const checkedRows = rows.filter((row) => checked.has(row.id))
-  const visibleKey = rows.map((row) => row.id).join('|')
+  const selectable = searchCollapsed ? collapsedRows(rows) : rows
+  const checkedRows = selectable.filter((row) => checked.has(row.id))
+  const visibleKey = selectable.map((row) => row.id).join('|')
   useEffect(() => {
     const visible = new Set(visibleKey.split('|'))
     setChecked((prev) => {
@@ -1117,6 +1143,8 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
+    searchMode: searchMode !== null,
+    pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
       shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
@@ -1290,7 +1318,18 @@ export function ArtifactsFiltersPage({
   ) : null
   const drawn = rows.slice(0, shownCount)
   const footer =
-    rows.length > drawn.length ? (
+    searchCollapsed && moreResultsLabel(rows.length) ? (
+      <div className="tw:mt-3">
+        <LoadMore
+          hasMore
+          label={moreResultsLabel(rows.length) ?? ''}
+          onLoad={() => {
+            setReveal({ key: scopeKey, count: expandedCount(rows.length, RENDER_STEP) })
+            setExpanded(scopeKey)
+          }}
+        />
+      </div>
+    ) : rows.length > drawn.length ? (
       <div className="tw:mt-3">
         <LoadMoreOnScroll
           key={shownCount}
@@ -1414,7 +1453,10 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(row)
+          const url = readerUrl(
+            row,
+            searchMode !== null && instanceSettings?.space_reader_enabled === true,
+          )
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()
@@ -2261,7 +2303,12 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {!isLibrary && <div>{body()}</div>}
+            {!isLibrary && (
+              <div>
+                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {body()}
+              </div>
+            )}
             {nextBulkBar && lookNext && (
               <div
                 className="bulk-bar__clearance"
