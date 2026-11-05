@@ -154,6 +154,9 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.shadow_runs": AuditEvent(
         "usage.shadow_runs", "read", "An admin read how shadow runs compared with the real agent runs."
     ),
+    "usage.route_compare_result": AuditEvent(
+        "usage.route_compare_result", "read", "An admin read the result of an LLM route comparison run."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -561,6 +564,11 @@ CATALOG: dict[str, AuditEvent] = {
     "update_table": AuditEvent("update_table", "mutation", "A table's registration was updated."),
     "usage.prune": AuditEvent("usage.prune", "mutation", "Admin-triggered pruning of usage session data."),
     "usage.reprocess": AuditEvent("usage.reprocess", "mutation", "Admin-triggered reprocessing of session usage."),
+    "usage.route_compare": AuditEvent(
+        "usage.route_compare",
+        "mutation",
+        "An admin priced the comparison of one LLM purpose on another model, or started it as a paid run.",
+    ),
     "user_display_name_updated": AuditEvent(
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),

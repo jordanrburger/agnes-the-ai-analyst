@@ -3788,9 +3788,11 @@ SWITCHES: tuple[Switch, ...] = (
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
             "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
             "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
-            "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
-            "a model the price table does not know is priced at the default price, and no shadow run starts. "
-            "Read on every call and every run."
+            "in-process LLM runtime. On, a super admin can replay a sample of stored conversation analyses on "
+            "another model and compare the answers and the cost (`agnes admin telemetry route-compare`). "
+            "Off: every call uses its feature's model setting or `ai.model`, as before, "
+            "a model the price table does not know is priced at the default price, and no shadow run or route "
+            "comparison starts. Read on every call and every run."
         ),
     ),
     Switch(

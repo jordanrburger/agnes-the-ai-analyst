@@ -803,6 +803,29 @@ because it assumes the new model gets the same tokens. It says so when the targe
 that reads most of its input from the cache can then cost more on a model with
 a lower list price, and when the target has no price yet.
 
+#### Compare a model on real work (technical)
+
+A price estimate cannot say whether a cheaper model answers the same way. With
+**Route AI calls by task** on, a super admin runs `agnes admin telemetry
+route-compare --purpose session_facets --model claude-haiku-5-5 --sample 50`
+to replay the most recent stored session analyses on that model and compare the
+answers with the stored ones. `--dry-run` only prices the run and calls no
+model. `--yes` starts the real run, which spends money on your AI provider,
+waits for it and prints the result; `--job ID` shows the result of a run later.
+A run compares at most 500 conversations and never changes a stored analysis.
+
+The result shows, for each compared field (task category, outcome, the model's
+own task-completed verdict and the reconciled success verdict), how often the
+other model gave the stored answer. It also shows how many conversations were
+compared and how many skipped and why, the conversations that disagreed by id
+with the fields that differed (never their text), and what the run cost on the
+other model next to what the task cost in the last 30 days. Agreement shows how
+often the two models give the same answer, not which one is right, and a model
+does not always repeat itself: run the comparison once with the model that gave
+the stored answers to see that ceiling, then read a few of the disagreeing
+conversations before you route the task. Only `session_facets`
+can be compared.
+
 ## SharePoint
 
 How to connect SharePoint, which folders to index, the read model and how

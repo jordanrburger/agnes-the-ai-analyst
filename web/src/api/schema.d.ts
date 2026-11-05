@@ -12759,6 +12759,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/route-compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Route Compare
+         * @description Compare one LLM purpose's stored answers with the same purpose on another model, before routing it there.
+         *
+         *     Without `confirm` it only prices the comparison and makes no model call. With `confirm: true` it queues a
+         *     background run, answers 202 with the job id, and the run replays up to `sample` of the most recent stored
+         *     answers on `model`, pinned whatever the routes say, then reports how often each compared field agrees, what
+         *     the calls cost and which records disagreed. The calls are recorded in the LLM ledger under the purpose's
+         *     workload with purpose `shadow_compare`. Super admin only, Postgres-backed instances only (typed 501
+         *     otherwise), and `404 llm_model_routing_disabled` while the `llm_model_routing` switch is off. `422 unknown_purpose`
+         *     names a purpose that cannot be compared; `409 nothing_to_compare` refuses to start a run with no comparable stored answer.
+         */
+        post: operations["start_route_compare_api_admin_telemetry_route_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/route-compare/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Route Compare Run
+         * @description The state and, once it is done, the result of one comparison run started by `POST /route-compare`.
+         *
+         *     `result` carries the agreement per compared field, the conversations compared and skipped, the cost on the
+         *     candidate model beside what the purpose recorded on the models that gave the stored answers, and the ids of
+         *     the records that disagreed with the fields that differed. It holds no conversation text. Only a read of a
+         *     finished run is audited, so waiting on a running one leaves no trail. Super admin only, Postgres-backed
+         *     instances only, `404 llm_model_routing_disabled` while the switch is off and `404 route_compare_run_not_found`
+         *     for an id that is not a comparison run.
+         */
+        get: operations["get_route_compare_run_api_admin_telemetry_route_compare__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/shadow-runs": {
         parameters: {
             query?: never;
@@ -66922,6 +66977,101 @@ export interface components {
             /** Secret */
             secret?: string | null;
         };
+        /** RouteCompareBody */
+        RouteCompareBody: {
+            /**
+             * Confirm
+             * @description True starts a real run, which spends money.
+             * @default false
+             */
+            confirm: boolean;
+            /**
+             * Model
+             * @description The model to run the purpose on.
+             */
+            model: string;
+            /**
+             * Purpose
+             * @description The purpose to compare, e.g. session_facets.
+             */
+            purpose: string;
+            /**
+             * Sample
+             * @description How many of the most recent stored answers to compare.
+             * @default 50
+             */
+            sample: number;
+        };
+        /** RouteCompareEstimate */
+        RouteCompareEstimate: {
+            /** Approach */
+            approach: string;
+            /** Billed Models */
+            billed_models: string[];
+            /** Comparable */
+            comparable: number;
+            /** Estimated Cost Usd */
+            estimated_cost_usd: number | null;
+            /** Estimated Per Call Usd */
+            estimated_per_call_usd: number | null;
+            /** Model */
+            model: string;
+            /** Notes */
+            notes: string[];
+            /** Purpose */
+            purpose: string;
+            /** Recorded Calls 30D */
+            recorded_calls_30d: number;
+            /** Recorded Cost 30D Usd */
+            recorded_cost_30d_usd: number;
+            /** Recorded Per Call Usd */
+            recorded_per_call_usd: number | null;
+            /** Requested */
+            requested: number;
+            /** Skipped */
+            skipped: {
+                [key: string]: number;
+            };
+            /** Stored */
+            stored: number;
+            /** Unpriced */
+            unpriced: boolean;
+        };
+        /** RouteCompareRun */
+        RouteCompareRun: {
+            /** Created At */
+            created_at: string | null;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Model */
+            model: string | null;
+            /** Purpose */
+            purpose: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** Sample */
+            sample: number | null;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+        };
+        /** RouteCompareStarted */
+        RouteCompareStarted: {
+            /** Deduped */
+            deduped: boolean;
+            estimate: components["schemas"]["RouteCompareEstimate"];
+            /** Job Id */
+            job_id: string | null;
+            /** Started */
+            started: boolean;
+        };
         /**
          * RubricBody
          * @description The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.
@@ -103981,6 +104131,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RequiredTelemetryResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_route_compare_api_admin_telemetry_route_compare_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteCompareBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteCompareStarted"];
+                };
+            };
+            /** @description A real run was queued: follow it with GET /route-compare/{job_id}. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_route_compare_run_api_admin_telemetry_route_compare__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteCompareRun"];
                 };
             };
             /** @description Not authenticated */

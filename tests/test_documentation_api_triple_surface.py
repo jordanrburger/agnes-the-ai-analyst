@@ -3611,6 +3611,15 @@ _EXEMPT: dict[str, str] = {
         "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
         "reading every agent's run comparisons and spend."
     ),
+    "/api/admin/telemetry/route-compare": (
+        "super-admin-only, money-spending comparison of one LLM purpose's stored answers with another model's "
+        "(per-task model routing). CLI surface `agnes admin telemetry route-compare`. No MCP tool: an agent has "
+        "no business starting a paid model run."
+    ),
+    "/api/admin/telemetry/route-compare/{job_id}": (
+        "super-admin-only read of one route comparison run's result, the other half of the route-compare "
+        "command above. CLI surface `agnes admin telemetry route-compare --job`. No MCP tool, as above."
+    ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
         "same reasoning as llm-cost/feedback above. CLI surface `agnes admin "

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -623,6 +624,203 @@ def shadow_runs(
         typer.echo(f"  note: {note}")
     typer.echo("")
     typer.echo("source: server")
+
+
+_ROUTE_COMPARE_PATH = "/api/admin/telemetry/route-compare"
+_ROUTE_COMPARE_POLL_SECONDS = 3.0
+_ROUTE_COMPARE_WAIT_SECONDS = 2 * 3600.0
+
+
+def _route_compare_failure(resp) -> None:
+    if resp.status_code not in (404, 409, 422):
+        _handle_llm_error(resp, "route-compare")
+        return
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    detail = detail if isinstance(detail, dict) else {}
+    if detail.get("code") == "llm_model_routing_disabled":
+        typer.echo("[err] route-compare needs the llm_model_routing switch on", err=True)
+    elif detail.get("message"):
+        typer.echo(f"[err] {detail['message']}", err=True)
+    elif resp.status_code == 404:
+        typer.echo("[err] this server has no route-compare; it runs an older Agnes", err=True)
+    else:
+        _handle_llm_error(resp, "route-compare")
+        return
+    raise typer.Exit(1)
+
+
+def _print_route_compare_estimate(estimate: dict) -> None:
+    typer.echo(f"Route comparison estimate — {estimate.get('purpose')} on {estimate.get('model')}")
+    typer.echo(f"  conversations:   {estimate.get('stored', 0)} stored, {estimate.get('comparable', 0)} comparable")
+    for reason, count in sorted((estimate.get("skipped") or {}).items()):
+        typer.echo(f"    {count} x {reason}")
+    typer.echo(f"  calls made on:   {', '.join(estimate.get('billed_models') or [])} only")
+    typer.echo(
+        f"  estimated cost:  {_usd_text(estimate.get('estimated_cost_usd'))} "
+        f"({_usd_text(estimate.get('estimated_per_call_usd'))} per conversation)"
+    )
+    typer.echo(
+        f"  recorded cost:   {_usd_text(estimate.get('recorded_cost_30d_usd'))} over "
+        f"{estimate.get('recorded_calls_30d', 0):,} calls in the last 30 days "
+        f"({_usd_text(estimate.get('recorded_per_call_usd'))} per call)"
+    )
+    for note in estimate.get("notes") or []:
+        typer.echo(f"  note: {note}")
+
+
+def _print_route_compare_result(run: dict) -> None:
+    result = run.get("result") or {}
+    compared = result.get("compared", 0)
+    typer.echo(f"Route comparison — {result.get('purpose')} on {result.get('model')} (run {run.get('job_id')})")
+    typer.echo(
+        f"  compared {compared} of {result.get('stored', 0)} stored answers (requested {result.get('requested', 0)})"
+    )
+    fields = result.get("fields") or []
+    if fields:
+        typer.echo(f"  {'field':<16} {'agreed':>7} {'agreement':>10}  meaning")
+    for field in fields:
+        agreed = f"{field['agreed']}/{field['compared']}"
+        typer.echo(f"  {field['field']:<16} {agreed:>7} {_pct_cell(field.get('agreement')):>10}  {field['label']}")
+    disagreements = result.get("disagreements") or {}
+    typer.echo(
+        f"  disagreements: {disagreements.get('count', 0)} of {compared} compared (ids and fields only, no text)"
+    )
+    for record in disagreements.get("records") or []:
+        typer.echo(f"    {record['id']}: {', '.join(record['fields'])}")
+    skipped = result.get("skipped") or {}
+    if skipped:
+        typer.echo(f"  skipped: {sum(skipped.values())}")
+        for reason, count in sorted(skipped.items()):
+            typer.echo(f"    {count} x {reason}")
+    stored_models = result.get("stored_models") or {}
+    if stored_models:
+        typer.echo("  stored answers came from: " + ", ".join(f"{name} ({n})" for name, n in stored_models.items()))
+    cost = result.get("cost") or {}
+    candidate = cost.get("candidate") or {}
+    recorded = cost.get("recorded") or {}
+    typer.echo(
+        f"  cost on {candidate.get('model')}: {_usd_text(candidate.get('cost_usd'))} for "
+        f"{candidate.get('calls', 0)} calls ({_usd_text(candidate.get('per_conversation_usd'))} per conversation)"
+    )
+    typer.echo(
+        f"  recorded cost on {', '.join(recorded.get('models') or []) or 'the stored models'}: "
+        f"{_usd_text(recorded.get('per_call_usd'))} per call, {_usd_text(recorded.get('cost_usd_30d'))} over "
+        f"{recorded.get('calls_30d', 0):,} calls in the last 30 days"
+    )
+    typer.echo(
+        f"  projected 30-day cost on {candidate.get('model')}: {_usd_text(cost.get('projected_30d_usd'))} "
+        "(this sample's cost per conversation times the last 30 days' calls)"
+    )
+    for note in result.get("notes") or []:
+        typer.echo(f"  note: {note}")
+
+
+def _wait_for_route_compare(client, job_id: str) -> dict:
+    deadline = time.monotonic() + _ROUTE_COMPARE_WAIT_SECONDS
+    while True:
+        resp = client.get(f"{_ROUTE_COMPARE_PATH}/{job_id}")
+        _route_compare_failure(resp)
+        run = resp.json()
+        if run.get("status") in ("done", "failed"):
+            return run
+        if time.monotonic() >= deadline:
+            typer.echo(
+                f"[err] run {job_id} is still going; read it later with: "
+                f"agnes admin telemetry route-compare --job {job_id}",
+                err=True,
+            )
+            raise typer.Exit(1)
+        time.sleep(_ROUTE_COMPARE_POLL_SECONDS)
+
+
+@app.command("route-compare", rich_help_panel=_SECTION_USAGE)
+def route_compare(
+    purpose: str | None = typer.Option(None, "--purpose", help="The AI task to compare, for example session_facets."),
+    model: str | None = typer.Option(None, "--model", help="The model to run it on, for example claude-haiku-5-5."),
+    sample: int = typer.Option(50, "--sample", min=1, max=500, help="How many recent stored answers to compare."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the estimated cost and make no model call."),
+    yes: bool = typer.Option(False, "--yes", help="Start the run, which spends money, and wait for its result."),
+    job: str | None = typer.Option(None, "--job", help="Show the result of an earlier run by its id."),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Compare another model with the stored answers of one AI task.
+
+    Replays the most recent stored answers of a task on the model you name,
+    pinned whatever the routes say, and reports how often each compared field
+    agrees, what the calls cost beside what the task recorded, and which
+    records disagreed. It prints no conversation text, only record ids and
+    field names. Run it before routing a task to a cheaper model.
+
+    --dry-run prices the run and makes no model call. A real run spends money
+    on the server's AI provider, so it needs --yes; without either flag the
+    estimate is shown and the command stops. --yes waits for the result, and
+    --job shows the result of a run you started earlier.
+
+    The answers, the cost ledger and the run results are server records, never
+    pulled locally, so there is no --scope. Needs a super admin, the
+    llm_model_routing switch and a Postgres-backed instance.
+    """
+    if job is not None:
+        if purpose or model or yes or dry_run:
+            raise typer.BadParameter("--job shows an earlier run and takes no other option except --json")
+    elif not purpose or not model:
+        raise typer.BadParameter("--purpose and --model are required, unless --job names an earlier run")
+    elif dry_run and yes:
+        raise typer.BadParameter("--dry-run and --yes cannot be combined")
+
+    client = get_client(timeout=120)
+    try:
+        if job is not None:
+            resp = client.get(f"{_ROUTE_COMPARE_PATH}/{job}")
+            _route_compare_failure(resp)
+            run = resp.json()
+        else:
+            resp = client.post(
+                _ROUTE_COMPARE_PATH, json={"purpose": purpose, "model": model, "sample": sample, "confirm": yes}
+            )
+            _route_compare_failure(resp)
+            started = resp.json()
+            estimate = started.get("estimate") or {}
+            if not yes:
+                if json_out:
+                    typer.echo(json.dumps({**started, "source": "server"}, indent=2, default=str))
+                else:
+                    _print_route_compare_estimate(estimate)
+                    typer.echo("")
+                    typer.echo("source: server")
+                if dry_run:
+                    return
+                typer.echo("[err] a real run spends money; run again with --yes to make the calls", err=True)
+                raise typer.Exit(2)
+            typer.echo(
+                f"started run {started.get('job_id')}: up to {estimate.get('comparable', 0)} calls on {model}, "
+                f"estimated {_usd_text(estimate.get('estimated_cost_usd'))}. Waiting; Ctrl-C leaves it running and "
+                f"`agnes admin telemetry route-compare --job {started.get('job_id')}` shows the result later.",
+                err=True,
+            )
+            run = _wait_for_route_compare(client, str(started["job_id"]))
+    except typer.Exit:
+        raise
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+
+    if json_out:
+        typer.echo(json.dumps({**run, "source": "server"}, indent=2, default=str))
+    elif run.get("status") == "failed":
+        typer.echo(f"[err] run {run.get('job_id')} failed: {run.get('error')}", err=True)
+    elif run.get("status") == "done":
+        _print_route_compare_result(run)
+        typer.echo("")
+        typer.echo("source: server")
+    else:
+        typer.echo(f"run {run.get('job_id')} is {run.get('status')}; check again later with --job {run.get('job_id')}")
+    if run.get("status") == "failed":
+        raise typer.Exit(1)
 
 
 @app.command("web-journeys", rich_help_panel=_SECTION_USAGE)

@@ -447,7 +447,7 @@ apiOnboarding -> wkRuntime "Refresh my access marks the caller's Membership Snap
 
 apiUsage -> apiSessionTelemetry "OTLP ingest and session search" "in-process"
 apiUsage -> wkLlmClient "Telemetry ask and facet-model resolution" "in-process"
-apiUsage -> wkSessionAnalysis "Queues session-facets and session-topics-fit" "job queue"
+apiUsage -> wkSessionAnalysis "Queues session-facets, session-topics-fit and route-compare" "job queue"
 apiUsage -> gwChatManager "Chat debug, tail and kill on the local ChatManager" "in-process"
 apiUsage -> otlpCollector "Connection test span" "HTTPS"
 apiUsage -> appState "audit_log, usage, llm_calls, sessions and client telemetry" "SQL"
