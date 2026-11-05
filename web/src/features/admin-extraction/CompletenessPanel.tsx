@@ -6,6 +6,7 @@ import { IndexBody, Note, SidePanel, StateView, Timestamp, type Column } from '.
 import { extractionApi } from './api'
 import { fmtNum } from './format'
 import type { CompletenessRow, FleetRow, ShardInfo } from './types'
+import { humanError } from '../../api/errorMessages'
 
 const COMPLETENESS_COLUMNS: Column<CompletenessRow>[] = [
   { id: 'label', header: 'Scope', cell: (row) => <strong>{row.label}</strong> },
@@ -96,7 +97,7 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
       {query.isPending ? <StateView state="loading" message="Loading…" /> : null}
       {query.isError ? (
         <Note tone="warn">
-          {query.error instanceof Error ? query.error.message : 'Failed to load completeness.'}
+          {query.error instanceof Error ? humanError(query.error) : 'Failed to load completeness.'}
         </Note>
       ) : null}
       {data ? (
