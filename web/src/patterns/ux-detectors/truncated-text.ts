@@ -5,7 +5,7 @@ export const SCANNED = ['routes', 'features']
 export const FILES = /\.tsx$/
 export const PRINCIPLE = 'truncated-text-can-be-read'
 
-export const TRUNCATES = /(^|[\s"'`])tw:(truncate|line-clamp-\d)(?=[\s"'`]|$)/
+export const TRUNCATES = /(^|[\s"'`])tw[:](truncate|line-clamp-\d)(?=[\s"'`]|$)/
 
 export interface Finding {
   what: string
@@ -42,7 +42,7 @@ export function unreadableTruncations(source: string): Finding[] {
 
 export function findings(source: string, file: string): { line: number; what: string }[] {
   void file
-  return (/tw:(truncate|line-clamp)/.test(source) ? unreadableTruncations(source) : []).map(
+  return (/tw[:](truncate|line-clamp)/.test(source) ? unreadableTruncations(source) : []).map(
     (o) => ({ line: o.line, what: o.what }),
   )
 }
