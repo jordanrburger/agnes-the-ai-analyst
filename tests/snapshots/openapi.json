@@ -70538,6 +70538,17 @@
             ],
             "title": "Curator Tools"
           },
+          "data_requests": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Requests"
+          },
           "five_tabs": {
             "anyOf": [
               {
