@@ -3881,12 +3881,7 @@ class GraphPgRepository:
         `edge_collection_membership` instead of scanning `claims`, falling
         back unconditionally when `graph_collection_stats` is still empty.
         The visibility gate (`vis`, via ``scope.claim_visible``) is
-        unchanged.
-
-        **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True,
-        `edge_visible` collapses to `edge_candidates` verbatim, the same
-        specialisation :meth:`_visible_nodes_for_corpus_cte` documents, with
-        no `all_evidence` fork: edges have only the one rule."""
+        unchanged."""
         vis = scope.claim_visible("c2")
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", "rv.edge_id = cand.subject_id"
@@ -4001,7 +3996,7 @@ class GraphPgRepository:
         correction (which withholds a fact/edge for EVERY caller, admin
         included) — a small, typically-empty set relative to the corpus,
         so the caller (`facts_graph_counts`, admin-only — every caller of
-        THIS repo method already sees `scope.document_evidence_open`, i.e.
+        THIS repo method already sees `scope.unrestricted`, i.e.
         no RBAC narrowing applies to begin with) must label the result
         `graph_counts_kind: "approximate"` rather than present it as the
         row-visibility-filtered number the other two methods return.
@@ -4469,8 +4464,8 @@ class GraphPgRepository:
         companion to `graph_collection_stats`, maintained by the SAME three
         writers (`_bump_collection_stats_impl`, `_decrement_collection_
         stats_impl`, `_rebuild_one_collection_stats`). Called from
-        :meth:`collection_graph_summary` when `scope.rollups_answer_for` the
-        collection — this table cannot express per-caller visibility, so a
+        :meth:`collection_graph_summary` for an unrestricted (admin) caller
+        only — this table cannot express per-caller visibility, so a
         non-admin caller always takes the exact CTE path regardless of what
         this returns.
 
