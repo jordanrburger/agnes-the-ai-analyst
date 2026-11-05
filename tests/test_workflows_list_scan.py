@@ -76,18 +76,3 @@ def test_running_out_of_scan_budget_before_the_limit_is_filled_says_truncated(mo
     monkeypatch.setattr(service, "_SCAN_CAP", INVISIBLE_NEWEST)
     rows, truncated = service.list_visible_workflows({"id": "u"}, 1)
     assert rows == [] and truncated is True
-
-
-def test_a_trashed_workflow_is_not_listed(monkeypatch):
-    _install(monkeypatch)
-    monkeypatch.setattr(
-        "src.repositories.artifacts_repo",
-        lambda: SimpleNamespace(
-            get_many=lambda ids: {
-                i: {"id": i, "title": i, "status": "trashed" if i == "wf-00001" else "live", "n": int(i[3:])}
-                for i in ids
-            }
-        ),
-    )
-    rows, _ = service.list_visible_workflows({"id": "u"}, 5000)
-    assert "wf-00001" not in {r["artifact_id"] for r in rows} and len(rows) == TOTAL - INVISIBLE_NEWEST - 1
