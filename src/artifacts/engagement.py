@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 
 REPORT_MAX_BYTES = 4096
 SCROLL_MODES = ("document", "element", "none")
+INGRESS_RATE_LIMIT = "6000/minute"
 IP_RATE_LIMIT = "600/minute"
 TOKEN_RATE_LIMIT = "60/hour"
 NAMED_REPORT_RATE_LIMIT = "30/minute"

@@ -4809,6 +4809,12 @@ def _under_limit(limit: str, scope: str, *identifiers: str) -> bool:
     return bool(limiter.limiter.hit(parse(limit), scope, *identifiers))
 
 
+def _ingress_allowed(request: Request) -> bool:
+    from app.auth.rate_limit import _client_ip_key
+
+    return _under_limit(engagement.INGRESS_RATE_LIMIT, "artifact-engagement-ingress", _client_ip_key(request))
+
+
 def _report_allowed(request: Request, body: bytes) -> bool:
     visit_id = engagement.named_visit_id(body)
     if visit_id is not None:
@@ -4828,9 +4834,10 @@ async def engagement_report(request: Request, share_id: str) -> Response:
     author code nothing.
     """
     try:
-        body = await _report_body(request)
-        if body is not None and await asyncio.to_thread(_report_allowed, request, body):
-            await asyncio.to_thread(engagement.accept_report, share_id, body)
+        if await asyncio.to_thread(_ingress_allowed, request):
+            body = await _report_body(request)
+            if body is not None and await asyncio.to_thread(_report_allowed, request, body):
+                await asyncio.to_thread(engagement.accept_report, share_id, body)
     except Exception:
         log.debug("engagement report dropped for share=%s", share_id, exc_info=True)
     response = Response(status_code=204)

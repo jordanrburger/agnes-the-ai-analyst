@@ -495,6 +495,24 @@ def test_a_view_as_open_is_not_measured_even_with_a_binding(measured, named):
     assert visits.admitted == []
 
 
+def test_an_exhausted_ingress_limit_reads_no_body(monkeypatch):
+    from starlette.requests import Request
+
+    from app.api.artifacts_reader import engagement_report
+
+    reads = []
+
+    async def receive():
+        reads.append(1)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    monkeypatch.setattr("app.api.artifacts_reader._ingress_allowed", lambda request: False)
+    request = Request({"type": "http", "method": "POST", "headers": [], "path": "/p/s/engagement"}, receive)
+
+    assert asyncio.run(engagement_report(request, "s")).status_code == 204
+    assert reads == []
+
+
 def test_a_personal_access_token_open_is_not_measured(measured, named):
     visits, _ = named
 

@@ -2207,8 +2207,9 @@ visits. An expired but readable artifact is still measured.
   stored session binding must still be live (`binding_holds`), the account must
   still hold at least read access and the backing account's audience must still
   cover the artifact. Any failure drops the report silently, and a named report
-  never inserts a row. The report limit is per IP for an anonymous token and
-  `30/minute` per visit for a named one.
+  never inserts a row. A per-IP ingress limit of `6000/minute` runs before the
+  body is read; after the token is verified the limit is `600/minute` per IP
+  for an anonymous token and `30/minute` per visit for a named one.
 - **Bounds.** Only a higher `seq` is accepted, so a stale report never moves
   `last_report_at`. Active time is capped at the server's elapsed time since
   `started_at` plus a fixed 2 s, so an immediate forged first report cannot reach

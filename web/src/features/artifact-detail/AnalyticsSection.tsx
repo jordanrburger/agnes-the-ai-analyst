@@ -114,7 +114,8 @@ export function AnalyticsSection({
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
         Who opened the artifact and which version is recorded only while this is on, at most once
-        per reader every 15 minutes. Signed-in readers are recorded by name; visitors of a public link are counted without one.
+        per reader every 15 minutes. Signed-in readers are recorded by name; visitors of a public
+        link are counted without one.
       </p>
       {reads.isError ? (
         <Note tone="danger">Could not load access analytics</Note>
