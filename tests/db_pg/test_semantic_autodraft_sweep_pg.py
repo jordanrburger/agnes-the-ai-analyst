@@ -49,6 +49,16 @@ def _backdate_stamp(table_id: str, seconds: float) -> None:
         )
 
 
+@pytest.fixture(autouse=True)
+def drafter_reads_every_table(monkeypatch):
+    """Baseline: the semantic-drafter identity can read every registered table."""
+    import src.rbac as rbac
+
+    unreadable: set[str] = set()
+    monkeypatch.setattr(rbac, "can_access_table", lambda user, table_id, conn=None: table_id not in unreadable)
+    return unreadable
+
+
 @pytest.fixture
 def no_chat_manager():
     """Ensure no manager is installed — the sweep's chat-disabled path."""
@@ -134,6 +144,7 @@ class TestNoChatManager:
             "skipped_cap": 0,
             "errored": 0,
             "remaining": 1,
+            "unreadable": 0,
         }
 
         from src.repositories import table_registry_repo
@@ -236,6 +247,30 @@ class TestBatchLimit:
         assert body["triggered"] == sm._SWEEP_BATCH_SIZE
         assert body["remaining"] == 2
         assert len(calls) == sm._SWEEP_BATCH_SIZE
+
+
+class TestDrafterAccess:
+    def test_table_the_drafter_cannot_read_is_never_drafted(
+        self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch, drafter_reads_every_table
+    ):
+        _skip_unless_pg(state_backend)
+        _register_uncovered("readable")
+        _register_uncovered("ungranted")
+        drafter_reads_every_table.add("ungranted")
+        calls = _patch_run_one_shot(monkeypatch)
+
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/semantic-auto-draft-sweep", headers=_auth(seeded_app_both["admin_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["triggered"] == 1
+        assert body["unreadable"] == 1
+        assert body["remaining"] == 0
+        assert ["ungranted" in call["prompt"] for call in calls] == [False]
+
+        from src.repositories import table_registry_repo
+
+        assert table_registry_repo().get("ungranted")["semantic_draft_pending_at"] is None
 
 
 class TestConcurrencyCapDegradation:

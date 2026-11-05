@@ -725,7 +725,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     is the right trade.
 
     Returns ``{"triggered": N, "applied": A, "no_apply_call": X,
-    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R}``.
+    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R,
+    "unreadable": U}``.
     ``applied`` counts a table whose session produced a NEW
     ``authoring_suggestions`` row before this call's wait ended, detected
     by diffing the semantic-drafter's pending suggestion count immediately
@@ -738,7 +739,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     a suggestion may still arrive. ``no_apply_call`` is a session that
     genuinely finished and chose to file nothing; it keeps its stamp too
     and comes back via the TTL. ``remaining`` is how many eligible tables
-    were left over after this tick's batch.
+    were left over after this tick's batch. ``unreadable`` counts uncovered
+    tables the semantic-drafter identity cannot read: they are never drafted,
+    since every ``schema``/``query`` call of such a session is refused.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -757,9 +760,14 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt
+    from src.rbac import can_access_table
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    candidates = _sweep_candidates(tables_without_semantic_coverage())
+    drafter = ensure_semantic_drafter_user()
+    uncovered = tables_without_semantic_coverage()
+    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+    unreadable = len(uncovered) - len(readable)
+    candidates = _sweep_candidates(readable)
 
     manager = get_current_chat_manager()
     if manager is None:
@@ -773,6 +781,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "skipped_cap": 0,
             "errored": 0,
             "remaining": len(candidates),
+            "unreadable": unreadable,
         }
         audit_repo().log(
             user_id=user.get("id"),
@@ -782,8 +791,6 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             params=result,
         )
         return result
-
-    ensure_semantic_drafter_user()
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -896,6 +903,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "skipped_cap": skipped_cap,
         "errored": errored,
         "remaining": remaining,
+        "unreadable": unreadable,
     }
     audit_repo().log(
         user_id=user.get("id"),
