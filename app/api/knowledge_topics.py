@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, require_person_credential
-from src.knowledge_topics import Area, Decision, Definition, Memory, build_topics
+from src.knowledge_topics import Area, Decision, Definition, Memory, build_topics, for_viewer
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,7 @@ def _memory(user: dict, names: dict[str, str]) -> tuple[list[Memory], set[str]]:
 @router.get(
     "/topics",
     response_model=KnowledgeTopicsOut,
-    description="The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are built once from everything in Knowledge, so every viewer gets the same topic names, addresses and areas; each topic lists only the items the viewer may see, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.",
+    description="The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are grouped once from everything in Knowledge, so they stay the same across viewers, but each viewer gets only what they may see: a topic lists only visible items, is named, addressed and given a subject from those items alone (a topic named after something hidden is renamed from what is visible), links only to topics the viewer has, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.",
 )
 def list_knowledge_topics(
     user: dict = Depends(require_person_credential),
@@ -199,22 +199,29 @@ def list_knowledge_topics(
             settles.setdefault(m.settled_by, []).append(m.id)
     decisions = [Decision(id=d.id, title=d.title, area=d.area, settles=tuple(settles.get(d.id, ()))) for d in decisions]
     shapes = build_topics(definitions, decisions, memory, areas)
-    shown: list[KnowledgeTopicOut] = []
-    for t in shapes:
-        out = KnowledgeTopicOut(
-            id=t.id,
-            name=t.name,
-            area=t.area,
-            family=t.family,
-            related=t.related,
-            definitions=[k for k in t.definitions if k in defs_visible],
-            answers=[k for k in t.answers if k in defs_visible],
-            decisions=[i for i in t.decisions if i in decisions_visible],
-            memory=[i for i in t.memory if i in memory_visible],
-        )
-        if out.definitions or out.answers or out.decisions or out.memory:
-            shown.append(out)
-    kept = {t.id for t in shown}
-    for t in shown:
-        t.related = [r for r in t.related if r in kept]
-    return KnowledgeTopicsOut(topics=shown)
+    seen = for_viewer(
+        shapes,
+        definitions,
+        decisions,
+        memory,
+        areas,
+        definitions_seen=defs_visible,
+        decisions_seen=decisions_visible,
+        memory_seen=memory_visible,
+    )
+    return KnowledgeTopicsOut(
+        topics=[
+            KnowledgeTopicOut(
+                id=t.id,
+                name=t.name,
+                area=t.area,
+                family=t.family,
+                related=t.related,
+                definitions=t.definitions,
+                answers=t.answers,
+                decisions=t.decisions,
+                memory=t.memory,
+            )
+            for t in seen
+        ]
+    )

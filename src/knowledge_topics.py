@@ -19,13 +19,17 @@ MEASURE_WORDS = frozenset(
     {"monthly", "weekly", "daily", "annual", "annualized", "annualised", "quarterly", "yearly", "rate"}
     | {"ratio", "count", "number", "total", "average", "avg", "mean", "median", "percent", "share"}
 )
-GENERIC_WORDS = MEASURE_WORDS | {"revenue", "value", "customer", "account", "deal", "of", "and", "the", "&"} | {
-    "time",
-    "cost",
-    "days",
-    "length",
-    "active",
-}
+GENERIC_WORDS = (
+    MEASURE_WORDS
+    | {"revenue", "value", "customer", "account", "deal", "of", "and", "the", "&"}
+    | {
+        "time",
+        "cost",
+        "days",
+        "length",
+        "active",
+    }
+)
 FAMILY_MIN = 3
 ORG_WIDE = "Organization-wide"
 _ACRONYM = re.compile(r"^[A-Z0-9&]{2,5}$")
@@ -261,6 +265,7 @@ def _anchor_groups(anchors: Sequence[Definition], areas: Sequence[Area]) -> list
             holders.setdefault(w, []).append(i)
     taken: set[int] = set()
     drop: set[int] = set()
+
     def home(group: _Group) -> str | None:
         return _majority(area_for(r.category, areas) or r.category for r in group.rows)
 
@@ -413,9 +418,7 @@ def build_topics(
     area_of = {t.name: t.area for t in topics}
     for topic in topics:
         if topic.area is None:
-            topic.area = _majority(
-                a for a in (area_of.get(n) for n in topic.related) if a and a != ORG_WIDE
-            )
+            topic.area = _majority(a for a in (area_of.get(n) for n in topic.related) if a and a != ORG_WIDE)
     seen: Counter[str] = Counter()
     for topic in topics:
         seen[topic.id] += 1
@@ -459,3 +462,84 @@ def _relate(topics: list[TopicShape], definitions: Sequence[Definition]) -> None
                 other.related.append(topic.name)
     for topic in topics:
         topic.related = topic.related[:8]
+
+
+def _said_in(name: str, texts: Iterable[str]) -> bool:
+    wanted = " ".join(norm(name))
+    return bool(wanted) and any(wanted in " ".join(norm(t)) for t in texts)
+
+
+def for_viewer(
+    topics: Sequence[TopicShape],
+    definitions: Sequence[Definition],
+    decisions: Sequence[Decision],
+    memory: Sequence[Memory],
+    areas: Sequence[Area],
+    *,
+    definitions_seen: set[str],
+    decisions_seen: set[str],
+    memory_seen: set[str],
+) -> list[TopicShape]:
+    def_by = {d.key: d for d in definitions}
+    dec_by = {d.id: d for d in decisions}
+    mem_by = {m.id: m for m in memory}
+    shown: list[TopicShape] = []
+    by_old: dict[str, TopicShape] = {}
+    for t in topics:
+        defs = [def_by[k] for k in t.definitions if k in definitions_seen and k in def_by]
+        answers = [def_by[k] for k in t.answers if k in definitions_seen and k in def_by]
+        decs = [dec_by[i] for i in t.decisions if i in decisions_seen and i in dec_by]
+        mems = [mem_by[i] for i in t.memory if i in memory_seen and i in mem_by]
+        if not (defs or answers or decs or mems):
+            continue
+        texts = [
+            *(n for d in [*defs, *answers] for n in (d.name, *d.synonyms)),
+            *(d.title for d in decs),
+            *(m.title for m in mems),
+        ]
+        name = t.name
+        if not _said_in(name, texts):
+            term = next((d for d in defs if d.kind == "term"), None)
+            metric = next((d for d in defs if d.kind == "metric"), None)
+            name = (
+                (term.name if term else None)
+                or (metric.name if metric else None)
+                or (answers[0].name if answers else None)
+                or common_name([*(d.title for d in decs), *(m.title for m in mems)])
+            )
+        area = (
+            _majority(d.area for d in decs)
+            or next((a for a in (area_for(d.category, areas) for d in defs) if a), None)
+            or _majority(m.area for m in mems)
+            or (ORG_WIDE if decs else None)
+        )
+        topic = TopicShape(
+            id=t.id if name == t.name else slug_of(name),
+            name=name,
+            area=area,
+            family=t.family,
+            definitions=[d.key for d in defs],
+            answers=[a.key for a in answers],
+            decisions=[d.id for d in decs],
+            memory=[m.id for m in mems],
+            related=list(t.related),
+        )
+        by_old[t.id] = topic
+        shown.append(topic)
+    kept = {t.id for old, t in by_old.items() if t.id == old}
+    for old, topic in by_old.items():
+        if topic.id == old:
+            continue
+        base, n = topic.id, 1
+        while topic.id in kept:
+            n += 1
+            topic.id = f"{base}-{n}"
+        kept.add(topic.id)
+    area_of = {t.id: t.area for t in shown}
+    for topic in shown:
+        topic.related = [
+            by_old[r].id for r in topic.related if r in by_old and by_old[r].id in kept and by_old[r] is not topic
+        ]
+        if topic.area is None:
+            topic.area = _majority(a for a in (area_of.get(r) for r in topic.related) if a and a != ORG_WIDE)
+    return shown

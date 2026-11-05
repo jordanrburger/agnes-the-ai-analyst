@@ -24,9 +24,10 @@
   first.
   Old Decisions, Memory and Semantic layer index links open the matching list with their search kept. Off:
   nothing changes. Documented in `docs/feature-flags.md`.
-- `GET /api/knowledge/topics` (behind the `knowledge` switch, 404 while off; people only). Topics are built once
-  from every definition, decision and memory item, so everyone gets the same topic names, addresses and areas; each
-  topic lists only the items the caller may see, and topics with nothing visible are left out. A measure joins its
+- `GET /api/knowledge/topics` (behind the `knowledge` switch, 404 while off; people only). Topics are grouped once from every definition, decision and memory item; each caller
+  gets only what they may see: a topic lists only visible items and takes its name, address and area from them alone
+  (a topic named after something hidden is renamed from what is visible), related topics name only topics the caller
+  has, and topics with nothing visible are left out. A measure joins its
   concept (Monthly Churn Rate under Churn), three or more definitions that share a distinctive word fold into one
   topic (Pipeline), related topics link both ways, and areas come only from the team areas used for decisions and
   memory.

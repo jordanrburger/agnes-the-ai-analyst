@@ -7,6 +7,7 @@ from src.knowledge_topics import (
     area_for,
     build_topics,
     common_name,
+    for_viewer,
     slug_of,
 )
 
@@ -200,3 +201,51 @@ def test_a_term_without_an_area_takes_the_area_of_the_topics_it_links_to():
         [Area("Finance", "finance")],
     )
     assert by_name(topics, "Net terms").area == "Finance"
+
+
+def _viewer(definitions, decisions, memory, areas=(), *, defs=(), decs=(), mems=()):
+    topics = build_topics(definitions, decisions, memory, areas)
+    return for_viewer(
+        topics,
+        definitions,
+        decisions,
+        memory,
+        areas,
+        definitions_seen=set(defs),
+        decisions_seen=set(decs),
+        memory_seen=set(mems),
+    )
+
+
+def test_a_viewer_never_sees_a_topic_named_after_something_hidden():
+    definitions = [metric("Gross Margin Secret"), term("Margin")]
+    decisions = [Decision("d1", "Margin excludes refunds", "Finance")]
+    shown = _viewer(definitions, decisions, [], defs={"def:term:Margin"})
+    assert [t.name for t in shown] == ["Margin"]
+    assert "secret" not in shown[0].id
+
+
+def test_a_topic_named_from_a_visible_item_keeps_its_address():
+    definitions = [metric("Annual Recurring Revenue", synonyms=("ARR",))]
+    memory = [Memory("m1", "Annual recurring revenue is reported at plan FX rates", "Finance")]
+    everyone = _viewer(definitions, [], memory, defs={"def:metric:Annual Recurring Revenue"}, mems={"m1"})
+    member = _viewer(definitions, [], memory, mems={"m1"})
+    assert member[0].id == everyone[0].id
+    assert member[0].definitions == []
+    short = _viewer(definitions, [], [Memory("m1", "ARR is reported at plan FX rates", "Finance")], mems={"m1"})
+    assert short[0].name == "ARR"
+    assert short[0].id == "arr"
+
+
+def test_a_viewer_gets_a_subject_only_from_items_they_see():
+    definitions = [metric("Churn")]
+    decisions = [Decision("d1", "Churn counts downgrades", "Board"), Decision("d2", "Churn is monthly", "Finance")]
+    shown = _viewer(definitions, decisions, [], defs={"def:metric:Churn"}, decs={"d2"})
+    assert shown[0].area == "Finance"
+
+
+def test_related_topics_point_only_at_topics_the_viewer_has():
+    definitions = [term("Churn", see_also=("Retention",)), term("Retention")]
+    shown = _viewer(definitions, [], [], defs={"def:term:Churn"})
+    assert [t.name for t in shown] == ["Churn"]
+    assert shown[0].related == []

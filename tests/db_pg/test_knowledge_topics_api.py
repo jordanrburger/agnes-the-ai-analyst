@@ -27,10 +27,8 @@ def _topics(world, user_id=None):
     return {t["id"]: t for t in response.json()["topics"]}
 
 
-def test_everyone_gets_the_same_topic_with_only_what_they_may_see(world):
-    open_item = world.approve(
-        "Payroll runs monthly for everyone.", domains=["md_company"], title="Payroll is monthly"
-    )
+def test_everyone_gets_the_topic_with_only_what_they_may_see(world):
+    open_item = world.approve("Payroll runs monthly for everyone.", domains=["md_company"], title="Payroll is monthly")
     finance_only = world.approve(
         "Payroll closes on the 25th.",
         domains=["md_finance"],
@@ -42,7 +40,7 @@ def test_everyone_gets_the_same_topic_with_only_what_they_may_see(world):
     sales = _topics(world, "sales1")
     assert "payroll" in admin and "payroll" in finance and "payroll" in sales
     assert admin["payroll"]["name"] == sales["payroll"]["name"] == "Payroll"
-    assert admin["payroll"]["area"] == sales["payroll"]["area"]
+    assert sales["payroll"]["area"] == "Company"
     assert set(finance["payroll"]["memory"]) == {open_item, finance_only}
     assert sales["payroll"]["memory"] == [open_item]
 

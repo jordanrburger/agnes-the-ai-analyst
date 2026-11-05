@@ -21841,7 +21841,7 @@ export interface paths {
         };
         /**
          * List Knowledge Topics
-         * @description The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are built once from everything in Knowledge, so every viewer gets the same topic names, addresses and areas; each topic lists only the items the viewer may see, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.
+         * @description The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are grouped once from everything in Knowledge, so they stay the same across viewers, but each viewer gets only what they may see: a topic lists only visible items, is named, addressed and given a subject from those items alone (a topic named after something hidden is renamed from what is visible), links only to topics the viewer has, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.
          */
         get: operations["list_knowledge_topics_api_knowledge_topics_get"];
         put?: never;
