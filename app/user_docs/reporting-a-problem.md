@@ -37,9 +37,9 @@ replies carry the team's name.
 A report marked **Waiting for your reply** needs an answer from you. The
 support team can mark it, and so, if your admin has turned this on, can your
 admins or the team that answers it. You and everyone added to the report get a
-notification with the same words, under **Needs you** in the [Inbox](/inbox), until one
-of you replies or the report stops waiting. When the team or an admin asked, a reply
-from any of you sets it back to Open.
+notification with the same words, under **Needs you** in the [Inbox](/inbox),
+until one of you replies or the report stops waiting. When the team or an admin
+asked, a reply from any of you sets it back to Open.
 
 You can't close your own report. If the problem is sorted, reply and say so.
 
@@ -60,11 +60,12 @@ ticket** instead of **Replies closed**.
 ## Duplicates
 
 If your admin has turned on duplicates, the team that answers your report or
-an admin can mark it a duplicate of another one about the same problem. Your report is then Resolved, shows
-**Replies closed** and a note naming the original, and **Open #N** opens the
-original. You are added to the original, so it is also under
-[**Shared with me**](/me/issues?scope=shared), and you get a "You were added to this report" notification. If you could
-not be added, the note says so: report a new problem if you still need help.
+an admin can mark it a duplicate of another one about the same problem. Your
+report is then Resolved, shows **Replies closed** and a note naming the
+original, and **Open #N** opens the original. You are added to the original, so
+it is also under [**Shared with me**](/me/issues?scope=shared), and you get a
+"You were added to this report" notification. If you could not be added, the
+note says so: report a new problem if you still need help.
 
 ## Bringing colleagues in
 
@@ -81,10 +82,10 @@ and can **Leave** the report. Reports others added you to are on the
 
 If your admin sends some reports to teams instead of a support team,
 [My reports](/me/issues) has an
-[**Assigned to my teams**](/me/issues?scope=assigned) tab. Open a report to reply, resolve
-it, or reassign it to another team with a short reason. The reporter doesn't
-see who had it or why it moved. You get a notification in your [Inbox](/inbox) when a
-report is assigned to your team. A report filed from a page that needs a right,
+[**Assigned to my teams**](/me/issues?scope=assigned) tab. Open a report to
+reply, resolve it, or reassign it to another team with a short reason. The
+reporter doesn't see who had it or why it moved. You get a notification in your
+[Inbox](/inbox) when a report is assigned to your team. A report filed from a page that needs a right,
 such as session transcripts or the audit log, goes to the coordinators, and
 can't be reassigned to a team where nobody holds that right.
 
