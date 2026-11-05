@@ -376,10 +376,7 @@ def create_channel(
     if target_kind == "url":
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("a URL channel needs the receiver's url")
-        try:
-            validate_url(url.strip())
-        except ValueError as exc:
-            raise InvalidContent(f"url refused: {exc}") from None
+        _check_url(url.strip())
         header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         secret = new_signing_key()
         channel_id = prefixed("awc")
@@ -463,18 +460,66 @@ def get_channel(user_id: str, ref: str) -> dict:
     return public_channel(_find(user_id, ref))
 
 
+def _check_url(url: str) -> None:
+    try:
+        validate_url(url)
+    except ValueError as exc:
+        raise InvalidContent(f"url refused: {exc}") from None
+
+
+def _new_url(row: dict, url: Any) -> str:
+    if row["target_kind"] != "url":
+        raise InvalidContent("url applies to a URL channel only", hint="an agent channel runs an agent, not a URL")
+    if not isinstance(url, str) or not url.strip():
+        raise InvalidContent("a URL channel needs the receiver's url")
+    url = url.strip()
+    if url == row["url"]:
+        return url
+    from app.instance_config import get_watch_channel_edit_enabled
+
+    if not get_watch_channel_edit_enabled():
+        raise ArtifactError(
+            "watch_channel_edit_disabled",
+            409,
+            "changing a channel's URL is turned off on this instance",
+            hint="create a new channel with the new URL, or ask an admin to turn on watch channel editing",
+        )
+    _check_url(url)
+    return url
+
+
+def _url_patch(row: dict, url: str, header_sent: bool) -> dict[str, Any]:
+    if url == row["url"]:
+        return {}
+    if auth_header_module.has_header(row) and not header_sent:
+        raise ArtifactError(
+            "auth_header_reentry_required",
+            409,
+            "this channel's auth header is bound to its current URL",
+            hint="send the header again (auth_header) or remove it (auth_header: null) together with the new url",
+        )
+    return {"url": url}
+
+
 def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
-    """Rename, retune (instruction, digest, delivery surface), switch a
-    channel on/off, or make it (``is_default``) the one the artifacts list's
-    "Watch" reuses. The target itself (URL, agent) is not editable — a
-    different target is a different channel."""
+    row = _find(user_id, ref)
+    if fields.get("url") is not None:
+        fields["url"] = _new_url(row, fields["url"])
+    if fields.get("url") in (None, row["url"]) and "auth_header" not in fields:
+        return _apply_update(user_id, row, fields)
+    with _repo().delivery_lock(row["id"]):
+        return _apply_update(user_id, _find(user_id, row["id"]), fields)
+
+
+def _apply_update(user_id: str, row: dict, fields: dict[str, Any]) -> dict:
     import sqlalchemy as sa
 
-    row = _find(user_id, ref)
     is_default = fields.get("is_default")
     if is_default is not None and not isinstance(is_default, bool):
         raise InvalidContent("is_default must be true or false")
     patch: dict[str, Any] = {}
+    if fields.get("url") is not None:
+        patch.update(_url_patch(row, fields["url"], "auth_header" in fields))
     if fields.get("name") is not None:
         patch["name"] = _check_name(fields["name"])
     if fields.get("digest_minutes") is not None:
@@ -491,7 +536,7 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
         if fields.get("deliver_to") is not None:
             patch["deliver_to"] = _check_deliver_to(user_id, fields["deliver_to"])
     if "auth_header" in fields:
-        patch.update(_auth_header_patch(row, user_id, fields["auth_header"]))
+        patch.update(_auth_header_patch(row, user_id, fields["auth_header"], patch.get("url", row["url"])))
     if patch:
         try:
             updated = _repo().update_channel(row["id"], user_id, **patch)
@@ -511,7 +556,7 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
     return public_channel(row)
 
 
-def _auth_header_patch(row: dict, user_id: str, auth_header: Any) -> dict[str, Any]:
+def _auth_header_patch(row: dict, user_id: str, auth_header: Any, url: str) -> dict[str, Any]:
     if auth_header is None:
         return {"auth_header_name": None, "auth_header_value_enc": None}
     if row["target_kind"] != "url":
@@ -523,7 +568,7 @@ def _auth_header_patch(row: dict, user_id: str, auth_header: Any) -> dict[str, A
             auth_header_module.PURPOSE_CHANNEL,
             row_id=row["id"],
             owner_id=user_id,
-            url=row["url"],
+            url=url,
             name=name,
             value=value,
         ),

@@ -23,6 +23,7 @@ a DuckDB-backed instance answers the typed ``501``.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -85,6 +86,12 @@ class WatchChannelCreate(BaseModel):
 
 class WatchChannelUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=w.MAX_CHANNEL_NAME_CHARS)
+    url: str | None = Field(
+        default=None,
+        description="url channels: a new receiver, checked like a new channel's. The channel keeps its id, its "
+        "watches and its signing secret. A channel with an auth header needs auth_header (again, or null) "
+        "in the same request (409 auth_header_reentry_required).",
+    )
     instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
     deliver_to: Literal["agnes", "telegram", "slack"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
@@ -173,20 +180,21 @@ def create_watch_channel(
 def update_watch_channel(
     channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
-    """Rename, retune, switch a channel on/off or make it your default
-    (``channel_id`` may be its name)."""
+    """Rename, retune, point a URL channel at a new receiver, switch a channel
+    on/off or make it your default (``channel_id`` may be its name). A new URL
+    starts a fresh delivery record (failure streak, last status) and is refused
+    with ``409 watch_channel_edit_disabled`` while the ``watch_channel_edit``
+    switch is off."""
     uid = _person(user)
     fields = body.model_dump(exclude_unset=True)
     try:
         row = w.update_channel(uid, channel_id, **fields)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(
-        user_id=uid,
-        action="artifact.watch_channel.update",
-        resource=row["id"],
-        params={"fields": sorted(fields), "auth_header_name": row.get("auth_header_name")},
-    )
+    params: dict[str, Any] = {"fields": sorted(fields), "auth_header_name": row.get("auth_header_name")}
+    if "url" in fields:
+        params["url_sha256"] = hashlib.sha256(str(row.get("url") or "").encode()).hexdigest()
+    log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params=params)
     return row
 
 
