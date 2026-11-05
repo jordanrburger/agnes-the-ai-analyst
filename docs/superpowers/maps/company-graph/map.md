@@ -56,10 +56,37 @@ each artifact publishes its entities and connections as part of publishing.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
-- **Ticket 14 is sized and not assigned.** Ticket 16 reported on 4 Nov: today's graph tools can't give exact answers about
-  anything common, and the missing piece is the read tool. Ticket 14 is that tool. The frontier query lists it, but nobody
-  should pick it up unasked, because the Company brain coordinator holds the build cards. Ticket 15 is attributes on
-  relationships and number types, blocked by 14.
+- **Exact answers (ticket 14): slice 0 is done and slice 1 is being built.** Ticket 16 reported that today's graph tools can't
+  give exact answers about anything common, and the missing piece is the read tool. Jordan ruled on 5 Nov to build slices 0 and 1
+  alongside the record route, and to decide slices 2 and 3 once slice 1 reports. Slice 1's bar is questions 1, 3, 4, 5, 6, 7 and
+  9. Questions 10, 11, 12 and 15 need a second hop, so they join 2, 8, 13, 14 and 16 in the next decision. 10, 11 and 12 are ones
+  customers asked for directly, so two-hop filters deserve a place when that's sized. The frontier query lists ticket 14, but
+  nobody should pick it up unasked.
+- **Rulings on order (Jordan, 5 Nov).**
+  - The record route goes on for the internal instance after the next weekly cut, probably 2026.46.0 on Mon 9 Nov, unconfirmed. It
+    can't turn on anywhere until a cut carries it.
+  - `<instance>`'s fixes wait for that cut too.
+  - Cost comes first: `<instance>`'s re-extraction waits for the cheaper-model work, with no Haiku 5.5 fallback and no date.
+  - #6288 keeps its place in the build order, but running merges on `<instance>` waits until after its last planned
+    re-extraction. Ticket 17 asks how reviewed decisions could survive one.
+  - Ticket 15 is partly ruled: yes to capturing yearly cost and year in `<instance>`'s 50-document trial, after the upgrade.
+    It waits on that, not on a ticket, so the frontier query lists it, but nobody should pick it up unasked.
+- **For the next record-route PR.** A title starting with `[`, like `[DRAFT] ...`, fails `_is_meaningful_quote`, so `src/record_route.py`
+  makes no node for it. That's 1 of the 798 artifact titles one internal credential can read. The rule makes sense for a quote,
+  and less so for a record's title.
+- **Asks from Jordan's call with Zena (5 Nov), none a ruling.** Nothing on topics, types or names was settled, and if #6411's design
+  conflicts with these, its merge doesn't wait.
+  - **A query read for the Map.** Typing "projects with this tool" should filter the Map without opening a chat. That's close to
+    ticket 14's read, but the Map needs rows to draw, not totals. Decide whether it's the same read before sizing slice 2.
+  - **Start small and expand.** Instances may reach tens of millions of nodes, so the Map should open on a small view and grow on
+    demand. Since #6568, one node's edges take milliseconds, while whole-graph reads stay slow.
+  - **Ask Agnes from the Map.** It should hand the agent the part of the graph in view. Today it only starts a chat with a prompt.
+  - **Publishing.** Every artifact, memory and other item should publish an entry with its links, author and topics. Tickets 01, 02
+    and 11 cover part of this, and topics are the new piece.
+  - **Tables and metrics in the graph.** Jordan sees this as what joins structured and unstructured data, which fits the record
+    route. His motivating question is lookalike clients and what they pay.
+  - **Fill and view are separate today.** The Map isn't connected to how the graph gets filled, which is partly why the largest
+    instance's graph reads as small unconnected clusters. Duplicates are part of that too.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -98,6 +125,8 @@ each artifact publishes its entities and connections as part of publishing.
 - What a customer on SharePoint document mode sees when one entity has both
   SharePoint and source evidence.
 - Whether the graph page needs a way to filter or label by route.
+- Whether a metric is a topic. Jordan's view is that ARR is a metric related to a topic, not a topic itself, which is the reverse of
+  #6411, where a topic page gathers the metric. No ticket holds this yet, and it needs one once he and Zena talk again.
 
 ## Out of scope
 

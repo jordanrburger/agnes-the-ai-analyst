@@ -2,7 +2,32 @@
 
 Type: grilling
 Status: open
-Blocked by: 14
+Blocked by: —
+
+**Don't pick this up from the frontier.** No ticket blocks it now, so the frontier query lists it, but it waits on three things
+outside this map. See the ruling below. Ticket 04's fix has shipped, and ticket 14 no longer holds up the trial.
+
+## Ruling (Jordan, 5 Nov)
+
+- **Yes to capturing yearly cost and year on `<instance>`'s 50-document trial,** after its upgrade. This is case 3 below, on a
+  small run rather than the whole corpus.
+- **`<instance>`'s full re-extraction waits for the cheaper-model work,** with no Haiku 5.5 fallback and no date.
+- **The upgrade waits for the next weekly cut,** probably 2026.46.0 on Mon 9 Nov, unconfirmed.
+
+So this ticket waits on, in order:
+
+1. **The cut reaching `<instance>`.**
+2. **The trial,** which the Knowledge Graph Coordinator runs and reports here as counts only:
+   - how many of the 50 documents gave a yearly cost or year on a tool relationship
+   - how many of those values are numbers rather than text like `$90,000`
+   - conflicts on one relationship
+   - tokens per document and retries
+3. **The re-extraction that fills the values, and ticket 14's slice 1,** whose `unparsed` and `conflicted` counts decide between case 1
+   and case 2 for those attributes. Slices 2 and 3 of ticket 14 don't need to finish first.
+
+**The trial only shows the fields can be captured.** Fifty documents show the mechanism works, not how often costs appear, and the
+sample leaves out data rooms, where most financials sit. No agent can total those values until step 3. What the trial can settle is
+whether the note goes into the edit before `<instance>`'s re-extraction, and whether it's enough without coercion.
 
 ## Question
 
@@ -53,4 +78,4 @@ choice with the cost shown.
   the edit before that run, so it adds no extra read.
 
 **What decides it:** the share of values ticket 14 reports as `unparsed` or `conflicted` on a real instance. If it's small, close
-this as case 1. If it's large, go to case 2 for those attributes. Case 3 doesn't change.
+this as case 1. If it's large, go to case 2 for those attributes.
