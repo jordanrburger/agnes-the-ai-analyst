@@ -1360,6 +1360,7 @@ def test_the_support_tracker_keeps_the_status_of_a_report_it_holds(env):
     assert sent.status_code == 200, sent.text
     held = repo().get(row["id"])
     assert (held["status"], held["external_key"]) == ("open", "SUP-1")
+    assert _open_awaiting("analyst1") == 0
     assert _get(env, f"/api/issues/{row['id']}", admin).json()["awaiting_reporter"] is None
     refused = env["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=auth(admin))
     assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "externally_managed")

@@ -895,15 +895,19 @@ def _participates(repo: Any, row: dict, user_id: str) -> bool:
 
 
 def _responder_team(row: dict) -> str | None:
-    rubric = active_rubric()
-    if rubric is None:
-        return None
-    from src.repositories import issue_triage_repo
+    try:
+        rubric = active_rubric()
+        if rubric is None:
+            return None
+        from src.repositories import issue_triage_repo
 
-    triage = issue_triage_repo().get(row["id"])
-    if triage is None or triage.get("responder_kind") != "group":
+        triage = issue_triage_repo().get(row["id"])
+        if triage is None or triage.get("responder_kind") != "group":
+            return None
+        return resolve_responder(rubric, triage.get("responder_id")).name
+    except Exception:
+        logger.warning("issue %s: could not name the responder team of a reply", row.get("id"), exc_info=True)
         return None
-    return resolve_responder(rubric, triage.get("responder_id")).name
 
 
 def _staffs(row: dict, user: Any) -> bool:
@@ -2388,7 +2392,7 @@ async def add_comment(
         author_id=author_id,
         author_email=author_email,
         author_kind=kind,
-        author_team=_responder_team(row) if kind == "admin" else None,
+        author_team=await run_in_threadpool(_responder_team, row) if kind == "admin" else None,
         body=text,
         # Persisted for the same reason `screenshot_expected` is on the
         # report: the send queue is the other reader, and without it a worker
@@ -2431,7 +2435,7 @@ async def add_comment(
 
     if kind != "admin":
         background.add_task(clear_awaiting, row["id"], REPLIED)
-    elif not repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+    elif not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
         background.add_task(notify_staff_reply, row, comment)
     return {**comment, "uploads": uploads}
 
@@ -2477,7 +2481,7 @@ async def resolve_issue(
     row = repo.get(issue_id)
     if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
-    return _resolve_report(repo, row, admin, body)
+    return await run_in_threadpool(_resolve_report, repo, row, admin, body)
 
 
 def _changed_meanwhile(row: dict) -> HTTPException:
@@ -2801,9 +2805,12 @@ async def reassign_issue(
             **({"relinked_key": moved.relinked_key} if moved.relinked_key else {}),
         },
     )
+    from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting
     from app.services.issue_responders import announce_assignment, responder_ref
 
     await run_in_threadpool(announce_assignment, row, target, moved.version)
+    if target.kind == "support_tracker" and row["status"] == "awaiting_customer":
+        await run_in_threadpool(clear_awaiting, row["id"], NO_LONGER_WAITING)
     if moved.relinked_key:
         from app.services.support_sender import deliver_relink
 

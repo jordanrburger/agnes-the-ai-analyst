@@ -48,9 +48,6 @@ class ResponderBody(BaseModel):
     group_id: str | None = Field(default=None, description="The group, for a `group` responder.")
 
 
-_RUBRIC_READ_ONLY = frozenset({"default_group_id", "enabled_at", "updated_at", "updated_by"})
-
-
 class RubricBody(BaseModel):
     """The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored."""
 
@@ -60,7 +57,8 @@ class RubricBody(BaseModel):
     @classmethod
     def _drop_read_only(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k not in _RUBRIC_READ_ONLY}
+            read_only = RubricView.model_fields.keys() - cls.model_fields.keys()
+            return {k: v for k, v in data.items() if k not in read_only}
         return data
 
     responders: list[ResponderBody] = Field(default_factory=list)

@@ -31,9 +31,9 @@ REPLIED = "Replied"
 NO_LONGER_WAITING = "No longer waiting"
 
 
-def _payload(report: dict, event: str, event_key: str) -> dict:
+def _payload(report: dict, event: str, event_key: str, *, awaiting: bool = False) -> dict:
     return {
-        "kind": AWAITING_KIND if event == _AWAITING else "issue_support_reply",
+        "kind": AWAITING_KIND if awaiting else "issue_support_reply",
         "title": clip_text(report.get("title"), _TITLE_MAX) or "Issue",
         "body": row_body(event, issue_ref(report)),
         "url": f"/me/issues?report={report['id']}",
@@ -66,8 +66,9 @@ def notify_participant_added(report: dict, user_id: str) -> None:
 
 
 def reply_payload(report: dict, *, external_comment_id: str) -> dict:
-    event = _AWAITING if report.get("status") == "awaiting_customer" else "Support replied"
-    return _payload(report, event, f"issue_comment:{report['id']}:{external_comment_id}")
+    awaiting = report.get("status") == "awaiting_customer"
+    event = _AWAITING if awaiting else "Support replied"
+    return _payload(report, event, f"issue_comment:{report['id']}:{external_comment_id}", awaiting=awaiting)
 
 
 def report_transition(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
@@ -96,7 +97,8 @@ def _transition_event(report: dict, transition: str) -> str:
 
 def _transition_payload(report: dict, transition: str, changed_at: datetime) -> dict:
     key = f"issue_transition:{report['id']}:{transition}:{changed_at.isoformat()}"
-    return _payload(report, _transition_event(report, transition), key)
+    awaiting = transition == "awaiting_customer"
+    return _payload(report, _transition_event(report, transition), key, awaiting=awaiting)
 
 
 def _publish(report: dict, payload: dict, *, skip: str | None = None) -> None:
