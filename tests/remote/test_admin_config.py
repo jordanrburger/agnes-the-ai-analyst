@@ -62,6 +62,7 @@ EXCLUDED_FROM_SWEEP = {
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
+    "chat_merge_follow_ups": "stops answers mid-turn when a second web message arrives while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
     "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
