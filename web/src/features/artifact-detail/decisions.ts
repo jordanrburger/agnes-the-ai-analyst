@@ -1,3 +1,5 @@
+import { shortDate, toDate } from '../../patterns/moment'
+import { originallyLabel } from './comments'
 import type { Decision, DecisionCreate, DecisionDraft, DecisionUpdate, Outcome } from './api'
 
 export const DECISION_TITLE_MAX = 200
@@ -112,5 +114,28 @@ export const replaceable = (decisions: Decision[], form: DecisionForm) =>
       d.id !== form.id && ((d.outcome === 'accepted' && !d.superseded) || d.id === form.supersedes),
   )
 
-export const decisionMeta = (decision: Decision) =>
-  [decision.decided_by_name, decision.decided_at.slice(0, 10)].filter(Boolean).join(' · ')
+const day = (value: string) => {
+  const at = toDate(value)
+  return at ? shortDate(at) : ''
+}
+
+export const decisionMeta = (decision: Decision) => {
+  const imported = Boolean(
+    decision.imported_author_name ||
+    decision.imported_created_at ||
+    decision.imported_recorder_name,
+  )
+  return [
+    decision.decided_by_name,
+    day(decision.decided_at),
+    originallyLabel(decision),
+    decision.imported_recorder_name?.trim()
+      ? `Originally recorded by ${decision.imported_recorder_name.trim()}`
+      : '',
+    imported && decision.recorded_by_name?.trim()
+      ? `Recorded by ${decision.recorded_by_name.trim()}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}

@@ -244,7 +244,7 @@ def test_menu_has_a_status_block_that_is_never_hideable():
     end = js.index("var actions = el(")
     status_section = js[start:end]
     assert "isHidden(" not in status_section
-    assert "Reads are recorded" in status_section
+    assert "Reads, time and scroll depth are recorded" in status_section
     assert "Viewing as another person" in status_section
     assert '"Version " + version' in status_section
 

@@ -36,6 +36,16 @@ const say = (brand: string) => ({
 export const SESSION_READ_ONLY_COPY =
   "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
 
+const READ_ONLY_COPY: Readonly<Record<string, string>> = {
+  session_plugins_changed: SESSION_READ_ONLY_COPY,
+  session_awaiting_import:
+    'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
+}
+
+export const readOnlyCopy = (kind: string | null | undefined): string =>
+  (kind && Object.hasOwn(READ_ONLY_COPY, kind) ? READ_ONLY_COPY[kind] : undefined) ??
+  SESSION_READ_ONLY_COPY
+
 export const RECONNECT_FAILED_COPY =
   'Could not get back to this conversation. Send your message again, or reload the page.'
 
@@ -57,7 +67,7 @@ const ACTIONABLE =
 const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
 
 export const isReadOnlyKind = (kind: string | null | undefined) =>
-  kind === 'session_plugins_changed'
+  !!kind && Object.hasOwn(READ_ONLY_COPY, kind)
 
 export const canResumeError = (kind: string, resumable: boolean | null | undefined) =>
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
@@ -72,7 +82,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -106,7 +116,7 @@ export const chatErrorCopy = (
   const k = rawKind.trim()
   const both = `${k} ${msg}`
   const words = say(brand)
-  if (isReadOnlyKind(k)) return msg || SESSION_READ_ONLY_COPY
+  if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (

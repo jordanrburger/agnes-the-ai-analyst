@@ -5,7 +5,8 @@ import {
   QUIESCE_COPY,
   RECONNECT_FAILED_COPY,
   SEND_FAILURE_COPY,
-  SESSION_READ_ONLY_COPY,
+  isReadOnlyKind,
+  readOnlyCopy,
 } from './errorCopy'
 import {
   encodeClientFrame,
@@ -133,7 +134,7 @@ export type CloseAction =
   | 'reconnect'
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
-  if (readOnly || reason === 'session_plugins_changed') return 'read_only'
+  if (readOnly || isReadOnlyKind(reason)) return 'read_only'
   if (code === CLOSE.sessionNotFound || code === CLOSE.refused) return 'rejected'
   if (code === CLOSE.shuttingDown) return 'shutting_down'
   if (code === CLOSE.tryAgainLater && reason in QUIESCE_COPY) return 'quiesce_retry'
@@ -326,7 +327,7 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     switch (action) {
       case 'read_only':
-        markReadOnly(SESSION_READ_ONLY_COPY)
+        markReadOnly(readOnlyCopy(reason))
         return
       case 'rejected':
         giveUp()
@@ -387,7 +388,7 @@ export const createChatStream = (deps: StreamDeps) => {
         break
       case 'error':
         settleSubmit(frame.client_msg_id)
-        if (frame.kind === 'session_plugins_changed') readOnly = true
+        if (isReadOnlyKind(frame.kind)) readOnly = true
         if (frame.kind === 'agent_access') revoked = true
         if (frame.kind === 'server_restarting')
           restart = restart ?? { startedAt: Date.now(), attempt: 0 }

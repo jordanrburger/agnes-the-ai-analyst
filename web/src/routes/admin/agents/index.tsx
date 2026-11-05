@@ -38,6 +38,7 @@ import {
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
 import { humanError } from '../../../api/errorMessages'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -106,7 +107,7 @@ function AdminAgentsRoute() {
   const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({
     ...(owner === 'left' ? LEAVERS_ONLY : {}),
     ...(pendingOnly ? WAITING_ONLY : {}),

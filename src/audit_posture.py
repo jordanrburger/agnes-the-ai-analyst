@@ -389,6 +389,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/support-secrets/{name}": "support.secret.clear",
     "PUT /api/admin/support-secrets/{name}": "support.secret.set",
     "DELETE /api/admin/voice-secrets/{name}": "voice.secret.clear",
+    "PUT /api/admin/search/api-key": "search.api_key.set",
+    "DELETE /api/admin/search/api-key": "search.api_key.clear",
     "PUT /api/admin/voice-secrets/{name}": "voice.secret.set",
     "POST /api/me/phone-numbers": "phone.enrolment.start",
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
@@ -790,12 +792,14 @@ POSTURE: dict[str, str] = {
     # SAME handlers, so they carry the SAME audit posture. Removed with 0138.
     "DELETE /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
     "POST /api/admin/facts/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/facts/aggregate": "graph.aggregate",
     "POST /api/facts/edges": "graph.edges",
     "POST /api/facts/ingest": "graph.ingest",
     "POST /api/facts/neighbors": "graph.neighbors",
     "POST /api/facts/search": "graph.search",
     "PUT /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.upsert",
     "DELETE /api/graph/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
+    "POST /api/graph/aggregate": "graph.aggregate",
     "POST /api/graph/edges": "graph.edges",
     "POST /api/graph/ingest": "graph.ingest",
     "POST /api/graph/neighbors": "graph.neighbors",
@@ -1167,6 +1171,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "POST /api/artifacts": "artifact.create",
+    "POST /api/artifacts/imports": "artifact.import_requested",
     "PUT /api/ui-previews/{key}/feedback": "ui_preview.feedback_submitted",
     "POST /api/ui-previews/{key}/visit": "exempt:noise",
     "PATCH /api/artifacts/{artifact_id}": "artifact.settings.update",
@@ -1188,8 +1193,13 @@ POSTURE: dict[str, str] = {
     "DELETE /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.remove",
     "POST /api/artifacts/{artifact_id}/pages": "artifact.page.create",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.page.version.create",
+    "PUT /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.page.version.create",
+    "POST /api/artifacts/{artifact_id}/pages/{page_id}/convert-media": "artifact.page.version.create",
     "DELETE /api/artifacts/{artifact_id}/pages/{page_id}": "artifact.page.trash",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/restore": "artifact.page.restore",
+    "POST /api/artifacts/{artifact_id}/pages/{page_id}/move": "artifact.page.move",
+    "PUT /api/artifacts/{artifact_id}/assets": "artifact.asset.uploaded",
+    "DELETE /api/artifacts/{artifact_id}/assets/{sha256}": "artifact.asset.deleted",
     "PUT /api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": "artifact.agent_content.grant",
     "DELETE /api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": "artifact.agent_content.revoke",
     "POST /api/artifacts/{artifact_id}/related": "artifact.related.add",
@@ -1357,6 +1367,7 @@ POSTURE: dict[str, str] = {
     # own mint is not audited either); it changes no state, and the reads
     # it enables are audited as `artifact.read` on the data routes.
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
+    "POST /_pub/p/{share_id}/engagement": "exempt:noise",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).
@@ -1741,6 +1752,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",
@@ -2751,6 +2763,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/archive": "artifact.exported",
+    "GET /api/artifacts/imports/{artifact_id}": "exempt:self",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
     "GET /api/artifacts/by-share/{share_id}": "artifact.read",
@@ -2770,6 +2783,7 @@ READ_POSTURE: dict[str, str] = {
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
+    "GET /api/artifacts/{artifact_id}/visits": "artifact.visits.read",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
@@ -2784,6 +2798,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/pages/{page_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/pages/{page_id}/links": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/assets": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/assets/{sha256}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/assets/{sha256}/preview": "exempt:noise",
+    "GET /api/artifacts/{artifact_id}/pages/{page_id}/outline": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/agent-content-grants": "artifact.read",
     "GET /api/artifacts/{artifact_id}/links": "artifact.read",
     "GET /api/artifacts/{artifact_id}/context": "artifact.read",
@@ -2822,6 +2842,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/pages/{page_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/export/markdown": "artifact.read",
     "GET /_pub/p/{share_id}/pages/{page_id}/versions": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same
@@ -2830,6 +2853,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/w/{working_copy_id}/preview": "exempt:noise",
     "GET /_pub/p/{share_id}/source": "exempt:noise",
     "GET /_pub/p/{share_id}/cover.{ext}": "exempt:noise",
+    "GET /_pub/p/{share_id}/assets/{sha256}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
@@ -3172,6 +3196,7 @@ JOB_POSTURE: dict[str, str] = {
     "knowledge-repository-index": "job.run",
     "knowledge-repository-capture": "job.run",
     "artifact-event-sequence": "job.run",
+    "artifact-visits-close": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",
     "personal-agent-provision": "job.run",
@@ -3263,6 +3288,8 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-blob-delete": "job.run",
     "artifacts-reserved-expire": "job.run",
     "artifacts-reconcile": "job.run",
+    "artifacts-import": "job.run",
+    "artifacts-import-finalize": "job.run",
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
@@ -3441,6 +3468,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "graph_facets": "mcp.tool_call",
     "graph_neighbors": "mcp.tool_call",
     "graph_edges": "mcp.tool_call",
+    "graph_aggregate": "mcp.tool_call",
     "graph_claims": "mcp.tool_call",
     "schema": "catalog.schema",
     "describe": "catalog.sample",  # calls schema then sample; sample is the substantive read
@@ -3697,6 +3725,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_code_review": "artifact.read",
     "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
+    "artifact_visits": "artifact.visits.read",
+    "artifact_utm_link": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
@@ -3721,7 +3751,16 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_publish": "artifact.page.version.create",
     "artifact_page_trash": "artifact.page.trash",
     "artifact_page_restore": "artifact.page.restore",
+    "artifact_page_move": "artifact.page.move",
     "artifact_page_versions": "artifact.read",
+    "artifact_page_links": "artifact.read",
+    "artifact_asset_list": "artifact.read",
+    "artifact_asset_get": "artifact.read",
+    "artifact_asset_delete": "artifact.asset.deleted",
+    "artifact_page_outline": "artifact.read",
+    "artifact_page_section_read": "artifact.read",
+    "artifact_page_section_replace": "artifact.page.version.create",
+    "artifact_page_convert_media": "artifact.page.version.create",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",

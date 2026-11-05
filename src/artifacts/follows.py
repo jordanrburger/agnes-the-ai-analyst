@@ -298,7 +298,7 @@ EVENTS_RETENTION_CEILING = timedelta(days=365)
 _BACKFILL_SQL = """
 SELECT a.id AS artifact_id, 'created' AS source, a.created_at AS at
   FROM artifacts a
- WHERE a.owner_user_id = :uid AND a.created_at >= :cutoff
+ WHERE a.owner_user_id = :uid AND a.created_at >= :cutoff AND a.import_state IS NULL
 UNION ALL
 SELECT t.artifact_id, 'comment', t.created_at
   FROM artifact_comment_threads t

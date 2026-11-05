@@ -36,6 +36,7 @@ export interface CommentsSectionProps {
   commentsVisible: boolean
   reviewUrl: string | null | undefined
   liveVersions: number[]
+  importedFirst?: boolean
   onChanged: () => void
 }
 
@@ -49,6 +50,7 @@ export function CommentsSection({
   commentsVisible,
   reviewUrl,
   liveVersions,
+  importedFirst = false,
   onChanged,
 }: CommentsSectionProps) {
   const ids = { title: useId(), body: useId() }
@@ -179,6 +181,7 @@ export function CommentsSection({
                     foldUrl={foldUrl}
                     reviewUrl={reviewUrl}
                     liveVersions={liveVersions}
+                    importedFirst={importedFirst}
                     busy={status.isPending}
                     onAddressed={(version) =>
                       status.mutate({

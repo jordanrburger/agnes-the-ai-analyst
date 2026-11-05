@@ -61,7 +61,7 @@ from src import source_anchors as source_records, url_safety
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
-from src.sharepoint_access import acl_facets
+from src.sharepoint_access import acl_facets, fact_counts, graph_aggregate
 from src.sharepoint_access.scope import ReadScope, Sql, edges_at_nodes, merge_params, prepares_source_anchors
 
 logger = logging.getLogger(__name__)
@@ -1923,32 +1923,7 @@ class GraphPgRepository:
         caller may not see). ``expr`` is always a column reference we control
         (``e.src`` / ``e.dst``), never caller input. The returned ``Sql``
         carries the scope's bind parameters."""
-        vis = scope.claim_visible("rc")
-        relevant = (
-            "(SELECT rc0.corpus_id, rc0.audience, rc0.corpus_file_id FROM claims rc0 WHERE rc0.fact_id = {expr} "
-            "UNION ALL "
-            "SELECT rc1.corpus_id, rc1.audience, rc1.corpus_file_id FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
-            "WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
-            "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
-            "AND co1.verdict IN ('wrong', 'restricted')))"
-        ).format(expr=expr)
-        if scope.all_evidence:
-            has_vis = (
-                f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
-            )
-        else:
-            has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
-        revealed = scope.revealed_with_evidence(
-            "EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed')",
-            f"rv.fact_id = {expr}",
-        )
-        return Sql(
-            "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
-            f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
-            f"AND ({revealed} OR {has_vis}))",
-            dict(vis.params),
-        )
+        return scope.node_visible(expr)
 
     def _subject_statuses(
         self,
@@ -3221,6 +3196,9 @@ class GraphPgRepository:
         rows = conn.execute(sql, params).mappings().all()
         return rows[:limit], len(rows) > limit
 
+    def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:
+        return graph_aggregate.read(self._engine, scope, spec, edge_gate=self._visible_edges_for_corpus_cte)
+
     def _subject_kind(self, conn, subject_id: str) -> Optional[str]:
         row = conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :id"), {"id": subject_id}).first()
         if row is not None:
@@ -3802,7 +3780,7 @@ class GraphPgRepository:
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
         return out
 
-    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> int:
+    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> Optional[int]:
         """Caller-scoped count of facts evidenced by ``corpus_id`` — the
         Library collection card's "M facts" number (spec §13.2 "Library").
         Cheap: one indexed-`corpus_id` query, no traversal. Two callers with
@@ -3813,7 +3791,7 @@ class GraphPgRepository:
         access to `corpus_id` at all (not gated here — the caller of this
         method is expected to have already confirmed collection access)
         would still see only `revealed` subjects, if any."""
-        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id, 0)
+        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id)
 
     def count_visible_nodes_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
         """Batch form of :meth:`count_visible_nodes_for_collection` — same
@@ -3833,18 +3811,13 @@ class GraphPgRepository:
         a precomputed readable set, so no route can widen what it sees
         (spec §5).
         """
-        cte = self._visible_nodes_for_corpus_cte(scope)
-        base = cte.params
-        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM visible")
-
-        out: Dict[str, int] = {}
         if not corpus_ids:
-            return out
-        with self._engine.connect() as conn:
-            for corpus_id in corpus_ids:
-                row = conn.execute(sql, {**base, "corpus_id": corpus_id}).first()
-                out[corpus_id] = int(row[0]) if row else 0
-        return out
+            return {}
+        cte = self._visible_nodes_for_corpus_cte(scope)
+        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM visible")
+        return fact_counts.counts_within_budget(
+            self._engine, sql, cte.params, corpus_ids, budget_ms=_AGGREGATE_STATEMENT_TIMEOUT_MS
+        )
 
     def _visible_edges_for_corpus_cte(
         self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False, pin: Optional[Sql] = None

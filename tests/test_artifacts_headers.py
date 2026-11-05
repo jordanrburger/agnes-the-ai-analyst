@@ -36,6 +36,7 @@ PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}/raw": "/p/{s}/pages/{page}/raw",
     "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
     "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
+    "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
 }
 
 CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
@@ -276,7 +277,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
     asset = reader_client.get("/_static/read-notice.js")
     assert asset.status_code == 200
     assert asset.headers["content-type"].startswith("application/javascript")
-    assert b"Reads are recorded" in asset.content
+    assert b"Reads, time and scroll depth are recorded" in asset.content
 
 
 def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):

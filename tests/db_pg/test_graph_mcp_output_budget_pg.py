@@ -278,3 +278,64 @@ class TestFactClaimsOutputBudget:
 
         out = mcp_call("graph_claims", token, subject_id=subject)
         assert "truncated" not in out
+
+
+def test_graph_aggregate_number_survives_the_limit(repo, mcp_call, monkeypatch):
+    from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+    from src.sharepoint_access import graph_aggregate
+
+    monkeypatch.setattr(graph_aggregate, "enabled", lambda: True)
+    _seed_collection(collection_id=CORPUS_A, created_by="seed")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_budget")
+    owner_id, owner_email = _make_owner_with_grant(CORPUS_A)
+    for index in range(100):
+        node_id = repo.create_node(type="client")
+        repo.add_alias(
+            fact_id=node_id, type="client", natural_key=f"client:{index:03d}-{'x' * 400}", corpus_id=CORPUS_A
+        )
+        repo.add_claim(
+            fact_id=node_id,
+            corpus_file_id="cf_budget",
+            corpus_id=CORPUS_A,
+            file_sha256="sha1",
+            quote=f"quote {index}",
+            attrs={"revenue": index, "industry": f"industry-{index}-{'y' * 300}"},
+        )
+    token = _token(owner_id, owner_email)
+
+    seen = []
+    after = None
+    while True:
+        answer = mcp_call("graph_aggregate", token, metric="sum", type="client", attribute="revenue", rows_after=after)
+        assert wire_size(answer) <= DEFAULT_SEARCH_MAX_CHARS
+        assert (answer["value"], answer["counted"], answer["conflicted"]) == (4950, 100, 0)
+        assert answer["exact_over"] == "caller_readable"
+        assert answer["untrusted"] is True
+        seen.extend(row["id"] for row in answer["rows"])
+        if not answer["rows_truncated"]:
+            break
+        assert answer["rows"], "a page must make progress"
+        after = answer["next_rows_after"]
+    assert len(seen) == len(set(seen)) == 100
+
+    grouped = mcp_call(
+        "graph_aggregate", token, metric="count", type="client", group_by={"attribute": "industry"}, limit=100
+    )
+    assert wire_size(grouped) <= DEFAULT_SEARCH_MAX_CHARS
+    assert (grouped["value"], grouped["group_count"]) == (100, 100)
+    assert grouped["groups_truncated"] is True and grouped["next_groups_after"]
+    assert grouped["groups"][0]["group"].startswith("<<<") or "UNTRUSTED" in grouped["groups"][0]["group"]
+
+
+def test_graph_aggregate_says_up_front_when_a_list_is_too_long_to_read_here():
+    from src.mcp_tooling import compact_aggregate_result
+
+    rows = [{"id": f"f_{index}", "group": "g"} for index in range(50)]
+    base = {"value": 11982, "counted": 11982, "rows_truncated": True, "next_rows_after": "x"}
+
+    long_list = compact_aggregate_result({**base, "rows": rows}, next_step="next")
+    assert "240 calls" in long_list["rows_note"]
+
+    short_list = compact_aggregate_result({**base, "counted": 120, "rows": rows}, next_step="next")
+    assert "rows_note" not in short_list
+

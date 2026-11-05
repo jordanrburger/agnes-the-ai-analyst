@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'truncated-text-can-be-read'
-const DEBT_CEILING = 8
+const DEBT_CEILING = 7
 const TRUNCATES = /(^|[\s"'`])tw:(truncate|line-clamp-\d)(?=[\s"'`]|$)/
 
 interface Exemption {
