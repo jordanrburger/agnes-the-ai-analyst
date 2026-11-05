@@ -173,6 +173,7 @@ _PROCESS_TERMINATE = 0x0001
 _SYNCHRONIZE = 0x00100000
 _TH32CS_SNAPPROCESS = 0x2
 _PROCESS_COMMAND_LINE_INFORMATION = 60
+_LAUNCHER_NAMES = ("agnes", "agnes.exe", "agnes.cmd")
 
 
 @functools.cache
@@ -345,7 +346,7 @@ def _launcher_in(cmdline: str, depth: int = 0) -> str | None:
     except ValueError:
         return None
     tokens = [t.strip('"') for t in raw]
-    i = next((i for i, t in enumerate(tokens) if ntpath.basename(t).lower() in ("agnes", "agnes.exe")), None)
+    i = next((i for i, t in enumerate(tokens) if ntpath.basename(t).lower() in _LAUNCHER_NAMES), None)
     if i is None:
         quoted = [t for r, t in zip(raw, tokens) if r.startswith('"') and " " in t]
         return next((x for t in quoted if depth < 2 and (x := _launcher_in(t, depth + 1))), None)

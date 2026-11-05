@@ -493,7 +493,7 @@ def _table():
         *_launch(300, 999, 30),
         *_launch(400, 500, 40),
         *_launch(600, 100, 60, args="--profile work mcp serve"),
-        h._Proc(700, 100, 70, "C:\\Windows\\System32\\cmd.exe", "cmd.exe /c agnes mcp"),
+        h._Proc(700, 100, 70, "C:\\Windows\\System32\\cmd.exe", "cmd.exe /c agnes.cmd mcp"),
         h._Proc(720, 100, 72, "C:\\Windows\\System32\\cmd.exe", 'cmd.exe /d /s /c "agnes --profile=work mcp"'),
         *_launch(730, 720, 73),
         *_launch(710, 700, 71),
