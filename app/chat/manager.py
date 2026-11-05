@@ -271,6 +271,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "companion_access",
         "job_session_busy",
         "session_plugins_changed",
+        "session_awaiting_import",
     }
 )
 
@@ -789,6 +790,17 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
         super().__init__(
             "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
             "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
+        )
+
+
+class SessionAwaitingImport(SessionRuntimeUnavailable):
+    code = "session_awaiting_import"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "This conversation was started before chat on this instance was upgraded, and its files have not been "
+            "moved over yet. Its history stays readable; start a new conversation to keep working."
         )
 
 
@@ -5482,7 +5494,8 @@ class ChatManager:
         try:
             files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            logger.warning("runtime handoff: %s is not imported yet: %s", session.id, exc)
+            raise SessionAwaitingImport(session.id) from exc
         return len(files)
 
     def engine_history_seed(self, chat_id: str) -> str | None:
@@ -5537,7 +5550,8 @@ class ChatManager:
         try:
             restore_workspace(session.id, session_dir, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            logger.warning("runtime handoff: %s outputs are not imported yet: %s", session.id, exc)
+            raise SessionAwaitingImport(session.id) from exc
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:

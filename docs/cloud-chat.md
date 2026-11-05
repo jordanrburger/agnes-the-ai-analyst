@@ -2121,7 +2121,10 @@ generations even after a sandbox reference is cleared.
 - **kai-agent → docker.** Before cutover, stop source writers and import a complete
   workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
   Native mode performs no Kai recovery requests. A missing, stale or invalid
-  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  snapshot blocks the chat: the person gets the `session_awaiting_import` error,
+  which turns the conversation read-only and tells them to start a new one, and
+  the app log names the reason (`runtime handoff: <chat id> is not imported yet: …`).
+  Restoration verifies checksums, replaces user files
   and keeps previous host files for recovery. The runner receives a bounded prompt
   excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
   message parts and tool-call records.

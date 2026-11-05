@@ -73218,13 +73218,13 @@ export interface components {
              * Error
              * @enum {string}
              */
-            error: "session_runtime_unavailable" | "session_plugins_changed";
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import";
             /** Message */
             message: string;
         };
         /**
          * SessionRuntimeUnavailableError
-         * @description The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began.
+         * @description The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.
          */
         SessionRuntimeUnavailableError: {
             detail: components["schemas"]["SessionRuntimeUnavailableDetail"];
