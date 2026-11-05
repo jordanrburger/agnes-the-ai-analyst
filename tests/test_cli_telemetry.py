@@ -671,7 +671,9 @@ def _workspace_with_policy(env, monkeypatch, *, exported):
 def test_status_says_the_export_policy_covers_only_this_workspace(env, monkeypatch):
     _advertise_the_export_policy(env)
     workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    run("enable")
     out = run("status").stdout
+    assert "which the server erases for sessions marked private" in out
     assert "session content export: OFF" in out
     assert f"covers only this workspace ({workspace})" in out
     assert "Sessions in other folders are unaffected" in out

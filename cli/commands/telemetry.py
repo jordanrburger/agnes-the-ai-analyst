@@ -406,8 +406,8 @@ def _export_policy_lines(policy: dict) -> list[str]:
         )
         if not policy["hook_installed"]:
             lines.append(
-                "  warning: the Claude Code hook that applies this is not installed yet, so sessions here still send "
-                "and keep their content: run `agnes update`, then start a new session."
+                "  warning: the Claude Code hook that applies this is not installed yet, so Claude Code sessions here "
+                "still keep their content: run `agnes update`, then start a new session."
             )
     lines.append(
         f"  This policy covers only this workspace ({policy['workspace']}). Sessions in other folders are unaffected."
@@ -471,7 +471,11 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
                 "then `agnes telemetry enable`, and restart Claude Code and Codex."
             )
     if info["enabled"]:
-        typer.echo("content sent: prompts, answers and tool content")
+        erased = export_policy is not None and export_policy["marks_sessions_private"]
+        typer.echo(
+            "content sent: prompts, answers and tool content"
+            + (", which the server erases for sessions marked private in this workspace" if erased else "")
+        )
     else:
         typer.echo("telemetry is off")
     if export_policy is not None:

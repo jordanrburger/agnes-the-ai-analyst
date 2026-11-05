@@ -100,7 +100,7 @@ def content_policy() -> None:
 
 @hook_app.command("session-start")
 def session_start(client: str = typer.Option(..., "--client", callback=_client_option)) -> None:
-    """Report update problems to the model, apply the export policy, then start `agnes update` detached."""
+    """Report update problems, apply the export policy, start an update."""
     _apply_content_policy(_read_payload())
     try:
         context = _problem_context(_workspace())
