@@ -475,8 +475,10 @@ nullability and defaults, indexes, unique constraints and foreign keys. The comm
 stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
 checked again on the next boot, with `AGNES_PG_AUTO_MIGRATE=0` as well. A database
 with no comment is never compared, and ordinary migrations never run through any of
-this. A database role that cannot clear the comment still boots once the check
-passes, and the check repeats on each boot until `python -m app.db_migrate` clears it.
+this. A database role that does not own `alembic_version` cannot clear the comment: it
+still boots once the check passes, and the check repeats on each boot until a boot or
+`python -m app.db_migrate` runs as the owning role. `app.db_migrate` exits 0 either
+way, so read its log for the warning.
 
 The comparison has limits. Check constraints, views, triggers, functions and
 sequences are not in the models, so a guarded revision that stops early can still

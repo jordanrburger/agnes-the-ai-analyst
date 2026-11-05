@@ -1015,7 +1015,8 @@ def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
             raise
         logging.getLogger(__name__).warning(
             "The schema check after repairing %s passed, but this database role cannot clear its marker on "
-            "alembic_version, so the check runs again on the next boot. `python -m app.db_migrate` clears it.",
+            "alembic_version, so the check runs again on the next boot. Boot or run `python -m app.db_migrate` "
+            "once as the role that owns alembic_version to clear it.",
             ", ".join(repaired),
         )
 
