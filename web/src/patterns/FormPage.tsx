@@ -24,6 +24,7 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { humanError } from '../api/errorMessages'
 import { toast } from './toast'
@@ -825,7 +826,7 @@ function sameValues(a: FormValues, b: FormValues): boolean {
   )
 }
 
-function useSectionForm(section: FormSection, scope: SectionScope) {
+function usePinnedDefaults(section: FormSection, scope: SectionScope): RefObject<FormValues> {
   const incoming = scope.scoped(initialValues(section))
   const seen = useRef(incoming)
   const defaults = useRef(incoming)
@@ -833,6 +834,14 @@ function useSectionForm(section: FormSection, scope: SectionScope) {
     seen.current = incoming
     defaults.current = incoming
   }
+  return defaults
+}
+
+function useSectionForm(
+  section: FormSection,
+  scope: SectionScope,
+  defaults: RefObject<FormValues>,
+) {
   return useAppForm({
     defaultValues: defaults.current,
     canSubmitWhenInvalid: true,
@@ -875,19 +884,22 @@ function RevisionSync({
   form,
   section,
   scope,
+  defaults,
   dirty,
 }: {
   form: SectionForm
   section: FormSection
   scope: SectionScope
+  defaults: RefObject<FormValues>
   dirty: boolean
 }) {
   const synced = useRef(section.revision)
   useEffect(() => {
     if (dirty || synced.current === section.revision) return
     synced.current = section.revision
-    form.reset(scope.scoped(initialValues(section)))
-  }, [form, section, scope, dirty])
+    defaults.current = scope.scoped(initialValues(section))
+    form.reset(defaults.current)
+  }, [form, section, scope, defaults, dirty])
   return null
 }
 
@@ -1009,7 +1021,8 @@ function SectionForm({
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
   const scope = useMemo(() => sectionScope(section.id), [section.id])
-  const form = useSectionForm(section, scope)
+  const defaults = usePinnedDefaults(section, scope)
+  const form = useSectionForm(section, scope, defaults)
   const formId = `${section.id}-form`
   const greyUntilDirty =
     section.disableSubmitUntilDirty === true &&
@@ -1036,7 +1049,13 @@ function SectionForm({
         {(dirty) => (
           <>
             <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
-            <RevisionSync form={form} section={section} scope={scope} dirty={dirty} />
+            <RevisionSync
+              form={form}
+              section={section}
+              scope={scope}
+              defaults={defaults}
+              dirty={dirty}
+            />
           </>
         )}
       </form.Subscribe>

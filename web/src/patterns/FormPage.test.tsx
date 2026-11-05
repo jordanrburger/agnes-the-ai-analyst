@@ -152,6 +152,34 @@ describe('FormPage — sections', () => {
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
 
+  it('starts over from the section values when a save bumps its revision', async () => {
+    const user = userEvent.setup()
+    function Restarting() {
+      const [submitted, setSubmitted] = useState(0)
+      return (
+        <FormPage
+          {...props({
+            sections: () => [
+              {
+                ...section(async () => {
+                  setSubmitted((count) => count + 1)
+                }),
+                revision: String(submitted),
+              },
+            ],
+          })}
+        />
+      )
+    }
+    renderRoute(() => <Restarting />)
+    const name = await screen.findByLabelText(/Name/)
+    await user.type(name, ' Ltd')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByLabelText(/Name/)).toHaveValue('Acme'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText(/Name/)).toHaveValue('Acme')
+  })
+
   it('keeps edits made while a save is in flight, still marked unsaved', async () => {
     const user = userEvent.setup()
     let finish: () => void = () => {}
