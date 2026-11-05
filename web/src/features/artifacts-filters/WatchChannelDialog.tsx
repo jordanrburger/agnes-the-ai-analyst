@@ -14,6 +14,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
@@ -80,10 +81,12 @@ export function WatchChannelDialog({
     ? new Set(watches.data.flatMap((w) => (w.channel_id ? [w.channel_id] : [])))
     : undefined
 
+  const dialogFocus = useDialogOpenerFocus()
+
   return (
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
-        <Modal.Content size="medium" data-agnes-spa-portal="">
+        <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
           <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
             Watch this artifact
           </Modal.Header>
@@ -366,9 +369,10 @@ export interface WebhookGuideDialogProps {
 
 export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuideDialogProps) {
   const [language, setLanguage] = useState<Language>('python')
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={secret !== null} onOpenChange={onOpenChange}>
-      <Modal.Content size="medium" data-agnes-spa-portal="">
+      <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
         <Modal.Header>{title}</Modal.Header>
         <Modal.Body>
           <TooltipProvider>

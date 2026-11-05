@@ -161,6 +161,31 @@ def test_row_with_no_slug_is_skipped():
     assert render_semantic_cache([row], generated_at=GENERATED_AT) == {}
 
 
+def test_names_that_are_not_a_single_path_segment_get_an_encoded_file_name():
+    row = _row()
+    model = row["document_json"]["semantic_model"][0]
+    model["datasets"] += [{"name": ".."}, {"name": "a\\b"}]
+    model["metrics"] += [{"name": "../../evil"}, {"name": "Net/Revenue"}, {"name": "Net%2FRevenue"}]
+    files = render_semantic_cache([row], generated_at=GENERATED_AT)
+    assert sorted(files) == [
+        "retail/_brief.md",
+        "retail/metrics/%2E%2E%2F%2E%2E%2Fevil.yml",
+        "retail/metrics/Net%252FRevenue.yml",
+        "retail/metrics/Net%2FRevenue.yml",
+        "retail/metrics/revenue.yml",
+        "retail/tables/%2E%2E.yml",
+        "retail/tables/a%5Cb.yml",
+        "retail/tables/orders.yml",
+    ]
+    assert "name: Net/Revenue" in files["retail/metrics/Net%2FRevenue.yml"]
+
+
+def test_row_whose_slug_is_not_a_single_path_segment_is_skipped():
+    rows = [_row(slug=".."), _row(slug="a/b"), _row(slug="Revenue%2026")]
+    files = render_semantic_cache(rows, generated_at=GENERATED_AT)
+    assert {path.split("/")[0] for path in files} == {"Revenue%2026"}
+
+
 def test_row_with_no_document_json_still_renders_an_empty_brief_not_raised():
     """The caller (``_accessible_valid_rows``) already filters out rows with
     no ``document_json`` before this module ever sees them — but the

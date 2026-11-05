@@ -87,6 +87,7 @@ import type { ScheduleRow } from '../../features/agent-schedules/types'
 import { ApiError } from '../../api/errors'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
+import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
 import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
@@ -443,8 +444,7 @@ function AgentsRoute() {
   const narrow = useNarrow(SPLIT_QUERY)
   const returnFocus = useRef<HTMLElement | null>(null)
   const rememberFocus = () => {
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    returnFocus.current = dialogOpener()
   }
   const restoreFocus = () => {
     const target = returnFocus.current

@@ -4632,6 +4632,17 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
+        if message_id:
+            try:
+                await mgr.announce_user_message(
+                    chat_id,
+                    text=text,
+                    sender_email=sender_email,
+                    message_id=message_id,
+                    client_msg_id=client_msg_id,
+                )
+            except Exception:
+                logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
