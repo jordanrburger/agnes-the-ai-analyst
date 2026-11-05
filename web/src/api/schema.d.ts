@@ -55483,6 +55483,21 @@ export interface components {
             /** Value */
             value: unknown;
         };
+        /** GraphAggregateGroup */
+        GraphAggregateGroup: {
+            /** Conflicted */
+            conflicted: number;
+            /** Counted */
+            counted: number;
+            /** Group */
+            group?: string | null;
+            /** No Value */
+            no_value: number;
+            /** Unparsed */
+            unparsed: number;
+            /** Value */
+            value?: number | string | null;
+        };
         /** GraphAggregateGroupBy */
         GraphAggregateGroupBy: {
             /** Attribute */
@@ -55492,6 +55507,39 @@ export interface components {
             /** On */
             on?: string | null;
             period?: components["schemas"]["GraphAggregatePeriod"] | null;
+        };
+        /** GraphAggregateOut */
+        GraphAggregateOut: {
+            /** Conflicted */
+            conflicted: number;
+            /** Counted */
+            counted: number;
+            /** Exact Over */
+            exact_over: string;
+            /** Group Count */
+            group_count?: number | null;
+            /** Groups */
+            groups?: components["schemas"]["GraphAggregateGroup"][] | null;
+            /** Groups Truncated */
+            groups_truncated?: boolean | null;
+            /** Metric */
+            metric: string;
+            /** Next Groups After */
+            next_groups_after?: string | null;
+            /** Next Rows After */
+            next_rows_after?: string | null;
+            /** No Value */
+            no_value: number;
+            /** Rows */
+            rows: components["schemas"]["GraphAggregateRow"][];
+            /** Rows Truncated */
+            rows_truncated: boolean;
+            /** Scope Note */
+            scope_note: string;
+            /** Unparsed */
+            unparsed: number;
+            /** Value */
+            value?: number | string | null;
         };
         /** GraphAggregatePeriod */
         GraphAggregatePeriod: {
@@ -55535,6 +55583,21 @@ export interface components {
             src_type?: string | null;
             /** Type */
             type?: string | null;
+        };
+        /** GraphAggregateRow */
+        GraphAggregateRow: {
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Dst */
+            dst?: string | null;
+            /** Group */
+            group?: string | null;
+            /** Id */
+            id: string;
+            /** Src */
+            src?: string | null;
+            /** Value */
+            value?: number | string | null;
         };
         /** GraphCorrectionRequest */
         GraphCorrectionRequest: {
@@ -124226,9 +124289,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["GraphAggregateOut"];
                 };
             };
             /** @description Not authenticated */

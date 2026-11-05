@@ -55185,6 +55185,62 @@
         "title": "GraphAggregateFilter",
         "type": "object"
       },
+      "GraphAggregateGroup": {
+        "properties": {
+          "conflicted": {
+            "title": "Conflicted",
+            "type": "integer"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "integer"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "no_value": {
+            "title": "No Value",
+            "type": "integer"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "counted",
+          "conflicted",
+          "unparsed",
+          "no_value"
+        ],
+        "title": "GraphAggregateGroup",
+        "type": "object"
+      },
       "GraphAggregateGroupBy": {
         "additionalProperties": false,
         "properties": {
@@ -55237,6 +55293,137 @@
           }
         },
         "title": "GraphAggregateGroupBy",
+        "type": "object"
+      },
+      "GraphAggregateOut": {
+        "properties": {
+          "conflicted": {
+            "title": "Conflicted",
+            "type": "integer"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "integer"
+          },
+          "exact_over": {
+            "title": "Exact Over",
+            "type": "string"
+          },
+          "group_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Count"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GraphAggregateGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "groups_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups Truncated"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "next_groups_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Groups After"
+          },
+          "next_rows_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Rows After"
+          },
+          "no_value": {
+            "title": "No Value",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/GraphAggregateRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "rows_truncated": {
+            "title": "Rows Truncated",
+            "type": "boolean"
+          },
+          "scope_note": {
+            "title": "Scope Note",
+            "type": "string"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "counted",
+          "conflicted",
+          "unparsed",
+          "no_value",
+          "exact_over",
+          "scope_note",
+          "rows",
+          "rows_truncated"
+        ],
+        "title": "GraphAggregateOut",
         "type": "object"
       },
       "GraphAggregatePeriod": {
@@ -55444,6 +55631,83 @@
           "metric"
         ],
         "title": "GraphAggregateRequest",
+        "type": "object"
+      },
+      "GraphAggregateRow": {
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "dst": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "src": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "GraphAggregateRow",
         "type": "object"
       },
       "GraphCorrectionRequest": {
@@ -193437,9 +193701,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Facts Aggregate Api Graph Aggregate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/GraphAggregateOut"
                 }
               }
             },

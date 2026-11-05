@@ -6264,8 +6264,9 @@ def register_foundation_tools(
 
         Returns ``{"metric", "value", "counted", "conflicted", "unparsed",
         "no_value", "exact_over", "scope_note", "rows", "rows_truncated",
-        "next_rows_after"}``, plus ``"group_count", "groups", "groups_truncated",
-        "next_groups_after"`` with `group_by`. Mirrors
+        "next_rows_after", "rows_note"?}``, plus ``"group_count", "groups",
+        "groups_truncated", "next_groups_after"`` with `group_by`. `rows_note`
+        means the full list is too long to read here. Mirrors
         `POST /api/graph/aggregate` and `agnes graph aggregate`.
         """
         from app.auth.access import require_graph_enabled

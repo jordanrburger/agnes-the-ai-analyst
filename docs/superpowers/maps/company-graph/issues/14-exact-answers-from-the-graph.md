@@ -106,9 +106,9 @@ outside anything the limit can cut, and rows come in pages with a stable order.
 At 13 to 47 rows per MCP call, 11,982 rows is 255 calls or more. So a complete list of thousands of rows isn't a job for MCP:
 the tool gives the number and the first page, and points to REST or CLI for the rest. Whether a chat agent has a route to those
 was for slice 1 to check. The `docker` provider's sandbox has the `agnes` CLI. The docs describe `kai-agent`, the default engine,
-as reaching Agnes through MCP only, which wasn't tested, so an agent there is probably left with paging. Slice 1 measured that:
-11,982 rows took 120 pages, 140 s and about 334,000 tokens, more than a model's context. So past three pages the answer says so
-on its first page and tells the agent to report the number. A complete long list in default chat stays an open gap.
+as reaching Agnes through MCP only, which wasn't tested, so an agent there is probably left with paging. Slice 1 measured that
+through the real tool: 11,982 rows took 137 pages, 204 s and about 565,000 tokens, more than a model's context. So past three pages
+the answer says so on its first page and tells the agent to report the number. A complete long list in default chat stays an open gap.
 
 ## What this should deliver
 

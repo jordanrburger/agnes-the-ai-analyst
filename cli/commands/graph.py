@@ -508,10 +508,9 @@ def facts_aggregate(
     groups_after: str = typer.Option("", "--groups-after", help="Next-groups cursor from the last answer"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """The exact number over one node type or one relationship type, over
-    what YOU can read: not the company's true number.
+    """Give an exact number over one node or relationship type.
 
-    Facts left out are counted next to it, never guessed at: `conflicted`
+    It covers what YOU can read, so it isn't the company's true number. Facts left out are counted next to it, never guessed at: `conflicted`
     (two values for one subject, or several periods with none named),
     `unparsed` (not a plain number, such as $90,000) and `no_value`. Rows and
     groups come in pages; the number and its counts always arrive whole.

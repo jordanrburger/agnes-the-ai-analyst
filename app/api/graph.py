@@ -200,6 +200,42 @@ class GraphAggregateRequest(BaseModel):
     groups_after: Optional[str] = Field(default=None, max_length=2000)
 
 
+class GraphAggregateRow(BaseModel):
+    id: str
+    value: Optional[int | float | str] = None
+    group: Optional[str] = None
+    src: Optional[str] = None
+    dst: Optional[str] = None
+    aliases: Optional[List[str]] = None
+
+
+class GraphAggregateGroup(BaseModel):
+    group: Optional[str] = None
+    value: Optional[int | float | str] = None
+    counted: int
+    conflicted: int
+    unparsed: int
+    no_value: int
+
+
+class GraphAggregateOut(BaseModel):
+    metric: str
+    value: Optional[int | float | str] = None
+    counted: int
+    conflicted: int
+    unparsed: int
+    no_value: int
+    exact_over: str
+    scope_note: str
+    rows: List[GraphAggregateRow]
+    rows_truncated: bool
+    next_rows_after: Optional[str] = None
+    group_count: Optional[int] = None
+    groups: Optional[List[GraphAggregateGroup]] = None
+    groups_truncated: Optional[bool] = None
+    next_groups_after: Optional[str] = None
+
+
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
 
 
@@ -430,7 +466,7 @@ def facts_edges(
     return result
 
 
-@router.post("/aggregate")
+@router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
 def facts_aggregate(
     body: GraphAggregateRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
 ) -> Dict[str, Any]:
