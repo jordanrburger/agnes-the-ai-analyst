@@ -1705,6 +1705,10 @@ class GraphPgRepository:
             sa.text("DELETE FROM node_alias_file_sources WHERE corpus_file_id = ANY(:ids)"),
             {"ids": file_ids},
         )
+        conn.execute(
+            sa.text("DELETE FROM graph_merge_retained_claims WHERE corpus_file_id = ANY(:ids)"),
+            {"ids": file_ids},
+        )
         return deleted_rows
 
     def reassign_file_corpus(

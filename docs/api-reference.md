@@ -7819,7 +7819,12 @@ newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
 `POST /api/admin/graph/merges/{merge_id}/undo` reverses one entry. A merged Node
 comes back under a new id, because Node ids are never reused. Undo the newest
 change to a Node first; an older one answers `409 later_change_first`. Evidence
-whose document was removed or replaced since is counted as gone. Audit:
+whose document was removed, replaced or re-extracted since is counted as gone,
+and new claims from a re-extraction stay on the canonical Node, so undo is
+reliable only before the next re-extraction of those documents. Apply merges
+after the last planned re-extraction: a re-extraction that no longer names an
+Entity lets the orphan sweep delete its Node, and the merge is not remembered. A
+new spelling becomes a new Node, which a fresh plan proposes again. Audit:
 `graph.split`. CLI: `agnes admin graph undo <id>`.
 
 - /api/admin/graph/merges/{merge_id}/undo

@@ -460,6 +460,63 @@ def test_a_retained_quote_leaves_with_its_document(pg_env, graph, merges):
         assert conn.execute(sa.text("SELECT COUNT(*) FROM graph_merge_retained_claims")).scalar() == 0
 
 
+def test_undo_after_a_re_extraction_does_not_bring_back_the_old_quote(pg_env, graph, merges):
+    from tests.db_pg.test_graph_ingest_pg import _node as _ingest_node
+    from tests.db_pg.test_graph_ingest_pg import _seed_ready_doc
+
+    _seed_uploader("uploader1")
+    old_quote = "Northwind Trading signed the deal."
+    new_quote = "Northwind Trading renewed in spring."
+    doc = _seed_ready_doc(pg_env, text=f"{old_quote} {new_quote}")
+    graph.ingest_batch(
+        nodes=[
+            _ingest_node("client:northwind-trading", doc, old_quote),
+            _ingest_node("client:northwind-trading-co", doc, old_quote),
+        ]
+    )
+    with pg_env.connect() as conn:
+        owners = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
+    canonical = owners["client:northwind-trading"]
+    merged = owners["client:northwind-trading-co"]
+    merge_id = merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin1")["merge_id"]
+
+    graph.ingest_batch(
+        full_documents=[doc],
+        nodes=[_ingest_node("client:northwind-trading", doc, new_quote)],
+        orphan_sweep_grace_seconds=0,
+    )
+    with pg_env.connect() as conn:
+        retained = conn.execute(sa.text("SELECT COUNT(*) FROM graph_merge_retained_claims")).scalar()
+    assert retained == 0
+
+    result = merges.undo(merge_id, undone_by="admin1")
+
+    with pg_env.connect() as conn:
+        quotes = conn.execute(sa.text("SELECT quote FROM claims")).scalars().all()
+    assert quotes == [new_quote]
+    assert result["claims_restored"] == 0
+    assert result["claims_gone"] == 1
+
+
+def test_undo_restores_a_kept_quote_into_the_collection_its_document_is_in_now(pg_env, graph, merges):
+    _seed_files("cf_1", corpus=CORPUS_A)
+    _seed_files("cf_2", corpus=CORPUS_B)
+    canonical = _node(graph, "client", "northwind-trading")
+    merged = _node(graph, "client", "northwind-trading-co")
+    _claim(graph, fact_id=canonical, file_id="cf_1", quote="Shared sentence.")
+    _claim(graph, fact_id=merged, file_id="cf_1", quote="Shared sentence.")
+    merge_id = merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin1")["merge_id"]
+    graph.reassign_file_corpus("cf_1", CORPUS_B)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET corpus_id = :c WHERE id = 'cf_1'"), {"c": CORPUS_B})
+
+    restored = merges.undo(merge_id, undone_by="admin1")["restored_node_id"]
+
+    with pg_env.connect() as conn:
+        corpus = conn.execute(sa.text("SELECT corpus_id FROM claims WHERE fact_id = :id"), {"id": restored}).scalar()
+    assert corpus == CORPUS_B
+
+
 def test_separate_moves_chosen_evidence_reports_edge_claims_and_undoes(pg_env, graph, merges):
     _seed_files("cf_backlog", "cf_diligence")
     with pg_env.begin() as conn:

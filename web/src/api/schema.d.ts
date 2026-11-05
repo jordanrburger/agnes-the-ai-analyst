@@ -3031,8 +3031,10 @@ export interface paths {
          *
          *     A merged Node comes back under a new id, because Node ids are never reused.
          *     Undo the newest change to a Node first; an older one answers `409` and
-         *     names it. Evidence whose document has since been removed or replaced cannot
-         *     come back and is counted as gone.
+         *     names it. Evidence whose document has since been removed, replaced or
+         *     re-extracted cannot come back and is counted as gone, and new claims from a
+         *     re-extraction stay on the canonical Node. Undo is reliable only before the
+         *     next re-extraction of those documents.
          */
         post: operations["graph_merges_undo_api_admin_graph_merges__merge_id__undo_post"];
         delete?: never;

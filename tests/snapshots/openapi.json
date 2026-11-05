@@ -131724,7 +131724,7 @@
     },
     "/api/admin/graph/merges/{merge_id}/undo": {
       "post": {
-        "description": "Undo one merge or separation.\n\nA merged Node comes back under a new id, because Node ids are never reused.\nUndo the newest change to a Node first; an older one answers `409` and\nnames it. Evidence whose document has since been removed or replaced cannot\ncome back and is counted as gone.",
+        "description": "Undo one merge or separation.\n\nA merged Node comes back under a new id, because Node ids are never reused.\nUndo the newest change to a Node first; an older one answers `409` and\nnames it. Evidence whose document has since been removed, replaced or\nre-extracted cannot come back and is counted as gone, and new claims from a\nre-extraction stay on the canonical Node. Undo is reliable only before the\nnext re-extraction of those documents.",
         "operationId": "graph_merges_undo_api_admin_graph_merges__merge_id__undo_post",
         "parameters": [
           {

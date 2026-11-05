@@ -715,8 +715,14 @@ allow.
 
 `agnes admin graph merges` lists past merges and `agnes admin graph undo <id>`
 reverses one, newest first. The entity comes back with a new id. Quotes from a
-document removed or replaced since the merge cannot come back; undo tells you how
-many.
+document removed, replaced or extracted again since the merge cannot come back;
+undo tells you how many. So undo works best before those documents are next
+extracted.
+
+Merge after your last planned re-extraction. A later extraction with another
+model or prompt can name an entity differently, which creates a new entity to
+review, or stop naming it, which removes the entity and the merge with it. After
+any such change, build and review a new list.
 
 To pull apart an entity that fused two things, use `agnes admin graph separate
 <node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its

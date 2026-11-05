@@ -157,11 +157,11 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "INSERT INTO claims "
             "(id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, "
             " quote_hash, document_date, audience, created_at) "
-            "SELECT :id, :fact_id, :edge_id, CAST(:corpus_file_id AS VARCHAR), :corpus_id, "
+            "SELECT :id, :fact_id, :edge_id, f.id, f.corpus_id, "
             "       CAST(:file_sha256 AS VARCHAR), CAST(:attrs AS JSONB), "
             "       :quote, :quote_hash, CAST(:document_date AS DATE), :audience, CAST(:created_at AS TIMESTAMPTZ) "
-            "WHERE EXISTS (SELECT 1 FROM corpus_files f WHERE f.id = CAST(:corpus_file_id AS VARCHAR) "
-            "              AND f.sha256 IS NOT DISTINCT FROM CAST(:file_sha256 AS VARCHAR)) "
+            "FROM corpus_files f WHERE f.id = :corpus_file_id "
+            "AND f.sha256 IS NOT DISTINCT FROM CAST(:file_sha256 AS VARCHAR) "
             "ON CONFLICT DO NOTHING"
         ),
         {
@@ -169,7 +169,6 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "fact_id": fact_id,
             "edge_id": edge_id,
             "corpus_file_id": claim["corpus_file_id"],
-            "corpus_id": claim["corpus_id"],
             "file_sha256": claim.get("file_sha256") or "",
             "attrs": json.dumps(claim.get("attrs") or {}),
             "quote": claim["quote"],
@@ -524,12 +523,14 @@ class GraphMergePgRepository:
     ) -> str:
         merge_id = "gm_" + secrets.token_hex(8)
         stored = json.loads(json.dumps(snapshot))
-        retained: list[dict[str, Any]] = [
-            {"slot": NODE_SLOT, "claim": claim} for claim in stored.pop("duplicate_claims", [])
-        ]
+        duplicates = stored.pop("duplicate_claims", [])
+        stored["duplicate_claim_count"] = len(duplicates)
+        retained: list[dict[str, Any]] = [{"slot": NODE_SLOT, "claim": claim} for claim in duplicates]
         for edge in stored.get("edges_collapsed", []):
+            edge["duplicate_claim_count"] = len(edge["duplicate_claims"])
             retained.extend({"slot": f"collapsed:{edge['id']}", "claim": c} for c in edge.pop("duplicate_claims"))
         for edge in stored.get("edges_dropped", []):
+            edge["claim_count"] = len(edge["claims"])
             retained.extend({"slot": f"dropped:{edge['id']}", "claim": c} for c in edge.pop("claims"))
         conn.execute(
             sa.text(
@@ -935,7 +936,7 @@ class GraphMergePgRepository:
 
         for edge in snapshot.get("edges_collapsed", []):
             restored_edge = _insert_edge(conn, src=mapped(edge["src"]), type_=edge["type"], dst=mapped(edge["dst"]))
-            expected = len(edge.get("claim_ids") or []) + len(edge.get("duplicate_claims") or [])
+            expected = len(edge.get("claim_ids") or []) + edge["duplicate_claim_count"]
             if restored_edge is None:
                 edges_gone += 1
                 edge_claims_gone += expected
@@ -967,14 +968,15 @@ class GraphMergePgRepository:
         for edge in snapshot.get("edges_dropped", []):
             restored_edge = _insert_edge(conn, src=mapped(edge["src"]), type_=edge["type"], dst=mapped(edge["dst"]))
             claims = edge.get("claims") or []
+            expected = edge["claim_count"]
             if restored_edge is None:
                 edges_gone += 1
-                edge_claims_gone += len(claims)
+                edge_claims_gone += expected
                 continue
             count = sum(_restore_claim(conn, fact_id=None, edge_id=restored_edge, claim=claim) for claim in claims)
             edge_claims_restored += count
-            edge_claims_gone += len(claims) - count
-            if claims and not count:
+            edge_claims_gone += expected - count
+            if expected and not count:
                 conn.execute(sa.text("DELETE FROM edges WHERE id = :id"), {"id": restored_edge})
                 edges_gone += 1
                 continue
@@ -993,7 +995,7 @@ class GraphMergePgRepository:
             )
         _refresh_edge_correction_keys(conn, [canonical_id, new_id])
 
-        expected_claims = len(snapshot.get("claim_ids") or []) + len(snapshot.get("duplicate_claims") or [])
+        expected_claims = len(snapshot.get("claim_ids") or []) + snapshot["duplicate_claim_count"]
         return {
             "restored_node_id": new_id,
             "aliases_restored": len(aliases),
@@ -1202,7 +1204,7 @@ class GraphMergePgRepository:
             .scalars()
             .all()
         )
-        node_removed = (
+        removed_now = (
             conn.execute(
                 sa.text(
                     "DELETE FROM nodes WHERE id = :new "
@@ -1219,5 +1221,5 @@ class GraphMergePgRepository:
             "aliases_restored": len(aliases),
             "claims_restored": len(moved) + len(duplicates),
             "claims_gone": len(snapshot.get("claim_ids") or []) - len(moved) - len(duplicates),
-            "new_node_removed": node_removed,
+            "new_node_removed": removed_now or new_id not in locked,
         }
