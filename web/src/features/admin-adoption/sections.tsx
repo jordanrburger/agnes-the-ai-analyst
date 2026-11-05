@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -189,7 +190,11 @@ function PersonName({ row }: { row: AdoptionUserRow }) {
       </span>
     </span>
   )
-  return row.user_id ? <a href={`/admin/adoption/users/${row.user_id}`}>{label}</a> : label
+  return row.user_id ? (
+    <AppLink href={`/admin/adoption/users/${row.user_id}`}>{label}</AppLink>
+  ) : (
+    label
+  )
 }
 
 function Person({ row }: { row: AdoptionUserRow }) {

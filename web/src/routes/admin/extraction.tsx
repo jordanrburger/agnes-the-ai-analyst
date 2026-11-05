@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -235,7 +236,7 @@ function AdminExtractionRoute() {
           <>
             One screen for every SharePoint connection's crawl and fact-graph pass: is it on pace,
             is anything stuck, what is it costing. Connections live at{' '}
-            <a href="/admin/data-sources">Sources</a>.
+            <AppLink href="/admin/data-sources">Sources</AppLink>.
           </>
         ),
       }}

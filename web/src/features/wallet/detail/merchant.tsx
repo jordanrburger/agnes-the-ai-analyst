@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -66,10 +67,10 @@ export function Origin({ origin }: { origin: string }) {
   const href = safeOriginHref(origin)
   if (!href) return <span className="tw:break-all">{origin}</span>
   return (
-    <a className="tw:break-all" href={href} target="_blank" rel="noopener noreferrer">
+    <AppLink className="tw:break-all" href={href} target="_blank" rel="noopener noreferrer">
       {origin}
       <span className="tw:sr-only"> (opens in a new tab)</span>
-    </a>
+    </AppLink>
   )
 }
 

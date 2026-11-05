@@ -626,7 +626,7 @@ const sessionColumns: Column<SelfSessionRow>[] = [
   {
     id: 'download',
     header: 'Download',
-    cell: (row) => (row.download_url ? <a href={row.download_url}>Download</a> : '—'),
+    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
   },
 ]
 

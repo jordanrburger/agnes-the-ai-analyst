@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Skeleton, Textarea } from '@keboola/design'
 import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -200,9 +201,14 @@ export function MentionPanel({
       {openUrl && (
         <div>
           <Button asChild variant="secondary" size="small">
-            <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
+            <AppLink
+              href={openUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => onMarkRead(item)}
+            >
               Open in document
-            </a>
+            </AppLink>
           </Button>
         </div>
       )}

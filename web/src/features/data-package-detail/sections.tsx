@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import {
   FactList,
@@ -136,7 +137,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       meta: <span id="apd-count">{tables.length} in this package</span>,
       actions: (
         <Button asChild size="small">
-          <a href={editHref(pkg.id)}>+ Add tables</a>
+          <AppLink href={editHref(pkg.id)}>+ Add tables</AppLink>
         </Button>
       ),
       body:
@@ -155,7 +156,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       meta: 'who can use this package',
       actions: (
         <Button asChild size="small" variant="secondary">
-          <a href={editHref(pkg.id)}>Edit access</a>
+          <AppLink href={editHref(pkg.id)}>Edit access</AppLink>
         </Button>
       ),
       body: (
@@ -174,7 +175,9 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
               {deliveryLines(sharing, overview.delivery).map((line, i) => (
                 <div className="apd-d-line" key={i}>
                   {line.kind === 'stale' && <StatusMark tone="needs-you" bare />}
-                  <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
+                  <span>
+                    {line.href ? <AppLink href={line.href}>{line.text}</AppLink> : line.text}
+                  </span>
                 </div>
               ))}
             </div>
@@ -184,7 +187,8 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       footer: (
         <>
           The same grants are editable from each{' '}
-          <a href="/admin/access">group's Access workspace</a> — one relationship, two ends.
+          <AppLink href="/admin/access">group's Access workspace</AppLink> — one relationship, two
+          ends.
         </>
       ),
     },

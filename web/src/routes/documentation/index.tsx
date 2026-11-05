@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -34,8 +35,9 @@ function openPage(page: DocumentationEntry) {
 function NothingMatched({ brandShort }: { brandShort: string }) {
   return (
     <>
-      Try fewer or different words, or <a href="/documentation">browse every page</a>. You can also
-      ask {brandShort} in <a href="/chat">chat</a>; it reads these same pages.
+      Try fewer or different words, or <AppLink href="/documentation">browse every page</AppLink>.
+      You can also ask {brandShort} in <AppLink href="/chat">chat</AppLink>; it reads these same
+      pages.
     </>
   )
 }

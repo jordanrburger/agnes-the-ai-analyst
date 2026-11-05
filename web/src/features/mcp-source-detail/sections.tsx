@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
@@ -86,7 +87,9 @@ export function TestConnectionButton({
 export function EditInBuilderButton({ sourceId }: { sourceId: string }) {
   return (
     <Button asChild variant="secondary">
-      <a href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>Edit in builder</a>
+      <AppLink href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>
+        Edit in builder
+      </AppLink>
     </Button>
   )
 }

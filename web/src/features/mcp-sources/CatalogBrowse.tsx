@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, SearchInput, Select } from '@keboola/design'
 import { useMemo } from 'react'
 import { StateView, StatusMark } from '../../patterns'
@@ -54,12 +55,12 @@ function ConnectedLink({ entry, source }: { entry: CatalogEntry; source: MCPSour
   const status = source ? sourceStatusMark(source) : { tone: 'ready' as const, label: 'Connected' }
   return (
     <Button asChild variant="invisible" size="small">
-      <a
+      <AppLink
         href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id ?? '')}`}
         aria-label={`${entry.name} is ${status.label.toLowerCase()}, open it`}
       >
         <StatusMark {...status} />
-      </a>
+      </AppLink>
     </Button>
   )
 }

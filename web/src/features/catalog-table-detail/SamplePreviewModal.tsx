@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, Modal } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { IndexBody, StateView, type Column } from '../../patterns'
@@ -59,7 +60,7 @@ function PreviewBody({ state }: { state: PreviewState }) {
   if (state.kind === 'error') {
     const message = state.connectUrl ? (
       <>
-        {state.message} <a href={state.connectUrl}>Connect</a>
+        {state.message} <AppLink href={state.connectUrl}>Connect</AppLink>
       </>
     ) : (
       state.message

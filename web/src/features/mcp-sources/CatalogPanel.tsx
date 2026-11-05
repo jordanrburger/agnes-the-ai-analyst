@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -133,7 +134,7 @@ export function CatalogPanel({
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
       <span style={{ color: 'var(--ds-text-muted)', fontSize: 13 }}>Don't see yours?</span>
       <Button asChild variant="secondary">
-        <a href={CUSTOM_MCP_HREF}>Add a custom MCP server</a>
+        <AppLink href={CUSTOM_MCP_HREF}>Add a custom MCP server</AppLink>
       </Button>
     </div>
   )
@@ -264,9 +265,9 @@ export function CatalogPanel({
     footer = (
       <Actions>
         <Button asChild variant="secondary">
-          <a href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
+          <AppLink href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
             Open {phase.entry.name}
-          </a>
+          </AppLink>
         </Button>
         <Button type="button" onClick={flow.dismiss}>
           Done
