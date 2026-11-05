@@ -143,16 +143,10 @@ def _person_reads(user_id: str, table_id: str) -> bool:
 
 def _agent_gap(table_id: str, principal) -> str:
     caller_id = principal.caller_user_id
-    shared = bool(caller_id) and caller_id != principal.owner_user_id
-    if shared and not _person_reads(caller_id, table_id):
+    if caller_id and caller_id != principal.owner_user_id and not _person_reads(caller_id, table_id):
         return (
             f"{principal.caller_email}, who is running this shared agent, cannot read it, and the agent reads "
             f"only what the person running it can. They need a Data Package that holds it in their stack"
-        )
-    if shared:
-        return (
-            f"it is not attached to the agent. Only its owner {principal.owner_email} can change what the "
-            f"agent can reach, in the agent builder"
         )
     if not _person_reads(principal.owner_user_id, table_id):
         return (
