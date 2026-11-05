@@ -33,7 +33,6 @@ import {
   MUTE_COLUMNS,
   muteSearchText,
   UNREADABLE_COLUMNS,
-  unreadableSearchText,
 } from '../../features/admin-semantic-layer/columns'
 import { MuteDialog, ResolveDialog, TagDialog } from '../../features/admin-semantic-layer/dialogs'
 import { healthFindings } from '../../features/admin-semantic-layer/health'
@@ -285,59 +284,57 @@ function AdminSemanticLayerRoute() {
       if (needsPostgres(health.error)) return postgresNote('Health')
       return (
         <>
-        <IndexSection
-          title="Findings"
-          meta={
-            summary && (summary.missing_count > 0 || summary.partial_count > 0)
-              ? `Coverage: ${summary.missing_count} missing cell(s), ${summary.partial_count} partial — see the Coverage tab.`
-              : undefined
-          }
-          query={{ ...health, data: findings }}
-          toolbarLabel="Search findings"
-          search={{ ...search_('Filter findings'), searchText: findingSearchText }}
-          count={{ noun: 'finding' }}
-          body={{
-            columns: FINDING_COLUMNS,
-            rowKey: (row) => row.id,
-            rowActions: (row) =>
-              row.href ? <RowActions actions={[{ label: 'Open', href: row.href }]} /> : null,
-            messages: {
-              loading: 'Loading health…',
-              empty: 'No sync failures, disconnected models, or invalid documents.',
-              nothingFound: 'No matches.',
-              failed: failedText('health', health.error),
-            },
-          }}
-        />
-        {isSwitchedOff(unreadable.error) || unreadable.data?.length === 0 ? null : (
           <IndexSection
-            title="Tables the auto-draft sweep cannot read"
-            meta="The sweep drafts as the semantic-drafter identity, which only reads tables in Data Packages granted to it."
-            query={unreadable}
-            toolbarLabel="Search tables"
-            search={{ ...search_('Filter tables'), searchText: unreadableSearchText }}
-            count={{ noun: 'table' }}
+            title="Findings"
+            meta={
+              summary && (summary.missing_count > 0 || summary.partial_count > 0)
+                ? `Coverage: ${summary.missing_count} missing cell(s), ${summary.partial_count} partial — see the Coverage tab.`
+                : undefined
+            }
+            query={{ ...health, data: findings }}
+            toolbarLabel="Search findings"
+            search={{ ...search_('Filter findings'), searchText: findingSearchText }}
+            count={{ noun: 'finding' }}
             body={{
-              columns: UNREADABLE_COLUMNS,
-              rowKey: (row) => row.table_id,
-              rowActions: (row) => (
-                <RowActions
-                  actions={[
-                    row.package
-                      ? { label: 'Let the drafter read it', onClick: () => setGranting(row) }
-                      : { label: 'Add to a Data Package', href: '/admin/data-packages' },
-                  ]}
-                />
-              ),
+              columns: FINDING_COLUMNS,
+              rowKey: (row) => row.id,
+              rowActions: (row) =>
+                row.href ? <RowActions actions={[{ label: 'Open', href: row.href }]} /> : null,
               messages: {
-                loading: 'Loading tables…',
-                empty: 'The drafter can read every uncovered table.',
+                loading: 'Loading health…',
+                empty: 'No sync failures, disconnected models, or invalid documents.',
                 nothingFound: 'No matches.',
-                failed: failedText('tables the drafter cannot read', unreadable.error),
+                failed: failedText('health', health.error),
               },
             }}
           />
-        )}
+          {isSwitchedOff(unreadable.error) || unreadable.data?.length === 0 ? null : (
+            <IndexSection
+              title="Tables the auto-draft sweep cannot read"
+              meta="The sweep drafts as the semantic-drafter identity, which only reads tables in Data Packages granted to it."
+              query={unreadable}
+              count={{ noun: 'table' }}
+              body={{
+                columns: UNREADABLE_COLUMNS,
+                rowKey: (row) => row.table_id,
+                rowActions: (row) => (
+                  <RowActions
+                    actions={[
+                      row.package
+                        ? { label: 'Let the drafter read it', onClick: () => setGranting(row) }
+                        : { label: 'Add to a Data Package', href: '/admin/data-packages' },
+                    ]}
+                  />
+                ),
+                messages: {
+                  loading: 'Loading tables…',
+                  empty: 'The drafter can read every uncovered table.',
+                  nothingFound: 'No matches.',
+                  failed: failedText('tables the drafter cannot read', unreadable.error),
+                },
+              }}
+            />
+          )}
         </>
       )
     }
