@@ -620,6 +620,7 @@ class ArtifactVisit(Base):
         CheckConstraint("scroll_max_pct BETWEEN 0 AND 100", name="ck_artifact_visits_scroll_pct"),
         Index("ix_artifact_visits_closing", "closed_at", "last_report_at"),
         Index("ix_artifact_visits_artifact", "artifact_id", "started_at"),
+        Index("ix_artifact_visits_admitted", "artifact_id", "admitted_at"),
         Index("ix_artifact_visits_webhook_pending", "closed_at", postgresql_where=text("webhook_pending")),
     )
 

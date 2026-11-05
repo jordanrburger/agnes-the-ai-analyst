@@ -179,8 +179,7 @@ def test_page_metadata_is_in_the_knowledge_bundle_but_never_in_the_artifact_wide
     assert c.get("/api/artifacts", params={"q": "marsupial"}, headers=tok).json()["data"] == []
 
 
-def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(state_backend, pg_engine):
-    _pg(state_backend)
+def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(pg_engine):
     from tests.db_pg.test_artifact_home_page_pg import _cfg
     from alembic import command
 

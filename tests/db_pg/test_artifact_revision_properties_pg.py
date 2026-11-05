@@ -334,8 +334,7 @@ def test_an_archive_without_any_map_declares_no_capability_and_a_bad_map_is_refu
     assert _one("SELECT count(*) FROM artifacts") == before
 
 
-def test_the_downgrade_refuses_while_a_revision_holds_properties(state_backend, pg_engine):
-    _pg(state_backend)
+def test_the_downgrade_refuses_while_a_revision_holds_properties(pg_engine):
     import sqlalchemy as sa
     from alembic import command
 
