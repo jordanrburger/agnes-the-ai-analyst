@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
-Runtime = Literal["kai-agent", "docker"]
+Runtime = Literal["kai-agent", "docker", "copilot-gateway"]
 
 ENGINE_REF_PREFIX = "kai-engine:"
 DOCKER_REF_PREFIX = "agnes-chatsbx-"
@@ -198,6 +198,10 @@ def runtime_of_ref(sandbox_id: str | None) -> Runtime | None:
     (a test double's ``parked-sandbox``, a NULL ref)."""
     if not isinstance(sandbox_id, str):
         return None
+    from app.chat.copilot_gateway_authority import gateway_reference
+
+    if gateway_reference(sandbox_id):
+        return "copilot-gateway"
     if sandbox_id.startswith(ENGINE_REF_PREFIX):
         return "kai-agent"
     if sandbox_id.startswith(DOCKER_REF_PREFIX):

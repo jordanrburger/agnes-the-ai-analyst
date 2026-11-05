@@ -1290,7 +1290,9 @@ class ApprovalGate:
         enabled: bool = True,
         timeout_seconds: float = 300.0,
         stop_signal: TurnStopSignal | None = None,
+        policy_shadowed: bool | None = None,
     ) -> None:
+        self._policy_shadowed = policy_shadowed
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
@@ -1709,7 +1711,9 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
-            "shadowed": bool(_AUTO_APPROVAL_SHADOWED_BY),
+            "shadowed": self._policy_shadowed
+            if self._policy_shadowed is not None
+            else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
         for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:

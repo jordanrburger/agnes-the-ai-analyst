@@ -639,6 +639,8 @@ updates and Stop. This requires Postgres and sandbox contract 10 or newer.
 An explicit agent model, current access, approvals and budgets still take
 precedence. The foundation tool-delivery setting remains independent.
 
+The experimental `copilot_gateway_foreground` rollout moves eligible fresh private conversations to a bounded foreground executor, while demanding background work retains its Docker sandbox. It defaults off and needs separate isolated lifecycle verification. Existing conversations keep their runtime.
+
 Provider and harness selection require a restart. Running gateways use their
 loaded selection; workers must adopt the same configuration. Model and effort
 settings remain live and are read at each turn or provider attempt.
@@ -655,6 +657,7 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 | Light model and effort | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
+| Retained experimental Copilot foreground executors, integer 1–32 | `chat.copilot.max_foreground_sessions` | `4` | Live `get_value()` at each atomic admission; preparations, paused conversations and executors awaiting verified shutdown count. Zero and invalid values refuse new executors. |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
 
 Each tier accepts one of the three supported Claude 5.5 model IDs and

@@ -1,5 +1,6 @@
 ### Added
 
+- An experimental Copilot foreground executor starts eligible private conversations without waiting for a Docker workspace, while demanding background work keeps its isolated worker and independent Stop. Its bounded capacity includes preparations and executors awaiting verified shutdown.
 - Selecting the Copilot chat engine with Docker enables persistent conversations, model routing, preparation and background work together, with existing tool approvals, caller access and budgets. An explicitly chosen agent model takes precedence.
 - Eligible fresh private conversations, including ordinary chats, agent conversations and topics, keep a lightweight model with provider thinking disabled, under the same access, approvals and spending limits. This conversation does not change model tiers within an answer.
 - An experimental conversation can start bounded background work on the same agent with a stronger model while the person keeps talking. Accepted work survives closing the page, keeps its own Stop request and returns one result to the originating conversation.
@@ -48,7 +49,7 @@
 - Pending questions continue fairly past blocked conversations, and cancelled or failed startup cannot remove a replacement runner or its references. Enabled Copilot workspace preparation no longer blocks receiving new questions; preparation is serialized per user and cancellation settles its file work before shutdown.
 - Paused conversations renew durable ownership before checking their runner, preserving their existing references when renewal fails and fencing stale owners before resuming.
 - Outdated native runners are recreated through the existing continuity path, with actual runtime readiness and matching gateway/sidecar identity checks.
-- The sandbox relay announces closed HTTP connections correctly, and supported Vertex thinking controls avoid an initially rejected Copilot request.
+- The sandbox relay announces closed HTTP connections correctly. Restored Copilot conversations retain supported thinking-history controls through Vertex, so an outdated reasoning block does not prevent the next answer while messages and tool results remain available.
 - Upgrades from earlier Copilot deployments preserve saved chat turns and background runs while applying intervening upstream schema changes and repairing their migration history.
 - Follow-up questions remain clearly attributed to the current user after earlier agent results are supplied as context, without treating those results as instructions or approvals.
 - Background results retain their verified origin after history reload and appear once while another answer streams, without changing that answer’s Stop target.

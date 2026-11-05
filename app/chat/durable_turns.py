@@ -822,7 +822,7 @@ class DurableTurns:
                 return False
         disposed = await stop_runner() if stop_runner is not None else None
         current_session = await asyncio.to_thread(self._m._repo.get_session, chat_id)
-        fixed = current_session is not None and current_session.relay_protocol_version in (0, 4)
+        fixed = current_session is not None and current_session.relay_protocol_version in (0, 4, 5)
         if current_session is not None and fixed and current_session.sandbox_id != sandbox_id:
             return False
         verified = False

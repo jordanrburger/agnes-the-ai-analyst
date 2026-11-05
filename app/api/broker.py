@@ -57,6 +57,7 @@ from app.api.broker_agent_policy import (
 from app.api.broker_vertex import (
     COUNT_TOKENS_MODEL,
     count_tokens_to_vertex,
+    has_thinking_binding_control,
     messages_to_vertex,
     parse_vertex_path,
     sanitize_beta_header,
@@ -578,6 +579,24 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     from src.workflows.agent_claims import ticket_refusal, ticket_session
 
     session = ticket_session(row)
+    from app.chat.copilot_gateway_authority import GATEWAY_PROTOCOL_VERSION, GATEWAY_REF_PREFIX, GATEWAY_SCOPE_PREFIX
+
+    gateway_route = request.url.path.startswith("/api/broker/copilot-gateway/")
+    gateway_scope = isinstance(row.get("scope"), str) and row["scope"].startswith(GATEWAY_SCOPE_PREFIX)
+    current_session = session if session is not None else chat_session_repo().get_session(row.get("session_id"))
+    reference = getattr(current_session, "sandbox_id", None)
+    gateway_session = getattr(current_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION or (
+        isinstance(reference, str) and reference.startswith(GATEWAY_REF_PREFIX)
+    )
+    if gateway_route != gateway_scope or (gateway_session and not gateway_route):
+        _deny_gateway_ticket_scope(row, expected_gateway=gateway_route or gateway_session)
+    if gateway_route:
+        from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
+
+        actor = authority_from_ticket(row)
+        if request.headers.get("x-agnes-gateway-turn") != actor.turn_id:
+            raise HTTPException(status_code=403, detail={"code": "copilot_gateway_turn_mismatch"})
+        authorize_gateway(row, expected_turn_id=actor.turn_id)
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
         note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
@@ -600,6 +619,24 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     if row.get("scope") == FAST_CONVERSATION_SCOPE:
         request.state.copilot_broker_dependency_timing = (dependency_started_ns, monotonic_ns())
     return row
+
+
+def _deny_gateway_ticket_scope(row: dict[str, Any], *, expected_gateway: bool) -> None:
+    from app.chat.copilot_gateway_authority import GATEWAY_SCOPE_PREFIX
+
+    gateway_scope = isinstance(row.get("scope"), str) and row["scope"].startswith(GATEWAY_SCOPE_PREFIX)
+    note_step_refusal(row.get("session_id"), "ticket_scope_mismatch")
+    log_safe(
+        action="broker_ticket_scope_mismatch",
+        params={
+            "expected_scope": "copilot_gateway" if expected_gateway else "native",
+            "actual_scope": "copilot_gateway" if gateway_scope else "native",
+            "session_id": row.get("session_id"),
+        },
+        result="denied",
+        client_kind="broker",
+    )
+    raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
 def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
@@ -976,10 +1013,25 @@ def _agent_and_caller_for_ticket(
 
 @router.post("/copilot-background", include_in_schema=False)
 async def copilot_background(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> dict[str, Any]:
+    _require_scope(row, "main")
+    return await _copilot_background_request(request, row)
+
+
+@router.post("/copilot-gateway/copilot-background", include_in_schema=False)
+async def copilot_gateway_background(
+    request: Request, row: dict[str, Any] = Depends(require_broker_ticket)
+) -> dict[str, Any]:
+    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
+
+    actor = authority_from_ticket(row)
+    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
+    return await _copilot_background_request(request, row)
+
+
+async def _copilot_background_request(request: Request, row: dict[str, Any]) -> dict[str, Any]:
     from app.chat import copilot_background_runs
     from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
-    _require_scope(row, "main")
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > 60000:
@@ -1072,6 +1124,84 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
     return await sandbox_foundation._forward_mcp_request(request, token)
+
+
+@router.post("/copilot-gateway/agnes-foundation", include_in_schema=False)
+async def copilot_gateway_foundation(
+    request: Request, row: dict[str, Any] = Depends(require_broker_ticket)
+) -> Response:
+    from app.api import sandbox_foundation
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway, claim_gateway_authority
+    from app.chat.copilot_policy import FAST_CONVERSATION_MODEL_POLICY
+    from app.chat.copilot_routing import RoutedAttempt
+    from app.chat.critical_threads import critical_thread
+
+    actor = authority_from_ticket(row)
+    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
+    if not foundation_mcp_enabled():
+        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1_048_576:
+            raise HTTPException(status_code=413, detail={"code": "copilot_gateway_mcp_invalid"})
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+        if (
+            not isinstance(payload, dict)
+            or payload.get("jsonrpc") != "2.0"
+            or payload.get("method")
+            not in {
+                "initialize",
+                "notifications/initialized",
+                "ping",
+                "tools/list",
+                "tools/call",
+                "notifications/cancelled",
+            }
+        ):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail={"code": "copilot_gateway_mcp_invalid"}) from None
+    if payload["method"] == "tools/call":
+        params = payload.get("params")
+        if not isinstance(params, dict) or params.get("name") not in FOUNDATION_TOOL_NAMES:
+            raise HTTPException(status_code=403, detail={"code": "copilot_gateway_tool_forbidden"})
+    raw_body = bytes(body)
+    refused = await asyncio.to_thread(exchange_guard.refused_tool_calls, request.app, row.get("session_id"), raw_body)
+    if refused:
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        answers = exchange_guard.refusal_response(refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
+
+    async def authorize_body():
+        def acquire():
+            fresh = require_broker_ticket(request)
+            current, claims = claim_gateway_authority(fresh)
+            return RoutedAttempt(
+                "gateway-mcp:" + uuid.uuid4().hex,
+                current.turn_id,
+                FAST_CONVERSATION_MODEL_POLICY,
+                claims,
+                {
+                    "owner_gateway": current.owner_gateway,
+                    "owner_generation": current.owner_generation,
+                    "sandbox_id": current.executor_ref,
+                    "runner_pid": current.runner_pid,
+                    "turn_id": current.turn_id,
+                },
+            )
+
+        return await critical_thread(acquire, on_cancel=lambda attempt: attempt.release())
+
+    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await sandbox_foundation._forward_mcp_request(request, token, authorize_body=authorize_body, body=raw_body)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
@@ -1837,10 +1967,34 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     (`app/api/kai.py`) is minted in that narrower scope precisely so it cannot
     also authenticate `agnes-api`, which requires `main` and replays the whole
     non-admin `/api/*` surface. Found by Devin Review on #1235."""
+    return await _anthropic_forward(request, row, upstream_path=request.url.path[len("/api/broker/anthropic") :] or "/")
+
+
+@router.post("/copilot-gateway/anthropic/{subpath:path}", include_in_schema=False)
+async def copilot_gateway_anthropic(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
+
+    actor = authority_from_ticket(row)
+    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
+    if request.headers.get("x-agnes-copilot-context") != actor.context_fingerprint:
+        raise HTTPException(status_code=403, detail={"code": "copilot_gateway_context_mismatch"})
+    return await _anthropic_forward(
+        request,
+        row,
+        upstream_path=request.url.path[len("/api/broker/copilot-gateway/anthropic") :] or "/",
+        gateway_actor=actor,
+    )
+
+
+async def _anthropic_forward(
+    request: Request, row: dict[str, Any], *, upstream_path: str, gateway_actor: Any = None
+) -> Response:
+    from app.chat.copilot_gateway_authority import GATEWAY_PROTOCOL_VERSION, GATEWAY_REF_PREFIX
     from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, FAST_CONVERSATION_SCOPE
 
-    _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
-    fast_conversation = row.get("scope") == FAST_CONVERSATION_SCOPE
+    if gateway_actor is None:
+        _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
+    fast_conversation = gateway_actor is not None or row.get("scope") == FAST_CONVERSATION_SCOPE
     broker_origin_ns = monotonic_ns()
     broker_points = []
     if fast_conversation:
@@ -1858,10 +2012,18 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
 
     background_worker = await asyncio.to_thread(worker_binding, row.get("session_id"))
     model_session = await asyncio.to_thread(chat_session_repo().get_session, row.get("session_id"))
+    model_reference = getattr(model_session, "sandbox_id", None)
+    if gateway_actor is None and (
+        getattr(model_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION
+        or (isinstance(model_reference, str) and model_reference.startswith(GATEWAY_REF_PREFIX))
+    ):
+        await asyncio.to_thread(_deny_gateway_ticket_scope, row, expected_gateway=True)
     if model_session is not None and model_session.relay_protocol_version == 0:
         raise HTTPException(status_code=403, detail={"code": "copilot_model_contract_pending"})
     if fast_conversation != (
-        model_session is not None and model_session.relay_protocol_version == FAST_CONVERSATION_PROTOCOL_VERSION
+        model_session is not None
+        and model_session.relay_protocol_version
+        == (GATEWAY_PROTOCOL_VERSION if gateway_actor is not None else FAST_CONVERSATION_PROTOCOL_VERSION)
     ):
         raise HTTPException(status_code=403, detail={"code": "copilot_model_scope_mismatch"})
     # An `llm` ticket belongs to the embedded kai-agent engine, and its
@@ -1908,6 +2070,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             "x-api-key",
             "x-agnes-copilot-tier",
             "x-agnes-copilot-reason",
+            "x-agnes-copilot-context",
+            "x-agnes-gateway-turn",
         )
     }
     # Two halves, exactly as the MCP relay spells them out (`app/api/kai.py`):
@@ -1928,7 +2092,6 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # which is precisely why a turn showed two honest rows and eight blind ones.
     headers["Accept-Encoding"] = "identity"
 
-    upstream_path = request.url.path[len("/api/broker/anthropic") :] or "/"
     # Normalized ONCE and reused for both the policy gate below and the
     # `use_dispatcher` check further down — two independent `== "/v1/messages"`
     # comparisons against a `{subpath:path}` wildcard is exactly how they'd
@@ -1949,6 +2112,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         select_body,
         select_fast_body,
     )
+
+    if gateway_actor is not None:
+        from app.chat.copilot_gateway_authority import prepare_gateway_attempt_async
+
+        prepare_routed_attempt = prepare_gateway_attempt_async
+    else:
+        prepare_routed_attempt = prepare_attempt_async
 
     routing_tier = request.headers.get(TIER_HEADER)
     routing_reason = request.headers.get(REASON_HEADER)
@@ -2222,6 +2392,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     outbound_path, outbound_body = count_tokens_to_vertex(raw_body, project_id, region)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail={"code": "vertex_body_invalid"}) from exc
+        if has_thinking_binding_control(outbound_body):
+            _add_anthropic_beta(headers, "thinking-binding-controls-2026-08-01")
 
     upstream_base = (
         dispatcher_url
@@ -2338,7 +2510,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             ):
                 if not is_messages_post or vertex_target is not None:
                     raise HTTPException(status_code=403, detail={"code": "copilot_routing_body_invalid"})
-                routed_attempt = await prepare_attempt_async(
+                routed_attempt = await prepare_routed_attempt(
                     fresh_row,
                     raw_body,
                     routing_tier or "",
@@ -2378,13 +2550,23 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     turn = _turn_for_row(fresh_row, started_at=datetime.now(UTC))
                     if turn is None or turn.turn_id != routed_attempt.turn_id:
                         raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
-                    completion_context = _completion_context(
-                        fresh_row,
-                        agent_row=fresh_agent,
-                        caller_user_id=fresh_caller,
-                        turn=turn,
-                        job_id=routed_attempt.authority.get("job_id"),
-                    )
+                    if gateway_actor is not None:
+                        completion_context = LlmCallContext(
+                            workload=turn.workload,
+                            purpose=turn.purpose or "completion",
+                            session_id=gateway_actor.session_id,
+                            turn_id=gateway_actor.turn_id,
+                            user_id=gateway_actor.actor_user_id,
+                            agent_id=gateway_actor.agent_id,
+                        )
+                    else:
+                        completion_context = _completion_context(
+                            fresh_row,
+                            agent_row=fresh_agent,
+                            caller_user_id=fresh_caller,
+                            turn=turn,
+                            job_id=routed_attempt.authority.get("job_id"),
+                        )
                 except BaseException:
                     await release_attempt(routed_attempt)
                     raise
@@ -2398,7 +2580,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             async def authorize_body(planned=planned):
                 mark_broker("physical_authority_begin")
                 current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
-                authorized = await prepare_attempt_async(
+                authorized = await prepare_routed_attempt(
                     current_row,
                     raw_body,
                     routing_tier or "",

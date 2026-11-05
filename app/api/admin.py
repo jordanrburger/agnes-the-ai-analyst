@@ -4708,8 +4708,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "copilot": {
             "kind": "object",
-            "hint": "Copilot model routes. Read at each turn; an agent's pinned model wins.",
+            "hint": "Live Copilot execution limits and model routes; an agent's pinned model wins.",
             "fields": {
+                "max_foreground_sessions": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Maximum retained Copilot foreground executors across the instance, from 1 to 32. "
+                        "Includes preparations, paused conversations and executors awaiting verified shutdown. "
+                        "Read at each admission; zero and invalid values refuse new executors."
+                    ),
+                },
                 "background_run_budget_usd": {
                     "kind": "float",
                     "default": 0.25,

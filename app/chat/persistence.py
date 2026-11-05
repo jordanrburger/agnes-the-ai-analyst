@@ -719,13 +719,19 @@ class ChatRepository:
                 owner_generation=owner_generation,
                 require_not_quiescing=require_not_quiescing,
             )
-        if owner_gateway is not None or owner_generation is not None or require_not_quiescing or version == 4:
+        if (
+            owner_gateway is not None
+            or owner_generation is not None
+            or require_not_quiescing
+            or version in (4, 5)
+            or sandbox_id.startswith("copilot-gateway:")
+        ):
             return False
         return (
             self._conn.execute(
                 "UPDATE chat_sessions SET relay_protocol_version = ? "
                 "WHERE id = ? AND sandbox_id = ? AND runner_pid = ? "
-                "AND ? <> 0 AND (relay_protocol_version IS NULL OR relay_protocol_version NOT IN (0, 4) OR ? = 4) "
+                "AND ? <> 0 AND (relay_protocol_version IS NULL OR relay_protocol_version NOT IN (0, 4, 5) OR ? = 4) "
                 "AND (? <> 4 OR relay_protocol_version IN (0, 4))",
                 [version, session_id, sandbox_id, runner_pid, version, version, version],
             ).fetchone()[0]
@@ -752,6 +758,46 @@ class ChatRepository:
                 require_expired=require_expired,
             )
         return None
+
+    def reserve_gateway_ref(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        owner_gateway: str,
+        owner_generation: int,
+        expected_ref: tuple[str | None, int | None, int | None],
+        capacity: int,
+    ) -> str:
+        if self._sessions_pg is None:
+            return "fenced"
+        return self._sessions_pg.reserve_gateway_ref(
+            session_id,
+            executor_ref=executor_ref,
+            owner_gateway=owner_gateway,
+            owner_generation=owner_generation,
+            expected_ref=expected_ref,
+            capacity=capacity,
+        )
+
+    def bind_gateway_pid(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        runner_pid: int,
+        owner_gateway: str,
+        owner_generation: int,
+    ) -> bool:
+        if self._sessions_pg is None:
+            return False
+        return self._sessions_pg.bind_gateway_pid(
+            session_id,
+            executor_ref=executor_ref,
+            runner_pid=runner_pid,
+            owner_gateway=owner_gateway,
+            owner_generation=owner_generation,
+        )
 
     def compare_and_set_runner_ref(
         self,

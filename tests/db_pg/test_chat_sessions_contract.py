@@ -852,6 +852,34 @@ def test_runner_protocol_proof_matches_current_refs_and_survives_only_reuse(repo
     assert repo.get_session(session.id).sandbox_id == "newer"
 
 
+def test_gateway_publication_refuses_native_attestation_and_duckdb_mutation(repo, request):
+    session = repo.create_session(user_email="gateway@example.test", surface=Surface.WEB)
+    pg = request.node.callspec.params["repo"] == "pg"
+    ref = "copilot-gateway:" + "a" * 32
+    owner = {"owner_gateway": "gateway-owner", "owner_generation": 1}
+    if pg:
+        from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+        assert ChatTurnsPgRepository(repo._engine).acquire_owner(session.id, "gateway-owner", 60) == 1
+    before = repo.get_session(session.id)
+    assert repo.reserve_gateway_ref(
+        session.id, executor_ref=ref, expected_ref=(None, None, None), capacity=1, **owner
+    ) == ("reserved" if pg else "fenced")
+    assert repo.bind_gateway_pid(session.id, executor_ref=ref, runner_pid=42, **owner) is pg
+    published = repo.get_session(session.id)
+    if pg:
+        assert (published.sandbox_id, published.runner_pid, published.relay_protocol_version) == (ref, 42, 5)
+    else:
+        assert published == before
+    repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=42, fresh_runner=True)
+    before = repo.get_session(session.id)
+    assert (
+        repo.confirm_runner_protocol(session.id, sandbox_id=ref, runner_pid=42, version=3, **(owner if pg else {}))
+        is False
+    )
+    assert repo.get_session(session.id) == before
+
+
 def test_fixed_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
     session = repo.create_session(user_email="fixed@example.test", surface=Surface.WEB)
     pg = request.node.callspec.params["repo"] == "pg"

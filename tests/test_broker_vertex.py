@@ -295,6 +295,21 @@ def test_sanitize_tolerates_whitespace_and_empty_items():
     ("thinking", "expected"),
     [
         ({"type": "adaptive", "display": "full", "block_binding": "x"}, {"type": "adaptive"}),
+        pytest.param(
+            {"type": "adaptive", "display": "full", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            id="TEAG-1411-preserve-prefix-drop",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            id="preserve-explicit-prefix-error",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block", "extra": True}},
+            {"type": "adaptive"},
+            id="drop-malformed-binding",
+        ),
         ({"type": "adaptive", "display": "full"}, {"type": "adaptive"}),
         ({"type": "adaptive"}, {"type": "adaptive"}),
         (

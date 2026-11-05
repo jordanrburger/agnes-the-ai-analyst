@@ -415,6 +415,48 @@ early admission, durable agent jobs and run Stop behavior. Their general
 harnesses. The foundation tool-delivery setting remains independent and is
 never enabled by selecting Copilot.
 
+### Experimental Copilot foreground executor
+
+The default-off `copilot_gateway_foreground` rollout lets eligible fresh private
+Copilot conversations use an SDK child owned by the gateway, without waiting
+for a Docker workspace. Demanding background runs keep their native isolated
+workers. This is a proving path, not a measured latency guarantee. It requires
+compatible gateway and API consumers before enablement.
+
+Runtime and credential handling are selected per session. Existing native
+conversations and explicitly pinned agents keep their native path. Custom
+executable workspace policy or local MCP/settings overrides make a conversation
+ineligible; their policy is preserved through the native runtime. The supported
+foreground reads the authorized operator, persona and memory instructions as
+text, but has only governed foundation tools, task admission/update and the
+normal question/approval channel. Shell, host files, skills and external MCP
+execution are unavailable in this process and belong in a worker.
+
+The live `chat.copilot.max_foreground_sessions` limit defaults to `4` and accepts
+integers from `1` to `32`. A Postgres advisory gate reserves an executor reference
+before starting a process. Preparation, paused and unverified retained references
+count toward capacity; zero, booleans and invalid values refuse new admission.
+Lowering the limit does not evict existing work. No paid inference occurs during
+preparation. The actual SDK child and session must become ready before usable
+model authority is issued.
+
+Opaque per-turn actor tickets bind the exact SDK reference/PID, owner generation,
+caller, agent, turn and context fingerprint. Each inference, foundation call and
+background action rechecks current authority and keeps the turn captured at
+callback entry; a delayed call cannot use the following turn's credentials.
+Gateway tickets and legacy native tickets cannot cross their broker routes.
+Actual model calls use the existing budget, pricing and physical-call ledger.
+
+Stop, pause and replacement settle the owned SDK process, callbacks and HTTP
+transports before confirming retirement. A replacement uses a new reference and
+restores canonical authorized history without replaying uncertain paid work.
+An unreachable previous gateway remains quiescing until termination can be
+verified. Current history and Stop remain available while new gateway authority
+is disabled; switching to another runtime requires verified retirement first.
+Background run receipts retain their original executor kind and independent
+lifecycle. The runtime is baked into the private application image; it performs
+no runtime package download and uses no new model-provider credentials.
+
 ### Marketplace plugins in a chat session
 
 A plugin in the user's stack reaches their chat session whole — skills, agents,

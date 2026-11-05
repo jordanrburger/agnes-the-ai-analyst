@@ -109,11 +109,34 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
 
 
 def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[str, Any], Any]:
+    from fastapi import HTTPException
+
+    from app.chat.copilot_gateway_authority import GATEWAY_SCOPE_PREFIX, authorize_gateway
     from app.chat.copilot_policy import fast_conversation_allowed
     from app.chat.session_status import read_executing_turn
     from app.chat.turn_context import read_turn
     from src.repositories import chat_session_repo, chat_turns_repo
 
+    gateway = str(ticket.get("scope", "")).startswith(GATEWAY_SCOPE_PREFIX)
+    if gateway:
+        try:
+            actor = authorize_gateway(ticket, expected_turn_id=expected_turn_id)
+        except HTTPException as exc:
+            raise BackgroundRunRefused("background_parent_inactive") from exc
+        parent = chat_session_repo().get_session(actor.session_id)
+        if not enabled() or parent is None:
+            raise BackgroundRunRefused("background_unavailable")
+        return {
+            "parent_session_id": actor.session_id,
+            "parent_turn_id": actor.turn_id,
+            "actor_user_id": actor.actor_user_id,
+            "agent_id": actor.agent_id,
+            "owner_gateway": actor.owner_gateway,
+            "owner_generation": actor.owner_generation,
+            "sandbox_id": actor.executor_ref,
+            "runner_pid": actor.runner_pid,
+            "parent_executor_kind": "gateway",
+        }, parent
     if not enabled() or ticket.get("scope") != "main":
         raise BackgroundRunRefused("background_unavailable")
     parent = chat_session_repo().get_session(ticket.get("session_id"))

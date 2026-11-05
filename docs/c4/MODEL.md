@@ -265,6 +265,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `worker` role: worker — Queues jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
+  - ← `gateway` role: gateway — Sends gateway actor-bound model, foundation and background requests [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
@@ -1074,7 +1075,7 @@ One LLM turn per request for the agent, skill, data-package, MCP-source and sema
 
 *Component · FastAPI*
 
-Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering, plus optional per-request Copilot Model Tiers under current durable turn or agent-job authority, actual runner readiness, a committed selection audit and a bounded owner/reference fence while sending the body; an optional fixed lightweight conversation contract validates original native requests and applies disabled provider thinking under a dedicated model scope, with the same live authority and usage records; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; the sandbox repository route, which serves the session owner's own Personal Knowledge Repository in-process to a sandbox of an agent they own and takes the writer lease for the run; and an OTLP relay. Plus /api/kai/\* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege. A ticket-bound internal Copilot background route derives the parent actor, agent, turn and destination for admission or task updates. Background model bodies revalidate permanent lineage, fixed Opus policy, root and child limits and exact owner references, and attribute physical calls to the validated job. Fast-conversation broker phases are recorded as bounded numeric timing only.
+Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering, plus optional per-request Copilot Model Tiers under current durable turn or agent-job authority, actual runner readiness, a committed selection audit and a bounded owner/reference fence while sending the body; an optional fixed lightweight conversation contract validates original native requests and applies disabled provider thinking under a dedicated model scope, with the same live authority and usage records; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; the sandbox repository route, which serves the session owner's own Personal Knowledge Repository in-process to a sandbox of an agent they own and takes the writer lease for the run; and an OTLP relay. Plus /api/kai/\* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege. A ticket-bound internal Copilot background route derives the parent actor, agent, turn and destination for admission or task updates. Background model bodies revalidate permanent lineage, fixed Opus policy, root and child limits and exact owner references, and attribute physical calls to the validated job. A separate experimental gateway actor scope binds each request to its original turn, context fingerprint, owner generation and actual SDK reference; legacy scopes reject this runtime. Its foundation and background calls use the same current grants, approvals, worker lineage and cost records. Fast-conversation broker phases are recorded as bounded numeric timing only.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
@@ -1099,6 +1100,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `sandbox` Chat sandbox — Every model call, ticket-gated [HTTP]
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
+  - ← `gwCopilotForeground` Copilot foreground executor — Relays actor-bound model, foundation and background requests through private per-handle transports [HTTP]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
 
@@ -1943,9 +1945,11 @@ Static assets served from /static with no CDN: design-system tokens and componen
 
 *Container · Python, FastAPI, Uvicorn*
 
-Live chat and agent sessions: one sandbox per conversation, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway.
+Live chat and agent sessions: per-conversation executors, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway.
 
 - Uses:
+  - → `api` role: api — Sends gateway actor-bound model, foundation and background requests [HTTP]
+  - → `copilotForeground` Copilot foreground runtime — Owns a bounded private foreground SDK process and its frame transport [stdio]
   - → `appsRunner` apps-runner — Creates the docker sandbox; stdin and frame stream [HTTP]
   - → `kaiAgent` kai-agent engine — Runs a turn on the kai-agent engine [HTTP + SSE]
   - → `appState` App state — Chat sessions, messages, agent runs and usage [SQL]
@@ -1955,6 +1959,7 @@ Live chat and agent sessions: one sandbox per conversation, the turn pump, strea
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
+  - ← `copilotForeground` Copilot foreground runtime — Requests governed model and custom-tool execution; emits conversation events [stdio]
 
 #### Session lifecycle
 
@@ -2120,9 +2125,10 @@ Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so 
 
 *Component · Python*
 
-The SandboxProvider protocol with two engines: docker, which makes every container call through apps-runner and never touches the Docker socket, and kai-agent, the default chat provider, whose SSE stream is translated into runner frames. Staging the transcript, CLI wheel and uploads is provider-agnostic. Selected fixed Copilot Docker starts may mount a captured SHA-verified CLI wheel read-only from a private instance-disk cache instead of uploading it; current history and context still precede the ready barrier. Installed-artifact validation and offline fallback remain independent.
+The SandboxProvider protocol resolves native engines and an experimental session-scoped Copilot foreground executor: docker, which makes every container call through apps-runner and never touches the Docker socket, and kai-agent, the default chat provider, whose SSE stream is translated into runner frames. Eligible private Copilot conversations can use a gateway-owned SDK child while native background workers keep their provider and credential handling. Staging the transcript, CLI wheel and uploads is provider-agnostic. Selected fixed Copilot Docker starts may mount a captured SHA-verified CLI wheel read-only from a private instance-disk cache instead of uploading it; current history and context still precede the ready barrier. Installed-artifact validation and offline fallback remain independent.
 
 - Uses:
+  - → `gwCopilotForeground` Copilot foreground executor — Selects and owns the exact session runtime, credential contract and verified retirement [in-process]
   - → `appsRunner` apps-runner — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
   - → `kaiAgent` kai-agent engine — Turns, stop, approval and sandbox file reads [HTTP + SSE, engine JWT]
   - → `stateDisk` Instance data disk — Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact read-only file mount on selected Copilot starts [File]
@@ -2131,6 +2137,20 @@ The SandboxProvider protocol with two engines: docker, which makes every contain
   - ← `gwChatApi` Chat API — Lists, previews and downloads session files from the engine sandbox [in-process]
   - ← `gwChatManager` ChatManager — Spawns, pauses, resumes and kills the session's sandbox [in-process]
   - ← `gwArtifacts` Artifact harvest — Reads output files from the sandbox [in-process]
+
+##### Copilot foreground executor — `gwCopilotForeground`
+
+*Component · Python, Copilot SDK*
+
+Owns an experimental per-conversation SDK frame task and restricted native child. Atomic Postgres reference reservation bounds preparation and retained executors across gateway workers. Session-scoped runtime and credential selection keeps native workers independent; actual SDK readiness precedes per-turn opaque actor credentials. Each model or tool dispatch retains its original turn and context fingerprint, with private HTTP clients and positive custom-tool inventory. Instruction files are read as text while execution cwd and HOME remain outside the workspace. Pause, replacement and cancellation settle owned SDK callbacks and transports before verified retirement; canonical history restores a replacement, and an unreachable former owner stays quiescing.
+
+- Uses:
+  - → `copilotForeground` Copilot foreground runtime — Starts and stops the owned SDK child; exchanges model, tool and chat frames [stdio]
+  - → `appState` App state — Reserves bounded executor references; checks owner, generation, current turn and context; issues immutable actor tickets [SQL]
+  - → `apiBroker` Secret broker — Relays actor-bound model, foundation and background requests through private per-handle transports [HTTP]
+  - → `stateDisk` Instance data disk — Reads authorized instructions and restores canonical conversation context; stores private SDK history [File]
+- Used by:
+  - ← `gwProvider` Sandbox providers — Selects and owns the exact session runtime, credential contract and verified retirement [in-process]
 
 ##### Workspace and profile staging — `gwWorkspace`
 
@@ -3123,6 +3143,19 @@ One per chat or agent session with the caller's stack materialized (skills, data
   - ← `appsRunner` apps-runner — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
   - ← `appsRunner` apps-runner — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
 
+### Copilot foreground runtime — `copilotForeground`
+
+*Container · Copilot SDK native runtime*
+
+An experimental native SDK process owned by one eligible private conversation on the gateway. It receives scoped instruction text and custom tools through its owning frame task, keeps private SDK history and has no shell, host file, skill or external MCP execution. The gateway owns its actual PID and model transports; readiness and verified retirement are fenced by the current Postgres owner and turn. Bounded instance capacity includes preparations and unverified shutdowns. Demanding background work remains in separate chat sandboxes.
+
+- Uses:
+  - → `gateway` role: gateway — Requests governed model and custom-tool execution; emits conversation events [stdio]
+  - → `stateDisk` Instance data disk — Private persisted SDK conversation history [File]
+- Used by:
+  - ← `gateway` role: gateway — Owns a bounded private foreground SDK process and its frame transport [stdio]
+  - ← `gwCopilotForeground` Copilot foreground executor — Starts and stops the owned SDK child; exchanges model, tool and chat frames [stdio]
+
 ### kai-agent engine — `kaiAgent`
 
 *Container · Node.js, external image*
@@ -3298,6 +3331,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - ← `gwCopilotForeground` Copilot foreground executor — Reserves bounded executor references; checks owner, generation, current turn and context; issues immutable actor tickets [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox, execution profiles and permanent Copilot background lineage/update receipts [SQL]
   - ← `gwToolRuntime` Tools runtime — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]
@@ -3393,6 +3427,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
 - Used by:
   - ← `caddy` Caddy — Reads the TLS certificate and key in cert-file mode, the default [File]
   - ← `api` role: api — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
+  - ← `copilotForeground` Copilot foreground runtime — Private persisted SDK conversation history [File]
   - ← `gateway` role: gateway — Per-user and per-session workspaces [File]
   - ← `worker` role: worker — Marketplace clones, packaged knowledge, collected sessions [File]
   - ← `stateApplier` DB backend state applier — Reads the target flag and queued backend-switch jobs; writes job status, the heartbeat tick and the database block of instance.yaml [File]
@@ -3426,6 +3461,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — One bare repository per person under DATA_DIR/knowledge-repositories [git]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
+  - ← `gwCopilotForeground` Copilot foreground executor — Reads authorized instructions and restores canonical conversation context; stores private SDK history [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact read-only file mount on selected Copilot starts [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
   - ← `gwChatManager` ChatManager — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]

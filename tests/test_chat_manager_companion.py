@@ -1035,7 +1035,9 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         manager._repo.get_session = Mock(return_value=session)
         manager._revoke_native_tickets = Mock()
         manager._respawn_fresh = AsyncMock()
-        paused = SimpleNamespace(chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock())
+        paused = SimpleNamespace(
+            chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock(), owner_generation=None
+        )
         await manager._resume_live(paused)
         assert manager._provider.resume.await_count == 0
         manager._destroy_old_sandbox.assert_awaited_once()

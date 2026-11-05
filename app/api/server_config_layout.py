@@ -3744,6 +3744,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
         "Read at each turn; an agent's pinned model determines its effort.",
     },
+    "chat.copilot.max_foreground_sessions": {
+        "label": "Copilot foreground executor limit",
+        "area": "server",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Maximum retained foreground executors across the instance, from 1 to 32. "
+        "Includes preparations, paused conversations and executors awaiting verified shutdown. "
+        "Read at admission; zero and invalid values refuse new executors.",
+    },
     "chat.copilot.background_run_budget_usd": {
         "label": "Copilot background run budget",
         "area": "costs",
@@ -4764,6 +4774,15 @@ FIELDS: dict[str, _Field] = {
         },
         "control": "radio",
         "essential": 32,
+    },
+    "features.copilot_gateway_foreground": {
+        "label": "Copilot foreground conversations",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Uses a separate foreground executor for eligible fresh private Copilot conversations. "
+        "Demanding work keeps its Docker sandbox. Requires Postgres and the selected Copilot engine; "
+        "existing conversations keep their runtime.",
     },
     "features.chat_early_admission": {
         "label": "Save questions while chat starts",

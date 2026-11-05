@@ -352,7 +352,8 @@ def fixed_app(routing_app):
 
 
 @pytest.mark.parametrize(
-    "boundary", ["current", "ordinary", "default", "main", "disabled", "pinned", "deleted_queued", "deleted_active"]
+    "boundary",
+    ["current", "ordinary", "default", "main", "disabled", "pinned", "deleted_queued", "deleted_active", "gateway"],
 )
 def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fixed_app, monkeypatch, boundary):
     from app.auth import jwt
@@ -378,13 +379,43 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     conn.execute(sa.text("UPDATE agents SET is_default=TRUE WHERE id='route-agent'"))
         if boundary in ("ordinary", "default"):
             assert copilot_background_runs_repo().unseen_results(parent.id) == []
-        await _ready(parent, version=4, expected=4)
+        if boundary == "gateway":
+            import shutil
+            from pathlib import Path
+
+            from app.chat.copilot_gateway_authority import GatewayForegroundAuthority, scope_for_authority
+            from app.chat.workdir import session_dir_for
+
+            settings["features"]["copilot_gateway_foreground"] = True
+            directory = session_dir_for(parent.user_email, parent.id)
+            shutil.copytree(Path("app/initial_workspace_default/.claude"), directory / ".claude", dirs_exist_ok=True)
+            reference = "copilot-gateway:" + "d" * 32
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text("UPDATE chat_sessions SET sandbox_id=:ref, relay_protocol_version=5 WHERE id=:id"),
+                    {"ref": reference, "id": parent.id},
+                )
+                conn.execute(
+                    sa.text("UPDATE chat_turns SET sandbox_id=:ref WHERE chat_id=:id"),
+                    {"ref": reference, "id": parent.id},
+                )
+            actor = GatewayForegroundAuthority(
+                parent.id, "route-turn", reference, 42, "route-gateway", 1, "route-owner", "route-agent"
+            )
+            parent_scope = scope_for_authority(actor)
+            background_path = "/api/broker/copilot-gateway/copilot-background"
+            parent_headers = {"x-agnes-gateway-turn": actor.turn_id}
+        else:
+            await _ready(parent, version=4, expected=4)
+            parent_scope = "main"
+            background_path = "/api/broker/copilot-background"
+            parent_headers = {}
         if boundary == "disabled":
             _select_harness(settings, "claude-code")
         elif boundary == "pinned":
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
-        parent_ticket = ticket_repo().mint(parent.id, "main")
+        parent_ticket = ticket_repo().mint(parent.id, parent_scope)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
 
             async def delete_parent():
@@ -413,14 +444,14 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 assert retained["run_id"] == admitted["run_id"]
 
             receipt = await client.post(
-                "/api/broker/copilot-background",
+                background_path,
                 json={
                     "operation": "start",
                     "goal": "Analyze completed sales by region and explain uncertainty.",
                     "invocation_id": "native-background-1",
                     "expected_turn_id": "route-turn",
                 },
-                headers={"authorization": "Bearer " + parent_ticket},
+                headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
             )
             if boundary in ("disabled", "pinned"):
                 assert receipt.status_code == 409
@@ -437,27 +468,33 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 assert owner_job.status_code == 200, owner_job.text
                 assert (owner_job.json()["id"], owner_job.json()["status"]) == (admitted["job_id"], "queued")
             replay = await client.post(
-                "/api/broker/copilot-background",
+                background_path,
                 json={
                     "operation": "start",
                     "goal": "Analyze completed sales by region and explain uncertainty.",
                     "invocation_id": "native-background-1",
                     "expected_turn_id": "route-turn",
                 },
-                headers={"authorization": "Bearer " + parent_ticket},
+                headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
             )
             assert replay.json() == {**admitted, "replayed": True}
             late = await client.post(
-                "/api/broker/copilot-background",
+                background_path,
                 json={
                     "operation": "start",
                     "goal": "Analyze completed sales by region and explain uncertainty.",
                     "invocation_id": "native-background-1",
                     "expected_turn_id": "different-turn",
                 },
-                headers={"authorization": "Bearer " + parent_ticket},
+                headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
             )
             assert late.status_code == 409
+            if boundary == "gateway":
+                binding = copilot_background_runs_repo().get_for_job(admitted["job_id"])
+                assert binding["parent_executor_kind"] == "gateway"
+                assert (binding["sandbox_id"], binding["runner_pid"]) == (reference, 42)
+                assert binding["limits"]["model"] == "claude-opus-5-5"
+                return
             if boundary == "deleted_queued":
                 from app.chat.copilot_background_runs import job_binding
                 from app.worker.kinds_agent_run import start_agent_run
@@ -654,14 +691,14 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 set_current_chat_manager(manager)
                 try:
                     update = await client.post(
-                        "/api/broker/copilot-background",
+                        background_path,
                         json={
                             "operation": "update",
                             "goal": "Change the task: use only completed US sales; exclude CZ.",
                             "invocation_id": "native-update-1",
                             "expected_turn_id": "route-turn",
                         },
-                        headers={"authorization": "Bearer " + parent_ticket},
+                        headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                     )
                     assert update.status_code == 200, update.text
                     updated = update.json()
@@ -3138,3 +3175,370 @@ def test_selected_copilot_enables_the_complete_prerequisites_without_rollout_fla
             agent_run_cancel.enabled(),
         )
     )
+
+
+def test_gateway_scope_keeps_original_executor_turn_and_generation(fixed_app, monkeypatch):
+    from app.chat.copilot_gateway_authority import (
+        GatewayForegroundAuthority,
+        prepare_gateway_attempt,
+        scope_for_authority,
+    )
+
+    _app, session, settings, engine = fixed_app
+    settings["features"]["copilot_gateway_foreground"] = True
+    import shutil
+    from pathlib import Path
+
+    from app.chat.workdir import session_dir_for
+
+    workspace = session_dir_for(session.user_email, session.id)
+    shutil.copytree(Path("app/initial_workspace_default/.claude"), workspace / ".claude", dirs_exist_ok=True)
+    repo = chat_session_repo()
+    ref = "copilot-gateway:" + "a" * 32
+    assert repo.compare_and_set_runner_ref(
+        session.id,
+        sandbox_id=None,
+        runner_pid=None,
+        expected_sandbox_id="route-sandbox",
+        expected_runner_pid=42,
+        owner_gateway="route-gateway",
+        owner_generation=1,
+    )
+    assert (
+        repo.reserve_gateway_ref(
+            session.id,
+            executor_ref=ref,
+            owner_gateway="route-gateway",
+            owner_generation=1,
+            expected_ref=(None, None, None),
+            capacity=1,
+        )
+        == "reserved"
+    )
+    assert repo.bind_gateway_pid(
+        session.id, executor_ref=ref, runner_pid=42, owner_gateway="route-gateway", owner_generation=1
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET sandbox_id=:ref WHERE chat_id=:id AND turn_id='route-turn'"),
+            {"ref": ref, "id": session.id},
+        )
+    actor = GatewayForegroundAuthority(
+        session.id, "route-turn", ref, 42, "route-gateway", 1, "route-owner", "route-agent"
+    )
+    row = {"session_id": session.id, "scope": scope_for_authority(actor)}
+    body = json.dumps(
+        {
+            "model": "claude-haiku-5-5",
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+            "messages": [],
+        }
+    ).encode()
+    attempt = prepare_gateway_attempt(row, body, "", "", agents_repo().get_by_id("route-agent"))
+    assert (attempt.turn_id, attempt.policy.model, attempt.authority["sandbox_id"]) == (
+        "route-turn",
+        "claude-haiku-5-5",
+        ref,
+    )
+    attempt.release()
+    observed = []
+
+    async def forward():
+        async def provider(request):
+            observed.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_gateway",
+                    "type": "message",
+                    "model": "claude-haiku-5-5",
+                    "content": [{"type": "text", "text": "37"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 19, "output_tokens": 3},
+                },
+            )
+
+        from app.chat.copilot_gateway_authority import authority_from_ticket
+
+        current_actor = authority_from_ticket(row)
+        token = ticket_repo().mint(session.id, row["scope"])
+        headers = {
+            "authorization": "Bearer " + token,
+            "x-agnes-gateway-turn": actor.turn_id,
+            "x-agnes-copilot-context": current_actor.context_fingerprint,
+        }
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(_app), base_url="http://test") as client:
+                response = await client.post(
+                    "/api/broker/copilot-gateway/anthropic/v1/messages", content=body, headers=headers
+                )
+                assert response.status_code == 200, response.text
+                refused = await client.post(
+                    "/api/broker/copilot-gateway/anthropic/v1/messages",
+                    content=body,
+                    headers={**headers, "x-agnes-gateway-turn": "later-turn"},
+                )
+                assert refused.status_code == 403
+                assert refused.json()["detail"]["code"] == "copilot_gateway_turn_mismatch"
+        assert not hasattr(get_current_chat_manager(), "_gateway_provider")
+
+    asyncio.run(forward())
+    assert observed == [{**json.loads(body), "thinking": {"type": "disabled"}}]
+    usage_accumulator.flush()
+    with engine.connect() as conn:
+        ledger = (
+            conn.execute(
+                sa.text("SELECT turn_id, user_id, agent_id, cost_usd FROM llm_calls WHERE session_id=:id"),
+                {"id": session.id},
+            )
+            .mappings()
+            .one()
+        )
+    assert (ledger["turn_id"], ledger["user_id"], ledger["agent_id"]) == (
+        actor.turn_id,
+        actor.actor_user_id,
+        actor.agent_id,
+    )
+    assert ledger["cost_usd"] > 0
+    for stale in (
+        dataclasses.replace(actor, owner_generation=2),
+        dataclasses.replace(actor, turn_id="later-turn"),
+        dataclasses.replace(actor, context_fingerprint="stale-context"),
+    ):
+        with pytest.raises(broker.HTTPException) as denied:
+            prepare_gateway_attempt(
+                {"session_id": session.id, "scope": scope_for_authority(stale)},
+                body,
+                "",
+                "",
+                agents_repo().get_by_id("route-agent"),
+            )
+        assert denied.value.status_code == 403
+
+
+def test_gateway_capacity_retains_preparation_until_verified_cleanup(routing_app):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    _app, session, _settings, _engine = routing_app
+    repo = chat_session_repo()
+    candidates = [repo.create_session(user_email=session.user_email, surface=Surface.WEB) for _ in range(2)]
+    for candidate in candidates:
+        assert chat_turns_repo().acquire_owner(candidate.id, "other-gateway", 120) == 1
+    barrier = Barrier(2)
+    refs = ["copilot-gateway:" + "b" * 32, "copilot-gateway:" + "c" * 32]
+
+    def reserve(index):
+        barrier.wait(timeout=5)
+        return repo.reserve_gateway_ref(
+            candidates[index].id,
+            executor_ref=refs[index],
+            owner_gateway="other-gateway",
+            owner_generation=1,
+            expected_ref=(None, None, None),
+            capacity=1,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reserve, range(2)))
+    assert sorted(results) == ["capacity", "reserved"]
+    admitted = results.index("reserved")
+    retained = repo.get_session(candidates[admitted].id)
+    assert (retained.sandbox_id, retained.runner_pid, retained.relay_protocol_version) == (refs[admitted], None, 5)
+    assert (
+        repo.reserve_gateway_ref(
+            retained.id,
+            executor_ref=retained.sandbox_id,
+            owner_gateway="other-gateway",
+            owner_generation=1,
+            expected_ref=(retained.sandbox_id, None, 5),
+            capacity=1,
+        )
+        == "reserved"
+    )
+    assert repo.get_session(retained.id).sandbox_id == refs[admitted]
+
+
+def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixed_app, monkeypatch):
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import copilot
+
+    from app.chat import copilot_runtime, routing
+    from app.chat.copilot_gateway_provider import CopilotGatewayProvider
+    from app.chat.manager import copilot_runner_policy
+    from app.chat.workdir import session_dir_for
+
+    _app, session, settings, engine = fixed_app
+    settings["features"]["copilot_gateway_foreground"] = True
+    repo = chat_session_repo()
+    assert repo.compare_and_set_runner_ref(
+        session.id,
+        sandbox_id=None,
+        runner_pid=None,
+        expected_sandbox_id="route-sandbox",
+        expected_runner_pid=42,
+        owner_gateway="route-gateway",
+        owner_generation=1,
+    )
+    session = repo.get_session(session.id)
+    workspace = session_dir_for(session.user_email, session.id)
+    shutil.copytree(Path("app/initial_workspace_default/.claude"), workspace / ".claude", dirs_exist_ok=True)
+    recorded = []
+
+    class Session:
+        def __init__(self, options):
+            self.options = options
+            self.rpc = SimpleNamespace(metadata=SimpleNamespace(context_info=self.context_info))
+
+        async def context_info(self, params, *, timeout):
+            return SimpleNamespace(context_info=None)
+
+        async def disconnect(self):
+            return None
+
+    class Client:
+        def __init__(self, **options):
+            self.options = options
+            self._cli_process = None
+            self.force_stop_calls = 0
+            self.cleanup_entered = asyncio.Event()
+            self.cleanup_release = asyncio.Event()
+            recorded.append(self)
+
+        async def __aenter__(self):
+            self._cli_process = await asyncio.to_thread(
+                subprocess.Popen,
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self.options["env"],
+            )
+            return self
+
+        async def __aexit__(self, *args):
+            await self.force_stop()
+
+        async def force_stop(self):
+            self.force_stop_calls += 1
+            if self.force_stop_calls == 2:
+                self.cleanup_entered.set()
+                await self.cleanup_release.wait()
+            if self._cli_process is not None and self._cli_process.poll() is None:
+                self._cli_process.stdin.close()
+                await asyncio.to_thread(self._cli_process.wait, timeout=3)
+            return []
+
+        async def list_sessions(self):
+            return []
+
+        async def create_session(self, **options):
+            self.session = Session(options)
+            return self.session
+
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
+    monkeypatch.setattr(copilot, "CopilotClient", Client)
+    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", sys.executable)
+
+    async def run():
+        provider = CopilotGatewayProvider()
+        handle = await provider.spawn_session(
+            session,
+            workspace,
+            owner_gateway="route-gateway",
+            owner_generation=1,
+            config={
+                "agent_id": session.agent_id,
+                "approvals": True,
+                "approval_timeout": 1,
+                "question_timeout": 1,
+                "tool_calls": 4,
+                "tool_timeout": 1,
+                "idle_seconds": 1,
+            },
+        )
+        try:
+            assert not provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=1)
+            row = repo.get_session(session.id)
+            assert (row.sandbox_id, row.runner_pid, row.relay_protocol_version) == (
+                handle.sandbox_id,
+                recorded[0]._cli_process.pid,
+                5,
+            )
+            policy = copilot_runner_policy(session.agent_id, surface="web", session_id=session.id)
+            policy.pop("copilot_routing", None)
+            policy.update(model="claude-haiku-5-5", reasoning_effort="low", copilot_fast_conversation=True)
+            handle.stdin.write((json.dumps({"type": "copilot_prepare", **policy}) + "\n").encode())
+            ready = json.loads(await asyncio.wait_for(handle.stdout.readline(), timeout=3))
+            assert ready["type"] == "runner_ready"
+            assert provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=1)
+            assert not provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=2)
+            manager = ChatManager.__new__(ChatManager)
+            manager._repo = repo
+            manager._provider = SimpleNamespace(provides_own_credentials=False)
+            manager._gateway_provider = provider
+            manager._config = _app.state.chat_config
+            retained = repo.get_session(session.id)
+            assert manager._runtime_for_session(retained, fresh=True).kind == "copilot-gateway"
+            assert manager._is_current_protocol(retained) is True
+            native = dataclasses.replace(retained, sandbox_id="native-existing", relay_protocol_version=4)
+            assert manager._runtime_for_session(native, fresh=True).kind == "docker"
+            settings["features"]["copilot_gateway_foreground"] = False
+            assert manager._runtime_for_session(retained).kind == "copilot-gateway"
+            assert manager._runtime_for_session(retained, fresh=True).kind == "docker"
+            assert manager._is_current_protocol(retained) is False
+            options = recorded[0].session.options
+            assert "bash" not in {tool.name for tool in options["tools"]}
+            assert options["enable_skills"] is False
+            assert options["enable_file_hooks"] is False
+            execution_directory = Path(recorded[0].options["working_directory"])
+            assert not execution_directory.is_relative_to(workspace)
+            assert list(execution_directory.iterdir()) == []
+            assert options["working_directory"] == str(execution_directory)
+            assert set(recorded[0].options["env"]) == {"PATH", "HOME", "LANG"}
+            bridge = options["hooks"]["on_pre_tool_use"].__self__
+            with pytest.raises(RuntimeError, match="isolated sandbox"):
+                await bridge.spawn_shell("true")
+            with engine.connect() as conn:
+                assert (
+                    conn.execute(
+                        sa.text("SELECT count(*) FROM chat_broker_tickets WHERE session_id=:id"), {"id": session.id}
+                    ).scalar_one()
+                    == 0
+                )
+        finally:
+            first_stop = asyncio.create_task(provider.destroy(sandbox_id=handle.sandbox_id))
+            await asyncio.wait_for(recorded[0].cleanup_entered.wait(), timeout=3)
+            retry_entered = asyncio.Event()
+
+            async def retry_stop():
+                retry_entered.set()
+                await provider.destroy(sandbox_id=handle.sandbox_id)
+
+            retry = asyncio.create_task(retry_stop())
+            await retry_entered.wait()
+            retry.cancel()
+            try:
+                with pytest.raises(asyncio.CancelledError):
+                    await retry
+            finally:
+                recorded[0].cleanup_release.set()
+                await first_stop
+            await provider.destroy(sandbox_id=handle.sandbox_id)
+        assert await provider.verify_terminated(sandbox_id=handle.sandbox_id) is True
+        assert recorded[0]._cli_process.poll() == 0
+        manager._gateway_provider = CopilotGatewayProvider()
+        assert await manager._retire_fixed_refs(repo.get_session(session.id)) is False
+        assert repo.get_session(session.id).sandbox_id == handle.sandbox_id
+        manager._gateway_provider = provider
+        assert await manager._retire_fixed_refs(repo.get_session(session.id)) is True
+        assert repo.get_session(session.id).sandbox_id is None
+        assert handle.sandbox_id not in provider.handles
+
+    asyncio.run(run())

@@ -198,7 +198,8 @@ class Relay:
     outbound leg to the Agnes server's broker routes.
     """
 
-    def __init__(self, server_url: str) -> None:
+    def __init__(self, server_url: str, *, trust_env: bool = True) -> None:
+        self._trust_env = trust_env
         self._server_url = server_url.rstrip("/")
         self._main_ticket: Optional[str] = None
         self._model_ticket: str | None = None
@@ -320,7 +321,9 @@ class Relay:
 
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
         owns_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT)
+        client = self._client or httpx.AsyncClient(
+            timeout=_OUTBOUND_TIMEOUT, trust_env=self._trust_env, follow_redirects=False
+        )
         try:
             if prefix in _ENVELOPE_PREFIXES:
                 # Carry the native method + sub-path (+ query) + JSON body in
@@ -357,7 +360,7 @@ class Relay:
         parser — no new dependency for the listener side; the outbound leg
         to the Agnes server uses ``httpx`` (already a project dependency).
         """
-        self._client = httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT)
+        self._client = httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT, trust_env=self._trust_env, follow_redirects=False)
 
         async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             try:

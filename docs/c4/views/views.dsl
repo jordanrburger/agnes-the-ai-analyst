@@ -28,9 +28,9 @@ views {
         autoLayout tb
     }
 
-    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to the sandbox and the kai-agent engine." {
-        include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
-        include api appsRunner kaiAgent sandbox egressProxy coordination appState stateDisk objectStore anthropic vertex
+    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to its foreground executor, sandbox or kai-agent engine." {
+        include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwCopilotForeground gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
+        include api appsRunner kaiAgent sandbox copilotForeground egressProxy coordination appState stateDisk objectStore anthropic vertex
         autoLayout tb
     }
 

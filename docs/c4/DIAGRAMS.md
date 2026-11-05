@@ -156,6 +156,7 @@ flowchart TB
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
     e_telegramBot["Telegram bot<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_copilotForeground["Copilot foreground runtime<br/>[Container: Copilot SDK native runtime]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
@@ -195,6 +196,10 @@ flowchart TB
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_api -->|"Queues jobs [job queue]"| e_worker
+  e_gateway -->|"Sends gateway actor-bound model, foundation and background requests [HTTP]"| e_api
+  e_gateway -->|"Owns a bounded private foreground SDK process and its frame transport [stdio]"| e_copilotForeground
+  e_copilotForeground -->|"Requests governed model and custom-tool execution; emits conversation events…"| e_gateway
+  e_copilotForeground -->|"Private persisted SDK conversation history [File]"| e_stateDisk
   e_gateway -->|"Creates the docker sandbox; stdin and frame stream [HTTP]"| e_appsRunner
   e_gateway -->|"Runs a turn on the kai-agent engine [HTTP + SSE]"| e_kaiAgent
   e_gateway -->|"Chat sessions, messages, agent runs and usage [SQL]"| e_appState
@@ -255,7 +260,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_sandbox,e_dataApp ephemeral
+  class e_sandbox,e_copilotForeground,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -473,7 +478,7 @@ flowchart TB
 
 ### agnes-c4-component-agent
 
-Inside role: gateway — one agent turn, from the session API through ChatManager to the sandbox and the kai-agent engine.
+Inside role: gateway — one agent turn, from the session API through ChatManager to its foreground executor, sandbox or kai-agent engine.
 
 ```mermaid
 flowchart TB
@@ -485,6 +490,7 @@ flowchart TB
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
+    e_copilotForeground["Copilot foreground runtime<br/>[Container: Copilot SDK native runtime]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_coordination["Coordination backend<br/>[Container: Redis #124; in-process]"]
     e_appState[("App state<br/>[Container: PostgreSQL #124; DuckDB]")]
@@ -499,6 +505,7 @@ flowchart TB
       end
       subgraph b4["Sandbox and workspace"]
         e_gwProvider["Sandbox providers<br/>[Component: Python]"]
+        e_gwCopilotForeground["Copilot foreground executor<br/>[Component: Python, Copilot SDK]"]
         e_gwWorkspace["Workspace and profile staging<br/>[Component: Python]"]
       end
       subgraph b5["Agent runs and answers"]
@@ -512,6 +519,7 @@ flowchart TB
   e_api -->|"Reads and writes app state through the repository factory [SQL]"| e_appState
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
+  e_copilotForeground -->|"Private persisted SDK conversation history [File]"| e_stateDisk
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
@@ -547,6 +555,10 @@ flowchart TB
   e_gwChatManager -->|"Auto-title when the chat provider is Vertex [HTTPS]"| e_vertex
   e_gwRouting -->|"Acquires, renews, reads and releases the chat:{id} lease [Redis]"| e_coordination
   e_gwReplay -->|"chat-out:{id} and chat-in:{id} streams [Redis]"| e_coordination
+  e_gwProvider -->|"Selects and owns the exact session runtime, credential contract and verified…"| e_gwCopilotForeground
+  e_gwCopilotForeground -->|"Starts and stops the owned SDK child; exchanges model, tool and chat frames…"| e_copilotForeground
+  e_gwCopilotForeground -->|"Reserves bounded executor references; checks owner, generation, current turn…"| e_appState
+  e_gwCopilotForeground -->|"Reads authorized instructions and restores canonical conversation context…"| e_stateDisk
   e_gwProvider -->|"up, pause, resume, rm and stdin; NDJSON frame stream; file read and write…"| e_appsRunner
   e_gwProvider -->|"Turns, stop, approval and sandbox file reads [HTTP + SSE, engine JWT]"| e_kaiAgent
   e_gwProvider -->|"Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact…"| e_stateDisk
@@ -569,10 +581,10 @@ flowchart TB
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwRouting,e_gwReplay,e_gwProvider,e_gwWorkspace,e_gwAgentRuns,e_gwArtifacts,e_gwTurnHandoff component
+  class e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwRouting,e_gwReplay,e_gwProvider,e_gwCopilotForeground,e_gwWorkspace,e_gwAgentRuns,e_gwArtifacts,e_gwTurnHandoff component
   class e_api container
   class e_appState,e_stateDisk datastore
-  class e_sandbox ephemeral
+  class e_sandbox,e_copilotForeground ephemeral
   class e_anthropic,e_vertex,e_objectStore external
   class e_appsRunner,e_egressProxy,e_kaiAgent,e_coordination infra
 ```
@@ -1500,6 +1512,7 @@ flowchart LR
   e_gwChatChannels["Chat Channels<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwAgentExchanges["Agent exchanges and handoffs<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwProvider["Sandbox providers<br/>[Component in role: gateway: Python]"]
+  e_gwCopilotForeground["Copilot foreground executor<br/>[Component in role: gateway: Python, Copilot SDK]"]
   e_gwAgentRuns["Agent runs<br/>[Component in role: gateway: Python]"]
   e_gwToolRuntime["Tools runtime<br/>[Component in role: gateway: Python, Pydantic AI]"]
   e_gwTurnHandoff["Turn handoff and model credentials<br/>[Component in role: gateway: Python]"]
@@ -1604,6 +1617,7 @@ flowchart LR
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
+  e_gwCopilotForeground -->|"Relays actor-bound model, foundation and background requests through private…"| e_apiBroker
   e_gwProvider -->|"Mints the engine session token; consumes the broker's run-budget refusal…"| e_apiBroker
   e_gwToolRuntime -->|"Calls the agent's Agnes MCP tools with the run session's credential [HTTP]"| e_apiMcp
   e_wkPersonalAgent -->|"Reads the person's standing instructions for the wake's system prompt, copying…"| e_apiStandingInstructions
@@ -1620,7 +1634,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwCopilotForeground,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
   class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
@@ -2555,6 +2569,7 @@ flowchart LR
   e_gwArtifacts["Artifact harvest<br/>[Component in role: gateway: Python]"]
   e_wkConvert["Document conversion<br/>[Component in role: worker: Python]"]
   e_appsRunner["apps-runner<br/>[Container in Agnes: Python]"]
+  e_copilotForeground["Copilot foreground runtime<br/>[Container in Agnes: Copilot SDK native runtime]"]
   e_kaiAgent["kai-agent engine<br/>[Container in Agnes: Node.js, external image]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_stateDisk[("Instance data disk<br/>[Container in Agnes: Filesystem]")]
@@ -2562,6 +2577,7 @@ flowchart LR
     subgraph b1["role: gateway"]
       subgraph b3["Sandbox and workspace"]
         e_gwProvider["Sandbox providers<br/>[Component: Python]"]
+        e_gwCopilotForeground["Copilot foreground executor<br/>[Component: Python, Copilot SDK]"]
         e_gwWorkspace["Workspace and profile staging<br/>[Component: Python]"]
         e_gwFileIntake["File intake and previews<br/>[Component: Python]"]
       end
@@ -2572,6 +2588,11 @@ flowchart LR
   e_gwChatApi -->|"Lists, previews and downloads session files from the engine sandbox [in-process]"| e_gwProvider
   e_gwChatManager -->|"Spawns, pauses, resumes and kills the session's sandbox [in-process]"| e_gwProvider
   e_gwChatManager -->|"Prepares the session workdir before spawn [in-process]"| e_gwWorkspace
+  e_gwProvider -->|"Selects and owns the exact session runtime, credential contract and verified…"| e_gwCopilotForeground
+  e_gwCopilotForeground -->|"Starts and stops the owned SDK child; exchanges model, tool and chat frames…"| e_copilotForeground
+  e_gwCopilotForeground -->|"Reserves bounded executor references; checks owner, generation, current turn…"| e_appState
+  e_gwCopilotForeground -->|"Relays actor-bound model, foundation and background requests through private…"| e_apiBroker
+  e_gwCopilotForeground -->|"Reads authorized instructions and restores canonical conversation context…"| e_stateDisk
   e_gwProvider -->|"up, pause, resume, rm and stdin; NDJSON frame stream; file read and write…"| e_appsRunner
   e_gwProvider -->|"Turns, stop, approval and sandbox file reads [HTTP + SSE, engine JWT]"| e_kaiAgent
   e_gwProvider -->|"Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact…"| e_stateDisk
@@ -2588,9 +2609,11 @@ flowchart LR
   e_gwArtifacts -->|"Reads output files from the sandbox [in-process]"| e_gwProvider
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
+  classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiJiraConnector,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiBroker,e_apiMarketplaceServer,e_apiWorkspaceTemplates,e_gwChatApi,e_gwChatManager,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwArtifacts,e_wkConvert component
+  class e_apiJiraConnector,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiBroker,e_apiMarketplaceServer,e_apiWorkspaceTemplates,e_gwChatApi,e_gwChatManager,e_gwProvider,e_gwCopilotForeground,e_gwWorkspace,e_gwFileIntake,e_gwArtifacts,e_wkConvert component
   class e_appState,e_stateDisk datastore
+  class e_copilotForeground ephemeral
   class e_appsRunner,e_kaiAgent infra
 ```
 

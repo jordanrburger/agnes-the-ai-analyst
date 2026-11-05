@@ -96,7 +96,11 @@ class RunnerOwnerClaim:
         )
 
     def clear_retired_ref(self) -> bool:
-        if self._retiring_ref is None or self._retiring_ref[1][2] not in (0, 4) or not self.retirement_intent_matches():
+        if (
+            self._retiring_ref is None
+            or self._retiring_ref[1][2] not in (0, 4, 5)
+            or not self.retirement_intent_matches()
+        ):
             return False
         session_id, (sandbox_id, runner_pid, version) = self._retiring_ref
         applied = (
@@ -1008,6 +1012,8 @@ class ChatSessionPgRepository:
         owner_generation: int | None = None,
         require_not_quiescing: bool = False,
     ) -> bool:
+        if version == 5 or sandbox_id.startswith("copilot-gateway:"):
+            return False
         with self._engine.begin() as conn:
             owner = (
                 conn.execute(
@@ -1044,7 +1050,7 @@ class ChatSessionPgRepository:
                         "UPDATE chat_sessions SET relay_protocol_version = :version "
                         "WHERE id = :id AND sandbox_id = :sandbox_id AND runner_pid = :runner_pid "
                         "AND :version <> 0 "
-                        "AND (relay_protocol_version IS NULL OR relay_protocol_version NOT IN (0, 4) OR :version = 4) "
+                        "AND (relay_protocol_version IS NULL OR relay_protocol_version NOT IN (0, 4, 5) OR :version = 4) "
                         "AND (:version <> 4 OR relay_protocol_version IN (0, 4)) "
                         "AND (CAST(:owner_gateway AS text) IS NOT NULL OR NOT EXISTS "
                         "(SELECT 1 FROM chat_owner WHERE chat_id = :id AND lease_expires_at > now())) "
@@ -1077,7 +1083,9 @@ class ChatSessionPgRepository:
             conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
-            if (retirement and (lock_ref is None or lock_ref[2] not in (0, 4))) or (require_expired and not retirement):
+            if (retirement and (lock_ref is None or lock_ref[2] not in (0, 4, 5))) or (
+                require_expired and not retirement
+            ):
                 transaction.rollback()
                 conn.close()
                 return None
@@ -1105,6 +1113,117 @@ class ChatSessionPgRepository:
             raise
         conn.close()
         return None
+
+    def reserve_gateway_ref(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        owner_gateway: str,
+        owner_generation: int,
+        expected_ref: tuple[str | None, int | None, int | None],
+        capacity: int,
+    ) -> str:
+        from app.chat.copilot_gateway_authority import gateway_reference
+
+        if not gateway_reference(executor_ref) or type(capacity) is not int or not 1 <= capacity <= 32:
+            raise ValueError("Invalid Copilot foreground reservation")
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
+            conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('copilot-gateway-capacity'))"))
+            owner = (
+                conn.execute(
+                    sa.text(
+                        "SELECT owner_gateway, generation, lease_expires_at > now() AS live, quiesce_generation "
+                        "FROM chat_owner WHERE chat_id=:id FOR UPDATE"
+                    ),
+                    {"id": session_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                owner is None
+                or (owner["owner_gateway"], owner["generation"]) != (owner_gateway, owner_generation)
+                or not owner["live"]
+                or owner["quiesce_generation"] is not None
+            ):
+                return "fenced"
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT sandbox_id, runner_pid, relay_protocol_version, archived FROM chat_sessions WHERE id=:id FOR UPDATE"
+                    ),
+                    {"id": session_id},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None or row["archived"]:
+                return "fenced"
+            current = (row["sandbox_id"], row["runner_pid"], row["relay_protocol_version"])
+            if current[0] == executor_ref and current[2] == 5 and current == expected_ref:
+                return "reserved"
+            if current != expected_ref:
+                return "fenced"
+            retained = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM chat_sessions WHERE sandbox_id LIKE 'copilot-gateway:%' OR relay_protocol_version=5"
+                )
+            ).scalar_one()
+            if retained >= capacity:
+                return "capacity"
+            if current != (None, None, None):
+                return "fenced"
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET sandbox_id=:ref, runner_pid=NULL, relay_protocol_version=5, sandbox_paused_at=NULL WHERE id=:id"
+                ),
+                {"id": session_id, "ref": executor_ref},
+            )
+            return "reserved"
+
+    def bind_gateway_pid(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        runner_pid: int,
+        owner_gateway: str,
+        owner_generation: int,
+    ) -> bool:
+        from app.chat.copilot_gateway_authority import gateway_reference
+
+        if not gateway_reference(executor_ref) or type(runner_pid) is not int or runner_pid <= 0:
+            return False
+        with self._engine.begin() as conn:
+            owner = (
+                conn.execute(
+                    sa.text(
+                        "SELECT owner_gateway, generation, lease_expires_at > now() AS live, quiesce_generation FROM chat_owner WHERE chat_id=:id FOR SHARE"
+                    ),
+                    {"id": session_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                owner is None
+                or (owner["owner_gateway"], owner["generation"]) != (owner_gateway, owner_generation)
+                or not owner["live"]
+                or owner["quiesce_generation"] is not None
+            ):
+                return False
+            return (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_sessions SET runner_pid=:pid WHERE id=:id AND sandbox_id=:ref AND relay_protocol_version=5 AND (runner_pid IS NULL OR runner_pid=:pid) AND NOT archived"
+                    ),
+                    {"id": session_id, "ref": executor_ref, "pid": runner_pid},
+                ).rowcount
+                == 1
+            )
 
     def compare_and_set_runner_ref(
         self,

@@ -64,6 +64,8 @@ def definitions(bridge: Any, model_base_url: str) -> list[Any]:
     url = urlunsplit((parsed.scheme, parsed.netloc, "/copilot-background", "", ""))
 
     async def invoke(invocation: Any) -> Any:
+        if getattr(bridge, "gateway_services", None) is not None:
+            bridge.gateway_services.track_current()
         turn_id = _current(bridge, invocation)
         args = invocation.arguments
         if (
@@ -81,7 +83,8 @@ def definitions(bridge: Any, model_base_url: str) -> list[Any]:
         }
         async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
             _current(bridge, invocation, turn_id)
-            async with client.stream("POST", url, json=payload) as response:
+            headers = {"x-agnes-gateway-turn": turn_id} if getattr(bridge, "gateway_services", None) is not None else {}
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
                 chunks = []
                 size = 0
                 async for chunk in response.aiter_bytes():

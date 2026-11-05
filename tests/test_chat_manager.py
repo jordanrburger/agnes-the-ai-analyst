@@ -8563,6 +8563,11 @@ def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates
         assert SANDBOX_CONTEXT_RESTORE in staged and SANDBOX_CONTEXT_HISTORY in staged
         assert SANDBOX_CONTEXT_HISTORY in staged[SANDBOX_CONTEXT_RESTORE]
         assert "q0 " in staged[SANDBOX_CONTEXT_HISTORY] and "q0 " not in staged[SANDBOX_CONTEXT_RESTORE]
+        excerpt, full = mgr._build_restore_bundle(mgr._repo.get_session(session.id), history_file=False)
+        assert full == staged[SANDBOX_CONTEXT_HISTORY]
+        assert "q0 " not in excerpt and "q11 " in excerpt
+        assert SANDBOX_CONTEXT_HISTORY not in excerpt
+        assert ".agnes/history.md" not in excerpt
 
     asyncio.run(run())
 

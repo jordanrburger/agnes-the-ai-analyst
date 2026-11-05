@@ -897,6 +897,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_gateway_foreground",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-05",
+        config_keys=("features", "copilot_gateway_foreground"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Runs eligible fresh private Copilot conversations in a separate foreground executor while "
+            "demanding work keeps its Docker sandbox. Requires Postgres and the selected Copilot engine. "
+            "Current access, approvals, model choices and budgets still apply. Existing conversations keep "
+            "their runtime, and an executor must be verified stopped before it is replaced."
+        ),
+    ),
+    Switch(
         name="chat_early_admission",
         purpose="rollout",
         issue=6338,

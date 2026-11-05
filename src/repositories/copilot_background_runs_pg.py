@@ -136,6 +136,13 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
     if turn is None or turn["stop_requested_at"] is not None or turn["outcome"] in ("stopped", "not_answered"):
         raise BackgroundRunRefused("background_parent_inactive")
     if admission:
+        from app.chat.copilot_gateway_authority import gateway_reference
+
+        executor_kind = authority.get("parent_executor_kind", "native")
+        gateway = executor_kind == "gateway" and gateway_reference(authority.get("sandbox_id"))
+        native = executor_kind == "native" and not str(authority.get("sandbox_id", "")).startswith("copilot-gateway:")
+        if not (gateway or native):
+            raise BackgroundRunRefused("background_parent_inactive")
         owner = (
             conn.execute(
                 sa.text("SELECT * FROM chat_owner WHERE chat_id=:parent FOR UPDATE"),
@@ -152,7 +159,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
                 owner["quiesce_generation"] is not None,
                 row["sandbox_id"] != authority["sandbox_id"],
                 row["runner_pid"] != authority["runner_pid"],
-                row["relay_protocol_version"] != 4,
+                row["relay_protocol_version"] != (5 if gateway else 4),
                 turn["generation"] != authority["owner_generation"],
                 turn["sandbox_id"] != authority["sandbox_id"],
                 turn["exec_state"] not in ("reserved", "delivered"),
@@ -238,10 +245,11 @@ class CopilotBackgroundRunsPgRepository:
         }
         conn.execute(
             sa.text(
-                "INSERT INTO copilot_background_runs(job_id,run_id,parent_session_id,parent_turn_id,actor_user_id,agent_id,invocation_id,goal_digest,owner_gateway,owner_generation,sandbox_id,runner_pid,limits) VALUES (:job_id,:run_id,:parent_session_id,:parent_turn_id,:actor_user_id,:agent_id,:invocation_id,:goal_digest,:owner_gateway,:owner_generation,:sandbox_id,:runner_pid,CAST(:limits AS jsonb))"
+                "INSERT INTO copilot_background_runs(job_id,run_id,parent_session_id,parent_turn_id,actor_user_id,agent_id,invocation_id,goal_digest,owner_gateway,owner_generation,sandbox_id,runner_pid,parent_executor_kind,limits) VALUES (:job_id,:run_id,:parent_session_id,:parent_turn_id,:actor_user_id,:agent_id,:invocation_id,:goal_digest,:owner_gateway,:owner_generation,:sandbox_id,:runner_pid,:parent_executor_kind,CAST(:limits AS jsonb))"
             ),
             {
                 **fields,
+                "parent_executor_kind": authority.get("parent_executor_kind", "native"),
                 "job_id": job["id"],
                 "run_id": job["run_id"],
                 "invocation_id": invocation,

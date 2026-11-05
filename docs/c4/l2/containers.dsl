@@ -10,7 +10,7 @@ api = container "role: api" "REST routers, server-rendered pages and the MCP ser
     !include ../l3/api/components.dsl
 }
 
-gateway = container "role: gateway" "Live chat and agent sessions: one sandbox per conversation, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway." "Python, FastAPI, Uvicorn" {
+gateway = container "role: gateway" "Live chat and agent sessions: per-conversation executors, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway." "Python, FastAPI, Uvicorn" {
     !include ../l3/gateway/components.dsl
 }
 
@@ -63,6 +63,10 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
 }
 
 sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+    tags "Ephemeral"
+}
+
+copilotForeground = container "Copilot foreground runtime" "An experimental native SDK process owned by one eligible private conversation on the gateway. It receives scoped instruction text and custom tools through its owning frame task, keeps private SDK history and has no shell, host file, skill or external MCP execution. The gateway owns its actual PID and model transports; readiness and verified retirement are fenced by the current Postgres owner and turn. Bounded instance capacity includes preparations and unverified shutdowns. Demanding background work remains in separate chat sandboxes." "Copilot SDK native runtime" {
     tags "Ephemeral"
 }
 

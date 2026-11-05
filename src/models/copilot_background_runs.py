@@ -24,6 +24,7 @@ class CopilotBackgroundRun(Base):
     owner_generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     sandbox_id: Mapped[str] = mapped_column(String, nullable=False)
     runner_pid: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_executor_kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'native'"))
     limits: Mapped[dict] = mapped_column(JSONB, nullable=False)
     current_session_id: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
     session_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
@@ -33,6 +34,11 @@ class CopilotBackgroundRun(Base):
 
     __table_args__ = (
         UniqueConstraint("parent_session_id", "parent_turn_id", name="uq_copilot_background_parent_turn"),
+        CheckConstraint("parent_executor_kind IN ('native', 'gateway')", name="ck_copilot_background_executor_kind"),
+        CheckConstraint(
+            "(parent_executor_kind='gateway' AND sandbox_id ~ '^copilot-gateway:[0-9a-f]{32}$') OR (parent_executor_kind='native' AND sandbox_id NOT LIKE 'copilot-gateway:%')",
+            name="ck_copilot_background_executor_ref",
+        ),
         CheckConstraint("goal_digest ~ '^[0-9a-f]{64}$'", name="ck_copilot_background_digest"),
         CheckConstraint(
             "jsonb_typeof(limits) = 'object' AND octet_length(limits::text) <= 4096",

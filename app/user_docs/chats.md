@@ -97,14 +97,15 @@ correctness review, and keeps that review's conclusion before returning to
 routine work. If that escalation is unavailable, the conclusion is marked
 unverified.
 
-Your administrator can also enable a lightweight conversation mode for new
-private web chats, agent conversations and topics with an agent you own. These conversations keep the smaller
-model throughout an answer, including follow-up questions; they do not switch
+With the Copilot engine enabled, eligible new private web chats, agent
+conversations and topics with an agent you own use a lightweight conversation.
+These conversations keep the smaller model throughout an answer, including
+follow-up questions; they do not switch
 to a stronger tier within that answer. An explicitly chosen agent model takes
 precedence. Shared conversations and unattended work use their existing model
 selection.
 
-An optional preparation mode gets a fresh conversation ready while you
+Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
 before sending. Nothing is sent as a question until you press Send, and
 preparation makes no paid model call. Your first question uses the prepared

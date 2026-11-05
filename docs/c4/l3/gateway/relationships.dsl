@@ -57,6 +57,12 @@ gwReplay -> coordination "chat-out:{id} and chat-in:{id} streams" "Redis"
 
 gwNotifications -> coordination "Subscribes to notify:{user}" "Redis"
 
+gwProvider -> gwCopilotForeground "Selects and owns the exact session runtime, credential contract and verified retirement" "in-process"
+gwCopilotForeground -> copilotForeground "Starts and stops the owned SDK child; exchanges model, tool and chat frames" "stdio"
+gwCopilotForeground -> appState "Reserves bounded executor references; checks owner, generation, current turn and context; issues immutable actor tickets" "SQL"
+gwCopilotForeground -> apiBroker "Relays actor-bound model, foundation and background requests through private per-handle transports" "HTTP"
+gwCopilotForeground -> stateDisk "Reads authorized instructions and restores canonical conversation context; stores private SDK history" "File"
+
 gwProvider -> appsRunner "up, pause, resume, rm and stdin; NDJSON frame stream; file read and write" "HTTP + bearer"
 gwProvider -> kaiAgent "Turns, stop, approval and sandbox file reads" "HTTP + SSE, engine JWT"
 gwProvider -> stateDisk "Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact read-only file mount on selected Copilot starts" "File"
