@@ -1845,9 +1845,8 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "routes/knowledge/decisions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+      "kind": "url-backed",
+      "reason": "Keeps a debounced draft of the search; the committed term goes to `?q=` and the queries read it from the URL."
     },
     "routes/knowledge/review.tsx": {
       "kind": "debt",
