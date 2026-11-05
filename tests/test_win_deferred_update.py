@@ -561,3 +561,18 @@ def test_swap_stops_left_over_servers_and_names_what_holds_the_venv(
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status.get("deferred_reason") == reason
     assert "stopped 2 agnes mcp servers" in (cfg / "deferred-update.log").read_text()
+
+
+@pytest.mark.parametrize("profile", ["default", "work"])
+def test_the_registered_mcp_command_is_recognised_as_a_server(monkeypatch, profile):
+    import subprocess
+
+    from cli.commands import global_scope
+
+    monkeypatch.setattr(global_scope, "_profile", lambda: profile)
+    monkeypatch.setattr(global_scope, "_agnes_binary", lambda: _BIN)
+    argv = global_scope._mcp_add_argv(["claude"])
+    registered = argv[argv.index("--") + 1:]
+
+    assert h._launcher_in(subprocess.list2cmdline(registered)) == _BIN
+    assert h._launcher_in(subprocess.list2cmdline([*registered[:-1], "statusline"])) is None

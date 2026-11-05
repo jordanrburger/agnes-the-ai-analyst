@@ -6,9 +6,10 @@ import pathlib
 import signal
 import subprocess
 import sys
-import time
 
 import pytest
+
+from tests._wait import wait_until
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -34,15 +35,6 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _wait_gone(pid: int, timeout: float) -> bool:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if not _alive(pid):
-            return True
-        time.sleep(0.1)
-    return False
-
-
 def test_server_exits_once_its_parent_is_gone_even_with_stdin_open(tmp_path):
     read_fd, write_fd = os.pipe()
     launcher = (
@@ -66,7 +58,7 @@ def test_server_exits_once_its_parent_is_gone_even_with_stdin_open(tmp_path):
         assert json.loads(parent.stdout.readline())["id"] == 1
         parent.send_signal(signal.SIGKILL)
         parent.wait(timeout=10)
-        assert _wait_gone(server_pid, 20), "agnes mcp kept running after its parent died"
+        wait_until(lambda: not _alive(server_pid), timeout=20, interval=0.1)
     finally:
         if _alive(server_pid):
             os.kill(server_pid, signal.SIGKILL)

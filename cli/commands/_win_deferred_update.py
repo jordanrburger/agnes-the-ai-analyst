@@ -336,7 +336,7 @@ def _terminate(proc: _Proc) -> bool:
 
 
 def _server_launcher(proc: _Proc) -> str | None:
-    return _launcher_in(proc.cmdline) if proc.cmdline else None
+    return _launcher_in(proc.cmdline) if proc.cmdline and "agnes" in proc.cmdline.lower() else None
 
 
 def _launcher_in(cmdline: str, depth: int = 0) -> str | None:
@@ -345,21 +345,18 @@ def _launcher_in(cmdline: str, depth: int = 0) -> str | None:
     except ValueError:
         return None
     tokens = [t.strip('"') for t in raw]
-    if not any(ntpath.basename(t).lower() in ("agnes", "agnes.exe") for t in tokens):
+    i = next((i for i, t in enumerate(tokens) if ntpath.basename(t).lower() in ("agnes", "agnes.exe")), None)
+    if i is None:
         quoted = [t for r, t in zip(raw, tokens) if r.startswith('"') and " " in t]
         return next((x for t in quoted if depth < 2 and (x := _launcher_in(t, depth + 1))), None)
-    for i, token in enumerate(tokens):
-        if ntpath.basename(token).lower() not in ("agnes", "agnes.exe"):
-            continue
-        rest, args = tokens[i + 1:], []
-        while rest:
-            arg = rest.pop(0)
-            if arg == "--profile" and rest:
-                rest.pop(0)
-            elif not arg.startswith("--profile="):
-                args.append(arg)
-        return token if args in (["mcp"], ["mcp", "serve"]) else None
-    return None
+    rest, args = tokens[i + 1:], []
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--profile" and rest:
+            rest.pop(0)
+        elif not arg.startswith("--profile="):
+            args.append(arg)
+    return tokens[i] if args in (["mcp"], ["mcp", "serve"]) else None
 
 
 def _started_after(child: _Proc, parent: _Proc) -> bool:
@@ -381,7 +378,8 @@ def _session_host(table: dict[int, _Proc], proc: _Proc) -> _Proc | None:
 def _servers(table: dict[int, _Proc], venv: str, launcher: str | None) -> tuple[list[list[_Proc]], list[list[_Proc]]]:
     root = ntpath.normcase(ntpath.join(venv, ""))
     own = {ntpath.normcase(launcher)} if launcher else set()
-    members = {pid: p for pid, p in table.items() if _server_launcher(p) is not None}
+    launchers = {pid: x for pid, p in table.items() if (x := _server_launcher(p)) is not None}
+    members = {pid: table[pid] for pid in launchers}
     chains: dict[int, list[_Proc]] = {}
     for proc in members.values():
         top, seen = proc, {proc.pid}
@@ -392,7 +390,7 @@ def _servers(table: dict[int, _Proc], venv: str, launcher: str | None) -> tuple[
     live: list[list[_Proc]] = []
     orphaned: list[list[_Proc]] = []
     for top_pid, chain in chains.items():
-        paths = [ntpath.normcase(x) for p in chain for x in (p.exe, _server_launcher(p)) if x]
+        paths = [ntpath.normcase(x) for p in chain for x in (p.exe, launchers[p.pid]) if x]
         if not any(x.startswith(root) or x in own for x in paths):
             continue
         chain.sort(key=lambda p: p.created or 0, reverse=True)
@@ -404,10 +402,9 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _stop_orphaned_servers(venv: str, config_dir: str) -> int:
+def _stop_orphaned_servers(venv: str, launcher: str | None, config_dir: str) -> int:
     try:
-        table = _process_table()
-        _, orphaned = _servers(table, venv, _launcher_path()) if table else ([], [])
+        _, orphaned = _servers(_process_table(), venv, launcher)
         stopped = 0
         for chain in orphaned:
             results = [_terminate(p) for p in chain]
@@ -420,10 +417,10 @@ def _stop_orphaned_servers(venv: str, config_dir: str) -> int:
     return stopped
 
 
-def _held_reason(venv: str, stopped: int) -> str:
+def _held_reason(venv: str, launcher: str | None, stopped: int) -> str:
     try:
         table = _process_table()
-        live, orphaned = _servers(table, venv, _launcher_path()) if table else ([], [])
+        live, orphaned = _servers(table, venv, launcher)
         sessions = {host.pid for chain in live if (host := _session_host(table, chain[-1])) is not None}
     except Exception:  # noqa: BLE001
         live, orphaned, sessions = [], [], set()
@@ -438,6 +435,7 @@ def _held_reason(venv: str, stopped: int) -> str:
 
 def _move_aside(venv: str, aside: str, config_dir: str) -> tuple[bool, str]:
     deadline = time.monotonic() + max(0.0, _MOVE_BUDGET_S)
+    launcher: str | None = None
     stopped = 0
     while True:
         if not _images_in_use(venv):
@@ -446,12 +444,13 @@ def _move_aside(venv: str, aside: str, config_dir: str) -> tuple[bool, str]:
                 return True, ""
             except OSError:
                 pass
-        swept = _stop_orphaned_servers(venv, config_dir)
+        launcher = launcher or _launcher_path()
+        swept = _stop_orphaned_servers(venv, launcher, config_dir)
         stopped += swept
         if swept:
             continue
         if time.monotonic() >= deadline:
-            return False, _held_reason(venv, stopped)
+            return False, _held_reason(venv, launcher, stopped)
         time.sleep(_INSTALL_BACKOFF_S + (time.monotonic() % 0.7))
 
 
