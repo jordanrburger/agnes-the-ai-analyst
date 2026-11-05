@@ -140,12 +140,16 @@ docker run --rm \
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
 > pre-deploy `python -m app.db_migrate` above (the error names the current and
-> head revisions). Two cases always fail closed regardless of the flag: a DB
+> head revisions). Three cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
-> image forward, never auto-downgrade), and a failed upgrade (never serve on
-> a half-migrated schema). For emergency recovery only, set
+> image forward, never auto-downgrade), a failed upgrade (never serve on
+> a half-migrated schema), and a renumbered-revision repair whose schema check
+> has not passed (see *When the boot refuses after a repair*). With the flag set
+> the boot applies nothing: on a database with no repair pending it does one extra
+> read and otherwise behaves as before. `python -m app.db_migrate` ignores both
+> flags, so a separate migrate step still migrates. For emergency recovery only, set
 > `AGNES_SKIP_PG_REVISION_CHECK=1` to boot past all of it (you will hit
-> schema errors until you migrate). DuckDB backends self-migrate on connect
+> schema errors until you migrate), and remove it afterwards. DuckDB backends self-migrate on connect
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
@@ -471,7 +475,8 @@ nullability and defaults, indexes, unique constraints and foreign keys. The comm
 stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
 checked again on the next boot, with `AGNES_PG_AUTO_MIGRATE=0` as well. A database
 with no comment is never compared, and ordinary migrations never run through any of
-this.
+this. A database role that cannot clear the comment still boots once the check
+passes, and the check repeats on each boot until `python -m app.db_migrate` clears it.
 
 The comparison has limits. Check constraints, views, triggers, functions and
 sequences are not in the models, so a guarded revision that stops early can still

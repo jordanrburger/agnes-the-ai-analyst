@@ -873,6 +873,7 @@ def assert_pg_at_head() -> None:
 #: operator fix (per the docs/migrations.md recipe) does not crash the boot
 #: loop on retry.
 _ALREADY_EXISTS_SQLSTATES = frozenset({"42P07", "42701", "42710"})
+_INSUFFICIENT_PRIVILEGE_SQLSTATE = "42501"
 
 
 _REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema check pending after repairing: "
@@ -1006,7 +1007,17 @@ def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
                 '"When the boot refuses after a repair". Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway '
                 "(emergency only)."
             )
-        conn.execute(sa.text("COMMENT ON TABLE alembic_version IS NULL"))
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("COMMENT ON TABLE alembic_version IS NULL"))
+    except sa.exc.ProgrammingError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _INSUFFICIENT_PRIVILEGE_SQLSTATE:
+            raise
+        logging.getLogger(__name__).warning(
+            "The schema check after repairing %s passed, but this database role cannot clear its marker on "
+            "alembic_version, so the check runs again on the next boot. `python -m app.db_migrate` clears it.",
+            ", ".join(repaired),
+        )
 
 
 def _finish_pending_repair_schema_check(engine: sa.Engine) -> None:

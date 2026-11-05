@@ -413,6 +413,16 @@ the orchestrator attaches into it. Postgres holds app-state; DuckDB holds
 analytics; the two coexist by design, on every install. `config/.env.template`
 puts it plainly: *"Analytics is always DuckDB either way."*
 
+**If `app` refuses to start with a schema error**, read the message first: the
+image never serves on a schema it cannot trust. `AGNES_PG_AUTO_MIGRATE=0` stops the
+app migrating at boot, for a pipeline that runs `python -m app.db_migrate` itself; it
+then refuses a database behind or ahead of the image, and a database whose
+renumbered-revision repair has not passed its schema check. Steps for each message
+are in [`docs/migrations.md`](migrations.md), under *When the boot refuses after a
+repair*. `AGNES_SKIP_PG_REVISION_CHECK=1` boots past every one of these checks, for
+an emergency only: the schema may be missing what the message named, so remove it
+as soon as the database is fixed.
+
 Confirm before continuing:
 
 ```bash
