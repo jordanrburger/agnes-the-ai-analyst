@@ -39,6 +39,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import yaml
 from markdown_it import MarkdownIt
@@ -544,7 +545,8 @@ def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path = path.rstrip("/") or "/"
     if path.startswith("/documentation/"):
         return path.removeprefix("/documentation/") in visible_slugs
-    keys = [path, *([f"{path}?{query}"] if query else []), *([f"{path}#{anchor}"] if anchor else [])]
+    pairs = [f"{path}?{name}={value}" for name, value in parse_qsl(query.replace("&amp;", "&"))]
+    keys = [path, *pairs, *([f"{path}#{anchor}"] if anchor else [])]
     return all(_feature_on(GATED_PATHS[key]) for key in keys if key in GATED_PATHS)
 
 

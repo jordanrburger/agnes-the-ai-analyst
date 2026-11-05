@@ -14,8 +14,10 @@ Two halves:
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -41,17 +43,20 @@ _PUBLIC_PAGES: dict[str, str] = {
 }
 
 
+@functools.cache
 def _spa_only_pages() -> set[str]:
     manifest = routes_document()
     return {r["path"] for r in manifest["routes"] if r.get("spa") and "{" not in r["path"]}
 
 
+@functools.cache
 def _settings_area_pages() -> set[str]:
     from app.api.server_config_layout import AREAS
 
     return {f"/admin/server-config/{area['id']}" for area in AREAS}
 
 
+@functools.cache
 def _setting_links() -> set[str]:
     from app.api.server_config_layout import FIELDS, setting_path
 
@@ -95,7 +100,12 @@ def test_in_app_links_point_at_live_pages(page):
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
-        path = path.split("?", 1)[0].rstrip("/") or "/"
+        path, _, query = path.partition("?")
+        path = path.rstrip("/") or "/"
+        gated = {k for k in documentation.GATED_PATHS if k.startswith(f"{path}?")}
+        for name, value in parse_qsl(query):
+            if any(k.startswith(f"{path}?{name}=") for k in gated):
+                assert f"{path}?{name}={value}" in gated, f"{page.slug}: {target!r} selects no gated tab"
         if path.startswith("/documentation/"):
             slug = path.removeprefix("/documentation/")
             assert slug in slugs or slug == "api", f"{page.slug}: links to unknown docs page {target!r}"
@@ -240,7 +250,7 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
     _write(
         docs_dir,
         "p",
-        body="Open [Agents](/agents) or the [Library](/library). [Shared](/me/issues?scope=shared).\n",
+        body="Open [Agents](/agents) or the [Library](/library). [Shared](/me/issues?status=open&scope=shared).\n",
     )
     state = {"on": False, "reports": True}
     monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
@@ -253,7 +263,7 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
     )
     state["on"] = True
     rendered = documentation.page_markdown(page, brand="B", server_url="")
-    assert "[Agents](/agents)" in rendered and "[Shared](/me/issues?scope=shared)" in rendered
+    assert "[Agents](/agents)" in rendered and "[Shared](/me/issues?status=open&scope=shared)" in rendered
     state["reports"] = False
     assert "[Shared]" not in documentation.page_markdown(page, brand="B", server_url="")
 

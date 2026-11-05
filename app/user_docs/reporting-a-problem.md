@@ -63,7 +63,7 @@ If your admin has turned on duplicates, the team that answers your report or
 an admin can mark it a duplicate of another one about the same problem. Your report is then Resolved, shows
 **Replies closed** and a note naming the original, and **Open #N** opens the
 original. You are added to the original, so it is also under
-[Shared with me](/me/issues?scope=shared), and you get a "You were added to this report" notification. If you could
+[**Shared with me**](/me/issues?scope=shared), and you get a "You were added to this report" notification. If you could
 not be added, the note says so: report a new problem if you still need help.
 
 ## Bringing colleagues in
@@ -75,13 +75,13 @@ or email. Someone who can't open the page the report came from can't be
 added. Added people get a notification, see the report as the reporter does,
 can reply, and get the same notifications. They can't add or remove others,
 and can **Leave** the report. Reports others added you to are on the
-[Shared with me](/me/issues?scope=shared) tab of My reports.
+[**Shared with me**](/me/issues?scope=shared) tab of My reports.
 
 ## Answering reports for your team
 
 If your admin sends some reports to teams instead of a support team,
 [My reports](/me/issues) has an
-[Assigned to my teams](/me/issues?scope=assigned) tab. Open a report to reply, resolve
+[**Assigned to my teams**](/me/issues?scope=assigned) tab. Open a report to reply, resolve
 it, or reassign it to another team with a short reason. The reporter doesn't
 see who had it or why it moved. You get a notification in your [Inbox](/inbox) when a
 report is assigned to your team. A report filed from a page that needs a right,
