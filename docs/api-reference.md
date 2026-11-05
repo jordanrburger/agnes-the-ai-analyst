@@ -9373,7 +9373,7 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `GET /api/me/home/layout` — `200 {layout, updated_at}`: the caller's saved arrangement of Home, or `layout: null` when nothing is saved (the client uses its default). `PUT /api/me/home/layout` — body `{layout, if_updated_at?}`. `layout` is an opaque JSON object with an integer `version` and optional `sections` (object), `widths` (object) and `order` (array), at most 16 KiB; a wrong shape is `422 {"error": "invalid_layout"}`, too large is `413 {"error": "layout_too_large"}`. When `if_updated_at` is sent and a newer arrangement was saved since, the write is refused with `409 {"error": "layout_conflict"}` instead of overwriting the other tab's change. `DELETE /api/me/home/layout` — `204`, back to the default. Audited as `home.layout.save` and `home.layout.reset`.
 
-`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, kind, usage_scope, artifact_title, query_description, available, unavailable_reason, last_value}`; `kind` is `artifact` or `usage` (a built-in usage number, whose `query_name` is the number's key and whose `artifact_id` is empty); a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
+`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, kind, usage_scope, artifact_title, query_description, available, unavailable_reason, last_value}`; `kind` is `artifact`, `usage` (a built-in usage number, whose `query_name` is the number's key and whose `artifact_id` is empty) or `metric` (a semantic-layer metric, whose `query_name` is the metric id and whose `artifact_id` is empty); a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
 
 `POST /api/me/home/pins` — body `{artifact_id, query_name}`: pin one named query of a live-data artifact the caller can open. `201` with the pin, or `200` with the existing pin when it was already pinned. `404 artifact_not_found` (missing, trashed or not readable), `400 no_live_data`, `400 unknown_query`, `409 pin_limit`. Audited as `home.pin.add`.
 
@@ -9384,6 +9384,10 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 `GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`, and `usage`: the counted usage numbers the caller may pin, each `{key, label, description, scope, period_days, pinned}`. `scope` is `personal` (counts only the caller) or `instance`; instance numbers are offered only to a caller who passes the admin check the usage KPIs use. `usage` is empty while the `home_usage_numbers` switch is off.
 
 `POST /api/me/home/pins/usage` — body `{key}`: pin one usage number. `201` with the pin, `200` when it was already pinned, `404 usage_number_not_found` (unknown key, switch off, or an instance number for a non-admin), `409 pin_limit`. Audited as `home.pin.add`. `GET /api/me/home/usage/{key}` — `200` the number in the live-data result shape: one row `{value, note, previous}` counting the last 30 calendar days, `previous` the 30 days before (left out for active people, which can't be split by subtraction); `404 usage_number_not_found` as above. A pinned usage number whose key is gone shows `unavailable_reason: removed`, one whose switch was turned off `usage_off`, and an instance number after the caller lost admin `no_access`.
+
+`tile-candidates` also carries `metrics`: the semantic-layer metrics the caller may read, each `{metric_id, label, description, category, unit, pinned}`, sorted by label. A metric is offered when it has SQL and the caller can read every table it names (the same check as `GET /api/metrics/{id}`). `metrics` is empty while the `home_semantic_metric_numbers` switch is off.
+
+`POST /api/me/home/pins/metric` — body `{metric_id}`: pin one metric. `201` with the pin, `200` when it was already pinned, `404 metric_not_found` (unknown id, switch off, or a table the caller can't read), `422 metric_not_a_number` (its current result is not one number or a `(period, number)` series; the reason is in `message`), `409 pin_limit`. Audited as `home.pin.add`. `GET /api/me/home/metrics/{metric_id}` — `200` the metric's value in the live-data result shape, computed by running the metric's own SQL as the caller through the same path as `POST /api/query`, so catalog access and table access policies apply. One row with one number becomes `{value, unit}`; rows of `(period, number)` become up to the 12 latest `{period, value, unit}`, in date order when the periods are ISO dates and in the query's order otherwise; a series whose latest period has no value comes back with `error` set rather than showing an older period as current. Any other result, more than 1,000 rows, or a refused query comes back `200` with `error` set and no rows. A value is computed on every read with the caller's own credential and is not shared between credentials. `404 metric_not_found` as above. Audited as `home.metric.read`. A pinned metric that was deleted shows `unavailable_reason: metric_gone`, one whose switch was turned off `metrics_off`, and one the caller can no longer read `no_access`.
 
 `GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (UTC when omitted, `422 unknown_time_zone` when not recognised); a successful answer that isn't a readable list is reported as `error`, Linear results are followed across up to four pages, and access is rechecked before a kept answer is served; answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, organizer, location, attendees, description, status, status_name, stage, priority, updated_at, labels, due, project}`: `attendees` are the other people invited (by name or email, up to 20), `description` is the agenda or issue text as plain text (up to 1,500 characters), `status` is `todo`, `in_progress` or `blocked` (a Linear status or label named Blocked), `stage` is `backlog`, `triage`, `todo`, `in_progress`, `in_review` (a started status named like review, QA or verify) or `blocked`, and `priority` is 1 (urgent) to 4 (low) or `null`; for tasks the answer also carries `backlog_count`, Backlog issues being listed last for meeting matching; all-day events start and end at local midnight. `404` while Home is off.
 
@@ -9396,8 +9400,10 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/day/{kind}
 - /api/me/home/day/tasks/{key}
 - /api/me/home/layout
+- /api/me/home/metrics/{metric_id}
 - /api/me/home/pins
 - /api/me/home/pins/from-query
+- /api/me/home/pins/metric
 - /api/me/home/pins/order
 - /api/me/home/pins/usage
 - /api/me/home/pins/{pin_id}
@@ -9428,6 +9434,43 @@ REST + web UI only: these describe how one page is drawn, so there is no CLI or 
 - /api/page-data/personal-agent
 - /api/page-data/home
 - /api/page-data/refusal
+
+### `/api/v1/me/shared-knowledge` — notes shared with you (Shared Areas)
+
+Behind the `knowledge_repository_sharing` switch, which needs
+`knowledge_repository` (Postgres only: a typed `501` on the DuckDB backend). Off,
+every route answers `404 knowledge_repository_sharing_disabled`. A note is
+visible only to a person named in its effective `federation_scope`
+(`person:<email>`, compared case-insensitively, the reader's current active
+account) or to a member of a `group:<id>` that both the reader and the owner
+belong to right now; `org`, system groups and Everyone admit nobody, and the
+admin role grants nothing. The label comes from the latest indexed commit and is
+checked again against the latest pushed commit, so a note made private or a
+share removed stops at the next sync, before the index runs. Only the caller's
+own person credential reads them, or a conversation that is theirs alone (own
+agent or none, nobody else in it, origin `session`, `user_pat` or `schedule`):
+the first answer with content claims it private and sets
+`knowledge_repository_touched_at`; anywhere else `403 session_not_private` and
+nothing is marked. View-as, an agent or service credential, an MCP connector
+token and a Chat Channel principal get nothing. Links to notes the reader cannot
+see are rewritten to their text, in the text, snippets, titles and frontmatter.
+
+- `GET /api/v1/me/shared-knowledge?owner=` — owners, their folders and note
+  counts. `404 owner_not_found` for a named owner who shares nothing with the
+  caller, exactly as for an unknown one.
+- `GET /api/v1/me/shared-knowledge/search?q=&owner=&path_prefix=&k=` — hits with
+  `path`, `title`, `section`, `snippet`, `commit`, `owner_email`, `owner_name`,
+  `shared_with` and `origin_label`, such as "Jordan Burger's repository, shared
+  with you and Michal Hruska".
+- `GET /api/v1/me/shared-knowledge/{owner}/files/{path}?offset=` — one shared
+  note, 20,000 characters per page. `404 file_not_found` for a note not shared
+  with the caller, whether or not it exists.
+
+Audited as `knowledge_repository.shared_listed`, `.shared_searched` (one row per
+owner shown: a hash of the query, and the path, admitting principal and commit of
+every hit, never the query text) and `.shared_read` (path, admitting principal,
+commit). Reads and hits name note paths, so an admin reading the audit log sees
+the paths of shared notes, never their content.
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 

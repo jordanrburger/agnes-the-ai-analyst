@@ -4,9 +4,11 @@ Type: task
 Status: open
 Blocked by: —
 
-**Sized below. Don't start it unasked.** Its blocker is resolved, so the frontier query lists it, but the Company brain
-coordinator holds the build cards and assigns it. The Knowledge Graph Coordinator owns the question and the measure
-([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
+**Slice 0 is done and slice 1 is being built, so don't start anything here unasked.** Jordan ruled on 5 Nov to build slices 0
+and 1 alongside the record route, and to decide slices 2 and 3 once slice 1 reports. #6564 shipped slice 0, and #6568 shipped the
+narrower starting set slice 1 reuses. The frontier query still lists this ticket, but the Company brain coordinator holds the
+build cards. The Knowledge Graph Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This
+map owns the tool build.
 
 ## Question
 
@@ -21,7 +23,8 @@ Read on main at 5806ffb0e0. Nothing was run for this section.
 | Gap | Where |
 |---|---|
 | `graph_search` and `graph_edges` stop at 100 rows, with no paging and no total. They only say that the caller's own results went over the cap (`limit_applied`, `truncated`). | `MAX_SEARCH_LIMIT`, `MAX_EDGES_LIMIT` in `src/repositories/graph_pg.py` |
-| The tool text sends agents here anyway: `graph_search` says to use it first for aggregation questions, before any SQL, and `graph_edges` says it lists every relationship and is the tool for aggregation. | `app/api/mcp/foundation_tools.py` |
+| Fixed by #6564: the tool text sent agents here anyway. An instance with a saved Workspace Prompt override keeps its own text until an admin edits it, though tool descriptions still reach it. No agent has been run against the new text, and ticket 16 can't test that, because it uses no LLM. | `app/api/mcp/foundation_tools.py` |
+| Added 5 Nov, on main at 980bfc586a: `graph_facets` cuts silently. `limit_per_type` caps each value list and sets no flag, so a total read from it would be short with no warning. | `facet_values` in `src/repositories/graph_pg.py` |
 | `filters` are equality on the projected value, and they run after the candidate cap. There's no range filter. | `GraphRepository.search` |
 | `graph_type_map` gives totals per type and nothing finer. | `graph_type_map` |
 | I found no path from the SQL query surface to the graph tables, so an agent can't compute the answer there either. This comes from searching the query route, not from trying it. | `app/api/query.py`, `src/db.py` |
@@ -55,16 +58,21 @@ to that run in slice 3.
 
 ### The biggest risk: nothing has timed the full gate
 
-Ticket 16's 3.1 s and 5.1 s apply `claim_visible` only, with no anchored claims in the data. Three costs would come on top:
-corrections, withheld subjects and endpoint gates; the anchored arm of `claim_visible`, as ticket 12 timed it; and the slow
-step below. So **slice 1 starts by timing the slowest shapes with all of them on**, and stops and reports if they go over 20 s.
+Ticket 16's direct SQL timings apply `claim_visible` only, with no anchored claims in the data. Three costs would come on top:
+corrections, withheld subjects and endpoint gates; the anchored arm of `claim_visible`, as ticket 12 timed it; and the unpinned
+start below. So **slice 1 starts by timing the slowest shapes with all of them on**, and stops and reports if they go over 20 s.
+Its numbers go in its own PR.
 
-- **Reuse the gate, but not as it stands.** `_visible_nodes_for_corpus_cte` and `_visible_edges_for_corpus_cte` already take
-  `all_collections=True` and back `count_visible_nodes_by_type` and `count_visible_edges_by_type`. A second copy of this gate
-  is how the two drift, as those docstrings say. But the edge helper holds the slow step in ticket 16's finding 3: with
-  `all_collections=True`, `edge_candidate_ids` starts from every edge, and `edges()` only filters by type or node afterwards
-  (`_edge_rows`). So the helper probably has to accept a narrower starting set, and the tool shouldn't assume the direct SQL's
-  timings until it does.
+- **Reuse the gate.** `_visible_nodes_for_corpus_cte` and `_visible_edges_for_corpus_cte` already take `all_collections=True` and
+  back `count_visible_nodes_by_type` and `count_visible_edges_by_type`. A second copy of this gate is how the two drift, as those
+  docstrings say.
+- **Use #6568's `pin` to narrow where the edge helper starts.** It's a `SELECT` of edge ids that leaves the gate unchanged. Any new
+  selection goes in `src/sharepoint_access/scope.py`, where `edges_at_nodes` builds the one-node form, because
+  `scripts/syncmap_read_guards.py` blocks a new `edges` read elsewhere and fails any net growth in `graph_pg.py`.
+- **A pin only helps a small selection.** Unpinned reads and the counts still start from every edge, and `edges` has no index
+  leading with `type`. As measured by #6568's session and not rerun here, a pinned read fell from about 3.5 s to 0.003 s in
+  collection mode and from 13.5 s to 0.035 s in document mode, while `count_visible_edges_by_type` stayed at about 5.2 s, and
+  unpinned `edges` in document mode with one permission set still times out at 20 s.
 - **The node rule isn't one rule.** `search` accepts a subject's own claims or those of a non-withheld incident edge, while
   `_visible_nodes_for_corpus_cte` requires evidence of its own, per the comment in `count_visible_edges_by_type`. Part 1 of the
   proof compares the aggregate with the row reads, so the tool has to use the rule of the read it's compared with.
@@ -131,11 +139,14 @@ include a real non-admin (a paused admin doesn't count, as in ticket 10):
 Ticket 16 ran parts 1 and 2 in hand-written SQL against `claim_visible`, and both held. That shows the rule works, not that a
 tool obeys it, so the tool still has to pass all three. Part 3 and small groups are untested.
 
+The leak matrix has no `edges` probe, so the read needs its own. #6568's check is the model: 1,728 pinned reads through the real
+`edges()`, comparing main's code with the branch field by field.
+
 ## Budget
 
 - It has to fit the 20 s statement budget (`_STATEMENT_TIMEOUT_MS`) at millions of claims. The tool gets that budget, not the
-  5 s one: `_AGGREGATE_STATEMENT_TIMEOUT_MS` is for reads that run on every page view, and the slowest group-by already took
-  5.1 s before the rest of the gate.
+  5 s one: `_AGGREGATE_STATEMENT_TIMEOUT_MS` is for reads that run on every page view, and whole-type reads with the full gate
+  can pass 5 s.
 - **The longer budget makes the pool the main risk.** Scans over all claims once starved the shared Postgres pool. The default
   pool is 5 connections plus 10 overflow per process (`src/db_pg.py`), so the 16 concurrent aggregates ticket 16 ran would take
   all of it. They ran on a private pool of 20, so ticket 16 doesn't show this is safe. The proposal is a small limit on how many
@@ -149,4 +160,4 @@ tool obeys it, so the tool still has to pass all three. Part 3 and small groups 
 
 Attributes on relationships and number typing are a separate question, held by
 [ticket 15](15-relationship-attributes-and-number-typing.md). This ticket doesn't assume they exist. It should still work
-on the attributes the graph already has. Slow edge reads for one node (ticket 16's finding 3) are their own card, and that fix may also be this tool's.
+on the attributes the graph already has. Slow edge reads for one node (ticket 16's finding 3) were fixed by #6568.

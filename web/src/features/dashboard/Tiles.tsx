@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
@@ -30,6 +30,7 @@ import {
   type AgentResult,
   type HomePin,
   type HomePinList,
+  type MetricCandidate,
   type TileCandidate,
   type TileCandidateList,
   type TileData,
@@ -37,9 +38,20 @@ import {
   type homeDashboardApi,
 } from './api'
 import { UsageCard } from './UsageCard'
+import { MetricCard } from './MetricCard'
+import { useSeen } from './useSeen'
+import {
+  METRICS_GROUP,
+  METRIC_UNAVAILABLE,
+  metricHref,
+  metricSearchText,
+  metricWhyQuestion,
+} from './metricTiles'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
+import { AskToTrack, trackPrompt } from './AskToTrack'
 import { askInChat } from './HomeAsk'
+import { NoNumbersYet } from './NoNumbersYet'
 import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
@@ -103,14 +115,26 @@ function failure(
   }
 }
 
-const whyQuestion = (label: string, pin: HomePin) =>
-  pin.kind === 'usage'
-    ? `Why did “${label}” change against the previous 30 days?`
-    : `Why is “${label}” at its current value? It comes from the “${pin.artifact_title ?? 'pinned'}” artifact (query ${pin.query_name}).`
+function whyQuestion(label: string, pin: HomePin): string {
+  if (pin.kind === 'usage') return `Why did “${label}” change against the previous 30 days?`
+  if (pin.kind === 'metric') return metricWhyQuestion(label)
+  return `Why is “${label}” at its current value? It comes from the “${pin.artifact_title ?? 'pinned'}” artifact (query ${pin.query_name}).`
+}
+
+const UNAVAILABLE_BY_KIND: Record<
+  HomePin['kind'],
+  Record<string, { title: string; message: string }>
+> = { artifact: UNAVAILABLE, usage: USAGE_UNAVAILABLE, metric: METRIC_UNAVAILABLE }
 
 const unavailableOf = (pin: HomePin) => {
-  const reasons = pin.kind === 'usage' ? USAGE_UNAVAILABLE : UNAVAILABLE
-  return reasons[pin.unavailable_reason ?? ''] ?? reasons.removed!
+  const reasons = UNAVAILABLE_BY_KIND[pin.kind ?? 'artifact']
+  return reasons[pin.unavailable_reason ?? ''] ?? Object.values(reasons)[0]!
+}
+
+function pinHref(pin: HomePin): string | undefined {
+  if (pin.kind === 'usage') return undefined
+  if (pin.kind === 'metric') return metricHref(pin.query_name)
+  return `/artifacts/${encodeURIComponent(pin.artifact_id)}`
 }
 
 function ReviewLink({ href, isAdmin }: { href: string; isAdmin: boolean }) {
@@ -169,8 +193,7 @@ function PinnedTile({
   onRemove: (pin: HomePin) => void
 }) {
   const label = tileLabel(pin.query_name, pin.query_description)
-  const href =
-    pin.kind === 'usage' ? undefined : `/artifacts/${encodeURIComponent(pin.artifact_id)}`
+  const href = pinHref(pin)
   const retry = () => void data.refetch()
   const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
   const fix = useCandidateFix({
@@ -257,6 +280,7 @@ function PinnedTile({
         state={{
           ...view.state,
           title: shortTitle(view.state.title),
+          ...(pin.kind === 'metric' && value.error ? { message: value.error } : {}),
           ...(fix.action ? fix : { action: <RetryButton onRetry={retry} /> }),
         }}
       />
@@ -288,21 +312,6 @@ function PinnedTile({
       }
     />
   )
-}
-
-function useSeen<T extends Element>() {
-  const ref = useRef<T | null>(null)
-  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined')
-  useEffect(() => {
-    const el = ref.current
-    if (seen || !el) return
-    const watch = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true)
-    })
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [seen])
-  return { ref, seen }
 }
 
 const candidateKey = (c: { artifact_id: string; query_name: string }) =>
@@ -467,24 +476,29 @@ function openingRank(rows: TileCandidate[]): Map<string, number> {
   return new Map(order.map((c, index) => [candidateKey(c), index]))
 }
 
-const trackPrompt = (subject: string) => `Build a live number for my Home that tracks ${subject}`
+const pickHint = (usage: boolean, metrics: boolean) => {
+  if (metrics) return 'Pin one of your metrics'
+  return usage
+    ? 'Pin a usage number or one from an artifact'
+    : 'Pin one from an artifact with live data'
+}
 
 export function addTileActions({
   brand,
   usage,
+  metrics = false,
   onPick,
   onBuild,
 }: {
   brand: string
   usage: boolean
+  metrics?: boolean
   onPick: () => void
   onBuild?: (text: string) => void
 }): { hint?: string; onClick?: () => void; actions?: MetricTileAddAction[] } {
   if (!onBuild)
     return {
-      hint: usage
-        ? 'Pin a usage number or one from an artifact'
-        : 'Pin one from an artifact with live data',
+      hint: pickHint(usage, metrics),
       onClick: onPick,
     }
   return {
@@ -495,11 +509,6 @@ export function addTileActions({
   }
 }
 
-const noNumbersMessage = (brand: string, canAsk: boolean) =>
-  `Numbers come from artifacts with live data, and none you can open has it yet. ${
-    canAsk ? `Ask ${brand} to build one above, or ask` : 'Ask'
-  } an artifact’s owner or editor to turn on live data in its Data panel.`
-
 export function AddTileDialog({
   open,
   client,
@@ -507,6 +516,7 @@ export function AddTileDialog({
   onClose,
   brand,
   onTrack,
+  startAsking = false,
 }: {
   open: boolean
   client: Client
@@ -514,8 +524,14 @@ export function AddTileDialog({
   onClose: () => void
   brand: string
   onTrack?: (text: string) => void
+  startAsking?: boolean
 }) {
   const queryClient = useQueryClient()
+  const guided = !!client.features.guidedAdd
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    setAsking(open && startAsking)
+  }, [open, startAsking])
   const [term, setTerm] = useState('')
   const [handing, setHanding] = useState<string | null>(null)
   const [rank, setRank] = useState<Map<string, number> | null>(null)
@@ -572,6 +588,31 @@ export function AddTileDialog({
     if (unpinUsage.isPending && unpinUsage.variables?.key === u.key) return false
     return u.pinned
   }
+  const metricPinId = (metricId: string) =>
+    pins.data?.pins.find((p) => p.kind === 'metric' && p.query_name === metricId)?.id
+  const pinMetric = useMutation({
+    mutationFn: (m: MetricCandidate) => client.pinMetric(m.metric_id),
+    meta: { success: { inPlace: true } },
+    onSuccess: refresh,
+    onError: () => toast.error('Could not pin this number. Try again.'),
+  })
+  const unpinMetric = useMutation({
+    mutationFn: (m: MetricCandidate) => {
+      const id = metricPinId(m.metric_id)
+      return id ? client.unpin(id) : Promise.reject(new Error('not pinned'))
+    },
+    meta: { success: { inPlace: true } },
+    onSuccess: refresh,
+    onError: () => toast.error('Could not remove this number. Try again.'),
+  })
+  const metricBusy = (m: MetricCandidate) =>
+    (pinMetric.isPending && pinMetric.variables?.metric_id === m.metric_id) ||
+    (unpinMetric.isPending && unpinMetric.variables?.metric_id === m.metric_id)
+  const metricPressed = (m: MetricCandidate) => {
+    if (pinMetric.isPending && pinMetric.variables?.metric_id === m.metric_id) return true
+    if (unpinMetric.isPending && unpinMetric.variables?.metric_id === m.metric_id) return false
+    return m.pinned
+  }
   const pending = (c: TileCandidate) =>
     (pin.isPending && pin.variables && candidateKey(pin.variables) === candidateKey(c)) ||
     (unpin.isPending && unpin.variables && candidateKey(unpin.variables) === candidateKey(c))
@@ -595,6 +636,14 @@ export function AddTileDialog({
     if (usagePressed(u)) unpinUsage.mutate(u)
     else if (!atLimit) pinUsage.mutate(u)
   }
+  const toggleMetric = (m: MetricCandidate) => {
+    if (metricBusy(m)) return
+    if (metricPressed(m)) unpinMetric.mutate(m)
+    else if (!atLimit) pinMetric.mutate(m)
+  }
+  const metrics = (catalog.data?.metrics ?? []).filter((m) =>
+    matchesAllTerms(metricSearchText(m), term),
+  )
   const usage = (catalog.data?.usage ?? []).filter((u) =>
     matchesAllTerms([USAGE_GROUP, u.label, u.description], term),
   )
@@ -607,19 +656,33 @@ export function AddTileDialog({
   const subject = term.trim()
   const track =
     onTrack && !atLimit ? (
-      <ListRow
-        mark={
-          <span className="metric-gallery__ask" aria-hidden="true">
-            <Sparkles size={16} />
-          </span>
-        }
-        title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
-        sub="Describe it and it gets built with live data you can pin here"
-        onClick={() => {
-          setHanding(trackPrompt(subject))
-          onClose()
-        }}
-      />
+      guided && asking ? (
+        <AskToTrack brand={brand} initial={subject} onCancel={() => setAsking(false)} />
+      ) : (
+        <ListRow
+          mark={
+            <span className="metric-gallery__ask" aria-hidden="true">
+              <Sparkles size={16} />
+            </span>
+          }
+          title={
+            subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`
+          }
+          sub={
+            guided
+              ? `Say what you want to follow and ${brand} sets it up for you`
+              : 'Describe it and it gets built with live data you can pin here'
+          }
+          onClick={() => {
+            if (guided) {
+              setAsking(true)
+              return
+            }
+            setHanding(trackPrompt(subject))
+            onClose()
+          }}
+        />
+      )
     ) : null
   const fix = onTrack
     ? (prompt: string) => {
@@ -631,7 +694,8 @@ export function AddTileDialog({
   const none =
     catalog.isSuccess &&
     catalog.data.candidates.length === 0 &&
-    (catalog.data.usage ?? []).length === 0
+    (catalog.data.usage ?? []).length === 0 &&
+    (catalog.data.metrics ?? []).length === 0
   const usageGroup =
     usage.length > 0 ? (
       <section
@@ -660,6 +724,36 @@ export function AddTileDialog({
         </div>
       </section>
     ) : null
+  const metricsGroup =
+    metrics.length > 0 ? (
+      <section
+        className="metric-gallery__group"
+        aria-label={METRICS_GROUP}
+        data-span={Math.min(metrics.length, GALLERY_COLUMNS)}
+      >
+        <h3 className="metric-gallery__heading">{METRICS_GROUP}</h3>
+        <div
+          className="metric-gallery__cards"
+          role="group"
+          aria-label={METRICS_GROUP}
+          data-count={Math.min(metrics.length, GALLERY_COLUMNS)}
+        >
+          {metrics.map((m) => (
+            <MetricCard
+              key={m.metric_id}
+              client={client}
+              candidate={m}
+              pressed={metricPressed(m)}
+              busy={metricBusy(m)}
+              disabled={atLimit}
+              onToggle={() => toggleMetric(m)}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null
+  const searchLabel =
+    (catalog.data?.candidates ?? []).length > 0 ? 'Search numbers and artifacts' : 'Search numbers'
   return (
     <DialogShell
       open={open}
@@ -677,14 +771,16 @@ export function AddTileDialog({
       body={
         atLimit
           ? `Home holds ${limit} numbers. Unpin one to add another.`
-          : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
+          : guided && none
+            ? 'Keep the numbers you check every day on Home. Each person sees them with their own access.'
+            : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
       }
       actions={
         <>
           <span className="metric-gallery__count" aria-live="polite">
             {count} of {limit} on Home
           </span>
-          <Button variant="primary" onClick={onClose}>
+          <Button variant={guided && asking ? 'secondary' : 'primary'} onClick={onClose}>
             Done
           </Button>
         </>
@@ -695,8 +791,8 @@ export function AddTileDialog({
         {!none && (
           <DebouncedSearchInput
             q={term}
-            label="Search numbers and artifacts"
-            placeholder="Search numbers and artifacts"
+            label={searchLabel}
+            placeholder={searchLabel}
             onCommit={setTerm}
           />
         )}
@@ -705,18 +801,12 @@ export function AddTileDialog({
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : none ? (
-          <StateView
-            state="empty"
-            title="No numbers to pin yet"
-            message={noNumbersMessage(brand, Boolean(track))}
-            action={
-              <AppLink href="/documentation/artifacts#live-data">How live data works</AppLink>
-            }
-          />
-        ) : groups.length === 0 && !usageGroup ? (
+          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(track)} />
+        ) : groups.length === 0 && !usageGroup && !metricsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <div className="metric-gallery__groups">
+            {metricsGroup}
             {usageGroup}
             {packed(groups).map(({ group, span }) => (
               <section
@@ -800,6 +890,7 @@ export function Tiles({
 }) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [askFirst, setAskFirst] = useState(false)
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
     mutationKey: PIN_ORDER_KEY,
@@ -837,11 +928,14 @@ export function Tiles({
     enabled: pins.isSuccess && filled === 0,
     select: (list: { candidates: TileCandidate[] }) => list.candidates.filter((c) => !c.pinned),
   })
-  const usageOffered = useQuery({
+  const offered = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
     enabled: addTile,
-    select: (list: TileCandidateList) => (list.usage ?? []).length > 0,
+    select: (list: TileCandidateList) => ({
+      usage: (list.usage ?? []).length > 0,
+      metrics: (list.metrics ?? []).length > 0,
+    }),
   })
   const starterChecks = useQueries({
     queries: (starters.data ?? [])
@@ -1052,9 +1146,18 @@ export function Tiles({
                   label="Add a number"
                   {...addTileActions({
                     brand,
-                    usage: !!usageOffered.data,
+                    usage: !!offered.data?.usage,
+                    metrics: !!offered.data?.metrics,
                     onPick: () => setAdding(true),
-                    onBuild: client.features.artifacts ? onTrack : undefined,
+                    onBuild:
+                      client.features.artifacts && onTrack
+                        ? client.features.guidedAdd
+                          ? () => {
+                              setAskFirst(true)
+                              setAdding(true)
+                            }
+                          : onTrack
+                        : undefined,
                   })}
                 />
               )}
@@ -1066,9 +1169,13 @@ export function Tiles({
         open={adding}
         client={client}
         full={list.length >= limit}
-        onClose={() => setAdding(false)}
+        onClose={() => {
+          setAdding(false)
+          setAskFirst(false)
+        }}
         brand={brand}
         onTrack={onTrack}
+        startAsking={askFirst}
       />
     </LandingSection>
   )

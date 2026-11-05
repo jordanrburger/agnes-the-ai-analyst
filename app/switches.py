@@ -688,6 +688,46 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_numbers_guided_add",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=5313,
+        config_keys=("features", "home_numbers_guided_add"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A guided way to add a number on Home: with nothing pinned, Your numbers stays on Home "
+            "with its Add a number button instead of a Start here card, the Add numbers dialog says "
+            "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
+            "track a number is typed inside the dialog and opens a chat that is already working on "
+            "it. Off: the dialog and Start here behave as before. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="home_semantic_metric_numbers",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=5313,
+        config_keys=("features", "home_semantic_metric_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
+            "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
+            "with the person's access, table access policies included. Off: the dialog shows no metrics "
+            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
+            "Postgres-backed instance."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",
@@ -1643,6 +1683,24 @@ SWITCHES: tuple[Switch, ...] = (
             "An action whose success the page declares (saving or removing a session annotation, "
             "saving or deleting a saved session view, starting a cache warmup) confirms with a "
             "short success message. Off: those actions finish without a message, as before."
+        ),
+    ),
+    Switch(
+        name="admin_apps_status_marks",
+        purpose="rollout",
+        issue=6534,
+        introduced="2026-11-05",
+        config_keys=("features", "admin_apps_status_marks"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin -> Apps shows an app's state with the shared status marks: deploying, sleeping, "
+            "stopped and failed apps carry a mark and a running app stays unmarked. Off: the "
+            "coloured state badges, as before."
         ),
     ),
     Switch(
@@ -4000,6 +4058,30 @@ SWITCHES: tuple[Switch, ...] = (
             "deleted or moved under a Local-Only Path and pins a note whose page turned private, reading no page "
             "text, so turning the switch back on revives none. Postgres only. "
             "Read on every call."
+        ),
+    ),
+    Switch(
+        name="knowledge_repository_sharing",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-11-01",
+        config_keys=("features", "knowledge_repository_sharing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Shared Areas: a person reads the notes other people share with them from their Personal Knowledge "
+            "Repositories (shared_with_me, shared_knowledge_search, shared_knowledge_read, `agnes knowledge-repo "
+            "shared`). The owner marks what is shared in their own Scout vault; Agnes reads that from each pushed "
+            "commit and checks it, with the reader's and the owner's account and group membership, on every read. "
+            "A note is shared only with the people and Agnes groups it names, never the whole organisation, and "
+            "never because of a role. Inside chat only in a conversation that is the reader's alone, which the "
+            "first shared read makes private. Every read and every search hit is recorded for the owner, never "
+            "the reader's search text. Off: the routes answer 404 and the tools are not listed. Needs "
+            "`knowledge_repository`. Postgres only. Read on every call."
         ),
     ),
     Switch(

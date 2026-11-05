@@ -150,6 +150,11 @@ an admin. Each group gets one of two levels:
 See [Who can change a shared collection](/documentation/finding-data#who-can-change-a-shared-collection)
 for the details.
 
+A spreadsheet or CSV that becomes a SQL table keeps its table name when you
+move the file to another collection, and the table follows it: people who can
+open the collection the file left lose the table, and people who can open the
+collection it joined get it.
+
 **Share one file** from the file's own page when one more group needs one
 document. Like a collection, a file is shared with groups or *Everyone*, by
 its owner or an admin. This lets them open and download that file. It does not show the

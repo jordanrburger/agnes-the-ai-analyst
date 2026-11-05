@@ -2130,6 +2130,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
     ),
+    "home.metric.read": AuditEvent(
+        "home.metric.read", "read", "A person read a semantic-layer metric's value on their Home."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -2841,6 +2844,24 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge_repository.links_read",
         "read",
         "A person read the links and backlinks of one note of their own repository; params count them, never paths.",
+    ),
+    "knowledge_repository.shared_listed": AuditEvent(
+        "knowledge_repository.shared_listed",
+        "read",
+        "A person listed whose Personal Knowledge Repositories share notes with them; params count the owners and "
+        "name their user ids, never a path.",
+    ),
+    "knowledge_repository.shared_searched": AuditEvent(
+        "knowledge_repository.shared_searched",
+        "read",
+        "A person searched the notes others share with them; one row per owner whose notes were shown, with the "
+        "path, admitting principal and commit of every hit, and a hash of the query, never the query text.",
+    ),
+    "knowledge_repository.shared_read": AuditEvent(
+        "knowledge_repository.shared_read",
+        "read",
+        "A person read one note another person shares with them; params name the owner, the path, the principal "
+        "that admitted them and the commit.",
     ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",

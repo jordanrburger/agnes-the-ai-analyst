@@ -162,6 +162,7 @@ SWEEP: dict[str, SweptFlag] = {
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
+    "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -351,6 +352,14 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_numbers_guided_add": SweptFlag(
+        ("features", "home_numbers_guided_add"),
+        surface_needs_on=("home_dashboard",),
+    ),
+    "home_semantic_metric_numbers": SweptFlag(
+        ("features", "home_semantic_metric_numbers"),
+        surface_needs_on=("home_dashboard", "artifacts"),
+    ),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),
         (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
@@ -436,6 +445,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "knowledge_repository_sharing": SweptFlag(
+        ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
+    ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
     ),

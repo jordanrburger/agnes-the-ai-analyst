@@ -23584,6 +23584,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/metrics/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Metric Number
+         * @description A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.
+         *
+         *     One row with one number is the value; a series of `(period, number)` rows becomes its latest
+         *     periods. Any other result comes back with `error` set. Computed on every read, with the caller's own credential.
+         */
+        get: operations["metric_number_api_me_home_metrics__metric_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/pins": {
         parameters: {
             query?: never;
@@ -23625,6 +23648,29 @@ export interface paths {
          *     artifact and the pin.
          */
         post: operations["create_pin_from_query_api_me_home_pins_from_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/metric": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Metric Pin
+         * @description Pin one semantic-layer metric to the caller's Home; no artifact is involved.
+         *
+         *     `422 metric_not_a_number` when the metric's current result is not one number or a series of
+         *     `(period, number)` rows, with the reason in `message`.
+         */
+        post: operations["create_metric_pin_api_me_home_pins_metric_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -32579,6 +32625,79 @@ export interface paths {
          *     nothing. Another account's device answers 404.
          */
         delete: operations["remove_push_device_api_v1_me_push_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shared-knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shared With Me
+         * @description The people who share notes of their Personal Knowledge Repository with you, and the folders and counts of what they share.
+         *
+         *     Only you, on your own token or in a conversation that is yours alone (your own agent or none, nobody
+         *     else in it, not a Slack direct message). The first answer that lists something makes that conversation
+         *     private to you; anywhere else the answer is `403 session_not_private` and nothing is marked. A person
+         *     who shares nothing with you answers `404 owner_not_found`, exactly like someone unknown.
+         */
+        get: operations["shared_with_me_api_v1_me_shared_knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shared-knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Shared With Me
+         * @description Search the notes other people share with you from their Personal Knowledge Repositories.
+         *
+         *     The same rule as listing them: only you, on your own token or in a conversation that is yours alone,
+         *     which the first hit makes private. Every hit is labelled `<owner>'s repository, shared with you` and
+         *     names the others it is shared with. Links in a snippet to notes you cannot see show their text only.
+         *     Which notes you were shown is recorded for the owner, never what you searched for.
+         */
+        get: operations["search_shared_with_me_api_v1_me_shared_knowledge_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shared-knowledge/{owner}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Shared With Me
+         * @description Read one note another person shares with you, 20,000 characters at a time.
+         *
+         *     `owner` is their email or user id, `path` the note's path as search returns it. A note that is not
+         *     shared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.
+         */
+        get: operations["read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -56436,6 +56555,8 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
+            /** Guided Add */
+            guided_add: boolean;
         };
         /** HomePin */
         HomePin: {
@@ -56452,7 +56573,7 @@ export interface components {
              * @default artifact
              * @enum {string}
              */
-            kind: "artifact" | "usage";
+            kind: "artifact" | "usage" | "metric";
             /** @description The query's last stored result as this caller may read it, only with `with_values`; never runs the query. */
             last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             /** Position */
@@ -56462,7 +56583,7 @@ export interface components {
             /** Query Name */
             query_name: string;
             /** Unavailable Reason */
-            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off") | null;
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off" | "metrics_off" | "metric_gone") | null;
             /**
              * Usage Scope
              * @description For a usage number: whether it counts only the caller or the whole instance.
@@ -56498,6 +56619,14 @@ export interface components {
             limit: number;
             /** Pins */
             pins: components["schemas"]["HomePin"][];
+        };
+        /** HomePinMetric */
+        HomePinMetric: {
+            /**
+             * Metric Id
+             * @description A metric's id from `tile-candidates`.
+             */
+            metric_id: string;
         };
         /** HomePinOrder */
         HomePinOrder: {
@@ -62923,6 +63052,21 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** MetricCandidate */
+        MetricCandidate: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description: string;
+            /** Label */
+            label: string;
+            /** Metric Id */
+            metric_id: string;
+            /** Pinned */
+            pinned: boolean;
+            /** Unit */
+            unit?: string | null;
         };
         /** MetricCatalog */
         MetricCatalog: {
@@ -73230,6 +73374,128 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /**
+         * SharedFileResponse
+         * @description One note shared with you, at its owner's latest commit, 20,000 characters from `offset`. Links to notes you cannot see show their text only.
+         */
+        SharedFileResponse: {
+            /** Commit */
+            commit?: string | null;
+            /** Frontmatter */
+            frontmatter: {
+                [key: string]: unknown;
+            };
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner Name */
+            owner_name: string;
+            /** Path */
+            path: string;
+            /** Shared With */
+            shared_with: string[];
+            /** Text */
+            text: string;
+            /** Title */
+            title?: string | null;
+            /** Total Chars */
+            total_chars: number;
+        };
+        /** SharedFolder */
+        SharedFolder: {
+            /** Folder */
+            folder: string;
+            /** Notes */
+            notes: number;
+            /** Origin Label */
+            origin_label: string;
+            /** Shared With */
+            shared_with: string[];
+        };
+        /** SharedOwner */
+        SharedOwner: {
+            /** Folders */
+            folders: components["schemas"]["SharedFolder"][];
+            /** Notes */
+            notes: number;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner Name */
+            owner_name: string;
+        };
+        /** SharedSearchHit */
+        SharedSearchHit: {
+            /** Commit */
+            commit?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner Name */
+            owner_name: string;
+            /** Path */
+            path: string;
+            /** Score */
+            score: number;
+            /** Section */
+            section?: string | null;
+            /** Shared With */
+            shared_with: string[];
+            /** Snippet */
+            snippet: string;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type?: string | null;
+        };
+        /**
+         * SharedSearchResponse
+         * @description Notes shared with you that match the query, best first, each labelled with whose repository it is and who else it is shared with.
+         */
+        SharedSearchResponse: {
+            /** Confidence */
+            confidence: string;
+            /**
+             * Index Pending
+             * @default false
+             */
+            index_pending: boolean;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["SharedSearchHit"][];
+            /** Retrieval Mode */
+            retrieval_mode: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SharedWithMeResponse
+         * @description The people whose Personal Knowledge Repositories share notes with you, the folders those notes sit in and how many there are. Never a note that is not shared with you.
+         */
+        SharedWithMeResponse: {
+            /** Origin */
+            origin: string;
+            /** Owners */
+            owners: components["schemas"]["SharedOwner"][];
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+        };
         /** SharedWithYouOut */
         SharedWithYouOut: {
             /** Id */
@@ -76524,6 +76790,11 @@ export interface components {
         TileCandidateList: {
             /** Candidates */
             candidates: components["schemas"]["TileCandidate"][];
+            /**
+             * Metrics
+             * @description Semantic-layer metrics the caller may read and pin; empty while the `home_semantic_metric_numbers` switch is off.
+             */
+            metrics?: components["schemas"]["MetricCandidate"][];
             /**
              * Usage
              * @description Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.
@@ -129829,6 +130100,53 @@ export interface operations {
             };
         };
     };
+    metric_number_api_me_home_metrics__metric_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pins_api_me_home_pins_get: {
         parameters: {
             query?: {
@@ -129938,6 +130256,55 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["HomePinFromQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_metric_pin_api_me_home_pins_metric_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinMetric"];
             };
         };
         responses: {
@@ -151759,6 +152126,159 @@ export interface operations {
             };
             /** @description push_device_not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_with_me_api_v1_me_shared_knowledge_get: {
+        parameters: {
+            query?: {
+                /** @description Only this person: their email or user id */
+                owner?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedWithMeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_shared_with_me_api_v1_me_shared_knowledge_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for */
+                q: string;
+                /** @description Only notes this person shares: email or user id */
+                owner?: string | null;
+                /** @description Only notes under this folder, such as knowledge-base/projects/ */
+                path_prefix?: string | null;
+                /** @description How many excerpts to return, best first */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSearchResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get: {
+        parameters: {
+            query?: {
+                /** @description Character offset of the page to read; use next_offset to continue */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                owner: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedFileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -88,8 +88,9 @@ calls took 7.5 s, because they don't go through the slow edge read in finding 3.
   starvation of the app's shared pool.
 - **Direct SQL, the upper bound for a tool:** hand-written per question, using the real `claim_visible` rule. All 64 runs (32
   question-subject pairs, wide and narrow reader) matched the truth, and the slowest question took 3.1 s. The slowest
-  whole-graph group-by took a median of 5.1 s for a reader listed on all 20 collections and 0.5 s for one on 10. That 5.1 s is
-  over the 5 s `_AGGREGATE_STATEMENT_TIMEOUT_MS` and inside the 20 s budget.
+  whole-graph group-by took a median of 5.1 s for a reader listed on all 20 collections and 0.5 s for one on 10. **Treat that
+  5.1 s as unreliable.** The rerun below took 0.59 s on the same query, which #6568 doesn't change, so the first number was
+  probably a cold cache or machine load.
 
 ### Ticket 14's visibility proof, as far as it can be run
 
@@ -120,6 +121,40 @@ claims have no document date, or collapse to the latest when they do.
   edge type or a named node, so a range filter on an attribute alone is unmeasured.
 - Repository level, not HTTP, and without the content markers, which would make MCP rows slightly wider.
 - A shared laptop, fsync off, load between 3 and 7 during the plan runs, so treat timings as comparisons.
+
+### Rerun after #6568 (5 Nov)
+
+**#6568 made rare-subject plans hundreds of times faster, but no answer changed for common subjects, so the gap is still the read
+tool.** The Knowledge Graph Coordinator reran the same graph script and 16 questions on main at 62d428f432, at repository level, in
+collection mode.
+
+| Result | REST common | REST rare | MCP common | MCP rare |
+|---|---|---|---|---|
+| Exact, within 50 calls | 0 | 11 (was 11) | 0 | 1 (was 1) |
+| Exact, about 80 calls | 0 | 4 (was 3) | 0 | 0 |
+| Unfinished | 0 | 1 (was 2) | 0 | 0 (was 1) |
+| Cut, and the tool says so | 15 | 0 | 15 | 14 (was 13) |
+| Timed out | 1 | 0 | 1 | 1 |
+
+| Rare question, REST | Before: calls, read time | After: calls, read time |
+|---|---|---|
+| 10, group by | 80, 293 s | 80, 0.59 s |
+| 15, filtered list with a reason | 80, 287 s | 80, 0.31 s |
+| 14, latest across three hops | 27, 114 s | 27, 0.30 s |
+| 16, negation | 28, 121 s | 28, 0.33 s |
+| 13, latest with an or and a range | stopped at 5 min | 81, 0.48 s, now exact |
+| 8, skill and industry intersection | stopped at 5 min, 63 calls | stopped at a 400-call limit in 2.7 s, unfinished |
+
+- **Speed was the only thing #6568 could change,** so every read limit stands. Question 13 moved only because it can now finish.
+- **Question 8 now shows a real cap.** It reaches a person with more than 100 rows, which the slowness was hiding. On MCP it now
+  reports cut after 356 calls, because the output limit cuts rows first.
+- **Question 9 still times out** on attribute-filtered `graph_search`, common on both routes and rare on MCP. #6568 doesn't touch
+  that read.
+- **Direct SQL:** 64 of 64 matched the truth again, and the slowest question took 2.0 s, with load rising near the end.
+- **16 concurrent aggregates:** no errors, a median of 0.19 s for one tool and 2.6 s across all clients by industry, with name
+  search at 0.25 to 0.37 s. The limit is the same as before: a private pool, not the app's shared one.
+
+This rerun doesn't cover the full visibility gate or anchored claims. Ticket 14's slice 1 measures those.
 
 ### What was checked here
 
