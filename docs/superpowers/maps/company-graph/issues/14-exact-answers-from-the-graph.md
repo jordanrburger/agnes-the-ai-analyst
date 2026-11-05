@@ -4,11 +4,20 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slice 0 is done and slice 1 is being built, so don't start anything here unasked.** Jordan ruled on 5 Nov to build slices 0
-and 1 alongside the record route, and to decide slices 2 and 3 once slice 1 reports. #6564 shipped slice 0, and #6568 shipped the
-narrower starting set slice 1 reuses. The frontier query still lists this ticket, but the Company brain coordinator holds the
-build cards. The Knowledge Graph Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This
-map owns the tool build.
+**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+- **Slice 0:** #6564 shipped it.
+- **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
+  set it reuses.
+- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+  `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
+  optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
+  someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
+  different hidden-row cost on two types comes back to him as a new question.
+- **Slice 3:** Jordan hasn't decided it. The recommendation is to time document mode only, and not build on it until ticket 13
+  moves.
+
+The frontier query still lists this ticket, but the Company brain coordinator holds the build cards. The Knowledge Graph
+Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
 
 ## Question
 
