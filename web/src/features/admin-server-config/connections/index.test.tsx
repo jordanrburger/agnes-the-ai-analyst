@@ -288,7 +288,7 @@ describe('AreaConnections', () => {
     )
     expect(await screen.findByLabelText('eu-gateway key')).toBeInTheDocument()
     await waitFor(() => expect(providerKey).toHaveBeenCalledWith('eu-vertex'))
-    expect(document.getElementById('card-ai-provider-eu-vertex')).toBeNull()
+    expect(screen.queryByText('eu-vertex')).toBeNull()
   })
 
   it('keeps the card of a Google Cloud provider that holds a key through removing the key', async () => {
@@ -313,7 +313,7 @@ describe('AreaConnections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
     await waitFor(() => expect(removeProviderKey).toHaveBeenCalledWith('eu-vertex'))
     await waitFor(() => expect(screen.queryByLabelText('eu-vertex key')).toBeNull())
-    expect(document.getElementById('card-ai-provider-eu-vertex')).not.toBeNull()
+    expect(screen.getByText('eu-vertex')).toBeInTheDocument()
   })
 
   it('shows no named provider, and reads none, while routing is off', async () => {
