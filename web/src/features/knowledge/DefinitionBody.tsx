@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { stateAction } from '../../patterns/IndexBody'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
@@ -81,7 +82,13 @@ function SavedQuerySql({ api, row }: { api: ApiClient; row: DefinitionRow }) {
   })
   if (detail.isPending) return <StateView state="loading" message="Loading the query" />
   if (detail.isError)
-    return <StateView state="failed" message="The query couldn’t be loaded. Open the full page." />
+    return (
+      <StateView
+        state="failed"
+        message="The query couldn’t be loaded."
+        action={stateAction('failed', undefined, undefined, () => void detail.refetch())}
+      />
+    )
   const sql = (detail.data.sql ?? '').trim()
   return sql ? <SqlDisclosure sql={sql} name={row.name} /> : null
 }

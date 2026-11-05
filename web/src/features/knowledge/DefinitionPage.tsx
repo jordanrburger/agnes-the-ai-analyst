@@ -42,6 +42,7 @@ export function useDefinitionPage(
     isPending: !loaded && !definitions.isError,
     isError: definitions.isError || missing,
     error: missing ? new ApiError('not found', 404) : (definitions.error ?? undefined),
+    refetch: () => void definitions.refetch(),
   }
   const ctx = (r: DefinitionRow, report?: ReportOpener): DefinitionContext => ({
     api,
@@ -97,10 +98,6 @@ export function definitionAsideSections(
     ? []
     : [{ id: 'details', title: 'Details', body: <FactList facts={facts} layout="properties" /> }]
 }
-
-export const DEFINITION_FAILED = (
-  <StateView state="failed" message="This definition couldn’t be loaded." />
-)
 
 export const DEFINITION_NOT_FOUND = (
   <StateView

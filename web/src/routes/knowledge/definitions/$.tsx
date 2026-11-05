@@ -4,7 +4,6 @@ import { useMetricApproval } from '../../../features/knowledge/MetricApproval'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { DetailPage } from '../../../patterns'
 import {
-  DEFINITION_FAILED,
   DEFINITION_NOT_FOUND,
   definitionAsideSections,
   definitionHeader,
@@ -34,7 +33,6 @@ function DefinitionRoute() {
       ]}
       aside={(r) => definitionAsideSections(r, bootstrap.user.id)}
       loading="Loading definition"
-      failed={DEFINITION_FAILED}
       notFound={DEFINITION_NOT_FOUND}
     >
       {report.dialog}

@@ -68,6 +68,7 @@ export function useTopics(
     topics,
     pending,
     failed,
+    retry: () => void shapes.refetch(),
     usedFor: defs.usedFor,
     definitionRows: defs.rows,
     decisionRows,

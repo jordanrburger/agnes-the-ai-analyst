@@ -1,4 +1,4 @@
-import { Badge, ButtonInline, Skeleton } from '@keboola/design'
+import { Badge, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -6,7 +6,7 @@ import { unwrap } from '../../api/errors'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { UiIcon } from '../../chrome/railIcons'
-import { AppLink, foldText } from '../../patterns'
+import { AppLink, StateView, foldText } from '../../patterns'
 import { AgnesIcon, type AgnesIconName } from '../../patterns/icons/AgnesIcon'
 import { useReviewItems } from './reviewItems'
 import { decisionsAvailable } from './tabs'
@@ -233,11 +233,7 @@ export function KnowledgeNav({
         <p className="sidenav__title">Subjects</p>
         <div className="knav-group">
           {shapes.isPending ? (
-            [0, 1, 2].map((n) => (
-              <div className="sidenav__item" key={n} aria-hidden="true">
-                <Skeleton height="xxs" />
-              </div>
-            ))
+            <StateView state="loading" size="inline" message="Loading subjects" />
           ) : subjects.length === 0 ? (
             <p className="knav-calm">No subjects yet.</p>
           ) : (

@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
+import { stateAction } from '../../patterns/IndexBody'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { KNOWLEDGE_KEYS, knowledgeApi, type KnowledgeOverview } from '../library/knowledge'
@@ -179,7 +180,7 @@ export function KnowledgeMapBody({
   bootstrap: Pick<Bootstrap, 'switches' | 'user'>
 }) {
   const navigate = useNavigate()
-  const { topics, pending, failed, usedFor } = useTopics(api, bootstrap, true)
+  const { topics, pending, failed, retry, usedFor } = useTopics(api, bootstrap, true)
   const [prefs, setPrefs] = useState<MapPrefs>(readPrefs)
   const narrow = useNarrow()
   const graph = useQuery({
@@ -210,7 +211,11 @@ export function KnowledgeMapBody({
   }
   if (failed)
     return (
-      <StateView state="failed" message="The map couldn’t load. Reload the page to try again." />
+      <StateView
+        state="failed"
+        message="The map couldn’t load."
+        action={stateAction('failed', undefined, undefined, retry)}
+      />
     )
   const summary = pending
     ? 'Gathering topics'

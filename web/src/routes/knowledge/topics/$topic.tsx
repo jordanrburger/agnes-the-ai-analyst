@@ -5,7 +5,6 @@ import { useDecisionRights } from '../../../features/knowledge/decisionRights'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { TopicItemPanel } from '../../../features/knowledge/TopicItemPanel'
 import {
-  TOPIC_FAILED,
   TOPIC_NOT_FOUND,
   topicAside,
   topicHeader,
@@ -38,7 +37,6 @@ function TopicRoute() {
       sections={(t) => topicSections(t, { actions, report: report.open, usedFor, review })}
       aside={(t) => topicAside(t, topics)}
       loading="Gathering this topic"
-      failed={TOPIC_FAILED}
       notFound={TOPIC_NOT_FOUND}
     >
       <TopicItemPanel

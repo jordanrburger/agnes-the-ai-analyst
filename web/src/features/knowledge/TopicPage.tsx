@@ -58,6 +58,7 @@ export function useTopicPage(
       isPending: data.pending,
       isError: data.failed || missing,
       error: missing ? new ApiError('not found', 404) : undefined,
+      refetch: data.retry,
     },
     usedFor: data.usedFor,
     actions,
@@ -601,4 +602,3 @@ export const TOPIC_NOT_FOUND = (
     message="This topic doesn’t exist anymore, or you can’t see what it gathers."
   />
 )
-export const TOPIC_FAILED = <StateView state="failed" message="This topic couldn’t be loaded." />
