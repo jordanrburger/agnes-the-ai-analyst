@@ -188,7 +188,7 @@ def serialize_library_model(model: dict, auth: AuthContext, *, instance_id: str)
 
 
 @router.get("")
-async def get_library(
+def get_library(
     request: Request,
     tab: str | None = Query(None, description="knowledge | capabilities"),
     section: str | None = Query(None, description="Section key, e.g. data_package"),
@@ -828,7 +828,7 @@ def get_library_facet_values(
 
 
 @router.get("/{kind}/{item_id:path}")
-async def get_library_item(
+def get_library_item(
     kind: str,
     item_id: str,
     request: Request,
@@ -1019,7 +1019,7 @@ def _dispatch_membership(
         },
     },
 )
-async def add_library_membership(
+def add_library_membership(
     kind: str,
     item_id: str,
     request: Request,
@@ -1056,7 +1056,7 @@ async def add_library_membership(
 
 
 @router.delete("/{kind}/{item_id:path}/membership")
-async def remove_library_membership(
+def remove_library_membership(
     kind: str,
     item_id: str,
     request: Request,
