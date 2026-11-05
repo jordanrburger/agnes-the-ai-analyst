@@ -26935,10 +26935,6 @@
             "title": "Agent Conversations",
             "type": "boolean"
           },
-          "agent_panel": {
-            "title": "Agent Panel",
-            "type": "boolean"
-          },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
@@ -26972,8 +26968,7 @@
           "media_upload",
           "pin_to_home",
           "voice",
-          "stream_block_sealing",
-          "agent_panel"
+          "stream_block_sealing"
         ],
         "title": "ChatPageData",
         "type": "object"

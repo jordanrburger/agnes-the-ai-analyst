@@ -6,5 +6,4 @@
   and a conversation with an agent showed the Agent panel button, which opened
   a panel that could not load. Both now follow the switch: with it off the
   channel view makes no panel request and a conversation shows no Agent panel
-  button; with it on they behave as before. `GET /api/page-data/chat` gains an
-  `agent_panel` field the chat page reads.
+  button; with it on they behave as before.
