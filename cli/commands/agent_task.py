@@ -6,7 +6,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
-from cli.error_render import render_error
+from cli.error_render import render_response_error
 
 task_app = typer.Typer(help="List, cancel and retry the tasks an agent keeps for its owner.")
 
@@ -15,11 +15,7 @@ _STATE_HELP = "Only this state; repeatable: " + ", ".join(_STATES)
 
 
 def _fail(resp) -> None:
-    try:
-        body = resp.json()
-    except ValueError:
-        body = resp.text
-    typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
+    typer.echo(render_response_error(resp, web_path="/agents"), err=True)
     raise typer.Exit(1)
 
 
