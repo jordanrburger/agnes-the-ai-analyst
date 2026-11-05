@@ -333,3 +333,44 @@ describe('guided number suggestions', () => {
     expect(screen.queryByRole('button', { name: /Ask Agnes to track/ })).not.toBeInTheDocument()
   })
 })
+
+describe('guided suggestions past the first batch', () => {
+  it('keeps checking until it finds a number behind lists from other artifacts', async () => {
+    const lists = Array.from({ length: 9 }, (_, i) => ({
+      artifact_id: `l${i}`,
+      artifact_title: `List ${i}`,
+      query_name: `rows_${i}`,
+      pinned: false,
+    }))
+    const candidates = [
+      lists[0],
+      { artifact_id: 'l0', artifact_title: 'List 0', query_name: 'late_orders', pinned: false },
+      ...lists.slice(1),
+    ]
+    const api = {
+      ...client(),
+      features: { artifacts: true, agents: true, guidedAdd: true },
+      candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
+      tileData: vi.fn().mockImplementation((_id: string, name: string) =>
+        Promise.resolve({
+          columns: ['bucket', 'value'],
+          rows:
+            name === 'late_orders'
+              ? [['all', 9]]
+              : [
+                  ['a', 1],
+                  ['b', 2],
+                ],
+          refreshed_at: new Date().toISOString(),
+        }),
+      ),
+    } as unknown as Client
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <Tiles client={api} brand="Agnes" onTrack={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Late orders')).toBeInTheDocument()
+  })
+})
