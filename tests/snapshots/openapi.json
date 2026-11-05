@@ -19712,7 +19712,7 @@
         "type": "object"
       },
       "ArtifactVisit": {
-        "description": "One measured document load on a public link. ``utm`` holds the short\nnames (``source``, ``medium``, ``campaign``, ``term``, ``content``) that\nthe link carried; ``scroll_mode`` ``none`` means scroll was not measurable.",
+        "description": "One measured document load. ``utm`` holds the short\nnames (``source``, ``medium``, ``campaign``, ``term``, ``content``) that\nthe link carried; ``scroll_mode`` ``none`` means scroll was not measurable.",
         "properties": {
           "active_seconds": {
             "title": "Active Seconds",
@@ -19775,6 +19775,9 @@
             ],
             "title": "Page Title"
           },
+          "reader": {
+            "$ref": "#/components/schemas/ArtifactVisitReader"
+          },
           "scroll_max_pct": {
             "anyOf": [
               {
@@ -19833,9 +19836,55 @@
           "scroll_mode",
           "interacted",
           "started_at",
-          "last_report_at"
+          "last_report_at",
+          "reader"
         ],
         "title": "ArtifactVisit",
+        "type": "object"
+      },
+      "ArtifactVisitReader": {
+        "description": "Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "anonymous"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ArtifactVisitReader",
         "type": "object"
       },
       "ArtifactVisitsResponse": {

@@ -363,13 +363,7 @@ html.agnes-presenting .pubchip { display: none; }
   if (!script) { return; }
   var share = String(script.getAttribute("data-share") || "");
   var readershipOn = script.getAttribute("data-readership") === "1";
-  /* `data-signed-in` itself is still emitted (other chrome, and a reader
-     inspecting the DOM, may care) but this script no longer branches on it:
-     the sign-out row it used to gate was retired outright (product
-     decision — `/_signout` remains reachable directly, just not from
-     inside a document a reader might not trust), and the chat/manage rows
-     are already gated server side by whether `data-ask`/`data-discuss`/
-     `data-manage` carry a URL at all. */
+  var signedIn = script.getAttribute("data-signed-in") === "1";
   var viewAs = script.getAttribute("data-view-as") === "1";
   var mayComment = script.getAttribute("data-may-comment") === "1";
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
@@ -546,7 +540,11 @@ html.agnes-presenting .pubchip { display: none; }
   }
 
   if (readershipOn) {
-    statusLine("Reads, time and scroll depth are recorded");
+    statusLine(
+      signedIn && !viewAs
+        ? "Reads, time and scroll depth are recorded under your name"
+        : "Reads, time and scroll depth are recorded"
+    );
   }
 
   /* Never a name or email -- the document around this tag is the author's,

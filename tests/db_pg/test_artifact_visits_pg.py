@@ -394,3 +394,101 @@ def test_the_list_pages_newest_first_and_names_the_page(visits, pg_engine, servi
     assert [row["id"] for row in page["visits"]] == [first]
     assert page["visits"][0]["utm"] == {"content": "acme-jana"}
     assert service.list_visits(artifact["id"], limit=1)["visits"][0]["id"] == second
+
+
+def _admit_named(repo, artifact_id, *, user_id=OWNER):
+    visit_id = str(uuid.uuid4())
+    admitted = repo.admit_named(
+        visit_id=visit_id,
+        artifact_id=artifact_id,
+        user_id=user_id,
+        reader_binding={"sb": "cookie", "rsid": "sess-1"},
+        page_id=None,
+        version_number=1,
+        utm={"utm_content": "acme-jana"},
+    )
+    assert admitted is True
+    return visit_id
+
+
+def test_a_named_visit_is_admitted_at_seq_zero_with_its_reader_and_binding(visits, pg_engine, artifact):
+    visit_id = _admit_named(visits, artifact["id"])
+
+    row = _row(pg_engine, visit_id)
+
+    assert (row["seq"], row["user_id"], row["interacted"]) == (0, OWNER, False)
+    assert row["reader_binding"] == {"sb": "cookie", "rsid": "sess-1"}
+    assert visits.open_named(visit_id)["user_id"] == OWNER
+
+
+def test_named_visits_are_not_capped_and_do_not_use_up_the_anonymous_cap(visits, pg_engine, artifact):
+    for _ in range(3):
+        _admit_named(visits, artifact["id"])
+
+    assert _report(visits, artifact["id"], cap=1)[1] is True
+    assert _report(visits, artifact["id"], cap=1)[1] is False
+
+
+def test_a_named_report_never_inserts_a_missing_row(visits, pg_engine, artifact):
+    visit_id = str(uuid.uuid4())
+
+    changed = visits.report(
+        visit_id=visit_id,
+        artifact_id=artifact["id"],
+        page_id=None,
+        version_number=1,
+        utm={},
+        started_epoch=int(time.time()),
+        seq=1,
+        active_seconds=5,
+        scroll_pct=None,
+        scroll_mode="none",
+        interacted=True,
+        max_new_per_hour=500,
+        insert=False,
+    )
+
+    assert changed is False
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM artifact_visits")).scalar() == 0
+
+
+def test_closing_a_named_visit_drops_its_binding_and_a_later_report_is_refused(visits, pg_engine, artifact):
+    visit_id = _admit_named(visits, artifact["id"])
+    assert visits.report(
+        visit_id=visit_id,
+        artifact_id=artifact["id"],
+        page_id=None,
+        version_number=1,
+        utm={},
+        started_epoch=int(time.time()),
+        seq=1,
+        active_seconds=5,
+        scroll_pct=None,
+        scroll_mode="none",
+        interacted=True,
+        max_new_per_hour=500,
+        insert=False,
+    )
+    _age(pg_engine, visit_id, 3600)
+    assert _close(visits) == 1
+
+    row = _row(pg_engine, visit_id)
+
+    assert row["reader_binding"] is None and row["closed_at"] is not None
+    assert visits.open_named(visit_id) is None
+    assert _report(visits, artifact["id"], visit_id, seq=9, active=99)[1] is False
+    assert _row(pg_engine, visit_id)["active_seconds"] == row["active_seconds"]
+
+
+def test_visit_reads_carry_the_reader_id_and_never_the_binding(visits, pg_engine, artifact):
+    visit_id = _admit_named(visits, artifact["id"])
+
+    listed = visits.list(artifact["id"], include_uninteracted=True)["rows"][0]
+    fetched = visits.get(visit_id)
+
+    assert listed["user_id"] == OWNER and fetched["user_id"] == OWNER
+    assert "reader_binding" not in listed and "reader_binding" not in fetched
+    public = engagement.public_visit(listed, {OWNER: {"name": "Owner", "email": "owner@example.com"}})
+    assert public["reader"]["name"] == "Owner"
+    assert "reader_binding" not in str(public)

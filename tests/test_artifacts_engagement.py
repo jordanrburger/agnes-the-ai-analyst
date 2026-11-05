@@ -111,11 +111,16 @@ def test_no_tag_past_the_token_limit(reader_client, measured, monkeypatch):
     assert not _TAG.search(reader_client.get(f"/p/{SHARE}").content)
 
 
-@pytest.mark.parametrize("standing", [{"actor": {"id": "u1", "level": "read"}, "level": "read"}, {"read_only": True}])
-def test_a_signed_in_or_view_as_reader_is_never_minted_a_token(reader_client, measured, standing):
+def test_a_view_as_reader_is_never_minted_a_token(reader_client, measured):
     from app.api.artifacts_reader import _engagement_tail
 
-    ctx = ReaderContext(artifact=measured["artifact"], **standing)
+    ctx = ReaderContext(
+        artifact=measured["artifact"],
+        actor={"id": "u1", "level": "read"},
+        level="read",
+        read_only=True,
+        binding={"sb": "cookie"},
+    )
 
     assert _engagement_tail(ctx, object(), 1) == b""
 
@@ -368,3 +373,213 @@ def test_a_utm_link_refuses_labels_that_are_too_long_together():
 def test_a_utm_link_refuses_what_a_reader_would_drop(labels):
     with pytest.raises(ValueError):
         build_utm_link("https://hub.example.com/p/s", labels)
+
+
+BINDING = {"sb": "cookie", "sms": 1, "sadm": "", "sexp": 4102444800, "rsid": "sess-1"}
+
+
+class _NamedVisits(_Visits):
+    def __init__(self) -> None:
+        super().__init__()
+        self.admitted: list[dict] = []
+        self.rows: dict[str, dict] = {}
+
+    def admit_named(self, **fields) -> bool:
+        self.admitted.append(fields)
+        self.rows[fields["visit_id"]] = {
+            "id": fields["visit_id"],
+            "artifact_id": fields["artifact_id"],
+            "user_id": fields["user_id"],
+            "reader_binding": fields["reader_binding"],
+        }
+        return True
+
+    def open_named(self, visit_id: str) -> dict | None:
+        return self.rows.get(visit_id)
+
+
+class _Users:
+    def __init__(self, state: dict) -> None:
+        self.state = state
+
+    def get_by_id(self, user_id: str) -> dict | None:
+        return self.state["user"]
+
+
+@pytest.fixture
+def named(measured, artifacts_on, monkeypatch):
+    fake = _NamedVisits()
+    state = {
+        "user": {"id": "u1", "name": "Jana", "email": "jana@example.com", "active": True},
+        "binding_ok": True,
+        "level": "read",
+        "audience": True,
+    }
+    monkeypatch.setattr("src.repositories.artifact_visits_repo", lambda: fake)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users(state))
+    monkeypatch.setattr("app.artifacts.reader_auth.binding_holds", lambda binding, subject: state["binding_ok"])
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, art: state["level"])
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda art: state["audience"])
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
+    measured["artifact"].update(visibility="instance")
+    return fake, state
+
+
+def _named_tail(measured, *, read_only: bool = False) -> bytes:
+    from types import SimpleNamespace
+
+    from app.api.artifacts_reader import _engagement_tail
+
+    ctx = ReaderContext(
+        artifact=measured["artifact"],
+        actor={"id": "u1", "level": "read"},
+        level="read",
+        read_only=read_only,
+        binding=dict(BINDING),
+    )
+    return _engagement_tail(ctx, SimpleNamespace(query_params=QueryParams("")), 1)
+
+
+def _named_token(measured, visits) -> str:
+    tag = _TAG.search(_named_tail(measured))
+    assert tag is not None
+    return _attr(tag.group(0), "data-token")
+
+
+def _raw(token: str) -> bytes:
+    return json.dumps(
+        {
+            "token": token,
+            "seq": 1,
+            "active_seconds": 12,
+            "scroll_pct": 40,
+            "scroll_mode": "document",
+            "interacted": True,
+        }
+    ).encode()
+
+
+def test_a_signed_in_reader_of_a_private_artifact_is_measured_from_the_first_byte(measured, named):
+    visits, _ = named
+
+    token = _named_token(measured, visits)
+
+    assert len(visits.admitted) == 1
+    admitted = visits.admitted[0]
+    assert admitted["user_id"] == "u1" and admitted["reader_binding"] == BINDING
+    assert admitted["visit_id"] == read_engagement_token(token)["vis"]
+
+
+def test_a_named_token_carries_no_identity(measured, named):
+    visits, _ = named
+    token = _named_token(measured, visits)
+
+    claims = read_engagement_token(token)
+
+    assert claims["nam"] is True
+    assert claims["sub"] == "" and claims["email"] == ""
+    assert not {"name", "uid", "user_id", "bnd", "binding"} & set(claims)
+    for secret in ("u1", "jana", "Jana", "sess-1"):
+        assert secret not in json.dumps(claims)
+    assert engagement.named_visit_id(_raw(token)) == claims["vis"]
+    anonymous = mint_engagement_token(
+        measured["artifact"], visit_id="v", version_number=1, page_id=None, utm={}
+    )
+    assert engagement.named_visit_id(_raw(anonymous)) is None
+
+
+def test_a_view_as_open_is_not_measured_even_with_a_binding(measured, named):
+    visits, _ = named
+
+    assert _named_tail(measured, read_only=True) == b""
+    assert visits.admitted == []
+
+
+def test_a_named_report_is_taken_while_the_reader_still_holds_the_page(measured, named):
+    visits, _ = named
+    token = _named_token(measured, visits)
+
+    assert engagement.accept_report(SHARE, _raw(token)) is True
+
+    assert len(visits.reports) == 1 and visits.reports[0]["insert"] is False
+
+
+@pytest.mark.parametrize(
+    "lapse",
+    [
+        lambda m, s: s.update(binding_ok=False),
+        lambda m, s: s["user"].update(active=False),
+        lambda m, s: s["user"].update(deactivated_at="2026-01-01"),
+        lambda m, s: s.update(level=None),
+        lambda m, s: s.update(audience=False),
+        lambda m, s: m["artifact"].update(readership_enabled=False),
+    ],
+    ids=["signed_out", "inactive", "deactivated", "lost_access", "audience_lost", "readership_off"],
+)
+def test_a_named_report_after_a_lapse_is_dropped(measured, named, lapse):
+    visits, state = named
+    token = _named_token(measured, visits)
+    lapse(measured, state)
+
+    assert engagement.accept_report(SHARE, _raw(token)) is False
+
+    assert visits.reports == []
+
+
+def test_a_named_token_whose_row_is_gone_never_inserts(measured, named):
+    visits, _ = named
+    token = _named_token(measured, visits)
+    visits.rows.clear()
+
+    assert engagement.accept_report(SHARE, _raw(token)) is False
+
+    assert visits.reports == []
+
+
+def test_an_anonymous_token_on_a_non_public_artifact_is_dropped(measured, named):
+    visits, _ = named
+    token = mint_engagement_token(measured["artifact"], visit_id="v", version_number=1, page_id=None, utm={})
+
+    assert engagement.accept_report(SHARE, _raw(token)) is False
+
+    assert visits.reports == []
+
+
+def test_a_webhook_body_says_signed_in_and_never_who():
+    visit = {
+        "id": "v1",
+        "user_id": "u1",
+        "utm": {},
+        "active_seconds": 30,
+        "scroll_mode": "none",
+        "closed_at": None,
+    }
+
+    body = engagement.webhook_body(visit, artifact_id="pub_1", url=None)
+
+    assert body["engagement"]["reader"] == {"signed_in": True}
+    assert engagement.webhook_body({**visit, "user_id": None}, artifact_id="pub_1", url=None)["engagement"][
+        "reader"
+    ] == {"signed_in": False}
+    assert "u1" not in json.dumps(body, default=str)
+
+
+def test_a_visit_row_names_its_reader_and_never_shows_the_binding():
+    row = {
+        "id": "v1",
+        "user_id": "u1",
+        "active_seconds": 1,
+        "scroll_mode": "none",
+        "interacted": True,
+        "started_at": "t",
+        "last_report_at": "t",
+        "reader_binding": BINDING,
+    }
+    users = {"u1": {"name": "Jana", "email": "jana@example.com"}}
+
+    named = engagement.public_visit(row, users)
+    anonymous = engagement.public_visit({**row, "user_id": None}, {})
+
+    assert named["reader"] == {"kind": "user", "user_id": "u1", "name": "Jana", "email": "jana@example.com"}
+    assert anonymous["reader"] == {"kind": "anonymous", "name": "Anonymous"}
+    assert "reader_binding" not in json.dumps(named)

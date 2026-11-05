@@ -50,8 +50,14 @@
   note.type = "button";
   note.className = "pubnotice";
   note.setAttribute("data-agnes-chrome", "");
-  note.textContent = "Reads, time and scroll depth are recorded";
-  note.title = "Opening this document, time spent and scroll depth are recorded for its owner. Click to hide this notice.";
+  var script = document.currentScript;
+  var named = !!script && script.getAttribute("data-signed-in") === "1";
+  note.textContent = named
+    ? "Reads, time and scroll depth are recorded under your name"
+    : "Reads, time and scroll depth are recorded";
+  note.title = named
+    ? "Opening this document, time spent and scroll depth are recorded under your name for its owner. Click to hide this notice."
+    : "Opening this document, time spent and scroll depth are recorded for its owner. Click to hide this notice.";
   note.addEventListener("click", function () { note.hidden = true; });
 
   function mount() { (document.body || document.documentElement).appendChild(note); }

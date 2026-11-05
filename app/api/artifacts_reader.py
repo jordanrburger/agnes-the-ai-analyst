@@ -1898,7 +1898,8 @@ def _menu_tail(
     pub = ctx.artifact
     if not pub.get("reader_menu"):
         if pub.get("readership_enabled"):
-            return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
+            tag = pages.read_notice_script_tag(signed_in=ctx.actor is not None and not ctx.read_only)
+            return ("\n" + tag).encode("utf-8")
         return None
     discuss_url = ask_url = None
     # Offered only where the chat it opens can actually read the artifact —
@@ -2391,17 +2392,37 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
 def _engagement_tail(
     ctx: ReaderContext, request: Request, version_number: int | None, *, page_id: str | None = None
 ) -> bytes:
-    if ctx.actor is not None or ctx.read_only:
+    if ctx.read_only:
         return b""
     try:
-        from app.auth.rate_limit import _client_ip_key
-
-        if not engagement.link_open(ctx.artifact) or not _under_limit(
-            engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
-        ):
-            return b""
         utm = parse_utm(request.query_params)
-        token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
+        if ctx.actor is not None:
+            user_id = str(ctx.actor.get("id") or "")
+            if (
+                not user_id
+                or not isinstance(ctx.binding, dict)
+                or not engagement.measuring_open(ctx.artifact)
+                or not _under_limit(
+                    engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token-named", user_id, ctx.share_id
+                )
+            ):
+                return b""
+            token, config = engagement.mint_named_visit(
+                ctx.artifact,
+                user_id=user_id,
+                binding=ctx.binding,
+                version_number=version_number,
+                page_id=page_id,
+                utm=utm,
+            )
+        else:
+            from app.auth.rate_limit import _client_ip_key
+
+            if not engagement.link_open(ctx.artifact) or not _under_limit(
+                engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
+            ):
+                return b""
+            token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
         tag = pages.engagement_script_tag(
             ctx.share_id,
             token=token,
@@ -4785,7 +4806,10 @@ def _under_limit(limit: str, scope: str, *identifiers: str) -> bool:
     return bool(limiter.limiter.hit(parse(limit), scope, *identifiers))
 
 
-def _report_allowed(request: Request) -> bool:
+def _report_allowed(request: Request, body: bytes) -> bool:
+    visit_id = engagement.named_visit_id(body)
+    if visit_id is not None:
+        return _under_limit(engagement.NAMED_REPORT_RATE_LIMIT, "artifact-engagement-named", visit_id)
     from app.auth.rate_limit import _client_ip_key
 
     return _under_limit(engagement.IP_RATE_LIMIT, "artifact-engagement", _client_ip_key(request))
@@ -4801,10 +4825,9 @@ async def engagement_report(request: Request, share_id: str) -> Response:
     author code nothing.
     """
     try:
-        if await asyncio.to_thread(_report_allowed, request):
-            body = await _report_body(request)
-            if body is not None:
-                await asyncio.to_thread(engagement.accept_report, share_id, body)
+        body = await _report_body(request)
+        if body is not None and await asyncio.to_thread(_report_allowed, request, body):
+            await asyncio.to_thread(engagement.accept_report, share_id, body)
     except Exception:
         log.debug("engagement report dropped for share=%s", share_id, exc_info=True)
     response = Response(status_code=204)

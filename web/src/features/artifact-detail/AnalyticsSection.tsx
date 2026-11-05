@@ -90,6 +90,7 @@ export function AnalyticsSection({
   ]
   const visitColumns: Column<Visit>[] = [
     { id: 'when', header: 'When', cell: (v) => <Timestamp value={v.started_at} /> },
+    { id: 'reader', header: 'Reader', cell: (v) => v.reader.name },
     { id: 'label', header: 'UTM label', cell: (v) => visitLabel(v.utm) },
     { id: 'page', header: 'Page', cell: (v) => v.page_title ?? 'Home' },
     { id: 'active', header: 'Active time', cell: (v) => activeTimeText(v.active_seconds) },
@@ -113,7 +114,7 @@ export function AnalyticsSection({
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
         Who opened the artifact and which version is recorded only while this is on, at most once
-        per reader every 15 minutes. Visitors of a public link are counted without a name.
+        per reader every 15 minutes. Signed-in readers are recorded by name; visitors of a public link are counted without one.
       </p>
       {reads.isError ? (
         <Note tone="danger">Could not load access analytics</Note>
@@ -154,7 +155,7 @@ export function AnalyticsSection({
               ) : visits.length === 0 ? (
                 <StateView
                   state="empty"
-                  message="No visits measured yet. A visit appears here after someone opens the public link and interacts with the page."
+                  message="No visits measured yet. A visit appears here after someone opens the artifact and interacts with the page."
                 />
               ) : (
                 <>

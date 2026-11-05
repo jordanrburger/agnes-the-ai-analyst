@@ -1,4 +1,4 @@
-"""Artifact visits: measured public-link document loads. POSTGRES-ONLY (A3).
+"""Artifact visits: measured document loads. POSTGRES-ONLY (A3).
 
 PG-ONLY (A3 PG-first ratchet): no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`. Schema: migration ``0487_artifact_visits``,
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import json
+
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
@@ -22,7 +24,7 @@ _COLUMNS = """
     CAST(v.id AS TEXT) AS id, v.artifact_id, v.page_id, v.version_number,
     v.utm_source, v.utm_medium, v.utm_campaign, v.utm_term, v.utm_content,
     v.seq, v.interacted, v.active_seconds, v.scroll_max_pct, v.scroll_mode,
-    v.started_at, v.last_report_at, v.closed_at
+    v.started_at, v.last_report_at, v.closed_at, v.user_id
 """
 
 ACTIVE_SLACK_SECONDS = 2
@@ -51,6 +53,7 @@ class ArtifactVisitsPgRepository:
         scroll_mode: str,
         interacted: bool,
         max_new_per_hour: int,
+        insert: bool = True,
     ) -> bool:
         values = {
             "id": visit_id,
@@ -92,8 +95,8 @@ class ArtifactVisitsPgRepository:
                 ),
                 values,
             ).rowcount
-            if updated:
-                return True
+            if updated or not insert:
+                return bool(updated)
             exists = conn.execute(
                 sa.text("SELECT 1 FROM artifact_visits WHERE id = CAST(:id AS UUID)"), {"id": visit_id}
             ).first()
@@ -126,6 +129,7 @@ class ArtifactVisitsPgRepository:
                         SELECT count(*) FROM artifact_visits
                          WHERE artifact_id = CAST(:pid AS TEXT)
                            AND admitted_at > now() - interval '1 hour'
+                           AND user_id IS NULL
                      ) < CAST(:cap AS INTEGER)
                     ON CONFLICT (id) DO NOTHING
                     """
@@ -145,6 +149,65 @@ class ArtifactVisitsPgRepository:
             ).rowcount
         return bool(inserted)
 
+    def admit_named(
+        self,
+        *,
+        visit_id: str,
+        artifact_id: str,
+        user_id: str,
+        reader_binding: dict[str, Any],
+        page_id: str | None,
+        version_number: int | None,
+        utm: dict[str, str],
+    ) -> bool:
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifact_visits
+                      (id, artifact_id, page_id, version_number,
+                       utm_source, utm_medium, utm_campaign, utm_term, utm_content,
+                       seq, user_id, reader_binding)
+                    VALUES (CAST(:id AS UUID), CAST(:pid AS TEXT), CAST(:page AS TEXT), CAST(:ver AS INTEGER),
+                            CAST(:utm_source AS TEXT), CAST(:utm_medium AS TEXT), CAST(:utm_campaign AS TEXT),
+                            CAST(:utm_term AS TEXT), CAST(:utm_content AS TEXT),
+                            0, CAST(:uid AS TEXT), CAST(:binding AS JSONB))
+                    ON CONFLICT (id) DO NOTHING
+                    """
+                ),
+                {
+                    "id": visit_id,
+                    "pid": artifact_id,
+                    "page": page_id,
+                    "ver": version_number,
+                    "uid": user_id,
+                    "binding": json.dumps(reader_binding),
+                    "utm_source": utm.get("utm_source"),
+                    "utm_medium": utm.get("utm_medium"),
+                    "utm_campaign": utm.get("utm_campaign"),
+                    "utm_term": utm.get("utm_term"),
+                    "utm_content": utm.get("utm_content"),
+                },
+            ).rowcount
+        return bool(inserted)
+
+    def open_named(self, visit_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT CAST(id AS TEXT) AS id, artifact_id, user_id, reader_binding "
+                        "FROM artifact_visits "
+                        "WHERE id = CAST(:id AS UUID) AND closed_at IS NULL "
+                        "AND user_id IS NOT NULL AND reader_binding IS NOT NULL"
+                    ),
+                    {"id": visit_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def close_idle(self, *, close_minutes: int, min_active_seconds: int, batch: int = 500) -> int:
         with self._engine.begin() as conn:
             return conn.execute(
@@ -160,6 +223,7 @@ class ArtifactVisitsPgRepository:
                     )
                     UPDATE artifact_visits v
                        SET closed_at = now(),
+                           reader_binding = NULL,
                            webhook_pending = v.interacted AND v.active_seconds >= CAST(:min_active AS INTEGER)
                       FROM due
                      WHERE v.id = due.id

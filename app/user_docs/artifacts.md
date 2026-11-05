@@ -1442,10 +1442,10 @@ dialog offers the two only on artifacts you can manage. If someone removes
 your Editor role, that watch keeps telling you about new versions and comments
 and stops telling you about reads and expiry.
 
-### Time and scroll on a public link
+### Time and scroll
 
-With **Access analytics** on, Agnes also measures people who open the public
-link with no sign-in on the reader host. For each load of the document you see
+With **Access analytics** on, Agnes also measures how people open the artifact:
+readers of a public link anonymously, signed-in readers by name. For each load of the document you see
 when it started, its label, the Page, the **active time** and the **scroll
 depth**. Readers see the notice "Reads, time and scroll depth are recorded".
 
@@ -1464,10 +1464,16 @@ depth**. Readers see the notice "Reads, time and scroll depth are recorded".
   mail scanner, is hidden from the list unless you ask for it
   (`agnes artifact visits <id> --include-uninteracted`).
 - Subscribe a webhook to **engagement** to receive the label and numbers when a
-  visit ends. It carries no document content and no name.
+  visit ends. It carries no document content and no name, only whether the reader was signed in.
 - These numbers come from the reader's browser, so they are a signal, not proof.
-  To try your own artifact, use a private window: someone signed in on the reader
-  host is not measured.
+  To try your own artifact as an anonymous reader, use a private window with a
+  public link; your own opens while signed in are recorded under your name.
+- Everyone who opens the artifact is measured while Access analytics is on, not
+  only readers of a public link. A signed-in reader is recorded by name and shows
+  in the **Reader** column; a public-link reader shows as Anonymous. An admin's
+  view-as open is not recorded. Readers see "recorded under your name" in the
+  notice and the reader menu. A webhook delivery says only whether the reader was
+  signed in, never who.
 
 Visits are kept for a year by default, and a ZIP transfer does not carry them.
 
