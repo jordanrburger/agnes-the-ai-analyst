@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useId, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
-import { readableError, type EditorApi, type PageItem } from './api'
+import { isNetworkError, readableError, type EditorApi, type PageItem } from './api'
 import { ParentSelect, TOP_LEVEL } from './ParentSelect'
 import { positionItems, siblingsOf } from './pageTree'
 
@@ -61,12 +61,15 @@ export function MovePageDialog({
         position: Number(chosen),
       })
     } catch (error) {
-      const message = readableError(error, 'The page was not moved.')
+      const message = isNetworkError(error)
+        ? 'The move could not be confirmed. Check the refreshed page list before trying again.'
+        : readableError(error, 'The page was not moved.')
       const refreshed = await refresh()
+      if (!refreshed) setMoved(true)
       setProblem(
         refreshed
           ? message
-          : `${message} The page list could not be refreshed, so check it before trying again.`,
+          : `${message} The page list could not be refreshed. Refresh it before trying again.`,
       )
       return
     }
