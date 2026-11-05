@@ -1513,7 +1513,7 @@ agnes artifact knowledge <id> --max-chars 60000
 When readers open an artifact in a chat, an Editor can give them a head
 start: up to **five suggested questions** — short, concrete questions a
 reader would ask about this document. Readers see them as **one-click
-chips** in the artifact's conversation in the chat — opened with
+chips** right under the message box of the artifact's conversation — opened with
 **Ask {{ brand }}** or **Discuss in {{ brand }}** — while the conversation is
 still empty. Clicking a chip **fills the question into the message box** — nothing
 is sent until the reader presses Send, so they can edit it first. The chips
