@@ -8958,7 +8958,8 @@ def test_actual_runner_ready_confirms_protocol_and_prepares_only_fresh_idle_copi
         ws = FakeWS()
         attach = asyncio.create_task(manager.attach(session.id, ws))
         try:
-            assert await _wait_until(lambda: session.id in manager._live)
+            await asyncio.wait_for(attach, timeout=15)
+            assert _ws_seated(manager, session.id, ws)
             live = manager._live[session.id]
             assert manager._repo.get_session(session.id).relay_protocol_version is None
             if mode == "resumed":

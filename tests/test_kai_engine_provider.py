@@ -2349,19 +2349,35 @@ def test_boot_provider_allowlist_admits_kai_agent():
 
 
 def test_push_ticket_frame_skips_native_mints_for_own_credentials_provider(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
     import app.chat.manager as manager_mod
+    from app.chat.types import SessionState
 
     mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
     mgr._provider.provides_own_credentials = True
     tickets = MagicMock()
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: tickets)
-    live = SimpleNamespace(chat_id="c-1", handle=MagicMock(), _stdin_lock=asyncio.Lock())
-    asyncio.run(mgr._push_ticket_frame(live))
+
+    async def run():
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        live = manager_mod.LiveSession(
+            chat_id=session.id,
+            user_email=session.user_email,
+            state=SessionState.ACTIVE,
+            handle=MagicMock(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+        )
+        await mgr._push_ticket_frame(live)
+        return live
+
+    live = asyncio.run(run())
     # No native scope minted, nothing written to the handle — but the session
     # is still marked current-protocol (the resume path gates on it).
     tickets.mint.assert_not_called()
     live.handle.stdin.write.assert_not_called()
-    assert "c-1" in mgr._known_protocol_sessions
+    assert mgr._known_protocol_sessions == {live.chat_id}
 
 
 # ---------------------------------------------------------------------------

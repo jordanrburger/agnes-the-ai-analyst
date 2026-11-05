@@ -25,6 +25,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -135,6 +136,10 @@ def runs_repo(monkeypatch):
     repo = FakeRunsRepo()
     monkeypatch.setattr(repositories, "use_pg", lambda: True)
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
+    monkeypatch.setattr(
+        "src.routed_usage.llm_calls_repo",
+        lambda: SimpleNamespace(routed_turn_calls=lambda session_id, turn_id: []),
+    )
     monkeypatch.setattr(
         repositories,
         "agents_repo",
