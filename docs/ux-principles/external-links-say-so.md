@@ -17,5 +17,6 @@
 
 **Known gaps:**
 
-- 29 files with 45 uses of the design system's `Link` are `debt`: each becomes `<AppLink external>` (the design-system `Link` also styles the text, so each is checked by eye).
+- 32 files with 48 findings are `debt`: 45 uses of the design system's `Link` (each becomes `<AppLink external>`, checked by eye because the design-system `Link` also styles the text) and three new tabs set through an object (`target: '_blank'`): the Artifacts title link, a marketplace quarantine action and the issue Markdown links.
 - A new tab opened from script (`window.open`) is review only.
+- An `aria-label` on an external `AppLink` gets " (opens in a new tab)" appended unless it already says "new tab".

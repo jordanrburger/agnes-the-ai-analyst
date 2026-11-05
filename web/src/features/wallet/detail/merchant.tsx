@@ -69,7 +69,6 @@ export function Origin({ origin }: { origin: string }) {
   return (
     <AppLink className="tw:break-all" href={href} external>
       {origin}
-      <span className="tw:sr-only"> (opens in a new tab)</span>
     </AppLink>
   )
 }

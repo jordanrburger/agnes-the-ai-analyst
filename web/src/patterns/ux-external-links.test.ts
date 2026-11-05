@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'external-links-say-so'
-const DEBT_CEILING = 45
+const DEBT_CEILING = 48
 
 interface Exemption {
   kind: string
@@ -66,6 +66,16 @@ export function handMadeNewTabs(source: string): Finding[] {
       )
         found.push({ what: `<${tag} target="_blank">`, line })
     }
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText(sf) === 'target' &&
+      ts.isStringLiteral(node.initializer) &&
+      node.initializer.text === '_blank'
+    )
+      found.push({
+        what: "an object with target: '_blank'",
+        line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
+      })
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -102,10 +112,12 @@ describe('external-links-say-so: detector', () => {
 const A = () => <>
   <a href={u} target="_blank">x</a>
   <Link href={u}>y</Link>
+  <AppLink href={u} {...{ target: '_blank' }}>z</AppLink>
 </>`
     expect(handMadeNewTabs(source)).toEqual([
       { what: '<a target="_blank">', line: 3 },
       { what: '<Link> from @keboola/design', line: 4 },
+      { what: "an object with target: '_blank'", line: 5 },
     ])
   })
 

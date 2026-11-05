@@ -46,14 +46,23 @@ export function AppLink({
     e.preventDefault()
     router.history.push(href)
   }
-  if (external)
+  if (external) {
+    const label = rest['aria-label']
     return (
-      <a {...rest} href={href} target="_blank" rel="noopener noreferrer" onClick={onClick}>
+      <a
+        {...rest}
+        aria-label={label && !/new tab/i.test(label) ? `${label} (opens in a new tab)` : label}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onClick}
+      >
         {children}
         {externalMark && <ExternalLink aria-hidden size={12} className="app-link__external" />}
         <span className="tw:sr-only"> (opens in a new tab)</span>
       </a>
     )
+  }
   return (
     <a href={href} onClick={onClick} {...rest}>
       {children}

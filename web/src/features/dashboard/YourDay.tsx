@@ -126,7 +126,7 @@ function ActionButton({ action, name }: { action: DayAction; name: string }) {
         <AppLink
           href={action.href}
           aria-label={`${action.label}: ${name}`}
-          {...(isExternal(action.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+          external={isExternal(action.href)}
         >
           {action.label}
         </AppLink>

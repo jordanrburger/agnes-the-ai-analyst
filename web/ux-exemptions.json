@@ -1367,6 +1367,11 @@
       "count": 1,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
+    "features/artifacts-filters/columns.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
+    },
     "features/chat/ApprovalPreviewBody.tsx": {
       "kind": "debt",
       "count": 2,
@@ -1452,6 +1457,11 @@
       "count": 2,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
+    "features/issues/attachmentPlaceholders.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
+    },
     "features/issues/IssueDetailSheet.tsx": {
       "kind": "debt",
       "count": 3,
@@ -1463,6 +1473,11 @@
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
     "features/login/PasswordLoginPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
+    },
+    "features/marketplace-detail/quarantine.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
