@@ -744,11 +744,7 @@ export function AddTileDialog({
   const metricsSpan = Math.max(Math.min(pinnable.length, GALLERY_COLUMNS), 1)
   const metricsGroup =
     metrics.length > 0 ? (
-      <section
-        className="metric-gallery__group"
-        aria-label={METRICS_GROUP}
-        data-span={metricsSpan}
-      >
+      <section className="metric-gallery__group" aria-label={METRICS_GROUP} data-span={metricsSpan}>
         <h3 className="metric-gallery__heading">{METRICS_GROUP}</h3>
         {pinnable.length > 0 && (
           <div
