@@ -140,7 +140,7 @@ def connection_statuses(
     ``updated_at``, ``expires_at``.
     """
     from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.markdown_render import render_safe
+    from app.documentation import render_curated
     from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo, per_user_secrets_repo
 
     granted_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
@@ -194,7 +194,7 @@ def connection_statuses(
                 "id": src["id"],
                 "name": src["name"],
                 "transport": src.get("transport"),
-                "hint_html": render_safe(src.get("connect_hint")),
+                "hint_html": render_curated(src.get("connect_hint")),
                 "connect_hint": src.get("connect_hint") or "",
                 "auth_kind": "oauth" if is_oauth else "secret",
                 "has_secret": has_secret,

@@ -1,0 +1,2 @@
+### Changed
+- **The issue-report pages of the user guide link the pages they name.** Issue triage, Issue reports, My reports and its Shared with me and Assigned to my teams tabs, the Inbox and the Support settings in Instance settings are now links in [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting), [Reporting a problem](/documentation/reporting-a-problem), Inbox and Getting started. A link to a page or tab that is off on your instance shows as plain text, so none leads to a missing page.

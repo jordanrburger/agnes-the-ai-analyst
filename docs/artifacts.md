@@ -2001,9 +2001,9 @@ has one notifications section, and what it is depends on who you are there:
   asks *Send to: a URL · my agent*. A URL is an owner webhook (this section);
   *my agent* is your own watch on the artifact through one of your agent
   channels (see [Watches](#watches)), so it gets the same digest, agent run
-  and answer delivery as any watch (version and comment events; reads go
-  to URL webhooks only). A muted line points to the artifacts list for
-  watching others.
+  and answer delivery as any watch. With `artifact_watch_manager_events` on,
+  that watch may also carry reads and expiry reminders (see *What a watch
+  carries*). A muted line points to the artifacts list for watching others.
 - **Anyone else who can read it — *Watch this artifact*.** See
   [Watches](#watches); a reader can also watch straight from the artifacts
   list.
@@ -2123,11 +2123,21 @@ who can read an artifact — something a colleague shared with you, or an
 artifact open to the whole company — can follow its changes and decide what
 happens. The owner never sees who watches or how.
 
-**What a watch carries.** *New version* and *New comment* — nothing else
-(`read` is for the owner's URL webhooks only; asking for it is `400
-invalid_content`). A comment change reaches a watcher only for a comment they
-may see: always while comments are visible to everyone; otherwise only
-Editors and the comment's own author are told.
+**What a watch carries.** *New version* and *New comment* for anyone who can
+read the artifact. *Read* and *Expiry* only for those who can manage it (its
+owner, its Editors and admins), and only while the rollout switch `artifact_watch_manager_events` is on: who read
+an artifact and when it expires is not a reader's business, so a reader asking
+for either gets `400 invalid_content`, and both are checked again before every
+delivery. A watcher whose Editor role is removed keeps versions and comments
+and silently stops getting reads and expiry. A read arrives in the channel's
+digest like any change. An expiry reminder reaches a URL channel as its own
+signed POST with the owner webhook's body (`kinds: ["expiry.<phase>"]`,
+`expires_at`, `expiry_revision`) and runs an agent channel's agent once with
+the reminder. Agent channels take both kinds, so a read digest runs the agent
+once per window; an Editor's watch follows the Editor's own subscription, not
+the artifact's *remind Editors* setting. A comment change reaches a watcher only for a comment they may see:
+always while comments are visible to everyone; otherwise only Editors and the
+comment's own author are told.
 
 **Watch from the list.** On `/artifacts` every row, your own included, has a
 **Watch** eye, and several selected rows can be watched at once. The
@@ -2177,7 +2187,8 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `active: true` does. An agent channel refuses one (`422
     invalid_auth_header`). The channels page lists the header name only.
 - A **watch** routes one artifact into one channel for a subset of the change
-  kinds (`version`, `comment`; default `version`). One watch per
+  kinds (`version`, `comment`, and for the owner and Editors `read` and
+  `expiry`; default `version`). One watch per
   (artifact, channel).
 
 **Digest — the *Send* setting.** Changes for one channel are coalesced for
@@ -5648,7 +5659,7 @@ agnes artifact webhook remove <id> <webhook_id>
 agnes artifact channel add "Policy watcher" --agent my-assistant --instruction-file brief.md [--deliver-to telegram] [--digest-minutes 60]
 agnes artifact channel add hook --url https://example.com/hook      # prints the signing secret once
 agnes artifact channel list | update <name> [--inactive|--active] | test <name> | remove <name>
-agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment]
+agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
 agnes artifact watch remove <id|link> <watch_id>
 

@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_drafter_access",
+        purpose="rollout",
+        issue=6583,
+        introduced="2026-11-05",
+        config_keys=("features", "semantic_drafter_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "GET /api/admin/semantic-coverage marks each uncovered table the semantic-drafter identity cannot "
+            "read with drafter_access (the reason, and the smallest Data Package holding it), and "
+            "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
+            "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
+            "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,
@@ -3385,6 +3405,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_watch_manager_events",
+        purpose="rollout",
+        issue=6602,
+        introduced="2026-11-05",
+        config_keys=("features", "artifact_watch_manager_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read and Expiry events on a saved watch channel: whoever can manage the artifact (owner, Editors, admins) "
+            "can subscribe "
+            "a watch to `read` and `expiry` as well as `version` and `comment`, so one channel replaces a "
+            "per-artifact owner webhook. Both are checked again at delivery: a watcher who no longer manages "
+            "the artifact silently stops getting them. A URL channel gets an expiry reminder with the owner "
+            "webhook's body and an agent channel runs its agent once with the reminder; reads arrive in the digest. "
+            "Off: a watch takes `version` and `comment` only (`400 invalid_content` otherwise) and no read or "
+            "expiry reaches a watch. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -4114,6 +4157,24 @@ SWITCHES: tuple[Switch, ...] = (
             "artifacts as claims, including which artifact uses which table or metric and which metric is computed "
             "from which table. Needs `graph_source_anchors` on too. Off: the sweep does nothing and what it wrote "
             "stays, read under `graph_source_anchors`."
+        ),
+    ),
+    Switch(
+        name="chat_user_message_echo",
+        purpose="rollout",
+        issue=6485,
+        introduced="2026-11-04",
+        config_keys=("features", "chat_user_message_echo"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Show a question typed in one browser tab of a web chat to every other tab attached to the same "
+            "conversation, beside the answer it gets. Off: only the tab that sent the question shows it until "
+            "the conversation is reloaded, as before. Read on every message."
         ),
     ),
 )

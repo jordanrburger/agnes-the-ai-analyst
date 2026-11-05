@@ -111,13 +111,14 @@ from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.chat.workflow_designer import check_session as check_designer_session
-from app.chat.workflow_designer import resolve_session as resolve_designer_session
 from app.chat.workflow_designer import is_designer_session
+from app.chat.workflow_designer import resolve_session as resolve_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
+from app.switches import switch_value
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -4356,7 +4357,6 @@ class ChatManager:
 
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
-
         from src.workflows.agent_claims import claim_from_session
 
         step_claim = claim_from_session(session)
@@ -6431,7 +6431,6 @@ class ChatManager:
         agent_id = getattr(session, "agent_id", None)
         if agent_id:
             from app import agent_execution_policy as _exec_policy
-
             from src.workflows.agent_claims import claim_from_session
 
             step_claim = claim_from_session(session)
@@ -7852,6 +7851,29 @@ class ChatManager:
             # card raised on an EARLIER frame — the same lapse detach_sink
             # covers, arriving through the other door.
             await self._renotify_unattended_approvals(live)
+
+    async def announce_user_message(
+        self,
+        chat_id: str,
+        *,
+        text: str,
+        sender_email: str | None,
+        message_id: str,
+        client_msg_id: str | None,
+    ) -> None:
+        """Show a persisted user message to every socket attached to the session,
+        so a second tab sees the question beside the answer it is about to get.
+        The tab that sent it already echoes it and matches this frame by
+        ``client_msg_id`` / ``message_id``."""
+        if not switch_value("chat_user_message_echo"):
+            return
+        live = self._live.get(chat_id)
+        if live is None or getattr(live, "channel_seat", False):
+            return
+        frame: dict = {"type": "user_msg", "content": text, "sender_email": sender_email, "message_id": message_id}
+        if client_msg_id:
+            frame["client_msg_id"] = client_msg_id
+        await self._broadcast(live, frame)
 
     @staticmethod
     async def _safe_close(sink) -> None:
