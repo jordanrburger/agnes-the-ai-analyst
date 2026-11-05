@@ -823,6 +823,8 @@ def _step_grok_bot_skills(*, report: list[dict]) -> None:
     if result.failed:
         detail += f"; could not remove {', '.join(result.failed)}"
     status = "error" if result.failed else "updated" if result.written or result.removed else "ok"
+    if status == "ok" and not any(clone_dir().glob("plugins/*/skills/*/SKILL.md")):
+        detail = "no skills: turn a plugin on for your agents in the Library"
     report.append({"stage": "grok-bot-skills", "status": status, "detail": detail})
 
 

@@ -182,3 +182,20 @@ def test_a_named_profile_says_why_nothing_was_written(box, monkeypatch):
         {"stage": "grok-bot-skills", "status": "skipped", "detail": "profile other is not the default profile"}
     ]
     assert not (box / "agent-data" / "workflows").exists()
+
+
+def test_a_person_with_no_plugin_turned_on_is_told_where_to_turn_one_on(box):
+    import shutil
+
+    shutil.rmtree(box / ".agnes" / "marketplace" / "plugins")
+    (box / "agent-data").mkdir()
+    store_server_features({GROK_BOT_SKILLS})
+    report: list[dict] = []
+    _step_grok_bot_skills(report=report)
+    assert report == [
+        {
+            "stage": "grok-bot-skills",
+            "status": "ok",
+            "detail": "no skills: turn a plugin on for your agents in the Library",
+        }
+    ]
