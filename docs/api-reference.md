@@ -2998,8 +2998,9 @@ collection other SharePoint connections also route into, a file is pruned only
 when every one of them excludes it; a collection where another connection has
 no exclude paths can match nothing and is counted as
 `shared_collections_skipped`. An excluded file holding claims is left in place
-when a byte-identical copy in its collection is not excluded, because that
-copy's evidence sits on it and nothing would re-extract the copy; a dry run and
+when a byte-identical copy in its collection that is indexed or already
+extracted is not excluded, because that copy's evidence sits on it and nothing
+would re-extract the copy; a dry run and
 the `done` call count these as `files_kept_for_copy` and
 `claims_kept_for_copy`. `404` while the switch is off;
 `409 facts_exclude_paths_empty` when the connection has no exclude paths;
