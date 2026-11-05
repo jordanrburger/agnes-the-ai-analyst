@@ -62,7 +62,7 @@ def test_copilot_policy_revalidates_scope_and_instructions_without_changing_surf
         "model": "claude-haiku-5-5",
         "reasoning_effort": "low",
     }
-    assert calls[-1] == {"purpose": "work", "pinned_model": "claude-haiku-5-5"}
+    assert calls[-1] == {"purpose": "work", "pinned_model": "claude-haiku-5-5", "config": None}
     repo.get_scope = lambda *args: (_ for _ in ()).throw(RuntimeError("scope unavailable"))
     with pytest.raises(RuntimeError, match="scope unavailable"):
         manager.copilot_runner_policy("agent")

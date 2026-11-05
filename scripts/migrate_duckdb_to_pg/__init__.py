@@ -303,6 +303,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_open_questions": ["question_key"],
     "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
+    "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
     "sp_drive_folders": ["connection_id", "drive_id", "item_id"],

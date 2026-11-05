@@ -570,6 +570,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     row = ticket_repo().resolve(token)
     if row is None:
         raise HTTPException(status_code=401, detail="invalid_or_expired_ticket")
+    row.pop("_broker_native_session", None)
     from app.chat import channel_turns
 
     refusal = channel_turns.gate_broker_ticket(row)
@@ -597,6 +598,8 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         if request.headers.get("x-agnes-gateway-turn") != actor.turn_id:
             raise HTTPException(status_code=403, detail={"code": "copilot_gateway_turn_mismatch"})
         authorize_gateway(row, expected_turn_id=actor.turn_id)
+    elif row.get("scope") in ("main", "llm") and getattr(current_session, "relay_protocol_version", None) is None:
+        row["_broker_native_session"] = current_session
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
         note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
@@ -2011,7 +2014,10 @@ async def _anthropic_forward(
     from app.chat.copilot_background_runs import worker_binding
 
     background_worker = await asyncio.to_thread(worker_binding, row.get("session_id"))
-    model_session = await asyncio.to_thread(chat_session_repo().get_session, row.get("session_id"))
+    if gateway_actor is None and "_broker_native_session" in row:
+        model_session = row["_broker_native_session"]
+    else:
+        model_session = await asyncio.to_thread(chat_session_repo().get_session, row.get("session_id"))
     model_reference = getattr(model_session, "sandbox_id", None)
     if gateway_actor is None and (
         getattr(model_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION
@@ -2050,7 +2056,7 @@ async def _anthropic_forward(
     # Found by Devin Review on this PR.
     llm_scope_session = None
     if row.get("scope") == "llm":
-        llm_scope_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+        llm_scope_session = model_session
         if llm_scope_session is None:
             raise HTTPException(status_code=401, detail="ticket_session_gone")
     try:

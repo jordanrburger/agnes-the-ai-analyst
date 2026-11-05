@@ -394,15 +394,37 @@ def test_web_admission_persists_and_stops_before_the_provider_is_ready(
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: users_repo().get_by_id("owner"))
     chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
     if startup_stage == "workspace_resume":
-        from app.chat.types import RELAY_PROTOCOL_VERSION
+        from datetime import UTC, datetime
+
+        from app.chat.copilot_routing import current_ready
+        from app.chat.manager import LiveSession
+        from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, SessionState
 
         handle = FakeHandle()
         handle.sandbox_id = "existing-paused-workspace"
         provider.paused[handle.sandbox_id] = handle
         repo.set_sandbox_ref(chat.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
-        assert repo.confirm_runner_protocol(
-            chat.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid, version=RELAY_PROTOCOL_VERSION
-        )
+
+        async def confirm_paused_runner():
+            generation = await manager._durable.prepare(chat.id)
+            live = LiveSession(
+                chat_id=chat.id,
+                user_email=chat.user_email,
+                state=SessionState.PAUSED,
+                handle=handle,
+                started_at=datetime.now(UTC),
+                last_activity=datetime.now(UTC),
+                owner_generation=generation,
+            )
+            assert await manager._confirm_runner_ready(
+                live,
+                handle,
+                live.runner_generation,
+                {"relay_protocol_version": COPILOT_ROUTING_PROTOCOL_VERSION, "harness": "copilot"},
+            )
+
+        asyncio.run(confirm_paused_runner())
+        assert current_ready(repo.get_session(chat.id))
     client = TestClient(shared_app)
     ticket = _issue_ticket(chat.id, "owner@example.com")
     proof_complete = False

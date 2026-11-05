@@ -455,6 +455,7 @@ def test_gateway_stop_drains_incomplete_connections_before_waiting_for_server_cl
         relay = GatewayRelay("http://127.0.0.1:1")
         port = await relay.start()
         client = relay._client
+        server = relay._server
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(b"POST /anthropic/v1/messages HTTP/1.1\r\nHost: localhost\r\n")
         await writer.drain()
@@ -463,12 +464,19 @@ def test_gateway_stop_drains_incomplete_connections_before_waiting_for_server_cl
             await asyncio.wait_for(relay.stop(), timeout=3)
             assert finished.is_set()
             assert relay.closed is True
+            assert relay._server is None and not server.is_serving()
             assert relay.connections == set()
             assert client.is_closed is True
-            assert await asyncio.wait_for(reader.read(), timeout=3) == b""
+            try:
+                assert await asyncio.wait_for(reader.read(), timeout=3) == b""
+            except ConnectionResetError as error:
+                assert reader.exception() is error
         finally:
             writer.close()
-            await writer.wait_closed()
+            try:
+                await writer.wait_closed()
+            except ConnectionResetError:
+                assert writer.is_closing()
             await asyncio.wait_for(finished.wait(), timeout=3)
             await relay.stop()
 

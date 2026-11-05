@@ -855,7 +855,7 @@ def test_settings_page_data_names_the_personal_agent_page() -> None:
     assert page_data.settings_page_data(None, PLAIN_USER)["personal_agent_href"] == "/me/personal-agent"
 
 
-def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
+def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane(shared_app) -> None:
     from starlette.requests import Request
 
     chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", guard="chat")
@@ -863,7 +863,14 @@ def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
     def request(query: bytes) -> Request:
         from types import SimpleNamespace
 
-        scope = {"type": "http", "method": "GET", "path": "/chat", "query_string": query, "headers": []}
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/chat",
+            "query_string": query,
+            "headers": [],
+            "app": shared_app,
+        }
         return Request({**scope, "route": SimpleNamespace(path="/chat")})
 
     embedded = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1&embedded=1"))

@@ -767,6 +767,8 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
         before = {
             table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
         }
+        for row in before.get("copilot_background_runs", []):
+            row["parent_executor_kind"] = "native"
 
     ensure_pg_at_head()
     ensure_pg_at_head()
