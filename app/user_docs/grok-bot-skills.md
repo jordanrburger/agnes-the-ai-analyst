@@ -56,7 +56,9 @@ agnes update
 - Only the Bot's own computer is filled. A folder on your laptop is not read by
   a Bot, even when it runs commands there.
 - Session sync is not part of this setup: {{ brand }} does not upload a Grok Bot's conversations.
-- Only the default CLI profile is synced; a named profile leaves the Bot's skill folder alone.
+- Only the default CLI profile is synced; a named profile leaves the Bot's skill folder alone and
+  `agnes update` reports a `grok-bot-skills` row marked skipped. A computer already set up for another
+  server needs that setup removed first.
 - The update loop runs while the Bot's computer runs. If it stops, paste the Home prompt again.
 - The Bot has to reach {{ brand }} from its computer. On a private instance, ask
   your administrator how a Grok Bot reaches it.

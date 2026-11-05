@@ -131,7 +131,7 @@ class TestLlmsTxtGrokBotVariant:
         assert "/cli/install.sh | bash" in body
         assert "agnes init --server-url" in body and "--setup-code <CODE>" in body
         assert "agnes onboard --server-url" not in body
-        assert "sleep 300" in body and "update --quiet" in body and "grok-bot-update.pid" in body
+        assert "sleep 300" in body and "--profile default update --quiet" in body and "grok-bot-update.pid" in body
         assert "crontab" not in body
         assert "~/agent-data/workflows" in body
         assert not _JWT_LOOKING.search(body)

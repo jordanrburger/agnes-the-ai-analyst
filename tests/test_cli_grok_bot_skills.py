@@ -160,3 +160,15 @@ def test_the_update_step_needs_the_bot_folder_and_the_server_switch(box):
     _step_grok_bot_skills(report=report)
     assert report[0]["stage"] == "grok-bot-skills" and report[0]["status"] == "updated"
     assert (box / "agent-data" / "workflows" / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"
+
+
+def test_a_named_profile_says_why_nothing_was_written(box, monkeypatch):
+    (box / "agent-data").mkdir()
+    monkeypatch.setenv("AGNES_PROFILE", "other")
+    store_server_features({GROK_BOT_SKILLS})
+    report: list[dict] = []
+    _step_grok_bot_skills(report=report)
+    assert report == [
+        {"stage": "grok-bot-skills", "status": "skipped", "detail": "profile other is not the default profile"}
+    ]
+    assert not (box / "agent-data" / "workflows").exists()
