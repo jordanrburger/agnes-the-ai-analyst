@@ -401,9 +401,7 @@ def ensure_collections(driver: Driver, fixture: Fixture, group_ids: Mapping[str,
     return out
 
 
-def scope_eval_agent(
-    driver: Driver, lock: Lock, collections: Mapping[str, str], group_ids: Mapping[str, str]
-) -> None:
+def scope_eval_agent(driver: Driver, lock: Lock, collections: Mapping[str, str], group_ids: Mapping[str, str]) -> None:
     from scripts.eval.checks import ensure_askers_group
     from scripts.eval.kinds import BENCH_OWNER, require_eval_agent, scope_body, session_token
 
@@ -990,8 +988,6 @@ def build_company(
         f"ontology_input={len(train)} training documents provider={request.provider} key={key} "
         f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f}"
     )
-    if total > request.max_usd and not scripted:
-        raise BuildRefused(f"the estimate ${total:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
     if request.plan_only:
         return {
             "plan_only": True,
@@ -1000,9 +996,12 @@ def build_company(
             "ontology_prompt_chars": len(system) + len(user),
             "ontology_shapes": len(fixture.question_shapes),
             "estimate_usd": total,
+            "over_cap": total > request.max_usd and not scripted,
             "ontology_estimate_usd": ontology_cost,
             "per_document_estimate_usd": per_document,
         }
+    if total > request.max_usd and not scripted:
+        raise BuildRefused(f"the estimate ${total:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
     driver, _ = connect(request.base_url, request.instance_dir)
     estimates = {"ontology": 0.0, "extract": 0.0} if scripted else {"ontology": ontology_cost, "extract": per_document}
     budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
@@ -1095,4 +1094,3 @@ def write_score(out: Path, score: Mapping[str, Any]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "extraction_score.json").write_text(json.dumps(score, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (out / "extraction_score.md").write_text(score_markdown(score), encoding="utf-8")
-

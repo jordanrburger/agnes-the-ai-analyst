@@ -18,7 +18,7 @@ from scripts.eval.lock import Lock, write_lock
 from scripts.eval.wide_company.cases import TIERS, select_cases
 from scripts.eval.wide_company.documents import Rendered, entity_terms, render_documents, value_forms
 from scripts.eval.wide_company.shapes import LIST_CAP, SHAPES
-from scripts.eval.wide_company.world import SEED, World, build_world, write_truth
+from scripts.eval.wide_company.world import SEED, Fact, World, build_world, write_truth
 
 GENERATED = "generated"
 DOCUMENTS_DIR = f"{GENERATED}/documents"
@@ -45,6 +45,25 @@ def _write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
     path.write_text(lines, encoding="utf-8")
 
 
+def fact_fields(world: World, fact: Fact) -> dict[str, Any]:
+    return {
+        "id": fact.id,
+        "relation": fact.relation,
+        "subject": fact.subject,
+        "subject_name": world.name(fact.subject),
+        "object": fact.object or f"value:{slugify(str(fact.value))}",
+        "audience": fact.audience,
+        "period": fact.period,
+        "valid_from": fact.valid_from,
+        "qualifier": fact.qualifier,
+        "value": fact.value,
+        "value_forms": [] if fact.object else value_forms(fact),
+        "subject_aliases": entity_terms(world, fact.subject),
+        "object_aliases": entity_terms(world, fact.object) if fact.object else [],
+        "qualifier_aliases": entity_terms(world, fact.qualifier) if fact.qualifier else [],
+    }
+
+
 def _fact_rows(world: World, documents: Sequence[Rendered]) -> list[dict[str, Any]]:
     stated: dict[str, dict[str, str]] = defaultdict(dict)
     for document in documents:
@@ -56,27 +75,7 @@ def _fact_rows(world: World, documents: Sequence[Rendered]) -> list[dict[str, An
         if not docs:
             raise ValueError(f"fact {fact.id} is stated in no document")
         primary = docs[0]
-        rows.append(
-            {
-                "id": fact.id,
-                "relation": fact.relation,
-                "subject": fact.subject,
-                "subject_name": world.name(fact.subject),
-                "object": fact.object or f"value:{slugify(str(fact.value))}",
-                "object_name": stated[fact.id][primary],
-                "doc": primary,
-                "docs": docs,
-                "audience": fact.audience,
-                "period": fact.period,
-                "valid_from": fact.valid_from,
-                "qualifier": fact.qualifier,
-                "value": fact.value,
-                "value_forms": [] if fact.object else value_forms(fact),
-                "subject_aliases": entity_terms(world, fact.subject),
-                "object_aliases": entity_terms(world, fact.object) if fact.object else [],
-                "qualifier_aliases": entity_terms(world, fact.qualifier) if fact.qualifier else [],
-            }
-        )
+        rows.append(fact_fields(world, fact) | {"object_name": stated[fact.id][primary], "doc": primary, "docs": docs})
     return rows
 
 
