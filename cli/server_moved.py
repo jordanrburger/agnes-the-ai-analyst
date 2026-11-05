@@ -77,6 +77,8 @@ def _parse_target(location: str, configured: str) -> tuple[bool, str]:
     ``location`` may be absolute, protocol-relative (``//host/path`` —
     absolute despite the leading slash), or relative.
     """
+    if is_edge_login(location):
+        return False, ""
     configured = (configured or "").rstrip("/")
     moved = False
     new_base = ""

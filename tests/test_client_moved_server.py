@@ -59,7 +59,7 @@ class TestMovedServerHook:
     )
     def test_access_gateway_login_redirect_is_not_reported_as_a_move(self, location, monkeypatch):
         from cli.client import _check_moved_server
-        from cli.server_moved import classify_redirect, edge_auth_message
+        from cli.server_moved import classify_redirect, edge_auth_message, redirect_target
 
         monkeypatch.setenv("AGNES_SERVER", "https://agnes.old.example")
         resp = _redirect_response(302, location, "https://agnes.old.example/api/v1/agents")
@@ -67,6 +67,7 @@ class TestMovedServerHook:
             _check_moved_server(resp)
         assert exc.value.user_message == edge_auth_message(302, "https://agnes.old.example")
         assert classify_redirect(location, "https://agnes.old.example")[0] == "edge_auth_required"
+        assert redirect_target(location, "https://agnes.old.example") == ""
 
     def test_success_response_is_untouched(self):
         from cli.client import _check_moved_server
