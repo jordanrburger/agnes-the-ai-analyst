@@ -1113,7 +1113,11 @@ export const ChatPage = ({
           : mode === 'designer'
             ? 'Describe the change you want…'
             : showLanding
-              ? landing.view.placeholder
+              ? discuss.subject
+                ? 'Ask about this artifact…'
+                : discuss.dataAppSubject
+                  ? 'Ask about this app…'
+                  : landing.view.placeholder
               : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
