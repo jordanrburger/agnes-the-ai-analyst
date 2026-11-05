@@ -443,6 +443,9 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.edges": AuditEvent(
         "graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."
     ),
+    "graph.aggregate": AuditEvent(
+        "graph.aggregate", "read", "An exact number was computed over the node graph, over what the caller can read."
+    ),
     "graph.ingest": AuditEvent("graph.ingest", "mutation", "A node-graph producer batch was ingested."),
     "facts.correction.delete": AuditEvent(
         "facts.correction.delete", "mutation", "A fact-graph correction was deleted."

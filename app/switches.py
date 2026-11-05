@@ -4360,6 +4360,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_exact_answers",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "exact_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Exact counts, sums, averages, medians, minimums and maximums over the graph, computed only over what the "
+            "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
+            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
+            "because that mode's timing hasn't been measured."
+        ),
+    ),
+    Switch(
         name="graph_record_route",
         purpose="rollout",
         issue=6500,

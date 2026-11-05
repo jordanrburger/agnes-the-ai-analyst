@@ -1901,6 +1901,24 @@ FIELDS: dict[str, _Field] = {
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.exact_answers": {
+        "label": "Exact answers from the graph",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
+        "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
+        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "control": "toggle",
+    },
+    "graph.aggregate_max_concurrent": {
+        "label": "Exact answers running at once",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "How many exact-answer reads one server process runs at once. Past this, a caller is told it's busy "
+        "straight away, with no queue. Each read holds one database connection for up to 20 seconds.",
+    },
     "graph.record_skills_memory": {
         "label": "Add skills and organisational memory to the graph",
         "area": "knowledge",
