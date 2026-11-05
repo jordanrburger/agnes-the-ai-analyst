@@ -2040,6 +2040,17 @@ FIELDS: dict[str, _Field] = {
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.source_anchors_document_mode": {
+        "label": "Use artifacts and tables as graph evidence with per-document permissions",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets artifacts and tables be graph evidence while SharePoint permissions are read per document. Each "
+        "read still checks whether the person may open the source. Needs artifacts and tables as graph evidence "
+        "turned on too. Off, claims evidenced this way are hidden from everyone while permissions are read per "
+        "document.",
+        "control": "toggle",
+    },
     "graph.type_first_edges": {
         "label": "Read one relationship type from its own edges",
         "area": "knowledge",

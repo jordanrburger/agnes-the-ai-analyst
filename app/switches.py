@@ -4420,6 +4420,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_source_anchors_document_mode",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "source_anchors_document_mode"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `graph_source_anchors` work while `sharepoint_read_model` is `document`: claims evidenced by a "
+            "Source Record are read there too, each source asking its own access rule on every read, and a graph read "
+            "of one relationship type starts from that type's own edges so it fits the time limit. Needs "
+            "`graph_source_anchors` on too. Off: in document mode no such claim can be written and any already "
+            "written are hidden from everyone. Read on every graph read."
+        ),
+    ),
+    Switch(
         name="graph_type_first_edges",
         purpose="rollout",
         issue=6500,

@@ -98,9 +98,12 @@ admin mode on, an admin who cannot open the artifact gets "not found".
 
 ## When it stays off
 
-- **While SharePoint permissions are read per document.** Reads on these claims
-  take too long in that mode, so the setting has no effect there, and
-  [Server configuration](/admin/server-config) says so.
+- **While SharePoint permissions are read per document**, unless **Use artifacts and
+  tables as graph evidence with per-document permissions** is on too. Until then the
+  setting has no effect there, and [Server configuration](/admin/server-config) says
+  so. With both on, each read still asks the source's own rule. For people who can
+  open almost every document, a search for one record type and the relationship
+  counts on the Knowledge Map can be slow there.
 - **If you turn it off later.** Claims already written stay stored but are hidden
   from everyone, admins included, until it is on again.
 - **Turning off skills and memory** skips them in the sweep and hides what it wrote from

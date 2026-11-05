@@ -903,9 +903,13 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 
 **Off states.** While no anchor collection exists, graph reads are byte-for-byte what
 they were, plus one check for an anchor collection before the read. Once one exists,
-with the switch off or `sharepoint.read_model: document`, anchored Claims are hidden from
-everyone and none can be written. Document mode stays blocked until anchor-only `edges`
-reads fit the time limit there; that read arm is not built.
+with the switch off, or `sharepoint.read_model: document` with
+`graph_source_anchors_document_mode` off, anchored Claims are hidden from everyone and
+none can be written. With it on, document mode reads them through the same arm:
+`fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
+branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
+take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
 Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
