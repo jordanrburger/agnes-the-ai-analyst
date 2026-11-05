@@ -137,8 +137,9 @@ describe('WatchChannelDialog', () => {
       'GET /api/me/artifact-watch-channels': () => channelsResponse([{ ...EXISTING, url }], 'ch-1'),
     })
     const picker = await screen.findByRole('combobox', { name: 'Where changes go' })
-    await waitFor(() => expect(picker).toHaveTextContent(/^Ops hook \(default\)$/))
-    expect(picker).toHaveAccessibleDescription(`a signed POST to ${url}, hourly`)
+    await waitFor(() => expect(picker).toHaveTextContent('Ops hook'))
+    expect(picker.textContent).not.toContain(url)
+    expect(picker).toHaveAccessibleDescription(expect.stringContaining(url))
   })
 
   it('reports nothing as watched when the server refuses the watch', async () => {

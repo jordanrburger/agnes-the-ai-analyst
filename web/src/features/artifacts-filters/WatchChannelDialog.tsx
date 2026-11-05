@@ -207,7 +207,12 @@ function WatchForm({
             />
             {pickedChannel && (
               <FormGroup.Help id={ids.target}>
-                <span className="tw:wrap-anywhere">{describeChannel(pickedChannel)}</span>
+                <span className="tw:wrap-anywhere">
+                  {describeChannel(
+                    pickedChannel,
+                    Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])),
+                  )}
+                </span>
               </FormGroup.Help>
             )}
           </FormGroup>
