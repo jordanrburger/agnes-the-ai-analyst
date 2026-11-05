@@ -10921,3 +10921,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     flex-shrink: 1;
   }
 }
+
+.app-link__external {
+  display: inline-block;
+  margin-inline-start: 0.25em;
+  vertical-align: -0.0625em;
+  flex-shrink: 0;
+}

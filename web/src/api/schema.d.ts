@@ -56618,6 +56618,8 @@ export interface components {
             agents: boolean;
             /** Artifacts */
             artifacts: boolean;
+            /** Guided Add */
+            guided_add: boolean;
         };
         /** HomePin */
         HomePin: {

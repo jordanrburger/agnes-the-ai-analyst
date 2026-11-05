@@ -109,12 +109,7 @@ export function SharePanel({
         <>
           {openUrl && (
             <Button asChild variant="primary" size="small">
-              <AppLink
-                href={openUrl}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => onMarkRead(item)}
-              >
+              <AppLink href={openUrl} external onClick={() => onMarkRead(item)}>
                 Open
               </AppLink>
             </Button>

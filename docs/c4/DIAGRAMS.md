@@ -3511,6 +3511,7 @@ flowchart LR
   e_cliMcp -->|"Snapshot tools and local knowledge search [in-process]"| e_cliQuery
   e_cliMcp -->|"knowledge_search tool [HTTPS]"| e_apiKnowledgeApi
   e_cliMcp -->|"chat_upload_file tool [HTTPS]"| e_gwChatApi
+  e_cliMcp -->|"Finds the session it serves in the Windows process table, shared with the…"| e_cliConverge
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
