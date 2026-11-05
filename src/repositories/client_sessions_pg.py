@@ -51,6 +51,7 @@ _FILLABLE = (
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
+_IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -523,6 +524,16 @@ class ClientSessionsPgRepository:
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
+        known = conn.execute(
+            sa.text("select id, user_id, last_seen_at from client_identities where kind = :kind and value = :value"),
+            {"kind": identity.kind, "value": identity.value},
+        ).first()
+        if (
+            known is not None
+            and known.last_seen_at is not None
+            and known.last_seen_at >= _utc(seen_at) - _IDENTITY_SEEN_REFRESH
+        ):
+            return known.id, known.user_id
         row = conn.execute(
             sa.text(
                 "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "

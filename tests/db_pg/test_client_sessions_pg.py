@@ -630,6 +630,24 @@ def test_an_identity_is_stored_once_and_reports_its_assignment(repo, pg_engine_w
     assert first[0] == second[0] and first[1] is None
 
 
+def test_a_fresh_identity_is_not_locked_by_a_concurrent_transaction(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    identity = ClientIdentity("install", "i-hot")
+    with pg_engine_with_schema.begin() as conn:
+        first_id, _ = repo.upsert_identity_in(conn, identity, T0)
+    holder = pg_engine_with_schema.connect()
+    try:
+        holder.execute(sa.text("select id from client_identities where id = :i for update"), {"i": first_id})
+        with pg_engine_with_schema.begin() as conn:
+            conn.execute(sa.text("set local lock_timeout = '500ms'"))
+            second_id, _ = repo.upsert_identity_in(conn, identity, T0 + timedelta(minutes=1))
+    finally:
+        holder.rollback()
+        holder.close()
+    assert second_id == first_id
+
+
 def _partition_exists(engine, name):
     with engine.connect() as conn:
         return conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None

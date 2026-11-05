@@ -1,0 +1,2 @@
+### Fixed
+- **Telemetry ingest no longer queues behind one busy client identity.** Every batch took a row lock on its client identity and held it while the session was recounted, so a single install with thousands of sessions a day made the other ingest workers wait on it and cut the drain to a fraction of its rate (or answered `503 busy` on the receiver path). A batch now leaves an identity seen within the last five minutes untouched; the last-seen time shown on the admin identity lists can lag by up to that long.
