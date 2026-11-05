@@ -51,7 +51,7 @@ export function AppLink({
     return (
       <a
         {...rest}
-        aria-label={label && !/new tab/i.test(label) ? `${label} (opens in a new tab)` : label}
+        aria-label={label && !/\bnew tab\b/i.test(label) ? `${label} (opens in a new tab)` : label}
         href={href}
         target="_blank"
         rel="noopener noreferrer"
