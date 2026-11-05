@@ -1774,6 +1774,7 @@ def review_page(
         if comment_flow
         else ""
     )
+
     def key_hint(hint_id: str) -> str:
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 

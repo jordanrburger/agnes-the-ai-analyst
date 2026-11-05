@@ -254,6 +254,7 @@
       return navigator.clipboard.writeText(text);
     }
     return new Promise(function (resolve, reject) {
+      var previous = document.activeElement;
       var field = document.createElement("textarea");
       field.value = text;
       document.body.appendChild(field);
@@ -261,6 +262,7 @@
       var ok = false;
       try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
       document.body.removeChild(field);
+      if (previous && previous.focus) { previous.focus(); }
       if (ok) { resolve(); } else { reject(new Error("copy failed")); }
     });
   }
@@ -279,8 +281,13 @@
     if (!text) { return; }
     copyText(text).then(function () {
       if (!node) { return; }
+      var label = node.getAttribute("aria-label");
       node.classList.add("is-copied");
-      window.setTimeout(function () { node.classList.remove("is-copied"); }, 1500);
+      node.setAttribute("aria-label", "Passage copied");
+      window.setTimeout(function () {
+        node.classList.remove("is-copied");
+        node.setAttribute("aria-label", label);
+      }, 1500);
     }, function () {
       setError($("rv-composer-error"), "Could not copy. Select the text and copy it again.");
     });
@@ -408,13 +415,21 @@
 
   /* A selection the frame proposed. Every field is coerced to a bounded
      string; anything else is rejected outright rather than "cleaned". */
+  function copyTextFor(text, exact) {
+    if (typeof text !== "string" || !text) { return exact; }
+    var bare = text.replace(/\s+/g, "");
+    var quote = exact.replace(/\s+/g, "");
+    var fits = exact.length >= MAX_QUOTE ? bare.indexOf(quote) === 0 : bare === quote;
+    return fits ? text.slice(0, MAX_COPY) : exact;
+  }
+
   function readSelection(data) {
     if (!data || typeof data.exact !== "string") { return null; }
     var exact = data.exact.slice(0, MAX_QUOTE);
     if (!exact.replace(/\s+/g, "")) { return null; }
     return {
       exact: exact,
-      text: typeof data.text === "string" && data.text ? data.text.slice(0, MAX_COPY) : exact,
+      text: copyTextFor(data.text, exact),
       prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
       suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
       pending: data.pending === true
@@ -788,6 +803,7 @@
     button.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");
     box.addEventListener("keydown", function (event) {
       if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) { return; }
+      if (event.isComposing || !box.value.trim()) { return; }
       event.preventDefault();
       button.click();
     });
@@ -1309,6 +1325,7 @@
         if (FLOW && selection && $("rv-comment").value.trim()) {
           retarget = picked;
           show($("rv-retarget"), true);
+          $("rv-comment").focus();
           return;
         }
         openComposer(picked);
@@ -1367,10 +1384,11 @@
   if ($("rv-copy-quote")) {
     $("rv-copy-quote").addEventListener("click", function () {
       copyPassage(selection && selection.text);
+      if (!$("rv-composer").hidden) { $("rv-comment").focus(); }
     });
   }
   $("rv-retarget-go").addEventListener("click", function () {
-    if (!retarget) { return; }
+    if (!retarget || composerSend) { return; }
     fillComposer(retarget);
     $("rv-comment").focus();
   });

@@ -421,7 +421,7 @@ def test_copy_shortcut_copies_the_selected_passage():
     long_text = "word " * 1000
     result = _flow_desktop(
         f"""
-        frameSays({{ type: 'pub-select', exact: 'word word', text: {json.dumps(long_text)} }});
+        frameSays({{ type: 'pub-select', exact: {json.dumps(long_text)}, text: {json.dumps(long_text)} }});
         const evt = chord({{}});
         const ctrl = chord({{ metaKey: false, ctrlKey: true }});
         const shifted = chord({{ shiftKey: true }});
@@ -485,7 +485,7 @@ def test_copy_shortcut_does_nothing_once_the_selection_is_cleared():
 def test_copy_button_copies_the_passage_and_reports_a_failure():
     result = _flow_desktop(
         """
-        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage and more' });
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole  passage' });
         nodes['rv-copy-quote'].fire('click');
         await settle();
         const ok = { copied: copied.slice(), error: nodes['rv-composer-error'].hidden };
@@ -495,7 +495,7 @@ def test_copy_button_copies_the_passage_and_reports_a_failure():
         console.log(JSON.stringify({ ok, failedHidden: nodes['rv-composer-error'].hidden }));
         """
     )
-    assert result == {"ok": {"copied": ["whole passage and more"], "error": True}, "failedHidden": False}
+    assert result == {"ok": {"copied": ["whole  passage"], "error": True}, "failedHidden": False}
 
 
 def test_new_selection_keeps_the_passage_of_a_written_comment():
@@ -570,14 +570,14 @@ def test_review_page_ships_the_copy_button_only_with_the_flow_on():
 def test_copy_button_copies_the_shown_passage_after_the_selection_is_cleared():
     result = _flow_desktop(
         """
-        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage and more' });
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole  passage' });
         frameSays({ type: 'pub-select-clear' });
         nodes['rv-copy-quote'].fire('click');
         await settle();
         console.log(JSON.stringify({ copied }));
         """
     )
-    assert result == {"copied": ["whole passage and more"]}
+    assert result == {"copied": ["whole  passage"]}
 
 
 def test_copy_button_copies_the_shown_passage_not_the_offered_one():
@@ -763,3 +763,88 @@ def test_review_page_ships_the_send_hint_only_with_the_flow_on():
     off = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True)
     assert on.count("rv-keyhint") == 2
     assert "rv-keyhint" not in off
+
+
+def test_a_clipboard_text_that_is_not_the_quote_is_not_copied():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'something else entirely' });
+        chord({});
+        nodes['rv-copy-quote'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ copied }));
+        """
+    )
+    assert result == {"copied": ["whole passage", "whole passage"]}
+
+
+def test_a_long_quote_may_be_copied_as_its_longer_text_only_when_it_starts_with_it():
+    long_text = "word " * 1000
+    result = _flow_desktop(
+        f"""
+        frameSays({{ type: 'pub-select', exact: {json.dumps(long_text)}, text: {json.dumps(long_text + 'tail')} }});
+        chord({{}});
+        frameSays({{ type: 'pub-select', exact: {json.dumps(long_text)}, text: {json.dumps('x' + long_text)} }});
+        chord({{}});
+        await settle();
+        console.log(JSON.stringify({{ lengths: copied.map((c) => c.length) }}));
+        """
+    )
+    assert result == {"lengths": [5004, 2000]}
+
+
+def test_locking_the_passage_keeps_the_focus_in_the_comment_field():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        const before = nodes['rv-comment'].focused;
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        console.log(JSON.stringify({ refocused: nodes['rv-comment'].focused > before }));
+        """
+    )
+    assert result == {"refocused": True}
+
+
+def test_copy_button_returns_the_focus_to_the_comment_field():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        nodes['rv-composer'].hidden = false;
+        const before = nodes['rv-comment'].focused;
+        nodes['rv-copy-quote'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ refocused: nodes['rv-comment'].focused > before }));
+        """
+    )
+    assert result == {"refocused": True}
+
+
+def test_retarget_is_ignored_while_the_comment_is_being_sent():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        nodes['rv-post'].click();
+        nodes['rv-retarget-go'].fire('click');
+        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent }));
+        """
+    )
+    assert result == {"quote": "first passage"}
+
+
+def test_send_shortcut_ignores_an_empty_box_and_composition():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = '   ';
+        const empty = keyOn(nodes['rv-comment'], {});
+        nodes['rv-comment'].value = 'typing';
+        const composing = keyOn(nodes['rv-comment'], { isComposing: true });
+        await settle();
+        console.log(JSON.stringify({ empty: empty.defaultPrevented, composing: composing.defaultPrevented,
+          posts: posts.length }));
+        """
+    )
+    assert result == {"empty": False, "composing": False, "posts": 0}

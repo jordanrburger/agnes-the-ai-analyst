@@ -16,7 +16,7 @@
  * SERVER re-verifies that `selector.exact` occurs in the referenced version's
  * text before a thread is created (`ArtifactsService.create_comment`). A
  * malicious author script can at worst propose a wrong quote from its own
- * document; it cannot post a comment, read the reader session, or reach the
+ * document, which the parent checks against the copied text; it cannot post a comment, read the reader session, or reach the
  * parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is

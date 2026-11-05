@@ -1011,6 +1011,17 @@ def test_menu_counts_open_comments(client, published, monkeypatch):
     assert 'data-open-comments="2"' in _menu_tag(client, published)
 
 
+def test_a_failing_comment_read_still_serves_the_document(client, published, monkeypatch):
+    from app.api import artifacts_reader
+
+    _flow_switch(monkeypatch, True)
+    monkeypatch.setattr(artifacts_reader, "_visible_threads", lambda ctx: (_ for _ in ()).throw(RuntimeError("boom")))
+    share = published["artifact"]["share_id"]
+    response = client.get(f"/p/{share}")
+    assert response.status_code == 200
+    assert "data-open-comments" not in _menu_tag(client, published)
+
+
 def test_menu_count_respects_hidden_comments(client, published, monkeypatch):
     _flow_switch(monkeypatch, True)
     _passage(client, published, "someone else's")

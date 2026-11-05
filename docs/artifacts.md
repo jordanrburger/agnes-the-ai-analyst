@@ -2688,7 +2688,7 @@ never does.
 Cmd/Ctrl+C copies the selected passage while the cursor stays in the comment
 field and a copy button sits next to the quoted passage; selecting other text
 while a comment is half written keeps that comment on its passage and offers to
-move it; Cmd/Ctrl+Enter sends the comment or reply and Esc closes the composer;
+move it; Cmd/Ctrl+Enter sends the comment or reply and Esc closes an empty comment box (the passage lock is on a computer, not on a phone);
 and the reader menu shows the open-comment count (see the document menu).
 Off: all four behave as before.
 
@@ -3245,7 +3245,7 @@ Artifact comments the reader may see (`data-open-comments`, computed by
 `_open_comment_count` through `_visible_threads`, so a reader sees only their
 own while comments are hidden from other readers, and form answers are never
 counted) appears as a badge on the menu button (`99+` above 99) and turns the
-**Comment** row into **Comments (N)**, even for a reader who may not comment.
+**Comment** row into **Open comments (N)**, even for a reader who may not comment.
 It is on the document's Home only, never on a Page, and absent when the author
 hid `comment` or turned the menu off. The badge is a child of the button, so it
 carries `data-agnes-chrome` and is hidden while presenting.

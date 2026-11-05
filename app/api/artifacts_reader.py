@@ -3519,12 +3519,16 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
     )
 
 
-def _open_comment_count(ctx: ReaderContext) -> int:
-    return sum(
-        1
-        for thread in _visible_threads(ctx)
-        if thread.get("status") == "open" and thread.get("origin") != "form"
-    )
+def _open_comment_count(ctx: ReaderContext) -> int | None:
+    try:
+        return sum(
+            1
+            for thread in _visible_threads(ctx)
+            if thread.get("status") == "open" and thread.get("origin") != "form"
+        )
+    except Exception:
+        log.warning("open comment count failed for artifact %s", ctx.artifact_id, exc_info=True)
+        return None
 
 
 def _visible_threads(ctx: ReaderContext) -> list[dict]:

@@ -654,8 +654,9 @@ When the comment flow is on, **Cmd/Ctrl+C** copies the selected passage while
 your cursor stays in the comment field, and a copy button sits next to the
 quoted passage. Selecting other text while a comment is half written keeps that
 comment on its passage and offers to move it. **Cmd/Ctrl+Enter** sends the
-comment or reply, and **Esc** closes the box. The document menu button shows how
-many Open comments you can see, and its **Comment** entry reads **Comments (N)**.
+comment or reply, and **Esc** closes an empty comment box. The passage lock is
+on a computer, not on a phone. The document menu button shows how
+many Open comments you can see, and its **Comment** entry reads **Open comments (N)**.
 The count is on the document itself, not on its pages, and is left out when the
 author hid the **Comment** shortcut or turned the menu off.
 

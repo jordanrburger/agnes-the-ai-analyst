@@ -4299,7 +4299,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "On the review page, Cmd/Ctrl+C copies the selected passage while you keep writing a comment, "
-        "and selecting other text no longer replaces the passage of a comment you have started.",
+        "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
+        "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
+        "document shows the Open comments count.",
         "control": "toggle",
     },
     "features.artifact_watch_manager_events": {

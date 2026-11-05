@@ -9105,8 +9105,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_comment_flow", False),
             "hint": (
                 "Review page: copy the selected passage with Cmd/Ctrl+C while writing a comment, and keep a "
-                "half-written comment on its passage when other text is selected. OFF by default. "
-                "Takes effect on the next page load."
+                "half-written comment on its passage when other text is selected (computer only). "
+                "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
+                "shows the Open comments count. OFF by default. Takes effect on the next page load."
             ),
         },
         "artifact_watch_manager_events": {

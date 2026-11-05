@@ -702,7 +702,7 @@ html.agnes-presenting .pubspace-return { display: none; }
   }
   var showCommentCount = openComments > 0 && !isHidden("comment");
   if ((mayComment || showCommentCount) && !isHidden("comment")) {
-    var commentLink = el("a", "pubmenu-action", showCommentCount ? "Comments (" + openComments + ")" : "Comment");
+    var commentLink = el("a", "pubmenu-action", showCommentCount ? "Open comments (" + openComments + ")" : "Comment");
     commentLink.href = base + "/review";
     actions.appendChild(commentLink);
   }
