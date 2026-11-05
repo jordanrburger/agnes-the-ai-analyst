@@ -1366,6 +1366,7 @@ export function LiveEditor({
                         : undefined
             }
             onLink={() => setDialog('link')}
+            mediaLabel={readerOn && artifactId !== null && !assetsOffRef.current}
             onImage={() => setDialog('image')}
             onFormula={(kind) => {
               setFormula({ kind, target: null })
@@ -1603,6 +1604,7 @@ export function LiveEditor({
       )}
       {dialog === 'image' && editor && (
         <ImageDialog
+          media={readerOn && artifactId !== null && !assetsOffRef.current}
           onClose={() => setDialog(null)}
           onAdd={(file, alt) => {
             setDialog(null)

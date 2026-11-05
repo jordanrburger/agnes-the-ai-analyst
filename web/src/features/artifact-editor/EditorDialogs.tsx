@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
+import { MEDIA_ACCEPT_TYPES } from './assets'
 import { IMAGE_TYPES } from './images'
 import { formulaProblem, normalizeFormula } from './math'
 import { renderMath, texProblem } from './mathView'
@@ -114,9 +115,11 @@ export function LinkDialog({
 }
 
 export function ImageDialog({
+  media,
   onAdd,
   onClose,
 }: {
+  media: boolean
   onAdd: (file: File, alt: string) => void
   onClose: () => void
 }) {
@@ -125,7 +128,7 @@ export function ImageDialog({
   const [error, setError] = useState<string | undefined>()
   const insert = () => {
     if (!file) {
-      setError('Choose an image first.')
+      setError(media ? 'Choose an image, video or audio file first.' : 'Choose an image first.')
       return
     }
     onAdd(file, alt.trim())
@@ -133,8 +136,12 @@ export function ImageDialog({
   return (
     <DialogShell
       open
-      title="Add an image"
-      body="The image is uploaded and kept with the artifact. In a document that is not saved yet it is stored inside the text and large images are shrunk."
+      title={media ? 'Add an image, video or audio' : 'Add an image'}
+      body={
+        media
+          ? 'The file is uploaded and kept with the artifact. Images are shown in the text; video and audio play in the published page. MP4 and WebM video, MP3 and OGG audio.'
+          : 'The image is uploaded and kept with the artifact. In a document that is not saved yet it is stored inside the text and large images are shrunk.'
+      }
       onDismiss={onClose}
       error={error}
       actions={
@@ -143,15 +150,17 @@ export function ImageDialog({
             Cancel
           </Button>
           <Button type="button" variant="primary" onClick={insert}>
-            Add image
+            {media ? 'Add file' : 'Add image'}
           </Button>
         </>
       }
     >
       <FormGroup>
-        <Label htmlFor="editor-image-file">Image</Label>
+        <Label htmlFor="editor-image-file">{media ? 'File' : 'Image'}</Label>
         <FileUpload
-          accept={Object.fromEntries(IMAGE_TYPES.map((type) => [type, []]))}
+          accept={Object.fromEntries(
+            (media ? MEDIA_ACCEPT_TYPES : IMAGE_TYPES).map((type) => [type, []]),
+          )}
           multiple={false}
           maxFiles={1}
           onFilesChange={(files) => {
@@ -160,27 +169,37 @@ export function ImageDialog({
           }}
           onFilesRejected={() => {
             setFile(null)
-            setError('Only PNG, JPEG, GIF and WebP images can be added.')
+            setError(
+              media
+                ? 'Only PNG, JPEG, GIF and WebP images, MP4 and WebM video, and MP3 and OGG audio can be added.'
+                : 'Only PNG, JPEG, GIF and WebP images can be added.',
+            )
           }}
         >
-          <FileUpload.DropZone inputId="editor-image-file" aria-label="Image to add">
+          <FileUpload.DropZone
+            inputId="editor-image-file"
+            aria-label={media ? 'File to add' : 'Image to add'}
+          >
             <Upload aria-hidden className="tw:size-8 tw:text-muted-foreground" />
             <p className="tw:m-0 tw:text-sm">
-              <strong>Drop an image here</strong> or click to choose
+              <strong>{media ? 'Drop a file here' : 'Drop an image here'}</strong> or click to
+              choose
             </p>
           </FileUpload.DropZone>
           <FileUpload.FileList files={file ? [file] : []} onRemove={() => setFile(null)} />
         </FileUpload>
       </FormGroup>
-      <FormGroup>
-        <Label htmlFor="editor-image-alt">Description for people who cannot see it</Label>
-        <FormGroup.TextInput
-          id="editor-image-alt"
-          value={alt}
-          autoComplete="off"
-          onValueChange={setAlt}
-        />
-      </FormGroup>
+      {(!file || file.type.startsWith('image/')) && (
+        <FormGroup>
+          <Label htmlFor="editor-image-alt">Description for people who cannot see it</Label>
+          <FormGroup.TextInput
+            id="editor-image-alt"
+            value={alt}
+            autoComplete="off"
+            onValueChange={setAlt}
+          />
+        </FormGroup>
+      )}
     </DialogShell>
   )
 }

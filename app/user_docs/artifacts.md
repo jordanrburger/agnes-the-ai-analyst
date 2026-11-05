@@ -186,7 +186,10 @@ goes away when you publish or discard the working copy.
   checklist or quote. An image is stored inside the document and shrunk if it is
   large; pictures from other websites are not shown. Click an image and drag the
   round handle at its corner to resize it; the size is kept as a share of the
-  page width, so it scales down on a phone.
+  page width, so it scales down on a phone. In a saved artifact on an instance with knowledge
+  spaces and the Space reader on, the Insert menu item and its dialog also take MP4 or WebM
+  video and MP3 or OGG audio (**Image, video or audio**); they are uploaded with the artifact,
+  show as a link while you edit and as a player after you publish. In a document that is not saved yet only images can be added.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
 - **Ask {{ brand }}.** In the browser editor, select
