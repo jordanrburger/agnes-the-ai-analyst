@@ -1,5 +1,4 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { ExternalLink } from '@keboola/design/icons'
 import type { Column } from '../../../patterns'
 import type { Merchant } from '../api/merchants'
 import { MUTED, WalletStatus } from '../shell/StatusBadge'
@@ -20,14 +19,11 @@ function MerchantCell({ m }: { m: Merchant }) {
         {href && (
           <AppLink
             href={href}
-            target="_blank"
-            rel="noopener noreferrer"
+            external
             aria-label={`Open ${m.origin} in a new tab`}
             title={`Open ${m.origin} in a new tab`}
             className={`${MUTED} tw:inline-flex`}
-          >
-            <ExternalLink aria-hidden size={13} />
-          </AppLink>
+          ></AppLink>
         )}
       </span>
       {m.origin && name !== m.origin && (

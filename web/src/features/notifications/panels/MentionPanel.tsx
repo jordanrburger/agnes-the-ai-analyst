@@ -201,12 +201,7 @@ export function MentionPanel({
       {openUrl && (
         <div>
           <Button asChild variant="secondary" size="small">
-            <AppLink
-              href={openUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => onMarkRead(item)}
-            >
+            <AppLink href={openUrl} external onClick={() => onMarkRead(item)}>
               Open in document
             </AppLink>
           </Button>

@@ -63,7 +63,7 @@ const LEDGER_COLUMNS: Column<LedgerEntry>[] = [
       if (!e.tx_hash) return 'None'
       if (!e.explorer_url) return shortAddress(e.tx_hash)
       return (
-        <AppLink href={e.explorer_url} target="_blank" rel="noreferrer">
+        <AppLink href={e.explorer_url} external>
           {shortAddress(e.tx_hash)}
         </AppLink>
       )

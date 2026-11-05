@@ -31,7 +31,7 @@ function LastDeposit({
       <span>{money(deposit.amount_usd)}</span>
       <span>{at ? `on ${at}` : 'at an unknown time'}</span>
       {href && (
-        <AppLink href={href} target="_blank" rel="noopener noreferrer">
+        <AppLink href={href} external>
           View deposit on explorer
         </AppLink>
       )}
