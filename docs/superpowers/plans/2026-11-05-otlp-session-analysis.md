@@ -174,6 +174,9 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 **Slice 7: skip the paid repeat.** Record a hash of the rendered transcript in the `facets-store` ledger value, and skip extraction when a new revision renders the same text. Run only if slice 6's numbers and `llm_calls` show repeats are worth it.
 *Proves:* a merge that changes no text makes no call. Re-extraction on every new revision is deliberate, because a late event can add an earlier turn without moving `conversation_end`. A hash of the rendered text still catches that case.
 
+**Slice 8: a switch for OTLP analysis alone (decision 5).** Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default, read on each tick, with its Instance settings field. While it is off, the store pass does not run and a file the store owns goes to the file driver, so uploads keep being analysed. It sits next to slice 2 in `run_store_sessions`, so it is cleaner after that slice.
+*Proves:* off means no paid call for a telemetry-only session while uploads are still analysed; back on, waiting sessions resume with nothing lost.
+
 **Not planned:**
 - subagent turns in facets;
 - queued messages, which a merged file already supplies;
@@ -202,7 +205,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 | Live config | No new environment variable; the one switch is read on each call |
 | Coupled surfaces | Slice 6 goes through REST, CLI and MCP; each slice updates `docs/session-analysis.md` and the user docs it changes |
 | Changelog | One fragment per user-visible slice |
-| Rollout | Switch for slice 5; the rest are fixes, each saying so in its PR |
+| Switches | Rollout switch for slice 5; kill switch for slice 8, on by default as decision 5 rules; the rest are fixes or additive, each saying so in its PR |
 | Tests | Named regression tests for slices 1-3, from [the probe scenarios](2026-11-05-otlp-session-analysis-probes.md) |
 | Nothing customer-specific | None here |
 
@@ -214,6 +217,6 @@ Jordan accepted all seven as recommended.
 2. **Who wins when a group requires telemetry but the folder says `false`?** The folder wins on content, the requirement wins on usage. People still count and their words stay out.
 3. **Is seven days of unscrubbed raw batches acceptable?** Yes for now, because no route reads them and they are short-lived. Scrubbing them means rewriting the body the design keeps "as received".
 4. **Should `user.email` claims feed organization memory?** No. Facets yes, memory only from a token, an upload, an admin assignment or `agnes.user`.
-5. **Should admins get a switch for OTLP analysis alone?** Yes. Today `session_analysis.corpora` turns uploads and OTLP off together. Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default. An off-by-default rollout switch would stop analysis that has been running since October, so this is a deliberate exception to the usual default.
+5. **Should admins get a switch for OTLP analysis alone?** Yes. Today `session_analysis.corpora` turns uploads and OTLP off together. Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default (slice 8). An off-by-default rollout switch would stop analysis that has been running since October, so this is a deliberate exception to the usual default.
 6. **Should slice 1's sweep run for existing orphaned rows on every instance?** Yes. It deletes only rows whose source is gone.
 7. **Should telemetry content be scrubbed for secrets at all?** Yes, slice 3. The 2026-10-03 ingest spec left this out of scope, on the premise that uploads weren't scrubbed either, and they now are.
