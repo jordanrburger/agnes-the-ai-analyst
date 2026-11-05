@@ -16,6 +16,7 @@ from __future__ import annotations
 import builtins
 import json
 import secrets
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -95,6 +96,25 @@ class DesignSystemsPgRepository:
                 conn.execute(
                     sa.text(f"SELECT * FROM design_systems WHERE {where} ORDER BY updated_at DESC, id LIMIT :limit"),
                     {**params, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def list_by_updated_at(
+        self, *, after: tuple[datetime, str] | None = None, limit: int = 200
+    ) -> builtins.list[dict[str, Any]]:
+        where = "TRUE"
+        params: dict[str, Any] = {"limit": max(1, min(int(limit), 1000))}
+        if after is not None:
+            where = "(updated_at < :updated_at OR (updated_at = :updated_at AND id > :id))"
+            params.update(updated_at=after[0], id=after[1])
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM design_systems WHERE {where} ORDER BY updated_at DESC, id LIMIT :limit"),
+                    params,
                 )
                 .mappings()
                 .all()

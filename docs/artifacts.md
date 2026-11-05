@@ -4317,6 +4317,20 @@ host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
 endpoints an agent or an artifact's own page template consumes.
 
+The public gallery shows 200 systems per page, ordered by `updated_at DESC,
+id ASC`, with a **Next page** link when more exist. `GET /ds?format=json`
+keeps the `design_systems` array and adds `next_cursor` (null on the last
+page). Pass that opaque value as `cursor` on the next HTML or JSON request;
+the cursor retains the full timestamp precision and the id tie-breaker.
+Malformed, empty, wrongly scoped or oversized cursors (over 512 characters)
+answer `400 invalid_cursor`. Only the displayed rows load head previews;
+one extra metadata row detects continuation. The reader-host `/context`
+manifest describes this contract.
+
+An edit during a walk moves a row to the top, so an unseen row can be missed
+on that walk. Agents needing exact enumeration use the authenticated
+`GET /api/design-systems?order=id&after=` cursor instead.
+
 ### Artifact starter: New report
 
 An Artifact starter is what a new artifact begins from. The one kind today is

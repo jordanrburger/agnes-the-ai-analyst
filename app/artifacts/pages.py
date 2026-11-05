@@ -2052,7 +2052,7 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
+def design_systems_page(rows: list[dict], *, base_url: str = "", next_url: str | None = None) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -2138,7 +2138,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
+        + (f'<p><a rel="next" href="{html.escape(next_url, quote=True)}">Next page</a></p>' if next_url else "")
+        + '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )

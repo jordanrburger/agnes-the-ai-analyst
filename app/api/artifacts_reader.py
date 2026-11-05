@@ -1347,6 +1347,18 @@ def context(request: Request) -> Response:
             )
         },
         "routes": _route_catalogue(),
+        "design_system_gallery": {
+            "path": "/ds",
+            "json": "/ds?format=json",
+            "page_size": 200,
+            "order": "updated_at DESC, id ASC",
+            "pagination": "Pass next_cursor as cursor; null means the last page. HTML offers a Next page link.",
+            "invalid_cursor": "400 invalid_cursor; cursor is bounded to 512 characters.",
+            "consistency": (
+                "An edit moves a row to the top and can omit an unseen row during a walk. "
+                "For exact enumeration use the authenticated /api/design-systems?order=id&after= cursor."
+            ),
+        },
         "live_data": {
             "description": (
                 "An artifact may carry named, author-published catalog queries. A signed-in "
@@ -4872,8 +4884,30 @@ def _token_sets(bundle: dict):
     return token_sets(bundle)
 
 
+def _design_systems_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    from app.cursor import decode_key_cursor, raise_invalid_cursor
+
+    if cursor is None:
+        return None
+    try:
+        if not cursor or len(cursor) > 512:
+            raise ValueError("malformed cursor")
+        key = decode_key_cursor(cursor, parts=3)
+        if key is None:
+            raise ValueError("malformed cursor")
+        scope, updated_at, row_id = key
+        if scope != "/ds" or not re.fullmatch(r"ds_[A-Za-z0-9_-]{1,200}", row_id):
+            raise ValueError("malformed cursor")
+        timestamp = datetime.fromisoformat(updated_at)
+        if timestamp.tzinfo is None:
+            raise ValueError("malformed cursor")
+        return timestamp.astimezone(UTC), row_id
+    except (ValueError, OverflowError):
+        raise_invalid_cursor()
+
+
 @router.get("/ds", dependencies=[Depends(_require_host_scope)])
-def design_systems(format: str = "html") -> Response:
+def design_systems(format: str = "html", cursor: str | None = None) -> Response:
     """The public design-system gallery (spec §12): a page, or its JSON twin.
 
     Public on the host, as the Hub had it: a design system is brand
@@ -4881,10 +4915,17 @@ def design_systems(format: str = "html") -> Response:
     design" a thing an agent can discover rather than be told.
     """
     from app.api.design_systems import head_preview
+    from app.cursor import encode_key_cursor
     from src.repositories import design_systems_repo
 
+    after = _design_systems_cursor(cursor)
+    found = design_systems_repo().list_by_updated_at(after=after, limit=201)
+    next_cursor = None
+    if len(found) > 200:
+        last = found[199]
+        next_cursor = encode_key_cursor(["/ds", last["updated_at"].isoformat(), last["id"]])
     rows = []
-    for meta in design_systems_repo().list(limit=200):
+    for meta in found[:200]:
         row = {
             "id": meta["id"],
             "slug": meta["slug"],
@@ -4900,9 +4941,10 @@ def design_systems(format: str = "html") -> Response:
         rows.append(row)
 
     if format == "json":
-        response: Response = JSONResponse({"design_systems": rows})
+        response: Response = JSONResponse({"design_systems": rows, "next_cursor": next_cursor})
     else:
-        response = HTMLResponse(pages.design_systems_page(rows, base_url=_host_origin()))
+        next_url = f"/ds?{urlencode({'cursor': next_cursor})}" if next_cursor else None
+        response = HTMLResponse(pages.design_systems_page(rows, base_url=_host_origin(), next_url=next_url))
     apply_chrome_headers(response)
     return response
 
