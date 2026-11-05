@@ -527,20 +527,30 @@ def for_viewer(
         )
         by_old[t.id] = topic
         shown.append(topic)
-    kept = {t.id for old, t in by_old.items() if t.id == old}
-    for old, topic in by_old.items():
+    kept = {t.id: t for old, t in by_old.items() if t.id == old}
+    for old, topic in list(by_old.items()):
         if topic.id == old:
             continue
-        base, n = topic.id, 1
-        while topic.id in kept:
-            n += 1
-            topic.id = f"{base}-{n}"
-        kept.add(topic.id)
+        into = kept.setdefault(topic.id, topic)
+        if into is topic:
+            continue
+        into.definitions = list(dict.fromkeys([*into.definitions, *topic.definitions]))
+        into.answers = list(dict.fromkeys([*into.answers, *topic.answers]))
+        into.decisions = list(dict.fromkeys([*into.decisions, *topic.decisions]))
+        into.memory = list(dict.fromkeys([*into.memory, *topic.memory]))
+        into.related = list(dict.fromkeys([*into.related, *topic.related]))
+        into.family = into.family or topic.family
+        by_old[old] = into
+        shown.remove(topic)
     area_of = {t.id: t.area for t in shown}
     for topic in shown:
-        topic.related = [
-            by_old[r].id for r in topic.related if r in by_old and by_old[r].id in kept and by_old[r] is not topic
-        ]
+        topic.related = list(
+            dict.fromkeys(
+                by_old[r].id
+                for r in topic.related
+                if r in by_old and kept.get(by_old[r].id) is by_old[r] and by_old[r] is not topic
+            )
+        )
         if topic.area is None:
             topic.area = _majority(a for a in (area_of.get(r) for r in topic.related) if a and a != ORG_WIDE)
     return shown

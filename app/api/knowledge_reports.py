@@ -47,6 +47,7 @@ Intent = Literal["wrong", "undecided", "define"]
 
 REPORTS_PER_HOUR = 20
 EVENT_PREFIX = "knowledge_report:"
+REPORT_KIND = "knowledge_report"
 KIND_LABELS: dict[str, str] = {
     "metric": "metric",
     "certified_query": "certified query",
@@ -432,7 +433,7 @@ def _notify(
         publish_notification(
             recipient,
             {
-                "kind": "knowledge_report",
+                "kind": REPORT_KIND,
                 "title": _title(who, intent, target.name),
                 "body": note,
                 "event_key": _event_key(key, intent, user["id"], stored),
@@ -487,14 +488,15 @@ def _wrong(request: Request, user: Any, target: Target, note: str, routing: Rout
 
 
 def _undecided(
-    request: Request, user: Any, target: Target, note: str, area_id: str | None
+    request: Request, user: Any, target: Target, note: str, area_id: str | None, *, asked: bool
 ) -> tuple[ReportStoredAs, Routing]:
     area = target.area_id or area_id
     if area is None:
         raise HTTPException(status_code=422, detail={"code": "needs_area", "needs_area": True})
+    label = KIND_LABELS[target.type]
     payload: dict[str, Any] = {
-        "question": note[:500],
-        "context": f"About the {KIND_LABELS[target.type]} “{target.name}”.\n\n{note}"[:4000],
+        "question": (note if asked else f"What applies to this {label}?")[:500],
+        "context": f"About the {label} “{target.name}”.\n\n{note}"[:4000],
         "domain_id": area,
     }
     if target.type == "decision":
@@ -562,7 +564,7 @@ def send_report(
         if body.intent == "wrong":
             stored = _wrong(request, user, target, note, routing, key)
         elif body.intent == "undecided":
-            stored, routing = _undecided(request, user, target, note, body.area_id)
+            stored, routing = _undecided(request, user, target, note, body.area_id, asked=bool(body.note))
         else:
             stored = _define(request, user, conn, target, note)
     except HTTPException as exc:
@@ -617,7 +619,7 @@ def open_reports(
 
     found = [
         (parsed, row)
-        for row in notifications_inbox_repo().open_for_target(user["id"], "knowledge_report", target_type, target_id)
+        for row in notifications_inbox_repo().open_for_target(user["id"], REPORT_KIND, target_type, target_id)
         if (parsed := _parse_key(row["event_key"])) is not None
     ]
     names = _display_names(sorted({p[2] for p, _ in found}), admin=False)
@@ -669,7 +671,7 @@ def _item_name(target_type: str | None, target_id: str | None, title: str, who: 
     return title.removeprefix(_title(who, intent, "")) or "the item"
 
 
-def settle_report(rows: list[dict[str, Any]], resolver_id: str, *, close_issue: bool) -> bool:
+def settle_report(rows: list[dict[str, Any]], resolver_id: str) -> bool:
     from app.notifications import publish_notification, resolve_notifications
 
     if not rows:
@@ -678,14 +680,9 @@ def settle_report(rows: list[dict[str, Any]], resolver_id: str, *, close_issue: 
     parsed = _parse_key(event_key)
     if parsed is None:
         return False
-    report_id, intent, reporter, stored_type, stored_id = parsed
+    report_id, intent, reporter, _stored_type, _stored_id = parsed
     names = _display_names([resolver_id, reporter], admin=False)
     resolve_notifications(event_key, f"Resolved by {names[resolver_id]}", by_user_id=resolver_id)
-    if close_issue and stored_type == "issue_report":
-        try:
-            issue_reports_repo().resolve(stored_id, resolved_by=resolver_id, resolution_note="Resolved from Knowledge")
-        except Exception:
-            logger.info("issue report %s was not closed with its Knowledge report", stored_id, exc_info=True)
     row = rows[0]
     if reporter != resolver_id:
         item = _item_name(row.get("target_type"), row.get("target_id"), row.get("title") or "", names[reporter], intent)
@@ -713,12 +710,12 @@ def settle_reports_for_issue(issue_id: str, resolver_id: str) -> None:
     from src.repositories import notifications_inbox_repo
 
     try:
-        rows = notifications_inbox_repo().open_by_event_suffix(EVENT_PREFIX, f"|issue_report|{issue_id}")
+        rows = notifications_inbox_repo().open_by_event_suffix(REPORT_KIND, EVENT_PREFIX, f"|issue_report|{issue_id}")
         by_report: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
             by_report.setdefault(row["event_key"], []).append(row)
         for group in by_report.values():
-            settle_report(group, resolver_id, close_issue=False)
+            settle_report(group, resolver_id)
     except Exception:
         logger.warning("knowledge reports for issue %s were not settled", issue_id, exc_info=True)
 
@@ -727,7 +724,7 @@ def require_report_recipient(report_id: str, user: dict = Depends(require_person
     from src.repositories import notifications_inbox_repo
 
     _require_knowledge()
-    rows = notifications_inbox_repo().open_by_event_prefix(f"{EVENT_PREFIX}{report_id}|")
+    rows = notifications_inbox_repo().open_by_event_prefix(REPORT_KIND, f"{EVENT_PREFIX}{report_id}|")
     if not rows or not (_is_admin(user) or any(r["user_id"] == user["id"] for r in rows)):
         raise HTTPException(status_code=404, detail={"error": "report_not_found"})
     return rows
@@ -736,7 +733,7 @@ def require_report_recipient(report_id: str, user: dict = Depends(require_person
 @router.post(
     "/{report_id}/resolution",
     response_model=ResolvedOut,
-    description="Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
+    description="Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed the same way the admin queue closes it (recorded as `issue.resolved`, its responders' Inbox items close and its participants are told); one already closed, or tracked in an external tracker, is left as it is. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
 )
 @refreshes_admin_queue
 def resolve_report(
@@ -744,6 +741,25 @@ def resolve_report(
     user: dict = Depends(require_person_credential),
     rows: list[dict] = Depends(require_report_recipient),
 ) -> ResolvedOut:
-    if not settle_report(rows, user["id"], close_issue=True):
+    parsed = _parse_key(rows[0]["event_key"])
+    if parsed is not None and parsed[3] == "issue_report" and _close_issue(parsed[4], user):
+        return ResolvedOut(resolved=True)
+    if not settle_report(rows, user["id"]):
         raise HTTPException(status_code=404, detail={"error": "report_not_found"})
     return ResolvedOut(resolved=True)
+
+
+def _close_issue(issue_id: str, user: dict) -> bool:
+    from app.api.issues import IssueResolve, _resolve_report
+
+    repo = issue_reports_repo()
+    row = repo.get(issue_id)
+    if row is None or row.get("status") == "resolved":
+        return False
+    try:
+        _resolve_report(repo, row, user, IssueResolve(resolution_note="Resolved from Knowledge"))
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        return False
+    return True

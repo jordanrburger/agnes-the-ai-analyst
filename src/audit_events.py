@@ -2422,6 +2422,11 @@ CATALOG: dict[str, AuditEvent] = {
     "decision_request.browse": AuditEvent(
         "decision_request.browse", "read", "Someone listed or read decision requests they may see."
     ),
+    "decision.people_search": AuditEvent(
+        "decision.people_search",
+        "read",
+        "A person with decision rights searched people by name or email for the Decided by picker; names and emails came back.",
+    ),
     "cant_answer_report.file": AuditEvent(
         "cant_answer_report.file",
         "mutation",
@@ -3020,6 +3025,16 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge_report.resolved",
         "mutation",
         "A person marked a Knowledge report sent to them as resolved.",
+    ),
+    "knowledge_report.browse": AuditEvent(
+        "knowledge_report.browse",
+        "read",
+        "A person read the open Knowledge reports sent to them about one item: reporters' names and notes.",
+    ),
+    "knowledge_topic.browse": AuditEvent(
+        "knowledge_topic.browse",
+        "read",
+        "A person listed the Knowledge topics they may see, with the definitions, decisions and memory items in each.",
     ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",

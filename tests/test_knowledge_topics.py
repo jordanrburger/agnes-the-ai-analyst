@@ -261,3 +261,37 @@ def test_related_links_stay_two_way_after_the_cap():
     by = {t.name: t for t in topics}
     assert all(len(t.related) <= 8 for t in topics)
     assert all(t.name in by[other].related for t in topics for other in t.related)
+
+
+def test_a_renamed_topic_that_meets_a_visible_one_joins_it_without_a_numbered_address():
+    from src.knowledge_topics import TopicShape
+
+    definitions = [metric("Gross Margin Secret"), term("Margin")]
+    decisions = [Decision("d1", "Margin excludes refunds", "Finance")]
+    topics = [
+        TopicShape(
+            id="gross-margin-secret",
+            name="Gross Margin Secret",
+            area="Finance",
+            family=False,
+            definitions=["def:metric:Gross Margin Secret", "def:term:Margin"],
+            related=["margin"],
+        ),
+        TopicShape(
+            id="margin", name="Margin", area="Finance", family=False, decisions=["d1"], related=["gross-margin-secret"]
+        ),
+    ]
+    shown = for_viewer(
+        topics,
+        definitions,
+        decisions,
+        [],
+        [],
+        definitions_seen={"def:term:Margin"},
+        decisions_seen={"d1"},
+        memory_seen=set(),
+    )
+    assert [(t.id, t.name) for t in shown] == [("margin", "Margin")]
+    assert shown[0].definitions == ["def:term:Margin"]
+    assert shown[0].decisions == ["d1"]
+    assert shown[0].related == []

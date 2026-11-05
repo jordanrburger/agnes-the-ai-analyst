@@ -819,8 +819,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
             "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
-            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
-            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay. "
+            "Shipped for everyone either way: plainer Decisions pages with a Decided by people picker, decision "
+            "requests that name who asked and who decides (new `domain_name`, `requested_by_name`, "
+            "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
+            "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
+            "hold shows only one type."
         ),
     ),
     Switch(
