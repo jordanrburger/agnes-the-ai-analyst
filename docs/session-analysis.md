@@ -181,7 +181,7 @@ While it is off:
 | Session | What happens |
 |---|---|
 | Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
-| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again. |
+| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
 | The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
 | The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
 | Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
@@ -205,17 +205,23 @@ file.
 **Turning it back on.** Waiting sessions are picked up by the next pass, oldest
 first, within the usual cap. A merged session already analysed from its file is
 not analysed again at the same revision. The exception is a session whose stored
-events hold something the file does not, such as telemetry that arrived after the
-upload: its ledger value carries an `upload-only:` marker, so it is re-offered
+events hold a prompt or reply from telemetry that the file does not, such as one
+that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
 and analysed once from the store, and those turns are not lost. A file analysed
 while the switch was off whose session had not merged by the time it came back on is
 re-extracted once, the same as when the switch has always been on.
 
 **One extra call to expect.** A merged session the store pass analysed before the
-switch went off, and that receives more telemetry while it is off, costs one more
-call, on its file text only. The store pass does not record which file it read, so
-this pass cannot tell that the file is unchanged, and it prefers one call to missing
-a turn. It happens once for each such file.
+switch went off, and that receives more telemetry while it is off, can cost one more
+call, on its file text only, when the stored row does not end later than the file.
+The store pass does not record which file it read, so this pass cannot tell that the
+file is unchanged, and it prefers one call to missing a turn. It happens once for
+each such file.
+
+**Reading a session's extraction while off.** `GET
+/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
+transcript from the stored events, so for a session analysed from its file it can
+show telemetry turns the model did not see.
 
 ## Configuration
 

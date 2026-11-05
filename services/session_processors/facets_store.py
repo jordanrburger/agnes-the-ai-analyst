@@ -11,9 +11,15 @@ from app.switches import switch_value
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import compute_file_hash, parse_jsonl
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
-from services.session_processors.facets import FacetsProcessor, record_from_turns
+from services.session_processors.facets import FacetsProcessor, MemoryCaptureIncomplete, record_from_turns
 from services.session_processors.telemetry_merge import uploaded_file_path
-from src.repositories import client_sessions_repo, session_processor_state_repo, use_pg, users_repo
+from src.repositories import (
+    client_sessions_repo,
+    session_facets_repo,
+    session_processor_state_repo,
+    use_pg,
+    users_repo,
+)
 from src.service_accounts import is_system_identity
 from src.session_analysis.record import ConversationRecord
 from src.session_telemetry.legacy_turns import legacy_turns
@@ -49,8 +55,16 @@ def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
     return uploaded_file_path(session["legacy_key"])
 
 
-def _said(record: ConversationRecord) -> set[tuple[str, str]]:
-    return {(message.role, message.content) for message in record.messages if message.content}
+def _store_holds_more(rows: Sequence[Mapping[str, Any]], record: ConversationRecord) -> bool:
+    said = {message.content for message in record.messages}
+    return any(
+        row["source"] == "telemetry"
+        and row["kind"] in ("prompt", "response")
+        and not row["agent"]
+        and row["content"]
+        and row["content"] not in said
+        for row in rows
+    )
 
 
 def _analyse_upload(
@@ -62,22 +76,35 @@ def _analyse_upload(
         parse_jsonl(path), thread_id=session["client_session_id"], user_id=session["owner_user_id"]
     )
     fingerprint = _fingerprint(session)
-    if _said(record_from_store(session, store.events(session["id"]))) - _said(record):
+    if _store_holds_more(store.events(session["id"]), record):
         fingerprint = f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"
+    stored = session_facets_repo().get_cache_key("analyst", record.thread_id)
+    if stored and stored[0] and record.conversation_end and stored[0] > record.conversation_end:
+        return ProcessorResult(items_count=0, free=True), fingerprint
     analysed = (
         ledger.is_processed(processor.name, key, file_hash, version=processor.version, accept_newer=True)
         and ledger.get_states_for_session_files(processor.name, [key])[key]["items_extracted"] > 0
     )
-    result = processor.analyse(record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC))
-    if result.items_count:
+
+    def record_file_read(items_count: int) -> None:
         ledger.mark_processed(
             processor_name=processor.name,
             session_file=key,
             username=username,
-            items_count=result.items_count,
+            items_count=items_count,
             file_hash=file_hash,
             version=processor.version,
         )
+
+    try:
+        result = processor.analyse(
+            record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        )
+    except MemoryCaptureIncomplete:
+        record_file_read(1)
+        raise
+    if result.items_count:
+        record_file_read(result.items_count)
     return result, fingerprint
 
 
