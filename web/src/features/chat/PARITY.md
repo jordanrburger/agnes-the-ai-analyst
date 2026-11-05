@@ -20,7 +20,7 @@ mount or absorb them.
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
 - [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line links "N tools aren't available to you" to the agent's About page from `GET /api/v1/agents/{id}` `tools_unavailable`; audit row U19)
-- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button; Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
+- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button, and Agent panel, which is the panel toggle last on the right; Agent settings links to `/me/personal-agent`)
 - [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
 - [x] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics` (React: `journeys.ts`; enabled by the `web_journey_metrics` bootstrap flag)
@@ -62,7 +62,7 @@ mount or absorb them.
 - [x] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg` (decided: design-system diagram toolbar — Fullscreen with Escape, Copy code, Download SVG)
 - [x] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks` (decided: the design system shows the source with "Try again")
 - [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
-- [x] Inline SVG charts sized responsively — `makeResponsiveSvg` (design system)
+- [x] A raw inline SVG document (an XML prolog, doctype or comments may lead) standing alone in its block of an answer renders as the chart, sanitized and sized responsively like a ` ```svg ` fence; one still streaming or sharing its block with prose stays as text, and plans, tool output and user messages never draw it — marked HTML passthrough + `AgnesMarkdown.render`, `makeResponsiveSvg` (React: `fenceRawSvg` turns it into an `svg` fence before parsing; ported, TEAG-1358)
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
@@ -306,14 +306,14 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifacts strip and result cards
 
-- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: in the new look the strip is gone and the same rows are the Artifacts section of the header's "Artifacts and files" popover; the current look keeps the strip)
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: in the new look the strip is gone and the same rows are the Artifacts section of the Files side panel (on the Agents page, of the agent panel's Files tab); the current look keeps the strip)
 - [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
 - [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
 - [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 
-- [x] "Files" header button with count badge (hidden at zero; React new look: "Artifacts and files", counting artifacts and files) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
+- [x] "Files" header button with count badge (hidden at zero; React new look: a Files toggle last on the right, counting artifacts and files, opens the Files side panel, `#chat-files-panel-open`; on the Agents page the agent panel's Files tab holds them instead) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
 - [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React new look, decided: a popover from the header button instead of a drawer, since the side pane is for details only; filter past six entries; an Artifacts section above Files, each section hidden when empty and one line when both are, no Files section when the engine cannot list files; a file row keeps Download in its ⋮ menu only; Refresh becomes Retry on a failed load, since files reload after every answer; picking a file closes it and opens the preview; Escape closes it)
 - [x] "Open a conversation first" toast — files drawer open (decided: the thread header, and so the button, exists only inside a conversation, so the case cannot occur)
 - [x] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
@@ -353,7 +353,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Agent panel, agent conversation, runs
 
-- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane)
+- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane; shown only while `agent_panel` is on, as the island gate did, from the bootstrap `flags.guards.agent_panel`)
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
@@ -481,7 +481,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 - [x] Answer footer as one quiet row under a hairline: Sources · How I got this · Assumptions N "N on own judgment", each opening below the row (React: `ChatAnswerFoot`, `ChatFootToggle`, `ChatFootPanel` from `patterns/ChatThread`; AIKit `AnswerSources` stays the sources row)
 - [x] Suggested actions as outlined buttons under the action row (React: `ChatAnswerWithAfter` + `ChatSuggestions`)
-- [x] Compact thread header: title, agent chip, quiet Files and Copy transcript that fold to icons in a narrow pane (React: `ChatThreadHeader`, `ChatAgentChip`)
+- [x] Compact thread header: title, agent chip, quiet icon actions, the ⋯ menu (Copy transcript lives there), then the agent panel toggle last on the right (React: `ChatThreadHeader`, `ChatAgentChip`)
 - [x] User message without avatar or a copy row; its time is the bubble's tooltip (React: AIKit `MessageBubble` defaults)
 - [x] New chat: the composer under the headline, starter questions as centred chips under it; while setup is pending only the setup heading, lede and action show (React: `ChatLanding` `composer` slot, `ChatStarterChips`)
 - [x] One-line composer: + and the attach icon left, send right (React: AIKit `PromptInput` `variant="inline"`, tools in `prefix`)

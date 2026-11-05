@@ -161,6 +161,8 @@ Some collections from a connected source keep their facts at several access leve
 
 Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
 
+If the map can't be loaded, the card says so instead of disappearing: reload the page to try again. An admin viewing as someone else sees a note that the map isn't available in that mode. It says nothing about what that person can read, and their own map isn't affected.
+
 The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in and more names appear, and drag to pan. Use the **2D | 3D** switch beside **Explore**, or above the zoom buttons in the full-screen map, to view it in **3D**, where the map turns slowly and you drag to rotate it. Both views show the same entities. The Library remembers your choice in this browser. The switch does not appear when your system asks for reduced motion or your browser cannot draw 3D, and the map then stays in 2D.
 
 ### Spreadsheets and CSV files as tables

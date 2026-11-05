@@ -119,7 +119,7 @@ describe('Add a number', () => {
       },
     ]
     const onTrack = renderTiles(vi.fn(), client(pinned))
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes to build one' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes' }))
     expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -232,9 +232,8 @@ describe('a pinned number that fails', () => {
     available: true,
   }
 
-  const failingWith = (value: object, linked = true) => {
+  const failingWith = (value: object) => {
     const api = client([pin])
-    api.features.credential_connection_link = linked
     api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
     return api
   }
@@ -250,18 +249,6 @@ describe('a pinned number that fails', () => {
     const link = await screen.findByRole('link', { name: 'Connect your account' })
     expect(link.getAttribute('href')).toContain(encodeURIComponent('credential:bigquery'))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-  })
-
-  it.each([
-    ['viewer', notConnected],
-    ['shared', { mode: 'shared', error: 'credential_missing: connect BigQuery' }],
-  ])('offers Retry for a %s-mode credential failure while the switch is off', async (_, value) => {
-    renderTiles(vi.fn(), failingWith(value, false))
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Connect your account' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'Change its technical account' }),
-    ).not.toBeInTheDocument()
   })
 
   it('still offers Retry when the data source did not answer', async () => {

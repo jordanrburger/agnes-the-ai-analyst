@@ -41,6 +41,7 @@ import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
+import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
@@ -86,6 +87,7 @@ import type { ScheduleRow } from '../../features/agent-schedules/types'
 import { ApiError } from '../../api/errors'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
+import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
 import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
@@ -442,8 +444,7 @@ function AgentsRoute() {
   const narrow = useNarrow(SPLIT_QUERY)
   const returnFocus = useRef<HTMLElement | null>(null)
   const rememberFocus = () => {
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    returnFocus.current = dialogOpener()
   }
   const restoreFocus = () => {
     const target = returnFocus.current
@@ -679,6 +680,20 @@ function AgentsRoute() {
   )
   const panelSession =
     openAgent && reported?.agentId === openAgent.id ? reported.sessionId : (search.session ?? null)
+  const [shownConversation, setShownConversation] = useState<
+    (PanelConversation & { agentId: string }) | null
+  >(null)
+  const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
+  const panelConversation =
+    openAgent &&
+    shownConversation?.agentId === openAgent.id &&
+    shownConversation.sessionId === panelSession
+      ? {
+          ...shownConversation,
+          act: (request: PanelFileAction) =>
+            setFileAction((current) => ({ n: (current?.n ?? 0) + 1, request })),
+        }
+      : undefined
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
   useEffect(() => {
@@ -1203,6 +1218,10 @@ function AgentsRoute() {
         onClose={close}
         show={shownRun}
         onRunDetails={openRunDetails}
+        onArtifacts={(conversation) =>
+          setShownConversation({ ...conversation, agentId: openAgent.id })
+        }
+        fileAction={fileAction}
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
@@ -1275,6 +1294,7 @@ function AgentsRoute() {
           void queryClient.invalidateQueries({ queryKey: ['agent-runs', openAgent.slug ?? ''] })
         }}
         sessionId={panelSession}
+        conversation={panelConversation}
         onClose={() => agentPanel.set(false)}
         open={agentPanel.open}
         placement={placement}

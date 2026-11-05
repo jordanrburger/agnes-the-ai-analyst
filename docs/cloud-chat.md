@@ -2304,7 +2304,7 @@ user's on-host workspace tree.
 
 ## Durable turns
 
-`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+`features.chat_durable_turns` (default on since 2026-11-05, Postgres only, live) makes a web
 chat turn a recorded thing instead of an in-memory one. See
 [`feature-flags.md`](feature-flags.md).
 

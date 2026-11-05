@@ -100,6 +100,7 @@ def render_sandbox_workspace_prompt(
     now: Optional[datetime] = None,
     data_overview: bool = False,
     graph_enabled: bool = True,
+    access_reader: Any = None,
 ) -> Optional[str]:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
     default), RBAC-filtered for this user — the same content ``agnes init``
@@ -160,6 +161,7 @@ def render_sandbox_workspace_prompt(
             data_overview=data_overview,
             now=now,
             graph_enabled=graph_enabled,
+            access_reader=access_reader,
         )
     except Exception:
         logger.exception("render workspace prompt failed for %s", user_email)

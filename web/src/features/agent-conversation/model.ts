@@ -9,6 +9,9 @@ import {
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
+import type { ConversationArtifact } from '../chat/model'
+import type { SavedEntry } from '../chat/useLibrarySaves'
+import type { SessionFile } from './api'
 
 export const PANEL_MESSAGE = 'agnes:agent-panel'
 export const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
@@ -23,6 +26,44 @@ export const DELETE_MESSAGE = 'agnes:agent-delete'
 export const LOOK_MESSAGE = 'agnes:agent-look'
 export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
+export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
+export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
+
+export type PanelFileAction =
+  | { action: 'preview' | 'save' | 'publish'; file: SessionFile }
+  | { action: 'beside'; artifactId: string; shareId: string | null }
+
+export interface PanelConversation {
+  sessionId: string | null
+  artifacts: readonly ConversationArtifact[]
+  beside: boolean
+  saves: readonly SavedEntry[]
+}
+
+const isSavedEntry = (value: unknown): value is SavedEntry => {
+  if (typeof value !== 'object' || value === null) return false
+  const state: unknown = Reflect.get(value, 'state')
+  if (typeof state !== 'object' || state === null) return false
+  const status = Reflect.get(state, 'status')
+  return (
+    typeof Reflect.get(value, 'path') === 'string' &&
+    typeof Reflect.get(value, 'stamp') === 'string' &&
+    (status === 'saving' || (status === 'saved' && typeof Reflect.get(state, 'url') === 'string'))
+  )
+}
+
+const isArtifactRow = (value: unknown): value is ConversationArtifact =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof Reflect.get(value, 'artifact_id') === 'string' &&
+  Array.isArray(Reflect.get(value, 'roles'))
+
+export const panelConversationOf = (message: Record<string, unknown>): PanelConversation => ({
+  sessionId: typeof message.sessionId === 'string' ? message.sessionId : null,
+  artifacts: Array.isArray(message.artifacts) ? message.artifacts.filter(isArtifactRow) : [],
+  beside: message.beside === true,
+  saves: Array.isArray(message.saves) ? message.saves.filter(isSavedEntry) : [],
+})
 export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
 export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'
 const PANEL_KEY = 'agnes.agent-conversation.panel'

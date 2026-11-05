@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatNumber, formatPercent, formatUsd } from './numberFormat'
+import { formatBytes, formatMoney, formatNumber, formatPercent, formatUsd } from './numberFormat'
 
 const grouped = (n: number) => new Intl.NumberFormat().format(n)
 
@@ -23,5 +23,9 @@ describe('numberFormat', () => {
     expect(formatPercent(0.5)).toMatch(/^50\s?%$/)
     expect(formatPercent(0.1234, { digits: 1 })).toMatch(/^12.3\s?%$/)
     expect(formatUsd(3)).toContain('3.00')
+    expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toMatch(/4\.82\s?M/)
+    expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toContain('€')
+    expect(formatMoney(100, 'JPY')).not.toMatch(/\.00/)
+    expect(formatMoney(1, 'USD', { minDigits: 0 })).not.toMatch(/\.00/)
   })
 })

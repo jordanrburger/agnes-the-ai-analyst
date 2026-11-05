@@ -53,6 +53,10 @@ who receives it:
 - `/admin/access/resources` — Access by resource: every grantable thing with
   the groups that hold it; open one to change a group's tier, revoke a grant
   or share it with more groups.
+- `/admin/access/people` — Access by person: pick a person to see the groups
+  they are in and everything those groups let them use, with the group each
+  one comes through. **View as them** opens the product read-only as that
+  person; exiting returns to the same person here.
 - `/admin/access` — the groups workspace: members and grants side by side.
   A person's page (`/admin/users/<id>`) answers "what
   exactly does this user see?". The by-resource view now lives at
@@ -112,7 +116,7 @@ who receives it:
     approved, the share their memory checks verified, items delivered, and the
     success rate of chat and analyst conversations that used an item beside
     comparable ones that did not, per Conversation Theme, Category and Topic.
-  - With the `improvement_five_tabs` switch on there are five tabs: Conflicts
+  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
     is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
@@ -243,6 +247,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   good/bad call, with a queue fed by the analysis pipeline's own flags. A
   filter set can be saved by name and re-applied from the Saved view control.
 - `/admin/chat` — web-chat session transcripts.
+- `/admin/app-usage` — the Apps tab of the Activity center: how often each app was
+  opened, by how many different people, and when it was last opened, for a window
+  of today (since midnight UTC) to 365 days, with search, an owner and an opened filter and ordering.
+  Counts only, no names. Hidden until the app opens switch is on; answers 404 while
+  it is off.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the

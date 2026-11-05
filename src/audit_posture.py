@@ -110,6 +110,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/registry/{table_id}": "update_table",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
+    "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
+    "DELETE /api/admin/ai/providers/{name}/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
@@ -202,6 +204,7 @@ POSTURE: dict[str, str] = {
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
+    "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -685,6 +688,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
+    "PUT /api/data-apps/{slug}/labels": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
     "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
     "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
@@ -972,6 +976,7 @@ POSTURE: dict[str, str] = {
     # src/audit_events.py) — declaring them is the cross-check.
     "DELETE /api/admin/semantic-models/{slug}/packages/{package_id}": "semantic_model.unlink_package",
     "POST /api/admin/semantic-auto-draft-sweep": "semantic_auto_draft_sweep",
+    "POST /api/admin/semantic-coverage/drafter-access": "semantic_drafter.access_grant",
     "POST /api/admin/semantic-models/{model_id:path}/detach": "semantic_model.detach",
     "POST /api/admin/semantic-models/{model_id:path}/reattach": "semantic_model.reattach",
     "POST /api/admin/semantic-models/{slug}/packages": "semantic_model.link_package",
@@ -1641,6 +1646,7 @@ READ_POSTURE: dict[str, str] = {
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/ai/key": "ai.key.read",
+    "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
@@ -1986,6 +1992,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data/{table_id}/download": "data.download",
     # -- app.api.data_apps --
     "GET /api/data-apps": "exempt:ui_support",
+    "GET /api/data-apps/labels": "exempt:self",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
@@ -2263,6 +2270,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
     "GET /api/admin/semantic-coverage": "exempt:ui_support",
+    "GET /api/admin/semantic-coverage/drafter-access": "exempt:ui_support",
     "GET /api/admin/semantic-models": "exempt:ui_support",
     "GET /api/admin/semantic-models/{model_id:path}": "exempt:ui_support",
     "GET /api/admin/semantic-sources": "exempt:ui_support",
@@ -2398,6 +2406,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
+    "GET /admin/access/people": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
@@ -2440,6 +2449,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/issues/triage": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
+    "GET /admin/app-usage": "exempt:ui_support",
     "GET /admin/apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
@@ -3142,6 +3152,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topic-findings": "job.run",
     "skill-draft": "job.run",
     "corpus-chunks-embed": "job.run",
+    "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "data-app-tables-rebuild": "job.run",
@@ -3535,6 +3546,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_file_delete": "data_app.file_delete",
     "data_app_set_settings": "data_app.settings_update",
     "data_app_collaborators": "exempt:ui_support",
+    "data_app_label": "exempt:self",
     "data_app_collaborator_add": "data_app.collaborator_add",
     "data_app_collaborator_remove": "data_app.collaborator_remove",
     "data_app_secrets_list": "data_app.secrets_list",

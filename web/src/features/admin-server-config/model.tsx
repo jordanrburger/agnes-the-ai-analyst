@@ -232,7 +232,7 @@ export function signinNames(methods: string[]): string {
 
 export function areaNotices(overview: OverviewResponse | undefined, area: string) {
   const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
-    .filter((a) => a.href.startsWith(`${BASE}/${area}#card-`))
+    .filter((a) => a.tone !== 'bad' && a.href.startsWith(`${BASE}/${area}#card-`))
     .map(({ id, tone, text }) => ({ id, tone, text }))
   const chat = overview?.areas.chat?.summary ?? ''
   if (area === 'chat' && chat.includes('its own AI key'))
@@ -248,7 +248,8 @@ export function warningFor(
   overview: OverviewResponse | undefined,
   key: string,
 ): string | undefined {
-  return overview?.attention.find((a) => a.target === key)?.text
+  const texts = (overview?.attention ?? []).filter((a) => a.target === key).map((a) => a.text)
+  return texts.length ? texts.join(' ') : undefined
 }
 
 export function setupSteps(overview: OverviewResponse | undefined): SetupStep[] {

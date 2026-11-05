@@ -948,7 +948,7 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "credential_connection_link": False}
+    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True}
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 
@@ -1049,6 +1049,7 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
     monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     app = FastAPI()
     app.include_router(spa.build_spa_router(routes))
@@ -1545,7 +1546,7 @@ def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: py
 def test_route_entry_carries_the_resolved_detail_back(
     monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
 ) -> None:
-    import app.web.route_helpers as route_helpers
+    from app.web import route_helpers
 
     monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
     detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")

@@ -1463,6 +1463,7 @@ class IssueReportsPgRepository:
         author_email: str | None,
         author_kind: str,
         body: str,
+        author_team: str | None = None,
         attachments_expected: int = 0,
         replies_on_closed: bool = False,
         reopens_awaiting: bool = False,
@@ -1506,9 +1507,9 @@ class IssueReportsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
-                                                attachments_expected, created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :body,
+                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
+                                                author_team, body, attachments_expected, created_at)
+                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
                             :attachments_expected, current_timestamp)
                     """
                 ),
@@ -1519,6 +1520,7 @@ class IssueReportsPgRepository:
                     "author_id": author_id,
                     "author_email": author_email,
                     "author_kind": author_kind,
+                    "author_team": author_team,
                     "body": body,
                     "attachments_expected": int(attachments_expected),
                 },

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
@@ -161,7 +162,7 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
 function GuideLink({ row }: { row: DesignSystemRow }) {
   if (!row.guide_url || !row.head_version) return null
   return (
-    <a
+    <AppLink
       href={row.guide_url}
       target="_blank"
       rel="noopener noreferrer"
@@ -171,7 +172,7 @@ function GuideLink({ row }: { row: DesignSystemRow }) {
     >
       Open style guide
       <ExternalLink aria-hidden size={14} />
-    </a>
+    </AppLink>
   )
 }
 
@@ -229,7 +230,7 @@ export function DesignSystemCard({
       )}
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:min-w-0 tw:text-base tw:font-semibold" style={{ margin: 0 }}>
-          <a
+          <AppLink
             href={designSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
             data-row-title={designSystemSel(row)}
@@ -243,7 +244,7 @@ export function DesignSystemCard({
             style={{ textDecoration: 'none' }}
           >
             {row.name || row.slug}
-          </a>
+          </AppLink>
         </h3>
         <VersionCell row={row} />
       </div>
@@ -356,14 +357,14 @@ export function DesignSystemDetails({
             {published && row.guide_url && (
               <Tooltip tooltip="Open style guide" triggerAsChild>
                 <Button asChild variant="invisible" size="small">
-                  <a
+                  <AppLink
                     href={row.guide_url}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="Open style guide"
                   >
                     <ExternalLink aria-hidden size={16} />
-                  </a>
+                  </AppLink>
                 </Button>
               </Tooltip>
             )}

@@ -541,7 +541,9 @@ def test_changed_content_is_re_extracted_and_replaces_its_claims(pg_env):
     assert quotes == ["rollout finished in June"], "the stale claim must be replaced, never accumulated"
 
 
-def test_an_edited_prompt_forces_a_re_extraction(pg_env, monkeypatch):
+def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import facts_document_counts
+
     _seed_collection()
     _seed_connection()
     _seed_ontology()
@@ -560,9 +562,17 @@ def test_an_edited_prompt_forces_a_re_extraction(pg_env, monkeypatch):
 
     facts_prompt_repo().set("EXTRACT DIFFERENTLY", updated_by="admin@test.com")
 
-    second = _run(StubExtractor([_stream(node)]))
-    assert second["docs_extracted"] == 1, "a prompt edit must invalidate the per-document state"
+    idle = StubExtractor([])
+    second = _run(idle)
+    assert second["docs_extracted"] == 0
+    assert second["docs_unchanged"] == 1
+    assert idle.seen == []
     assert second["prompt_origin"] == "admin"
+    assert facts_document_counts(CONNECTION_ID) == (0, 1)
+
+    reread = _run(StubExtractor([_stream(node)]), reread=True)
+    assert reread["docs_extracted"] == 1
+    assert facts_document_counts(CONNECTION_ID) == (0, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -2170,7 +2180,8 @@ def test_count_pending_documents_matches_the_per_file_predicate_it_replaced(pg_e
     # this test is checking, not by anything in the ledger.
     save_state(CONNECTION_ID, state)
 
-    assert count_pending_documents(CONNECTION_ID) == 2
+    assert count_pending_documents(CONNECTION_ID) == 1
+    assert count_pending_documents(CONNECTION_ID, reread=True) == 2
 
 
 def test_maybe_continue_pass_enqueues_a_delayed_job_carrying_the_run_options(pg_env):
@@ -2202,6 +2213,7 @@ def test_maybe_continue_pass_enqueues_a_delayed_job_carrying_the_run_options(pg_
         "connection_id": CONNECTION_ID,
         "doc_ids": ["doc1"],
         "timeout_s": 900,
+        "max_documents": 999,
         "continued_from": "orig-job-1",
     }
     run_after = job["run_after"]
@@ -2428,7 +2440,7 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
     _seed_four_documents()
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *path, default=None: 4 if path[-1] == "concurrency_passes" else default,
+        lambda *path, default=None: {"concurrency_passes": 4, "max_documents_per_pass": 0}.get(path[-1], default),
     )
 
     jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)  # ceil(8001/2000) = 5, capped at 4

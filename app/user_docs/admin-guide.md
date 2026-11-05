@@ -228,7 +228,9 @@ compute anything, so this step pays off quickly.
   source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
-  are still missing metrics or a glossary, and whether any sync failed.
+  are still missing metrics or a glossary, and whether any sync failed. Tables
+  the auto-draft sweep cannot read are covered in [Admin guide: tables the
+  auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
 - **What analysts see.** [Definitions](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
@@ -441,7 +443,12 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. A row's menu has
+its owner switched on usage tracking) and whose data it reads. When **Count opens
+of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
+different people and last opened for every app, for the window you pick at the top
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -451,7 +458,7 @@ tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
-`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+`agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
@@ -567,6 +574,13 @@ Mode, a new app or bot token reconnects within seconds and removing either
 turns Socket Mode off; the signing secret only verifies requests Slack sends
 to the HTTP endpoints. How often the server rechecks the saved tokens is
 `chat.slack_recheck_seconds` (default 15 seconds).
+
+If Slack has not yet confirmed the bot's identity, channel mentions ask the
+sender to resend in a few seconds instead of starting a chat. The server
+retries the identity lookup automatically; no restart is needed. Replacing
+the bot token also pauses mentions until Slack confirms the replacement
+bot's identity; a failed lookup does not reuse the previous bot's identity.
+Saving the same bot token again keeps the confirmed identity.
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
@@ -711,6 +725,15 @@ ignored:
   model's answer comes back malformed, cut off or refused, the call runs once
   more on the stronger one. A cascade needs a route under the same key, and a
   model with no built-in price needs one in Admin-set prices.
+- **Model fallbacks** lists, for the same keys, the tiers or models a call moves
+  to when its own model is unreachable, rate-limited, out of quota or failing at
+  the provider, comma-separated and tried in order, for example
+  `standard, gemini-2.5-flash`. It shows while **Route AI calls by task** is on.
+  A fallback answers only the call that failed; the next call starts on the
+  route's model again, unless that model is missing or out of quota, in which
+  case the rest of that batch or run stays on the fallback. Fallbacks need a
+  route under the same key, and a model with no built-in price needs one in
+  Admin-set prices.
 - **Admin-set prices** gives a price to a model {{ brand }} has no built-in price
   for, such as a Gemini model, so its calls are not costed at Claude Opus rates.
   It shows while **Route AI calls by task** is on. The key is the model id and
@@ -718,10 +741,31 @@ ignored:
   `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
   that does not cache prompts. A model {{ brand }} already prices cannot be
   given another price.
+- **Named providers** adds AI companies or OpenAI-compatible gateways next to
+  the one above, each named and listing the model ids it serves, for example an
+  OpenAI account for one model or a gateway in your own region. A route or tier
+  that names one of those models runs on that named provider; nothing else
+  moves. It shows while **Route AI calls by task** is on. Each named provider
+  has its own key, and it never uses the instance's AI key. Once a named
+  provider is saved, it gets its own card under **Connections** on the AI page
+  of [Instance settings](/admin/server-config), next to the AI key. The card
+  shows whether the key is saved, the models the provider serves and where
+  customer data goes, and marks a missing key or a gateway address the server
+  refuses. A provider with no key also shows on the Overview, which links to
+  its card. A super admin sets, replaces or removes the key on the card. From
+  the command line, `agnes admin ai-key set --provider NAME` and
+  `agnes admin ai-key clear --provider NAME` do the same. The key is never
+  shown again. A provider on Google Cloud (Vertex) needs no key and gets no
+  card, unless a key is still saved for it; that card stays until the key is
+  removed. A named provider your instance does not use yet receives customer
+  data, so {{ brand }} asks you to confirm it as a new subprocessor before it
+  saves. A gateway's address must also be allowed by whoever runs the server;
+  until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, a cascade onto a model with no price (while
-the switch is on, and in the save that turns it on), a price it cannot read, or a non-Claude model for a workload that only works with
+exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
+with no price (while the switch is on, and in the save that turns it on), a price
+it cannot read, or a non-Claude model for a workload that only works with
 Claude, and the refusal names the field. Chat and agents running in a sandbox
 are not routed; an agent's own model setting always wins.
 
@@ -739,8 +783,10 @@ facts extraction (these calls ignore the route). The store guardrails second
 opinion shows the model it would run now, derived from the first review's
 model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
 
-For a route with a cascade, the view also shows how often the stronger model
-had to step in (the escalation rate), what one completed call cost, and what it
+For a route with fallbacks, the view shows how often a fallback model answered
+because the route's own model failed (the fallback rate). For a route with a
+cascade, it also shows how often the stronger model had to step in (the
+escalation rate), what one completed call cost, and what it
 would have cost had the cascade model answered every call (the cascade-only
 cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
@@ -853,12 +899,16 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds at most 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up.
+- The inbox holds about 512 MiB of waiting batches by default; change the
+  limit (64 to 32768 MiB) with `session_telemetry.inbox_limit_mib` in
+  [Instance settings](/admin/server-config), which applies within seconds.
+  Above it the server asks the client to retry a second later until the worker catches up. The
+  telemetry health report counts these requests as *Refused, inbox full*.
+  Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
-  count toward the 512 MiB.
+  count toward the limit.
 - A session marked private while its batch is still waiting is stored the
   same way as later telemetry for it: its content is erased and no raw copy
   is kept. Permanently deleting an account also deletes its waiting batches.
@@ -958,6 +1008,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  With the telemetry off notice switch on, a person who holds no telemetry
+  token is marked **Uploads only** in Users by activity and on their own
+  Adoption page: their numbers count only sessions uploaded from their
+  {{ brand }} workspace, not Codex or other folders (see
+  [Session telemetry](/documentation/session-telemetry)).
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1006,8 +1061,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
-  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
+  switch is off, Improvement has five tabs instead: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"

@@ -22,6 +22,7 @@ describe('kindStyle', () => {
     ['agent_transferred', null, 'agent', 'agent'],
     ['admin_queue', 'agent_share_requests', 'agent', 'agent'],
     ['issue_support_reply', null, 'flag', 'neutral'],
+    ['issue_awaiting_reply', null, 'flag', 'neutral'],
     ['admin_queue', 'issue_reports', 'flag', 'neutral'],
     ['admin_queue', 'studio_suggestions', 'bulb', 'neutral'],
     ['wallet.topup', null, 'wallet', 'neutral'],

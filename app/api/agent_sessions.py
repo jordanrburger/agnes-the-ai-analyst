@@ -113,6 +113,7 @@ from app.chat.manager import (
     SessionNotFound,
     SessionRuntimeUnavailable,
     get_current_chat_manager,
+    is_blank_message,
 )
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
@@ -337,7 +338,7 @@ class SendSessionMessageBody(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:
@@ -992,7 +993,7 @@ async def post_session_message(
         if reason == "topic_closed":
             raise HTTPException(status_code=409, detail={"code": "topic_closed"}) from exc
         if reason in SENDER_LIMIT_REASONS:
-            status = 422 if reason == "message_too_long" else 429
+            status = 422 if reason in ("message_too_long", "message_empty") else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
         if isinstance(exc, SessionRuntimeUnavailable):
             raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc

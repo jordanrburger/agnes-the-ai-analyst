@@ -602,6 +602,7 @@ export function SingleList<T>({
       ) : body.results ? (
         <IndexResults
           results={body.results}
+          onRetry={query.refetch ? () => void query.refetch?.() : undefined}
           messages={loadMessages}
           footer={
             footer ? (
@@ -624,6 +625,7 @@ export function SingleList<T>({
           rows={drawn}
           groups={groups ?? narrowGroups(body.groups, drawn)}
           state={state}
+          onRetry={query.refetch ? () => void query.refetch?.() : undefined}
           view={shownView}
           card={cards?.card}
           cardsClassName={cards?.className}

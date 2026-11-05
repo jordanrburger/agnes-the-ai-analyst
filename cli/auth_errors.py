@@ -34,7 +34,7 @@ from typing import Any, NoReturn
 import typer
 
 from cli.v2_client import V2ClientError
-from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
+from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
 
 CODE_NOT_SIGNED_IN = "not_signed_in"
 CODE_CREDENTIAL_EXPIRED = "credential_expired"
@@ -92,6 +92,15 @@ class CredentialRejected(AuthError):
     default_message = "This credential was rejected by the server."
 
 
+_REAUTH_MESSAGE_BY_DETAIL: dict[str, str] = {
+    AUTH_DETAIL_BY_REASON["pat_revoked"]: "Your token was revoked. Run: agnes auth login",
+    AUTH_DETAIL_BY_REASON["pat_unknown"]: "The server does not recognize your token. Run: agnes auth login",
+    AUTH_DETAIL_BY_REASON["pat_mismatch"]: "The server does not recognize your token. Run: agnes auth login",
+    AUTH_DETAIL_BY_REASON["invalid_token"]: "Your credential is invalid or expired. Run: agnes auth login",
+    AUTH_DETAIL_BY_REASON["session_revoked"]: "Your session was revoked. Run: agnes auth login",
+}
+
+
 def _detail_of(body: Any) -> Any:
     """The literal ``detail`` string out of a parsed 401 error body — the
     plain shape FastAPI serializes an ``HTTPException(401, detail=...)``
@@ -122,20 +131,18 @@ def classify_401(body: Any) -> AuthError:
       `agnes auth login` would fail again in exactly the same way. A detail
       that is a bare machine code (no spaces — `_looks_like_prose` says no)
       falls back to `CredentialRejected`'s own canned message instead of
-      showing the raw code as the whole explanation. An empty/non-string
-      detail falls back to `CredentialExpired`'s canned message rather than
-      an empty `CredentialRejected` message.
+      showing the raw code as the whole explanation.
     """
     detail = _detail_of(body)
     if detail == MISSING_AUTH_HEADER_DETAIL:
         return NotSignedIn(body=body)
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
-            return CredentialExpired(body=body)
+            return CredentialExpired(_REAUTH_MESSAGE_BY_DETAIL.get(detail), body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
-    return CredentialExpired(body=body)
+    return CredentialExpired("The server refused your credential. Run: agnes auth login", body=body)
 
 
 def emit(exc: AuthError, *, as_json: bool) -> NoReturn:

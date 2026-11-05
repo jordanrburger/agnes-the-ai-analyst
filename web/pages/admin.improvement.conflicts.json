@@ -13,5 +13,7 @@
     "section_tabs": true,
     "redirect": "improvement_into_knowledge"
   },
-  "gate": {}
+  "gate": {
+    "skip": "Conflicts is a view of Review since improvement_five_tabs went on by default; this path redirects to /admin/improvement."
+  }
 }

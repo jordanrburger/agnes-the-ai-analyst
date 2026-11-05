@@ -51,6 +51,7 @@ export interface QueryLike<T> {
   more?: IndexMore
   narrowed?: boolean
   stale?: boolean
+  refetch?: () => unknown
 }
 
 interface IndexSearchBase {

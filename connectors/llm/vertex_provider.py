@@ -220,9 +220,10 @@ class VertexExtractor(AnthropicExtractor):
     # "vertex" setting value the config resolves to.
     _TRACE_PROVIDER = "gcp.vertex_ai"
 
-    def __init__(self, project_id: str, region: str, model: str) -> None:
+    def __init__(self, project_id: str, region: str, model: str, *, region_pinned: bool = False) -> None:
         # Deliberately does NOT call super().__init__ — there is no API key.
-        self._client = create_vertex_client(project_id=project_id, region=vertex_region_for_model(model, region))
+        region = region if region_pinned else vertex_region_for_model(model, region)
+        self._client = create_vertex_client(project_id=project_id, region=region)
         self._model = to_vertex_model_id(model)
 
     def _attempt_extraction(self, *args: Any, **kwargs: Any) -> dict:

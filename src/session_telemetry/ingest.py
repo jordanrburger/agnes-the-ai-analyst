@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.engine import Connection
 
-from src.repositories import client_sessions_repo, users_repo
+from src.repositories import client_sessions_repo
 from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
@@ -59,7 +59,6 @@ def ingest(
     if not events:
         return _EMPTY
     repo = client_sessions_repo()
-    users = users_repo()
     shared = is_service_account(token_user)
     at = (received_at or datetime.now(UTC)).astimezone(UTC)
     repo.ensure_month(at)
@@ -89,8 +88,8 @@ def ingest(
             resolved = resolve_owner(
                 token_user,
                 claim,
-                user_by_email=users.get_by_email_ci,
-                user_by_id=users.get_by_id,
+                user_by_email=lambda email: repo.user_by_email_in(conn, email),
+                user_by_id=lambda user_id: repo.user_by_id_in(conn, user_id),
                 assigned_user_id=assigned,
             )
             group = by_session.get(key)

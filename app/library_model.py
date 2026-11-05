@@ -19,6 +19,8 @@ two different projections of the same data.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -965,22 +967,42 @@ def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
     return terms
 
 
+_SLUG_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
+_SNAKE_NAME = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)+$")
+
+
+def _fold_text(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not "\u0300" <= ch <= "\u036f").lower()
+
+
+def _row_search_text(c: dict) -> str:
+    title = c.get("title") or ""
+    type_key = c.get("type_key")
+    slug_name = (type_key in ("skill", "plugin") and _SLUG_NAME.match(title)) or (
+        type_key == "mcp_source" and _SNAKE_NAME.match(title)
+    )
+    parts = [
+        title,
+        re.sub(r"[-_]", " ", title) if slug_name else "",
+        c.get("description") or "",
+        c.get("type_label") or "",
+        c.get("owner_label") or "",
+        c.get("match_terms") or "",
+        *(str(tag) for tag in c.get("tags") or []),
+    ]
+    return " ".join(parts)
+
+
 #: The Library's own row vocabulary, in the shape `_owner_block`,
 #: `_sharing_block` and `_access_block` all key on. Reused here so the
 #: `query`/`filters`/`sort`/`in_stack` predicates below read the identical
 #: fields the structured blocks and the template already agree on, rather
 #: than a second, possibly-drifting reading of "is this row a member".
-def _row_matches_text(c: dict, text: str) -> bool:
-    """Case-insensitive substring match on name/description (spec 5.1
-    `query`)."""
-    if not text:
+def _row_matches_text(c: dict, terms: list[str]) -> bool:
+    if not terms:
         return True
-    needle = text.lower()
-    return (
-        needle in (c.get("title") or "").lower()
-        or needle in (c.get("description") or "").lower()
-        or needle in (c.get("search_terms") or "")
-    )
+    haystack = _fold_text(_row_search_text(c))
+    return all(term in haystack for term in terms)
 
 
 #: `filters` closed vocabulary (spec 5.1): `kind=<k>` (the wire kind —
@@ -2189,8 +2211,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 extra_search=extra_search,
             )
         )
-        if extra_search:
-            items[-1]["search_terms"] = extra_search.lower()
         # What this column can offer depends on which membership mode the
         # instance runs, because the two modes disagree about what a
         # subscription DOES.
@@ -2692,7 +2712,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     extra_search=_t_terms,
                     owner_key="me" if _t_mine else (_t["owner_user_id"] or "workspace"),
                 )
-                _t_row["search_terms"] = _t_terms.lower()
                 _t_row["app_name"] = _t["app_name"]
                 _t_row["app_path"] = f"/apps/detail/{_t['app_slug']}"
                 _t_row["example_query"] = example_query(_t["view"])
@@ -2980,10 +2999,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # not only on the flat top-level `rows` — because the spec's own JSON
     # response has no top-level `rows` key at all; the sections are the
     # payload a `--tab`/`--filter`-scoped caller actually reads.
+    _query_terms = _fold_text(query.query or "").split()
     _authorized = [
         c
         for c in items
-        if _row_matches_text(c, query.query)
+        if _row_matches_text(c, _query_terms)
         and (not query.in_stack or c.get("stack_state") == "in_stack")
         and all(_row_matches_filter(c, tok) for tok in query.filters)
     ]

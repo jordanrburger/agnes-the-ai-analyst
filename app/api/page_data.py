@@ -28,6 +28,7 @@ class MemoryReviewPageData(BaseModel):
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None
     review_status: bool | None = None
+    data_requests: bool | None = None
     questions: bool | None = None
 
 
@@ -92,7 +93,6 @@ class PersonalAgentPageData(BaseModel):
 class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
-    credential_connection_link: bool = False
 
 
 class NotSharedReason(BaseModel):

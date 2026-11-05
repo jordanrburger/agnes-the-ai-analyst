@@ -56,6 +56,7 @@ EXCLUDED_FROM_SWEEP = {
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
@@ -164,6 +165,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
+    "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -234,6 +236,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
+    "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -245,6 +248,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "activity_skills": SweptFlag(("features", "activity_skills")),
+    "chat_user_message_echo": SweptFlag(("features", "chat_user_message_echo")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -348,7 +352,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
-    "home_credential_connection_link": SweptFlag(("features", "home_credential_connection_link")),
     "home_usage_numbers": SweptFlag(
         ("features", "home_usage_numbers"),
         (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
@@ -372,6 +375,10 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
+    "semantic_drafter_access": SweptFlag(
+        ("features", "semantic_drafter_access"),
+        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (422,), method="POST"),),
+    ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
@@ -395,6 +402,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
+    "memory_group_scoped_knowledge": SweptFlag(
+        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -425,6 +435,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
@@ -434,6 +445,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
+    "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
@@ -478,6 +490,9 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
+    "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
+    "graph_record_route": SweptFlag(("graph", "record_route")),
+    "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
 }
 
 

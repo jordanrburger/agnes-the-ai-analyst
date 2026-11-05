@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Skeleton, Textarea } from '@keboola/design'
 import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -5,6 +6,7 @@ import { useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import { StateView, Timestamp } from '../../../patterns'
+import { LeaveGuard } from '../../../patterns/leaveGuard'
 import type { NotificationItem } from '../api'
 import { artifactPanelApi, type CommentReply, type CommentThread } from './api'
 import { bodyParts } from './panelFor'
@@ -81,6 +83,7 @@ function ReplyBox({
           .catch(() => undefined)
       }}
     >
+      <LeaveGuard dirty={body !== ''} />
       <label htmlFor={id} className="tw:sr-only">
         Reply
       </label>
@@ -198,9 +201,14 @@ export function MentionPanel({
       {openUrl && (
         <div>
           <Button asChild variant="secondary" size="small">
-            <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
+            <AppLink
+              href={openUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => onMarkRead(item)}
+            >
               Open in document
-            </a>
+            </AppLink>
           </Button>
         </div>
       )}

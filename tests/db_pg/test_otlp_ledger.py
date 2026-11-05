@@ -131,6 +131,18 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
     signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
     assert _post(client, signal, body, telemetry_token).status_code == 200
     assert _post(client, "logs", b"\xff\x00junk", telemetry_token).status_code == 200
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update otlp_inbox set received_at = received_at - interval '10 minutes' "
+                "where id = (select max(id) from otlp_inbox)"
+            )
+        )
+    assert ledger.flush() is True
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    waiting = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()["verdict"]
+    assert waiting["state"] == "near_limit"
+    assert [(e["code"], e["count"]) for e in waiting["evidence"]] == [("inbox_backlog", 2)]
     assert otlp_inbox_drain.drain_once() == 2
 
     assert ledger.flush() is True
@@ -139,7 +151,6 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
         ("logs", "processed"): 1,
         ("logs", "processing_undecodable"): 1,
     }
-    admin = {"Authorization": f"Bearer {admin_token}"}
     report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
     assert report["requests"]["total"] == 2 and report["requests"]["refused"] == 0
     assert {o["outcome"]: o["requests"] for o in report["requests"]["by_outcome"]} == {"accepted": 2}
@@ -217,3 +228,22 @@ def test_backends_waiting_on_a_lock_are_sampled_by_the_flush(env, monkeypatch):
     assert ledger.flush() is True
     locks = build_report("1h")["headroom"]["lock_waits"]
     assert locks["peak_waiters"] >= 1 and locks["minutes"] == 1
+
+
+def test_a_full_inbox_is_counted_as_its_own_refusal_and_named_in_the_verdict(env, telemetry_token, monkeypatch):
+    from src.session_telemetry import inbox
+
+    client, admin_token, engine = env
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    features = {"sections": {"features": {"otlp_store_first": True, "telemetry_health": True}}}
+    assert client.post("/api/admin/server-config", json=features, headers=admin).status_code == 200
+    monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: 1)
+    signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
+    assert _post(client, signal, body, telemetry_token).status_code == 503
+
+    assert ledger.flush() is True
+    assert _rows(engine) == {("logs", "inbox_full"): 1}
+    report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
+    assert report["requests"]["refused"] == 1
+    assert "inbox_full" in {item["code"] for item in report["verdict"]["evidence"]}

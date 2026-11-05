@@ -25,6 +25,7 @@ export const ChannelBody = ({
   api,
   channelId,
   viewerEmail,
+  agentPanel,
   onLeave,
   threadId: initialThreadId = null,
   onThreadChange,
@@ -39,7 +40,7 @@ export const ChannelBody = ({
     if (initialThreadId !== null) setPicked(initialThreadId)
   }
   const [doneOpen, setDoneOpen] = useState(false)
-  const data = useChannelData(client, channelId, doneOpen)
+  const data = useChannelData(client, channelId, doneOpen, agentPanel)
   const first = data.threads?.[0]?.id ?? null
   if (picked === null && first !== null) setPicked(first)
   const threadId = picked

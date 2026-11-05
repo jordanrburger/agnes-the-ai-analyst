@@ -653,8 +653,8 @@ class ArtifactQueryResult(_Out):
     error_connection: ArtifactErrorConnection | None = Field(
         default=None,
         description=(
-            "Viewer mode only, while the home_credential_connection_link switch is on: the caller's "
-            "own source connection that refused the query (credential_missing or credential_expired)."
+            "Viewer mode only: the caller's own source connection that refused the query "
+            "(credential_missing or credential_expired)."
         ),
     )
     stale_seconds: int | None = None
@@ -842,6 +842,10 @@ class WatchChannelsResponse(_Out):
     surfaces: WatchSurfaces
     surface_status: WatchSurfaceStatus
     max_channels: int
+    manager_events: bool = Field(
+        default=False,
+        description="Read and Expiry may be added to a watch on an artifact the caller can manage.",
+    )
 
 
 class ArtifactWatch(_Out):

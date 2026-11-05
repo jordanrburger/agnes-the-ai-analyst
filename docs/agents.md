@@ -234,13 +234,29 @@ person's daily spend. The answer is always delivered:
 
 The outcome is kept with the run (its end detail, cleared when the run is
 purged) and returned as `review` in the synchronous agent API answer and in
-a background job's result (`GET /api/v1/jobs/{job_id}`); the run list and
-run detail do not show it, since they carry no message text. `status`
+a background job's result (`GET /api/v1/jobs/{job_id}`). `status`
 describes the delivered answer
 (`reviewed` when it got a verdict, `failed` or `skipped` when its review did
 not run), then `reviewer`, each verdict with its reasons, `revised`, `reason`,
 `cost_usd` and `duration_ms`. A copy of the agent keeps its stored setting,
 even while the setting does not apply.
+
+The run list and the run detail show the review too, while
+`llm_model_routing` is on: `GET /api/v1/agents/{slug}/runs` and
+`.../runs/{run_id}`, `agnes agent runs` and `agnes agent run show`, the MCP
+`agent_runs` and `agent_run_get` tools, and on `/agents` the run history,
+the builder's Runs section and the agent panel's run detail (a row is marked
+only when the review revised the answer, flagged it again, sent it back
+without a finished revision, or did not run; an opened run shows the
+outcome, the reviewer model, the review's cost and how long it took). There
+`review` is `status`, `verdicts` (each review's verdict, in order),
+`revised`, `reviewer`, `cost_usd` and `duration_ms`, without the reviewer's
+reasons or `reason`, since a run row carries no message text. The review's
+cost is part of the run's own `cost_usd`. It is `null` for a run that was not
+reviewed, for a run that failed or was cancelled (it delivered no answer, even
+when it stopped during a revision), for a run whose content is withheld from
+the caller (a shared agent's run someone else started) and while the switch is
+off.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
 eligible when it ended with an answer and no error and tried no tool whose

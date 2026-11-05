@@ -16,13 +16,14 @@ each artifact publishes its entities and connections as part of publishing.
   collections are visible. `claims.corpus_file_id` is required and the only
   built-in producer, `connectors/sharepoint/facts_extraction.py`, is keyed to a
   SharePoint connection. That instance has none.
-- **Reaching a customer depends on Test B, which has not run.** Test B asks whether
-  the graph earns its place at all. Jordan ruled on 4 Nov that the internal instance
-  does not wait for it, and that no customer gets the record route until it reports
-  (ticket 10). Tickets 01, 02, 04, 05, 09, 11, 12 and 13 are about how to build this
-  safely and hold whatever Test B says. Tickets 03, 07, 08 and 10 commit real scope,
-  and they are the ones to revisit if Test B comes back negative. Ticket 07 ran a free check on the internal instance that did not
-  wait for it.
+- **Reaching a customer depends on the ticket 07 rerun, not on Test B.** Test B asked
+  whether the graph earns its place at all. It reported "can't tell": without the
+  graph, the agent passed 47 of 47 target questions on the benchmark corpus, so the
+  test can't measure lift. Jordan dropped it as a condition on 4 Nov (ticket 10). No
+  measurement yet shows that a graph makes agents better, so the ticket 07 rerun on
+  the internal instance is the first evidence. Tickets 01, 02, 04, 05, 09, 11, 12 and
+  13 are about how to build this safely. Tickets 03, 07, 08 and 10 commit real scope,
+  and they are the ones to revisit if that rerun fails.
 - **Starting view.** Three routes in, cheapest first: read off records (no LLM);
   declared at publish (no extra LLM call); extraction (only for prose nobody
   authored for the graph). Two ontology layers: a generic core the product ships
@@ -47,12 +48,18 @@ each artifact publishes its entities and connections as part of publishing.
     ontology moved out of its plan on 3 Nov, so they are decided here (tickets 03,
     05). Ask it directly for evidence. Its state file holds customer names and
     figures that must not reach this repository.
+  - Jordan ruled that the same coordinator owns exact answers from the graph, so it holds the question and the
+    measure. The tool's build ticket lives on this map (ticket 14), as the Company brain coordinator recommended.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
+- **Ticket 14 is sized and not assigned.** Ticket 16 reported on 4 Nov: today's graph tools can't give exact answers about
+  anything common, and the missing piece is the read tool. Ticket 14 is that tool. The frontier query lists it, but nobody
+  should pick it up unasked, because the Company brain coordinator holds the build cards. Ticket 15 is attributes on
+  relationships and number types, blocked by 14.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -67,17 +74,18 @@ each artifact publishes its entities and connections as part of publishing.
 ## Decisions so far
 
 - [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read.
-- [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Scope is Jordan's call. Graph tool results need untrusted marking first, whichever way that goes.
+- [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Jordan moved these "about" links up to right after organisations (ticket 10). Graph tool results need untrusted marking first, whichever way that goes.
 - [03 — What is in the core ontology?](issues/03-core-ontology-and-company-extension.md) — Ruled by Jordan: a small core of product objects plus organisation. Customer, vendor and partner are company relationships, not types. People and teams are named only through objects the caller can read.
-- [04 — How does adding a type avoid re-extracting everything?](issues/04-adding-a-type-without-reextraction.md) — Records, entity lists and memory are free. Today any ontology edit, even an attribute, marks every document stale, so the core ontology must stay out of the extraction fingerprint.
+- [04 — How does adding a type avoid re-extracting everything?](issues/04-adding-a-type-without-reextraction.md) — Records, entity lists and memory are free. Since #6508 an ontology edit marks nothing stale, and a re-read is a choice an admin makes.
 - [05 — How do entities resolve across sources?](issues/05-entity-resolution-across-sources.md) — Ruled by Jordan: organisations merge automatically only through an admin-named entity list, keyed by row id. Ambiguous names stay unlinked for review, and existing duplicates use the reviewed merge in PR #6288.
 - [06 — What stays out of the shared graph?](issues/06-what-stays-out-of-the-shared-graph.md) — Ruled by Jordan: personal memory, chats and sensitive categories stay out. Table rows enter only as names and ids from an admin-named entity list on a table with no access policy.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
 - [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.
-- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Test B must report before any customer gets the record route, along with the ticket 07 rerun and a source-parity check as a real non-admin.
+- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Before any customer gets the record route, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
+- [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.
 
 ## Not yet specified
 

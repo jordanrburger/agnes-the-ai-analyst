@@ -114,7 +114,7 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -142,6 +142,7 @@ from src.agent_runs import (
     failure_attention_reason,
     needs_attention,
     public_end_detail,
+    public_review,
     run_report,
     summarize_answer,
     unattended_denial_outcome,
@@ -275,7 +276,7 @@ class AgentResponseRequest(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:
@@ -1636,6 +1637,7 @@ def _serialize_run(
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "review": _shown_review(row),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
@@ -1660,7 +1662,15 @@ _WITHHELD_RUN_FIELDS = (
     "end_reason",
     "compactions",
     "end_detail",
+    "review",
 )
+
+
+def _shown_review(row: dict[str, Any]) -> dict[str, Any] | None:
+    from connectors.llm.routing import routing_enabled
+
+    review = public_review(row)
+    return review if review is not None and routing_enabled() else None
 
 
 def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
@@ -1786,6 +1796,22 @@ class AgentRunEndDetailOut(BaseModel):
     sandbox_restarts: int | None = None
 
 
+class AgentRunReviewOut(BaseModel):
+    """The run review of the run's answer (`agents.run_review`), shown while the
+    `llm_model_routing` switch is on. Never the reviewer's reasons."""
+
+    status: Literal["reviewed", "failed", "skipped"] = Field(
+        description="`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed."
+    )
+    verdicts: list[Literal["approve", "revise"]] = Field(
+        description="Each review's verdict in order: the first on the proposed answer, a second on the revised one."
+    )
+    revised: bool = Field(description="The delivered answer is the revision the first review asked for.")
+    reviewer: str | None = Field(default=None, description="The model that reviewed the answer.")
+    cost_usd: float = Field(description="What the reviewer's calls cost; part of the run's `cost_usd`.")
+    duration_ms: int
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1818,6 +1844,7 @@ class AgentRunOut(BaseModel):
     end_reason: EndReasonName | None = None
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    review: AgentRunReviewOut | None = None
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False
@@ -2940,9 +2967,11 @@ _FILE_NOT_FOUND_HINT = (
     "(20 by default) per run, is not kept once the sandbox ends."
 )
 
+_LINK_OUTSIDE_OUTPUTS_HINT = "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
 
-def _file_not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": _FILE_NOT_FOUND_HINT})
+
+def _file_not_found(hint: str = _FILE_NOT_FOUND_HINT) -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": hint})
 
 
 class SessionFileLinkRequest(BaseModel):
@@ -3107,8 +3136,8 @@ async def create_agent_session_file_link(
     """Mint a short-lived signed link a browser can open without a token.
 
     Owner-only, same scoping as the files listing. Only a deliverable can be
-    linked: the file must exist under `outputs/`, so a workspace file the
-    agent did not produce answers the same `404` as a missing one.
+    linked: the file must exist under `outputs/`; a path elsewhere answers
+    `404 file_not_found` with a hint saying so.
     The link is `GET /api/v1/files/shared/{token}` on the instance's public
     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
     when it is an absolute http(s) origin; the request's own host is never
@@ -3121,9 +3150,9 @@ async def create_agent_session_file_link(
     """
     _owned_chat_session_or_404(session_id, request, user, mint=True)
     rel = _validate_rel_path(body.path)
-    if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
-        user, session_id, rel, _chat_config(request), within_outputs=True
-    ):
+    if not rel.startswith(OUTPUTS_PREFIX):
+        raise _file_not_found(_LINK_OUTSIDE_OUTPUTS_HINT)
+    if not await file_exists_for_chat(user, session_id, rel, _chat_config(request), within_outputs=True):
         raise _file_not_found()
     origin = shareable_origin()
     if origin is None:

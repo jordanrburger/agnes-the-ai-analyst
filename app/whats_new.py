@@ -20,7 +20,6 @@ bullet without a bold lead (older releases) uses its first sentence.
 
 from __future__ import annotations
 
-import html
 import re
 import threading
 from collections.abc import Callable
@@ -62,8 +61,8 @@ _GLUED_SECTION_RE = re.compile(r"###\s*(?P<name>.+?)\s*$")
 _CATEGORY_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
 _BOLD_LEAD_RE = re.compile(r"^\*\*(?P<lead>.+?)\*\*\s*(?P<rest>.*)$", re.DOTALL)
 _SENTENCE_RE = re.compile(r"^(?P<lead>.+?[.!?])(?:\s+(?P<rest>.*))?$", re.DOTALL)
-_ANCHOR_RE = re.compile(r'<a\b[^>]*?\bhref="(?P<href>[^"]*)"[^>]*>(?P<text>.*?)</a>', re.DOTALL)
 _ROUTABLE_RE = re.compile(r"^(?:/|#|[a-z][a-z0-9+.-]*:)", re.IGNORECASE)
+_PRIVATE_REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/keboola/agnes-the-ai-analyst(?:[/?#]|$)", re.IGNORECASE)
 
 
 @dataclass
@@ -215,11 +214,11 @@ def parse(text: str) -> list[Version]:
 
 
 def _unlink(rendered: str, keep: Callable[[str], bool]) -> str:
-    return _ANCHOR_RE.sub(lambda m: m.group(0) if keep(html.unescape(m["href"])) else m["text"], rendered)
+    return documentation.unlink_html(rendered, keep)
 
 
 def _routable(href: str) -> bool:
-    return _ROUTABLE_RE.match(href) is not None
+    return _ROUTABLE_RE.match(href) is not None and _PRIVATE_REPO_RE.match(href) is None
 
 
 def _render_entry(markdown: str) -> str:

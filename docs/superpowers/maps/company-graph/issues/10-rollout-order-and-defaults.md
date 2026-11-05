@@ -19,24 +19,36 @@ Test B has reported.
 
 ## Ruling (Jordan, 4 Nov)
 
-**Test B must report before any customer gets the record route.** The internal instance does not wait for it. So the
-free work can be built and measured on internal now, and reaching a customer depends on Test B as well as on the checks
-below. If Test B comes back negative, this map's scope gets revisited before any customer sees it.
+**The checks below must pass before any customer gets the record route.** The internal instance does not wait for them,
+so the free work can be built and measured on internal now.
+
+**Test B is no longer a condition.** Jordan first ruled that it must report before any customer. It then reported
+"can't tell": without the graph, the agent passed 47 of 47 target questions on the benchmark corpus, so that corpus
+leaves no room to show lift. That is not a negative result, and it is not evidence that a graph helps. The checks below
+test the record route directly.
+
+**No measurement yet shows that a graph makes agents better, so the ticket 07 rerun on the internal instance is the
+first evidence.** If that rerun fails, this map's scope gets revisited before any customer sees it.
 
 Accepted with it as defaults:
 
 1. **Order:**
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
-   3. A customer running in collection mode.
-   4. Instances in SharePoint document mode, once ticket 13 is done.
-   5. Declared claims and extraction, later and separately.
-2. **What must pass before any customer gets it, along with Test B:**
+   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later".
+   4. A customer running in collection mode.
+   5. Instances in SharePoint document mode, once ticket 13 is done.
+   6. Other declared claims and extraction, later and separately.
+2. **What must pass before any customer gets it:**
    - Questions 1 to 3 of ticket 07 pass on the rerun.
    - The customer question passes once the entity list is in, including two organisations with the same name staying
      apart.
    - The source-parity check (ticket 01, condition 8) passes for a real non-admin. A paused admin does not count, because
      some paths ignore the pause.
+   - Type-only graph search on a large record type stays inside the 20 s budget. A 183k-node document type is still over
+     budget, taking 29 to 32 s to time out with anchored claims live, and the cause isn't diagnosed (#6552).
+   - The first record claim on an instance with document claims and unbuilt stats does not change reads unexpectedly,
+     because stats-backed reads switch on at that point. Tracked on #6500.
 3. **One rollout switch per route**, off by default, turned on for one instance at a time (rule 19).
 4. **What a customer gets with no configuration:** dependency questions about their tables, metrics, artifacts, skills
    and memory. Organisations need one setup step, an admin naming the entity list. Extraction stays off.

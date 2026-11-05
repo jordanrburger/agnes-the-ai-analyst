@@ -232,7 +232,7 @@ export function apiErrorCode(error: unknown): string | undefined {
   return inspect(error).code
 }
 
-function statusMessage(status: number): string {
+export function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have permission to do that. Ask the owner or an admin.'
   if (status === 404) return 'That no longer exists. Reload the page to see what is current.'
@@ -282,5 +282,6 @@ export function humanError(error: unknown): string {
   if (validation) return validation
   if (!code && text && !text.startsWith('HTTP ') && !text.startsWith('{') && /\s/.test(text))
     return text
+  if (typeof info.hint === 'string' && info.hint) return info.hint
   return statusMessage(error.status)
 }

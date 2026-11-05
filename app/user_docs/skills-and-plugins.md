@@ -141,8 +141,8 @@ plugin instead, switch the type from the menu next to the Builder's title.
 For a plugin, the full name, including `-by-` and your username, must fit
 within 64 characters. Uploads, previews and renames explain how many
 characters are available for the name you choose. A plugin whose name is
-already too long must be renamed before you upload a new version or share it
-with everyone. If your username alone leaves no room for a plugin name, you
+already too long must be renamed before you upload a new version or set its
+access to everyone with `agnes store update --access everyone`. If your username alone leaves no room for a plugin name, you
 need an account with a shorter username.
 
 Publishing widely goes through review: usually an automated check that takes

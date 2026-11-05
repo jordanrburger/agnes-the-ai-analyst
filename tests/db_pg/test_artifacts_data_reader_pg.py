@@ -399,29 +399,13 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     monkeypatch.setattr(stack["runner"], "run", refuse)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
-    from app import switches
-
-    def read(link_on: bool) -> dict:
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches,
-            "switch_value",
-            lambda name: link_on if name == "home_credential_connection_link" else real(name),
-        )
-        api = TestClient(client.app).get(
-            f"/api/artifacts/{stack['artifact']['id']}/data/revenue",
-            headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
-        )
-        monkeypatch.setattr(switches, "switch_value", real)
-        assert api.status_code == 200, api.text
-        return api.json()
-
-    off = read(False)
-    assert off["error"] == "credential_missing"
-    assert off.get("error_connection") is None
-    on = read(True)
-    assert on["error"] == "credential_missing"
-    assert on["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/revenue",
+        headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 
 def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(client, stack, monkeypatch):

@@ -11,6 +11,7 @@ import {
   ListSearch,
   Note,
   StateView,
+  type NoteItem,
   ViewTabs,
   type Column,
   type DetailSection,
@@ -257,26 +258,63 @@ function recordHref(days: number, view: RecordView): string {
   return `/me/activity?days=${days}&view=${view}`
 }
 
-function emptyNote(summary: ActivitySummary): ReactNode {
+export const UPLOAD_ONLY_TITLE = 'Only sessions uploaded from your workspace are counted'
+
+type ActivityNote = NoteItem & { title: string }
+
+function uploadOnlyItem(summary: ActivitySummary): ActivityNote | null {
+  if (summary.upload_only !== true) return null
+  return {
+    id: 'upload-only',
+    tone: 'warn',
+    title: UPLOAD_ONLY_TITLE,
+    detail: (
+      <>
+        Codex sessions and sessions you run in other folders reach these numbers only with session
+        telemetry. To count them, run <code>agnes telemetry enable</code> on each computer you work
+        on.
+      </>
+    ),
+    action: { label: 'About session telemetry', href: '/documentation/session-telemetry' },
+  }
+}
+
+function emptyItem(summary: ActivitySummary): ActivityNote | null {
   const { strip, days } = summary
   if (strip.sessions > 0) return null
   if (strip.pending_sessions > 0) {
     const count = strip.pending_sessions
-    return (
-      <Note tone="neutral" heading="Your sessions are on their way">
-        {`${pluralize(count, 'session', 'sessions')} from the last ${days} days ${pluralWord(count, 'is', 'are')} uploaded and waiting to be processed — the Sessions view below already lists ${pluralWord(count, 'it', 'them')}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
-      </Note>
-    )
+    return {
+      id: 'pending',
+      tone: 'neutral',
+      title: 'Your sessions are on their way',
+      detail: `${pluralize(count, 'session', 'sessions')} from the last ${days} days ${pluralWord(count, 'is', 'are')} uploaded and waiting to be processed — the Sessions view below already lists ${pluralWord(count, 'it', 'them')}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`,
+    }
   }
-  return (
-    <Note tone="neutral" heading="A fresh start">
-      {`There is no activity in the last ${days} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.${days < 90 ? ' Or choose a longer range above.' : ''}`}
-    </Note>
+  return {
+    id: 'empty',
+    tone: 'neutral',
+    title: 'A fresh start',
+    detail: `There is no activity in the last ${days} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.${days < 90 ? ' Or choose a longer range above.' : ''}`,
+  }
+}
+
+export function activityNoteItems(summary: ActivitySummary): ActivityNote[] {
+  return [uploadOnlyItem(summary), emptyItem(summary)].filter(
+    (item): item is ActivityNote => item !== null,
   )
 }
 
 export function activityNotes(summary: ActivitySummary): ReactNode {
-  return emptyNote(summary)
+  const items = activityNoteItems(summary)
+  const only = items[0]
+  if (!only) return null
+  if (items.length > 1) return <Note items={items} />
+  return (
+    <Note tone={only.tone} heading={only.title} actions={only.action ? [only.action] : undefined}>
+      {only.detail}
+    </Note>
+  )
 }
 
 export const ACTIVE_DAY_METHOD =
@@ -442,7 +480,14 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
   },
 ]
 
-function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
+const LEADERBOARD_UPLOAD_CAVEAT =
+  ' A session counts once it reaches the server: for someone without session telemetry, that is only the sessions uploaded from their workspace.'
+
+function leaderboardSections(
+  board: ActivityLeaderboard,
+  days: number,
+  caveat: boolean,
+): DetailSection[] {
   const meta = `Who used the most tokens, and how each team is doing. Everyone in the workspace · last ${days} days`
   if (board.state === 'unavailable')
     return [
@@ -498,7 +543,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
@@ -581,7 +626,7 @@ const sessionColumns: Column<SelfSessionRow>[] = [
   {
     id: 'download',
     header: 'Download',
-    cell: (row) => (row.download_url ? <a href={row.download_url}>Download</a> : '—'),
+    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
   },
 ]
 
@@ -1020,7 +1065,9 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
 
 export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const sections = personalSections(summary, ctx)
-  const board = summary.leaderboard ? leaderboardSections(summary.leaderboard, summary.days) : []
+  const board = summary.leaderboard
+    ? leaderboardSections(summary.leaderboard, summary.days, summary.upload_only != null)
+    : []
   const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,

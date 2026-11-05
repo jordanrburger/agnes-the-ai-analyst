@@ -15,6 +15,10 @@ from typing import Any
 
 import duckdb
 
+from src.source_anchors import not_anchor_sql
+
+_NOT_ANCHOR = not_anchor_sql("id")
+
 
 class FileCorporaRepository:
     """DuckDB twin for the ``file_corpora`` table."""
@@ -70,7 +74,7 @@ class FileCorporaRepository:
         """
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         row = self.conn.execute(
-            f"SELECT {self._SELECT} FROM file_corpora WHERE id = ?{guard}",
+            f"SELECT {self._SELECT} FROM file_corpora WHERE id = ? AND {_NOT_ANCHOR}{guard}",
             [corpus_id],
         ).fetchone()
         if not row:
@@ -81,7 +85,7 @@ class FileCorporaRepository:
         """Fetch one corpus by slug. Returns ``None`` if not found or soft-deleted."""
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         row = self.conn.execute(
-            f"SELECT id FROM file_corpora WHERE slug = ?{guard}",
+            f"SELECT id FROM file_corpora WHERE slug = ? AND {_NOT_ANCHOR}{guard}",
             [slug],
         ).fetchone()
         return self.get(row[0], include_deleted=include_deleted) if row else None
@@ -102,7 +106,7 @@ class FileCorporaRepository:
             return {}
         placeholders = ", ".join("?" for _ in corpus_ids)
         rows = self.conn.execute(
-            f"SELECT id, slug FROM file_corpora WHERE id IN ({placeholders}) AND deleted_at IS NULL",
+            f"SELECT id, slug FROM file_corpora WHERE id IN ({placeholders}) AND {_NOT_ANCHOR} AND deleted_at IS NULL",
             list(corpus_ids),
         ).fetchall()
         return {r[0]: r[1] for r in rows}
@@ -121,7 +125,7 @@ class FileCorporaRepository:
         request; without the predicate it read the whole table under a
         100k cap and filtered in Python, on the authorization path.
         """
-        query = f"SELECT {self._SELECT} FROM file_corpora WHERE deleted_at IS NULL"
+        query = f"SELECT {self._SELECT} FROM file_corpora WHERE {_NOT_ANCHOR} AND deleted_at IS NULL"
         params: list[Any] = []
         if search:
             query += " AND name ILIKE ?"
@@ -144,7 +148,7 @@ class FileCorporaRepository:
         "the grant is broken" rather than "the list was cut off".
         """
         rows = self.conn.execute(
-            f"SELECT {self._SELECT} FROM file_corpora WHERE deleted_at IS NULL ORDER BY name"
+            f"SELECT {self._SELECT} FROM file_corpora WHERE {_NOT_ANCHOR} AND deleted_at IS NULL ORDER BY name"
         ).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 

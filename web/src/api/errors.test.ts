@@ -148,4 +148,10 @@ describe('humanError', () => {
     if (typeof expected === 'string') expect(text).toBe(expected)
     else expect(text).toMatch(expected)
   })
+
+  it('passes the server hint through unchanged when the refusal carries no coded message', () => {
+    const hint = 'server-provided hint'
+    const refusal = api(403, { reason: 'collection_edit_required', hint })
+    expect(humanError(refusal)).toBe(hint)
+  })
 })

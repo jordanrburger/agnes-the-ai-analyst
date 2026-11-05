@@ -399,8 +399,9 @@ def llm_routes(
     """Show which model each LLM workload and purpose routes to.
 
     One row per workload/purpose seen in the window or configured in
-    `ai.routes`: the model, why it was chosen, calls, cost, format failures
-    and any warnings about the route.
+    `ai.routes`: the model, why it was chosen, calls, cost, format failures,
+    how often a cascade or a fallback answered, and any warnings about the
+    route.
     """
     if window not in ("1d", "7d", "30d", "all"):
         typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
@@ -427,6 +428,19 @@ def llm_routes(
     tiers = data.get("tiers") or {}
     if tiers:
         typer.echo("  tiers: " + ", ".join(f"{name}={model}" for name, model in tiers.items()))
+    for name, status in (data.get("providers") or {}).items():
+        lacks = [
+            label
+            for label, missing in (
+                ("no key", status.get("key_set") is False),
+                ("host not allowed", status.get("host_allowed") is False),
+            )
+            if missing
+        ]
+        typer.echo(
+            f"  provider {name}: {status.get('provider')} ({status.get('subprocessor')}), "
+            f"models {', '.join(status.get('models') or [])}" + (f" - {', '.join(lacks)}" if lacks else "")
+        )
     routes = data.get("routes") or []
     if not routes:
         typer.echo("  (no LLM calls recorded and no routes configured)")
@@ -434,18 +448,23 @@ def llm_routes(
     typer.echo("")
     typer.echo(
         f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8} "
-        f"{'esc %':>6} {'$/call':>9} {'$/call casc.':>12}  warnings"
+        f"{'esc %':>6} {'fb %':>6} {'$/call':>9} {'$/call casc.':>12}  warnings"
     )
     for r in routes:
         key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
-        model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        model = r["model"] + (f" [{r['provider']}]" if r.get("provider") else "")
+        if r.get("cascade_model"):
+            model += f" -> {r['cascade_model']}" + (f" [{r['cascade_provider']}]" if r.get("cascade_provider") else "")
+        if r.get("fallback_models"):
+            model += f" | fb {', '.join(r['fallback_models'])}"
         observed = r.get("observed_models") or []
         if observed and observed != [r["model"]]:
             model += f" (used: {', '.join(observed)})"
         typer.echo(
             f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
             f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8} "
-            f"{_pct_cell(r.get('escalation_rate')):>6} {_usd_cell(r.get('cost_per_call_usd')):>9} "
+            f"{_pct_cell(r.get('escalation_rate')):>6} {_pct_cell(r.get('fallback_rate')):>6} "
+            f"{_usd_cell(r.get('cost_per_call_usd')):>9} "
             f"{_usd_cell(r.get('cascade_only_cost_per_call_usd')):>12}  "
             f"{', '.join(r.get('warnings') or []) or '-'}"
         )

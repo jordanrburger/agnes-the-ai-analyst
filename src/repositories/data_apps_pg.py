@@ -125,10 +125,14 @@ class DataAppsPgRepository:
         owner_user_id: str | None = None,
         state: str | None = None,
         include_drafts: bool = True,
+        ids: builtins.list[str] | None = None,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
         params: dict[str, Any] = {"limit": limit}
+        if ids is not None:
+            clauses.append("id = ANY(:ids)")
+            params["ids"] = builtins.list(ids)
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = owner_user_id

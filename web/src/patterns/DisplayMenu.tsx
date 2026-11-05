@@ -133,6 +133,7 @@ function DisplayMenuBody({
       )}
       <Popover.Content
         align="end"
+        aria-label="Display"
         collisionPadding={16}
         className="tw:w-80 tw:p-4"
         onCloseAutoFocus={focus.onCloseAutoFocus}

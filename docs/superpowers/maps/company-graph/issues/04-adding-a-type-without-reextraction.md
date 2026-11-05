@@ -20,6 +20,11 @@ the record route is yes; prove it.
 new type, marks every document for re-extraction.** That includes adding an attribute, which the admin page and the
 skill both call free. Staleness is not per type today, and it can be made safer without much work.
 
+**Update (4 Nov).** https://github.com/keboola/agnes-the-ai-analyst/pull/6508 fixed this after the answer below was written. An
+ontology edit no longer marks a document stale, and the model and fingerprint are only compared in a run an admin starts. That
+run, a re-read, covers every document, or a trial covers the documents it names. The rest of this answer describes main as it
+was at `2dd0c9305c`.
+
 ### What was read and run
 
 Read on `origin/main` at `2dd0c9305c`: spec §6, §7.2, §11; `connectors/sharepoint/facts_extraction.py`

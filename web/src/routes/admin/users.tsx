@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import {
   keepPreviousData,
   useMutation,
@@ -349,7 +350,7 @@ function AdminUsersRoute() {
           <>
             Every account on this instance, whether the data is reaching it, and the credentials
             issued to it. The groups themselves — and what each one can use — live in{' '}
-            <a href="/admin/access">Access</a>.
+            <AppLink href="/admin/access">Access</AppLink>.
           </>
         ),
       }}
@@ -362,8 +363,8 @@ function AdminUsersRoute() {
             {googleGroups > 0
               ? `${pluralize(googleGroups, 'group is', 'groups are')} synced from it.`
               : 'no groups are synced from it yet.'}{' '}
-            <a href="/admin/datasource-credentials">Credentials →</a>{' '}
-            <a href="/admin/access">Groups →</a>
+            <AppLink href="/admin/datasource-credentials">Credentials →</AppLink>{' '}
+            <AppLink href="/admin/access">Groups →</AppLink>
           </Note>
         ) : undefined
       }

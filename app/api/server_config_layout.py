@@ -1275,6 +1275,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
         "session telemetry arriving before they are listed as gone quiet.",
     },
+    "session_telemetry.inbox_limit_mib": {
+        "label": "Telemetry inbox limit (MiB)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How much unprocessed session telemetry (64-32768 MiB, 512 by default) the inbox holds before the "
+        "server asks clients to retry a second later. Raise it when the background worker cannot keep up at peak.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -1863,6 +1871,26 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "graph.source_anchors": {
+        "label": "Use artifacts and tables as graph evidence",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
+        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
+        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.record_route": {
+        "label": "Fill the graph from tables, metrics and artifacts",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
+        "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
+        "sweep does nothing and what it already wrote stays.",
+        "control": "toggle",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
@@ -2098,6 +2126,32 @@ FIELDS: dict[str, _Field] = {
         "many files are ingested. 0 means only run after the crawl "
         "finishes.",
     },
+    "extraction.facts.max_documents_per_pass": {
+        "label": "Documents per fact pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "documents",
+        "help": "Most documents one fact pass reads, whatever started it. Past this it "
+        "stops and reports how many are left. 0 means no limit.",
+    },
+    "extraction.facts.spend_cap_enabled": {
+        "label": "Daily spend cap",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "help": "Turns on the daily spend cap below. On with no amount set caps nothing.",
+        "control": "toggle",
+    },
+    "extraction.facts.daily_spend_cap_usd": {
+        "label": "Daily spend cap amount",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
+        "until the next day or until you raise it.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -2206,15 +2260,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
-        "control": "toggle",
-    },
-    "features.home_credential_connection_link": {
-        "label": "Open the exact connection from Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "When a number on Home fails because someone's own account is not connected to its "
-        "data source, Connect your account opens that connection instead of the whole list.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2461,13 +2506,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_labels_enabled": {
+        "label": "My labels on apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
+        "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
-        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -2477,6 +2531,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
         "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
+    "features.mutation_success_toast": {
+        "label": "Confirm actions with a success message",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
+        "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
     "features.product_events_unfinished_turns": {
@@ -2590,8 +2653,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "The AI model that picks a responder for each new issue report. "
-        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "help": "The AI model that picks a responder for each new issue report. A model set here wins, "
+        "unless Model routes has a route for issue triage. "
+        "Blank uses Claude Sonnet 5.5 on Anthropic or Vertex, or the default AI model when Sonnet 5.5 isn't "
+        "available there, and the default AI model on any other provider.",
         "control": "model",
     },
     "issue_triage.confidence_threshold": {
@@ -2823,6 +2888,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.chat_user_message_echo": {
+        "label": "Show a question in every open tab of a chat",
+        "area": "chat",
+        "group": "Web chat",
+        "tier": "advanced",
+        "help": "Shows a question typed in one browser tab to every other tab attached to the same "
+        "conversation. Off, only the tab that sent it shows it until the conversation is reloaded.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
@@ -2888,6 +2962,16 @@ FIELDS: dict[str, _Field] = {
         "the Telemetry page, and shows each person when their telemetry last arrived.",
         "control": "toggle",
     },
+    "features.telemetry_off_notice": {
+        "label": "Say when someone's activity counts only uploaded sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People without a telemetry token see on My activity that only sessions uploaded from their "
+        "workspace count, Adoption marks them Uploads only, and Claude Code shows a one-line notice at session "
+        "start where telemetry is off and not required.",
+        "control": "toggle",
+    },
     "features.telemetry_health": {
         "label": "Show session telemetry health",
         "area": "privacy",
@@ -2921,7 +3005,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
-        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on. "
+        "Adds an Apps page to the Activity center with opens, different people and last opened per app.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3345,13 +3430,31 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_scoped_knowledge": {
+        "label": "Let groups keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.knowledge_groups": {
+        "label": "Groups that keep their own knowledge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "for a person to choose; someone in none stays organization-wide, and admins are told.",
+        "control": "chips",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
         "control": "toggle",
     },
     "features.improvement_five_tabs": {
@@ -3360,7 +3463,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. Off by default: the seven tabs.",
+        "page. On by default. Off: the seven tabs.",
         "control": "toggle",
     },
     "features.improvement_review_counts": {
@@ -3443,6 +3546,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.semantic_drafter_access": {
+        "label": "Show tables the auto-draft sweep cannot read",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
+        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
+        "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
@@ -3945,6 +4057,16 @@ FIELDS: dict[str, _Field] = {
         "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
         "and a model with no built-in price needs one in Admin-set prices.",
     },
+    "ai.fallbacks": {
+        "label": "Model fallbacks",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tiers or models, comma-separated and tried in order, that a call moves "
+        "to when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+        "route under the same key in Model routes, and a model with no built-in price needs one in "
+        "Admin-set prices.",
+    },
     "ai.prices": {
         "label": "Admin-set prices",
         "area": "ai",
@@ -3954,6 +4076,17 @@ FIELDS: dict[str, _Field] = {
         "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
         "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
         "caching prompts.",
+    },
+    "ai.providers": {
+        "label": "Named providers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
+        "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Once "
+        "saved, each one that needs a key has a card for it under Connections; agnes admin ai-key set --provider "
+        "NAME sets the same key. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -4147,6 +4280,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
         "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.artifact_watch_manager_events": {
+        "label": "Read and Expiry on watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An artifact's owner and Editors can get Read and Expiry events through one of their saved watch "
+        "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
     "features.artifact_space_reader": {
@@ -5122,6 +5264,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
     },
+    "features.watch_channel_edit": {
+        "label": "Let people edit their watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "My watches offers Edit on each channel, and a URL channel can move to a new receiver URL without "
+        "being removed and added back to every artifact. Off by default.",
+    },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",
         "area": "server",
@@ -5273,7 +5423,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. Off by default.",
+        "as Approve without checks, and retired items say who retired them and why. On by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -5360,7 +5510,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

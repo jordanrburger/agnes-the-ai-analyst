@@ -77,7 +77,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -272,6 +272,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
   - ← `kaiAgent` kai-agent engine — Session-scoped broker tickets and the workspace tarball [HTTP]
+  - ← `hostCollector` Host telemetry collector — Scrapes /metrics and probes readyz and /api/health [HTTP]
 
 #### Platform
 
@@ -1549,6 +1550,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiJiraConnector` Jira connector — SLA poll and consistency check [in-process]
   - → `apiSessionPipeline` Session pipeline — Runs session processors on the scheduler's call [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Regenerates knowledge digests on the scheduler's call [in-process]
+  - → `wkGraphRecords` Record Route sweep — Runs the Record Route sweep at an admin's request [in-process]
   - → `apiLlmObservability` LLM observability and cost — Prices token usage [in-process]
   - → `analytics` Analytics plane — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Server-config overlay, upgrade-freeze marker and queued backend-switch jobs [File]
@@ -2311,6 +2313,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
+  - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -2767,6 +2770,9 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - → `anthropic` Anthropic API — Structured extraction [HTTPS]
   - → `vertex` Google Vertex AI — Claude on Vertex with application default credentials [HTTPS]
   - → `openaiCompat` OpenAI-compatible endpoint — Structured output with progressive fallback [HTTPS]
+  - → `geminiApi` Google Gemini API — Gemini models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `openaiApi` OpenAI API — OpenAI models on the in-process runtime, with the AI key or a named provider's key [HTTPS]
+  - → `appState` App state — Reads the AI key and each named provider's key from system_secrets [SQL]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Base-URL host allowlist [in-process]
   - → `apiLlmObservability` LLM observability and cost — One trace per call [in-process]
 - Used by:
@@ -2860,6 +2866,18 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 - Used by:
   - ← `apiInstanceAdmin` Instance admin and operations — Runs the session collector on the scheduler's call [in-process]
   - ← `wkRuntime` Job runtime — session-collector [in-process]
+
+##### Record Route sweep — `wkGraphRecords`
+
+*Component · Python*
+
+graph-record-reconcile: hourly, with no model call, writes tables, metrics and artifacts into the knowledge graph as Claims, read from each source's own table, and removes what has gone.
+
+- Uses:
+  - → `appState` App state — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+- Used by:
+  - ← `apiInstanceAdmin` Instance admin and operations — Runs the Record Route sweep at an admin's request [in-process]
+  - ← `wkRuntime` Job runtime — graph-record-reconcile [in-process]
 
 ##### Knowledge packaging and digests — `wkKnowledgePackaging`
 
@@ -2964,6 +2982,18 @@ Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings t
   - → `appState` App state — The migrator copies app state between DuckDB and Postgres [SQL]
   - → `api` role: api — Stops and recreates the app container around a backend switch [Docker socket]
   - → `scheduler` Scheduler — Recreates the scheduler after a backend switch [Docker socket]
+
+### Host telemetry collector — `hostCollector`
+
+*Container · OpenTelemetry Collector, systemd*
+
+Opt-in OpenTelemetry Collector the customer-instance module installs as a host systemd service next to the Datadog agent (otel_collector_enabled): host, container, app, Postgres, HTTP/TLS-check and heartbeat metrics plus the compose containers' and host jobs' logs, masked before they leave the host, sent to the operator's OTLP backend.
+
+- Uses:
+  - → `api` role: api — Scrapes /metrics and probes readyz and /api/health [HTTP]
+  - → `appState` App state — Reads database-level statistics as the monitoring role [SQL]
+  - → `stateDisk` Instance data disk — Reads the heartbeat and backup marker ages [File]
+  - → `otlpBackend` OTLP backend — Sends metrics and masked logs [OTLP over gRPC]
 
 ### Database backup jobs — `dbBackupJobs`
 
@@ -3170,6 +3200,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `dbBackupJobs` Database backup jobs — Dumps the database and restores it into scratch databases [Docker socket]
+  - ← `hostCollector` Host telemetry collector — Reads database-level statistics as the monitoring role [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3270,9 +3301,11 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
+  - ← `wkLlmClient` LLM extraction client — Reads the AI key and each named provider's key from system_secrets [SQL]
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
+  - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
@@ -3344,6 +3377,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
   - ← `appsRunner` apps-runner — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
   - ← `nativeRuntimeHost` Native runtime host operations — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
+  - ← `hostCollector` Host telemetry collector — Reads the heartbeat and backup marker ages [File]
   - ← `dbBackupJobs` Database backup jobs — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - ← `apiManifest` Distribution and sync API — Uploaded session transcripts and CLAUDE.local.md [File]
@@ -3742,8 +3776,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
-- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
-- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
+- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
+- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
@@ -3752,6 +3786,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
+- **OTLP backend** — `otlpBackend`: Any OpenTelemetry backend an operator points the host collector at (Dash0, Grafana Cloud, a self-hosted collector); it receives the VM's metrics and masked logs. Linked to: `hostCollector`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.

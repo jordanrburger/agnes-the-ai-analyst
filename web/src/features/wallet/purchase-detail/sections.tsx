@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { FactList, type DetailSection, type Fact, type PageHeaderStatus } from '../../../patterns'
 import { shortHash } from '../format'
 import { SpaLink } from '../purchases/SpaLink'
@@ -160,9 +161,9 @@ function settlementSection(p: PurchaseDetail): DetailSection {
             value: (
               <span className="tw:inline-flex tw:items-center tw:gap-2">
                 {href ? (
-                  <a href={href} target="_blank" rel="noopener noreferrer">
+                  <AppLink href={href} target="_blank" rel="noopener noreferrer">
                     {shortHash(s.tx_hash)}
-                  </a>
+                  </AppLink>
                 ) : (
                   <span>{shortHash(s.tx_hash)}</span>
                 )}

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { ButtonInline } from '@keboola/design'
 import { StatusMark, Timestamp } from '../../patterns'
 import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
@@ -60,12 +61,12 @@ export function PendingBlock({
         )}
       </small>
       <ButtonInline asChild variant="link">
-        <a
+        <AppLink
           href={`/admin/agents/requests#request-${request.request_id}`}
           aria-label={`Review request to share “${row.name}” with ${target}`}
         >
           Review request
-        </a>
+        </AppLink>
       </ButtonInline>
     </div>
   )

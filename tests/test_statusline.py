@@ -432,7 +432,7 @@ def test_statusline_cli_now_despite_normalised_version_spelling(tmp_path, monkey
 # --------------------------------------------------------------------------- #
 
 
-def _session_start(monkeypatch, *, token=None, written=None):
+def _session_start(monkeypatch, *, token=None, written=None, source="startup"):
     """Run the hook against an isolated config dir. `token` lands in
     `token.json`; `written` ("before"/"after") dates the file relative to the
     report `ts` the `_entry` helper uses (2026-07-07)."""
@@ -451,7 +451,7 @@ def _session_start(monkeypatch, *, token=None, written=None):
     result = runner.invoke(
         statusline_app,
         ["--session-start"],
-        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "source": "startup"}),
+        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "source": source}),
     )
     assert result.exit_code == 0
     return result.output.strip()
@@ -510,6 +510,25 @@ def test_session_start_silent_when_last_run_was_clean(tmp_path, monkeypatch):
 
 def test_session_start_silent_without_update_log(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    assert _session_start(monkeypatch) == ""
+
+
+def test_session_start_tells_the_user_once_when_telemetry_is_off(tmp_path, monkeypatch):
+    from cli.commands.statusline import TELEMETRY_OFF_NOTICE
+    from cli.config import save_config
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    off = {"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"}
+    _write_update_log(tmp_path, _entry(steps=[{**off, "off_notice": True}]))
+    assert json.loads(_session_start(monkeypatch)) == {"systemMessage": TELEMETRY_OFF_NOTICE}
+    assert _session_start(monkeypatch, source="resume") == ""
+    assert _session_start(monkeypatch, source="compact") == ""
+
+    save_config({"telemetry_enabled": True})
+    assert _session_start(monkeypatch) == ""
+
+    save_config({"telemetry_enabled": False})
+    _write_update_log(tmp_path, _entry(steps=[off]))
     assert _session_start(monkeypatch) == ""
 
 

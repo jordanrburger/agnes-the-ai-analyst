@@ -7,6 +7,7 @@ import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { useLookNext } from '../../patterns/look'
 import { copyText } from '../../patterns/useCopy'
 
@@ -299,7 +300,7 @@ function Hero({
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
           <Button asChild variant="secondary" size="small">
-            <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
+            <AppLink href={LIBRARY_PATH}>Get the Artifacts skills</AppLink>
           </Button>
         </div>
         <p
@@ -312,13 +313,13 @@ function Hero({
             <>
               {' '}
               Other agents can read the same know-how at{' '}
-              <a
+              <AppLink
                 href={`${origin}/skill`}
                 rel="noopener"
                 style={{ color: T.link, overflowWrap: 'anywhere' }}
               >
                 {displayOrigin(origin)}/skill
-              </a>
+              </AppLink>
               .
             </>
           )}
@@ -351,10 +352,11 @@ function TryDialog({
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p
@@ -382,19 +384,19 @@ function TryDialog({
               {example.prompt}
             </pre>
             <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-              <a href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+              <AppLink href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
                 Guide: {example.docsLabel}
-              </a>
+              </AppLink>
               {walkthrough && (
                 <>
                   {' '}
                   <span aria-hidden>·</span>{' '}
-                  <a
+                  <AppLink
                     href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
                     style={{ color: T.link }}
                   >
                     Walkthrough: {walkthrough.title}
-                  </a>
+                  </AppLink>
                 </>
               )}
             </p>
@@ -548,9 +550,9 @@ function NextArtifactExamplesButton({
         <div className="make-ask__row">
           <span className="make-ask__hint">
             {walkthrough ? (
-              <a href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
+              <AppLink href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
                 Walkthrough: {walkthrough.title}
-              </a>
+              </AppLink>
             ) : copyState === 'failed' ? (
               'Select the prompt to copy it'
             ) : (
@@ -628,9 +630,9 @@ function NextArtifactExamplesButton({
                   }))}
                 />
                 <p className="make-guide__how">
-                  <a href={picked.docs} target="_blank" rel="noopener">
+                  <AppLink href={picked.docs} target="_blank" rel="noopener">
                     How it works: {picked.docsLabel} ↗
-                  </a>
+                  </AppLink>
                 </p>
               </div>
               {!narrow && stage}
@@ -944,10 +946,11 @@ function ClassicTryDialog({
     )
   }
   const walkthrough = example?.showsGuide ? guide : null
+  const dialogFocus = useDialogOpenerFocus()
   return (
     <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
       {example && (
-        <Modal.Content size="medium">
+        <Modal.Content size="medium" {...dialogFocus}>
           <Modal.Header description={example.story}>{example.title}</Modal.Header>
           <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
             <p

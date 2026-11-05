@@ -57,7 +57,6 @@ export interface HomeSummary {
 export interface HomeFeatures {
   artifacts: boolean
   agents: boolean
-  credential_connection_link?: boolean
 }
 
 export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
