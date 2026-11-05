@@ -897,14 +897,16 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds about 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up. The
+- The inbox holds about 512 MiB of waiting batches by default; change the
+  limit (64 to 32768 MiB) with `session_telemetry.inbox_limit_mib` in
+  [Instance settings](/admin/server-config), which applies within seconds.
+  Above it the server asks the client to retry a second later until the worker catches up. The
   telemetry health report counts these requests as *Refused, inbox full*.
   Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
-  count toward the 512 MiB.
+  count toward the limit.
 - A session marked private while its batch is still waiting is stored the
   same way as later telemetry for it: its content is erased and no raw copy
   is kept. Permanently deleting an account also deletes its waiting batches.
