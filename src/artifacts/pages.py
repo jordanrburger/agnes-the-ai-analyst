@@ -366,9 +366,11 @@ class ArtifactPagesService:
         return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
 
     def _tree_parent_ref(self, artifact_id: str, parent_ref: str | None) -> str | None:
-        if parent_ref is None or parent_ref == HOME_ALIAS:
+        if parent_ref is None:
             return None
         page_tree.require_enabled()
+        if parent_ref == HOME_ALIAS:
+            return None
         ref = resolve_page(artifact_id, parent_ref, repo=self.repo)
         return None if ref.is_home else ref.storage_page_id
 

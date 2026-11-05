@@ -327,3 +327,25 @@ def test_importing_an_archive_that_needs_the_page_tree_is_refused_while_the_swit
     refused = _post_zip(c, tok, archive)
     assert refused.status_code == 422 and _error(refused) == "unsupported_content", refused.text
     assert "page_tree" in refused.text
+
+
+def test_a_long_trashed_chain_validates_and_a_cycle_is_still_refused():
+    from src.artifacts import page_tree
+
+    ids = [f"p{n}" for n in range(10000)]
+    links = {ids[n]: ids[n - 1] for n in range(1, len(ids))}
+    trashed = {page: True for page in ids}
+    assert page_tree.check_archive_links(links, trashed, set(ids), "home") is None
+    links[ids[0]] = ids[-1]
+    assert "cycle" in page_tree.check_archive_links(links, trashed, set(ids), "home")
+
+
+def test_an_explicit_home_parent_with_the_switch_off_answers_404(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    c, tok = _setup(state_backend, seeded_app_both, monkeypatch, tree=False)
+    a = _artifact(c, tok)
+    created = c.post(
+        f"/api/artifacts/{a}/pages", json={"title": "Top", "markdown": "# Top", "parent_page_id": "home"}, headers=tok
+    )
+    assert created.status_code == 404 and _error(created) == "confluence_import_disabled"

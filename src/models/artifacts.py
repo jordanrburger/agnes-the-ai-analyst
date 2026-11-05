@@ -1354,7 +1354,7 @@ class ArtifactPage(Base):
             ["artifact_id", "parent_page_id"],
             ["artifact_pages.artifact_id", "artifact_pages.id"],
             name="fk_artifact_pages_tree_parent",
-            ondelete="SET NULL",
+            ondelete="SET NULL (parent_page_id)",
         ),
         CheckConstraint(
             "parent_page_id IS NULL OR (parent_page_id <> id AND kind = 'page' "

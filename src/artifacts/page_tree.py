@@ -140,17 +140,24 @@ def check_archive_links(
             return "a page sits under a page without a published revision"
         if not trashed[child] and trashed[parent]:
             return "a live page sits under a trashed page"
+    state: dict[str, int] = {}
+    depth: dict[str, int] = {}
     for start in links:
-        seen: set[str] = set()
+        if start in state:
+            continue
+        path: list[str] = []
         cursor: str | None = start
-        live_depth = 0
-        while cursor is not None:
-            if cursor in seen:
-                return "the page tree contains a cycle"
-            seen.add(cursor)
-            if not trashed[cursor]:
-                live_depth += 1
+        while cursor is not None and cursor not in state:
+            state[cursor] = 1
+            path.append(cursor)
             cursor = links.get(cursor)
-        if not trashed[start] and live_depth > MAX_DEPTH:
-            return f"the page tree is deeper than {MAX_DEPTH} levels"
+        if cursor is not None and state[cursor] == 1:
+            return "the page tree contains a cycle"
+        total = depth.get(cursor, 0) if cursor is not None else 0
+        for node in reversed(path):
+            total += 0 if trashed[node] else 1
+            depth[node] = total
+            state[node] = 2
+            if not trashed[node] and total > MAX_DEPTH:
+                return f"the page tree is deeper than {MAX_DEPTH} levels"
     return None
