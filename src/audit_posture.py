@@ -973,6 +973,7 @@ POSTURE: dict[str, str] = {
     # src/audit_events.py) — declaring them is the cross-check.
     "DELETE /api/admin/semantic-models/{slug}/packages/{package_id}": "semantic_model.unlink_package",
     "POST /api/admin/semantic-auto-draft-sweep": "semantic_auto_draft_sweep",
+    "POST /api/admin/semantic-coverage/drafter-access": "semantic_drafter.access_grant",
     "POST /api/admin/semantic-models/{model_id:path}/detach": "semantic_model.detach",
     "POST /api/admin/semantic-models/{model_id:path}/reattach": "semantic_model.reattach",
     "POST /api/admin/semantic-models/{slug}/packages": "semantic_model.link_package",

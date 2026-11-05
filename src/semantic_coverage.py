@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from connectors.internal.access import is_internal_table
 from src.repositories import semantic_model_repo, table_registry_repo
 from src.semantic.projection import resolve_dataset_table
 
@@ -34,7 +35,8 @@ def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
     ``document_json`` to Python dicts — no SQL JSON querying, so no
     DuckDB/PG syntax divergence), resolving each dataset via
     :func:`resolve_dataset_table` to build the set of covered table ids.
-    Every registered table whose id is not in that set is returned.
+    Every registered table whose id is not in that set is returned, except
+    internal usage tables (``connectors.internal.access.is_internal_table``).
 
     ``conn`` is accepted for signature stability (mirrors
     ``app.auth.scheduler_token.ensure_scheduler_user`` /
@@ -58,4 +60,6 @@ def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
                 if table_id:
                     covered.add(table_id)
 
-    return [row for row in table_registry_repo().list_all() if row["id"] not in covered]
+    return [
+        row for row in table_registry_repo().list_all() if row["id"] not in covered and not is_internal_table(row["id"])
+    ]
