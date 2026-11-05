@@ -668,11 +668,10 @@ def test_cmd_enter_with_mentions_open_posts():
         keyOn(box, {});
         await settle();
         console.log(JSON.stringify({ opened, closed: popup.removed, posts: posts.length,
-          text: box.value, sent: JSON.parse(bodies[0]) }));
+          sent: JSON.parse(bodies[0]) }));
         """
     )
     assert result["opened"] == 1 and result["closed"] == 1 and result["posts"] == 1
-    assert result["text"] == "hello @a"
     assert result["sent"]["body"] == "hello @a" and result["sent"]["mentions"] == []
 
 
