@@ -20281,8 +20281,9 @@ export interface paths {
         put?: never;
         /**
          * Facts Edges
-         * @description Every visible edge of ONE type, with both endpoints as full subjects
-         *     (TCRD-295). The read the five primitives lacked: "which X relate to
+         * @description Up to ``limit`` (at most 100) visible edges of ONE type, with both
+         *     endpoints as full subjects (TCRD-295); no paging and no total. The read
+         *     the five primitives lacked: "which X relate to
          *     which Y" was one ``neighbors`` call per root plus one ``claims`` call
          *     per citation; this is one request, optionally with a second hop
          *     (``extend_edge_type`` from each edge's ``extend_from`` endpoint) and

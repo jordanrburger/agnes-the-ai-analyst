@@ -7687,9 +7687,9 @@ and notice to `--json`.
 
 **Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
-extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists every
-visible edge of ONE type with both endpoints as full subjects, optionally
-following a second type one hop from each edge's `extend_from` endpoint —
+extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists up to
+`limit` visible edges of ONE type, with no paging and no total, each with both
+endpoints as full subjects, optionally following a second type one hop from each edge's `extend_from` endpoint —
 "which X relate to which Y" in one request instead of one `neighbors` call
 per root. Same gate as `neighbors`, all in SQL before `LIMIT`: the edge needs
 its own readable claim (or a `revealed` correction), BOTH endpoints must be
