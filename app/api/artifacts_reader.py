@@ -109,7 +109,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, engagement, usage_telemetry, verified_metrics
+from src.artifacts import covers, engagement, original_dates, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -960,7 +960,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "protected": password_active(pub),
         "expires_at": _iso_expiry(pub.get("expires_at")),
         "presentation": pub.get("presentation") or "available",
-        "updated_at": str(pub.get("updated_at") or ""),
+        "updated_at": str(original_dates.effective_updated(pub) or ""),
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
     }
@@ -1045,6 +1045,7 @@ def _thread_payload(
     viewer_id: str | None = None,
     artifact_id: str = "",
     resolutions: dict[str, dict] | None = None,
+    imported_first: bool = False,
 ) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
     ``mine`` says which ones the caller wrote and ``author_key`` is a
@@ -1080,6 +1081,7 @@ def _thread_payload(
                 "author_name": _author_label(thread, names),
                 "author_key": key_of(thread),
                 **_imported(thread, "imported_status_by_name"),
+                "imported_first": imported_first,
                 "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
@@ -1090,6 +1092,7 @@ def _thread_payload(
                         "author_name": _author_label(reply, names),
                         "author_key": key_of(reply),
                         **_imported(reply),
+                        "imported_first": imported_first,
                         "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
                         "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
@@ -3889,7 +3892,12 @@ def list_comments(
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
             "threads": _thread_payload(
-                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id, resolutions=resolutions
+                out["data"],
+                names,
+                (ctx.actor or {}).get("id"),
+                ctx.artifact_id,
+                resolutions=resolutions,
+                imported_first=original_dates.enabled() and bool(ctx.artifact.get("original_created_at")),
             ),
         }
     )

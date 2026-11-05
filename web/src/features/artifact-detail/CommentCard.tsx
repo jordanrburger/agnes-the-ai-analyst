@@ -18,6 +18,7 @@ export interface CommentCardProps {
   foldUrl: string | null | undefined
   reviewUrl: string | null | undefined
   liveVersions: number[]
+  importedFirst?: boolean
   busy: boolean
   onAddressed: (version: number) => void
   onDismiss: () => void
@@ -31,6 +32,7 @@ export function CommentCard({
   foldUrl,
   reviewUrl,
   liveVersions,
+  importedFirst = false,
   busy,
   onAddressed,
   onDismiss,
@@ -49,7 +51,7 @@ export function CommentCard({
         </Badge>
         <span className="tw:text-sm">{commentStatusText(row)}</span>
         <span className="tw:text-sm tw:text-muted-foreground">
-          {commentMeta(row)} · <Timestamp value={row.created_at ?? null} />
+          {commentMeta(row, importedFirst)} · <Timestamp value={row.created_at ?? null} />
         </span>
       </div>
       <p className="tw:m-0 tw:text-sm tw:wrap-anywhere">{commentPreview(row)}</p>

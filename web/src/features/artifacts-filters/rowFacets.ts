@@ -146,7 +146,7 @@ export function rowFacets(
     {
       key: 'edited',
       label: 'Edited',
-      values: (row) => editedBuckets(row.updated_at, now),
+      values: (row) => editedBuckets(row.effective_updated_at ?? row.updated_at, now),
       order: EDITED,
       options: EDITED,
       single: true,

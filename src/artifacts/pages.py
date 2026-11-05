@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 
-from src.artifacts import asset_refs, page_tree
+from src.artifacts import asset_refs, original_dates, page_tree
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
@@ -123,6 +123,11 @@ class ArtifactPagesService:
             "position": -1,
             "parent_page_id": None,
             "trashed_at": None,
+            "created_at": artifact.get("created_at"),
+            "updated_at": artifact.get("updated_at"),
+            "original_created_at": artifact.get("original_created_at"),
+            "original_updated_at": artifact.get("original_updated_at"),
+            "last_edited_at": artifact.get("last_edited_at"),
         }
 
     def _metadata(self, parent: dict, page: dict, version: int | None = None) -> dict:
@@ -146,9 +151,11 @@ class ArtifactPagesService:
                 else self.repo.version(page_id, number)
             )
         source = row if row is not None else page
+        dates = original_dates.with_effective(dict(page)) if "original_updated_at" in page else {}
         return {
             **page,
             **identity,
+            **{k: dates[k] for k in ("effective_created_at", "effective_updated_at") if k in dates},
             "reader_url": url,
             "source_type": (row or {}).get("source_type", "markdown"),
             "summary": source.get("summary"),
@@ -805,8 +812,10 @@ class ArtifactPagesService:
                     source_bytes=len(source_bytes),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
                     title=document.title,
+                    stamp_edit=True,
                 ):
                     raise StorageFailed("Page reservation expired during publication")
+                self.artifacts.repo.stamp_edited(conn, artifact_id)
                 record(conn, artifact_id, page_id, number, revision_links)
                 record_outline(conn, artifact_id, page_id, number, base_version, revision_outline)
                 asset_refs.record(conn, artifact_id, page_id, number, revision_assets)

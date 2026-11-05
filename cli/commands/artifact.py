@@ -797,7 +797,7 @@ def list_artifacts(
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
-        updated = str(r.get("updated_at") or "")[:10]
+        updated = str(r.get("effective_updated_at") or r.get("updated_at") or "")[:10]
         tags = r.get("my_tags") or []
         title = str(r.get("title") or "") + (f"  [{', '.join(tags)}]" if tags else "")
         numbers = int(r.get("verifiable_numbers") or 0)

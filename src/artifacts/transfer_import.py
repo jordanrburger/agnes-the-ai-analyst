@@ -359,6 +359,11 @@ def _unsupported_content(manifest: Manifest) -> list[str]:
 
         if not page_tree.enabled():
             items.append("capability:page_tree")
+    if "original_dates" in manifest.required_capabilities:
+        from src.artifacts import original_dates
+
+        if not original_dates.enabled():
+            items.append("capability:original_dates")
     return items
 
 
@@ -1428,6 +1433,9 @@ class _Replay:
                     "id": new_id,
                     "title": page.title,
                     "position": page.position,
+                    "original_created_at": page.original_created_at,
+                    "original_updated_at": page.original_updated_at,
+                    "last_edited_at": page.last_edited_at,
                     "parent_page_id": tree_slot[page.id][0],
                     "tree_position": tree_slot[page.id][1],
                     "head_version": self.pvmap.get(f"{page.id}:{page.displayed_revision}")
@@ -1453,6 +1461,16 @@ class _Replay:
                 head_version=head_version,
             )
             self.repo.finish_import_pages(conn, self.artifact_id, pages)
+            newest = [
+                d for d in (art.original_updated_at, *(pg.original_updated_at for pg in manifest.pages)) if d
+            ]
+            self.repo.set_import_dates(
+                conn,
+                self.artifact_id,
+                original_created_at=art.original_created_at,
+                original_updated_at=max(newest) if newest else None,
+                last_edited_at=art.last_edited_at,
+            )
             if self.progress.get("cover_key"):
                 self.repo.set_import_cover(
                     conn, self.artifact_id, self.progress["cover_key"], self.progress["cover_sha256"]

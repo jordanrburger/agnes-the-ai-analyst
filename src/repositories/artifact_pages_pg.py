@@ -384,6 +384,7 @@ class ArtifactPagesPgRepository:
         source_bytes: int,
         html_sha256: str,
         title: str,
+        stamp_edit: bool = False,
     ) -> bool:
         result = conn.execute(
             sa.text(
@@ -405,6 +406,14 @@ class ArtifactPagesPgRepository:
             ),
             {"number": number, "page": page_id, "title": title},
         )
+        if stamp_edit:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_pages SET last_edited_at = now() "
+                    "WHERE id = :page AND kind = 'page' AND original_updated_at IS NOT NULL"
+                ),
+                {"page": page_id},
+            )
         return True
 
     def set_import_meta(

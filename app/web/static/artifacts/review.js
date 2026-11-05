@@ -168,11 +168,12 @@
     return "unknown";
   }
 
-  function originallyNode(row) {
+  function originallyNode(row, lead) {
     var name = row && row.imported_author_name ? String(row.imported_author_name).trim() : "";
     var stamp = row && row.imported_created_at ? row.imported_created_at : "";
     if (!name && !stamp) { return null; }
-    var node = el("span", "rv-hint", "Originally" + (name ? " " + name : "") + (name && stamp ? "," : "") + (stamp ? " " : ""));
+    var text = (lead ? "" : "Originally") + (name ? (lead ? "" : " ") + name : "") + (name && stamp ? "," : "") + (stamp ? " " : "");
+    var node = el("span", "rv-hint", text);
     if (stamp) { node.appendChild(when(stamp)); }
     return node;
   }
@@ -709,6 +710,19 @@
     });
   }
 
+  function appendWho(parent, row) {
+    var lead = Boolean(row && row.imported_first);
+    var origin = originallyNode(row, lead);
+    if (lead && origin) {
+      parent.appendChild(origin);
+      parent.appendChild(el("span", "rv-hint", "imported by"));
+      parent.appendChild(whoNode(row));
+      return;
+    }
+    parent.appendChild(whoNode(row));
+    if (origin) { parent.appendChild(origin); }
+  }
+
   function whoNode(row) {
     var key = personKey(row);
     var selected = peopleFilter.indexOf(key) !== -1;
@@ -854,9 +868,7 @@
     if (activeId === thread.id) { item.classList.add("is-active"); }
 
     var top = el("div", "rv-thread-top");
-    top.appendChild(whoNode(thread));
-    var threadOrigin = originallyNode(thread);
-    if (threadOrigin) { top.appendChild(threadOrigin); }
+    appendWho(top, thread);
     top.appendChild(el("span", "rv-when")).appendChild(when(thread.created_at));
     if (thread.version_number !== headVersion) {
       top.appendChild(badge("v" + thread.version_number));
@@ -884,9 +896,7 @@
         row.id = "rv-reply-" + reply.id;
         if (targetReplyId === reply.id) { row.classList.add("is-target"); }
         var head = el("div", "rv-thread-top");
-        head.appendChild(whoNode(reply));
-        var replyOrigin = originallyNode(reply);
-        if (replyOrigin) { head.appendChild(replyOrigin); }
+        appendWho(head, reply);
         head.appendChild(el("span", "rv-when")).appendChild(when(reply.created_at));
         if (peopleFilter.indexOf(personKey(reply)) !== -1) {
           row.classList.add("is-match");

@@ -618,7 +618,7 @@ function seen(ctx: RowContext, property: Property): boolean {
   return ctx.show ? ctx.show(property) : true
 }
 
-function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
+function EditedCell({ row, at = row.effective_updated_at ?? row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
   const lookNext = useLookNext()
   const { label, title } = dateText(at, undefined, lookNext)
   return (
@@ -884,7 +884,7 @@ export function columns(
     {
       id: 'created',
       header: 'Created',
-      cell: (row) => <EditedCell row={row} at={row.created_at} />,
+      cell: (row) => <EditedCell row={row} at={row.effective_created_at ?? row.created_at} />,
       col: { width: ctx.look ? '144px' : '96px' },
     },
     {
@@ -936,7 +936,7 @@ function CoverCard({
   ctx: RowContext
   preview: ReactNode
 }) {
-  const edited = dateText(row.updated_at, undefined, true)
+  const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
   const status = seen(ctx, 'status') ? cardStatus(row) : null
   const parts: { key: string; node: ReactNode }[] = [
@@ -965,7 +965,7 @@ function CoverCard({
           {
             key: 'created',
             node: (
-              <span>{`Created ${dateText(row.created_at, undefined, true).label.toLowerCase()}`}</span>
+              <span>{`Created ${dateText(row.effective_created_at ?? row.created_at, undefined, true).label.toLowerCase()}`}</span>
             ),
           },
         ]
@@ -1017,8 +1017,8 @@ export function ArtifactCard({
   preview?: ReactNode
 }) {
   if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
-  const { label } = dateText(row.updated_at, undefined, ctx.look)
-  const created = dateText(row.created_at, undefined, ctx.look).label
+  const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
+  const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)

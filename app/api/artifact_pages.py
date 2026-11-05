@@ -34,6 +34,11 @@ class PageItem(BaseModel):
     position: int = 0
     parent_page_id: str | None = None
     trashed_at: datetime | None = None
+    original_created_at: datetime | None = None
+    original_updated_at: datetime | None = None
+    last_edited_at: datetime | None = None
+    effective_created_at: datetime | None = None
+    effective_updated_at: datetime | None = None
     summary: str | None = None
     keywords: list[str] = Field(default_factory=list)
     summary_source: str | None = None

@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from src.artifacts import page_tree
+
+EFFECTIVE_CREATED_SQL = "COALESCE(p.original_created_at, p.created_at)"
+EFFECTIVE_UPDATED_SQL = "COALESCE(p.last_edited_at, p.original_updated_at, p.updated_at)"
+
+
+def enabled() -> bool:
+    return page_tree.enabled()
+
+
+def created_sql() -> str:
+    return EFFECTIVE_CREATED_SQL if enabled() else "p.created_at"
+
+
+def updated_sql() -> str:
+    return EFFECTIVE_UPDATED_SQL if enabled() else "p.updated_at"
+
+
+def effective_created(row: Mapping[str, Any], on: bool | None = None) -> datetime | None:
+    if (enabled() if on is None else on) and row.get("original_created_at") is not None:
+        return row["original_created_at"]
+    return row.get("created_at")
+
+
+def effective_updated(row: Mapping[str, Any], on: bool | None = None) -> datetime | None:
+    if enabled() if on is None else on:
+        for key in ("last_edited_at", "original_updated_at"):
+            if row.get(key) is not None:
+                return row[key]
+    return row.get("updated_at")
+
+
+def with_effective(row: dict[str, Any], on: bool | None = None) -> dict[str, Any]:
+    row["effective_created_at"] = effective_created(row, on)
+    row["effective_updated_at"] = effective_updated(row, on)
+    return row
