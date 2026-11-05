@@ -471,3 +471,86 @@ def test_relocate_installs_into_the_env_dirs_and_keeps_the_old_launcher_on_failu
     assert not (tmp_path / "bin" / "agnes.exe.relocate-backup").exists()
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status["last_outcome"] == ("success" if verify_ok else "failure")
+
+_VENV = "C:\\Users\\u\\AppData\\Roaming\\uv\\tools\\agnes-the-ai-analyst"
+_BIN = "C:\\Users\\u\\.local\\bin\\agnes.exe"
+
+
+def _launch(pid, ppid, created, args="mcp", agnes=_BIN, venv=_VENV):
+    tramp = h._Proc(pid, ppid, created, agnes, f'"{agnes}" {args}')
+    venv_python = f"{venv}\\Scripts\\python.exe"
+    launcher = h._Proc(pid + 1, pid, created + 1, venv_python, f'"{venv_python}" "{agnes}" {args}')
+    interp = h._Proc(pid + 2, pid + 1, created + 2, "C:\\py\\python.exe", f'"C:\\py\\python.exe" "{agnes}" {args}')
+    return [tramp, launcher, interp]
+
+
+def _table():
+    procs = [
+        h._Proc(100, 1, 10, "C:\\claude\\claude.exe", "claude"),
+        h._Proc(500, 1, 50, "C:\\Windows\\notepad.exe", "notepad"),
+        *_launch(200, 100, 20),
+        *_launch(300, 999, 30),
+        *_launch(400, 500, 40),
+        *_launch(600, 100, 60, args="--profile work mcp serve"),
+        h._Proc(700, 100, 70, "C:\\Windows\\System32\\cmd.exe", "cmd.exe /c agnes mcp"),
+        *_launch(710, 700, 71),
+        *_launch(800, 999, 80, args="statusline"),
+        *_launch(900, 999, 90, agnes="D:\\other\\Scripts\\agnes.exe", venv="D:\\other"),
+        h._Proc(950, 999, 95, f"{_VENV}\\Scripts\\python.exe", None),
+    ]
+    return {p.pid: p for p in procs}
+
+
+def test_servers_split_by_whether_their_session_is_open():
+    live, orphaned = h._servers(_table(), _VENV, _BIN)
+
+    assert sorted([p.pid for p in chain] for chain in live) == [[202, 201, 200], [602, 601, 600], [712, 711, 710, 700]]
+    assert sorted([p.pid for p in chain] for chain in orphaned) == [[302, 301, 300], [402, 401, 400]]
+
+
+def test_session_host_looks_past_the_launch_chain():
+    table = _table()
+
+    assert h._session_host(table, table[202]).pid == 100
+    assert h._session_host(table, table[712]).pid == 100
+    assert h._session_host(table, table[302]) is None
+    assert h._session_host(table, table[402]) is None
+
+
+@pytest.mark.parametrize(
+    ("held_by_live", "expected_rc", "reason"),
+    [(True, h._DEFERRED_RC, "held by 3 open sessions; stopped 2 left over"), (False, 0, None)],
+)
+def test_swap_stops_left_over_servers_and_names_what_holds_the_venv(
+    monkeypatch, tmp_path, held_by_live, expected_rc, reason
+):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    table = _table()
+    stopped = []
+
+    def terminate(proc):
+        stopped.append(proc.pid)
+        table.pop(proc.pid)
+        return True
+
+    def in_use(venv):
+        return any(pid in table for pid in (302, 402)) or held_by_live
+
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", []))
+    monkeypatch.setattr(h, "_process_table", lambda: dict(table))
+    monkeypatch.setattr(h, "_launcher_path", lambda: _BIN)
+    monkeypatch.setattr(h, "_terminate", terminate)
+    monkeypatch.setattr(h, "_images_in_use", in_use)
+    monkeypatch.setattr(h, "_venv_dir", lambda: _VENV)
+    monkeypatch.setattr(h.os.path, "isdir", lambda p: True)
+    monkeypatch.setattr(h.os, "rename", lambda src, dst: None)
+    monkeypatch.setattr(h, "_restore", lambda venv, aside: True)
+    monkeypatch.setattr(h, "_MOVE_BUDGET_S", 0.0)
+
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == expected_rc
+
+    assert sorted(stopped) == [300, 301, 302, 400, 401, 402]
+    assert stopped.index(302) < stopped.index(300)
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status.get("deferred_reason") == reason
+    assert "stopped 2 of 2 agnes mcp servers" in (cfg / "deferred-update.log").read_text()

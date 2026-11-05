@@ -21,6 +21,7 @@ def _last_update() -> dict | None:
         "outcome": status.get("last_outcome"),
         "consecutive_failures": status.get("consecutive_failures", 0),
         "failure_reason": status.get("last_failure_reason"),
+        "deferred_reason": status.get("deferred_reason"),
         "upgraded_from": status.get("last_upgrade_from"),
         "upgraded_to": status.get("last_upgrade_to"),
     }
