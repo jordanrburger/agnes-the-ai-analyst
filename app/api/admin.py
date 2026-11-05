@@ -2003,7 +2003,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync")
+_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 
@@ -2172,6 +2172,24 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
                 status_code=422,
                 detail=f"{'.'.join(switch.config_keys)} must be one of {', '.join(switch.options)}, got {node!r}",
             )
+
+
+def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MEMORY_AUTO_AUDIENCE_HINTS
+
+    hints = sections.get("corporate_memory_v2", {}).get("auto_audience_hints")
+    if hints is None:
+        return
+    if not isinstance(hints, list) or any(
+        not isinstance(hint, str) or hint not in MEMORY_AUTO_AUDIENCE_HINTS for hint in hints
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "corporate_memory_v2.auto_audience_hints must be a list containing only "
+                f"{', '.join(MEMORY_AUTO_AUDIENCE_HINTS)}, got {hints!r}"
+            ),
+        )
 
 
 def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -13799,6 +13817,7 @@ def update_server_config(
     _validate_retired_keys_in_patch(request.sections)
     _validate_closed_sections_in_patch(request.sections)
     _validate_select_switches_in_patch(request.sections)
+    _validate_memory_auto_audience_hints_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
