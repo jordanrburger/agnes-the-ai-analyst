@@ -1990,7 +1990,6 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset({"graph_aggregate"}), "graph", "exact_answers", "", False),
     (
         frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES | SHARED_KNOWLEDGE_TOOL_NAMES,
         "knowledge_repository",
@@ -2149,6 +2148,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
         hidden |= PERSONAL_HISTORY_TOOL_NAMES
+    try:
+        from src.sharepoint_access.graph_aggregate import enabled as exact_answers_enabled
+
+        exact_answers_on = exact_answers_enabled()
+    except Exception:  # noqa: BLE001
+        exact_answers_on = False
+    if not exact_answers_on:
+        hidden.add("graph_aggregate")
     try:
         from app.switches import switch_value
 
