@@ -202,7 +202,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 |---|---|
 | On-prem parity | Postgres, CLI and existing LLM config only, no cloud service |
 | App state | No new repository or schema |
-| Live config | No new environment variable; the one switch is read on each call |
+| Live config | No new environment variable; both switches are read on each call |
 | Coupled surfaces | Slice 6 goes through REST, CLI and MCP; each slice updates `docs/session-analysis.md` and the user docs it changes |
 | Changelog | One fragment per user-visible slice |
 | Switches | Rollout switch for slice 5; kill switch for slice 8, on by default as decision 5 rules; the rest are fixes or additive, each saying so in its PR |
