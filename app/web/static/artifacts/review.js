@@ -380,6 +380,7 @@
     box.addEventListener("click", function (event) { event.stopPropagation(); });
     box.addEventListener("blur", function () { window.setTimeout(close, 150); });
     box.addEventListener("keydown", function (event) {
+      if (FLOW && event.key === "Enter" && (event.metaKey || event.ctrlKey)) { close(); return; }
       if (!popup || !options.length) { return; }
       if (event.key === "ArrowDown") { selected = (selected + 1) % options.length; paint(); event.preventDefault(); }
       else if (event.key === "ArrowUp") { selected = (selected + options.length - 1) % options.length; paint(); event.preventDefault(); }
@@ -783,6 +784,23 @@
     updateBar();
   }
 
+  function bindSend(box, button) {
+    button.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");
+    box.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) { return; }
+      event.preventDefault();
+      button.click();
+    });
+  }
+
+  function showKeyHints() {
+    var mac = /Mac|iPhone|iPad/.test((navigator && navigator.platform) || "");
+    ["rv-post-hint", "rv-doc-post-hint"].forEach(function (id) {
+      var node = $(id);
+      if (node) { node.textContent = mac ? "\u2318\u21b5" : "Ctrl\u21b5"; }
+    });
+  }
+
   function dismissView() {
     if (mview === "reading") { return; }
     if (mview === "composing-passage" && !$("rv-comment").value.trim()) {
@@ -947,7 +965,7 @@
     }
 
     if (canComment) {
-      button(box.hidden ? "Reply" : "Post", "", function (node) {
+      var postButton = button(box.hidden ? "Reply" : "Post", "", function (node) {
         if (box.hidden) { box.hidden = false; node.textContent = "Post"; box.focus(); return; }
         var text = box.value.trim();
         if (!text) { box.hidden = true; node.textContent = "Reply"; delete drafts[thread.id]; return; }
@@ -968,6 +986,7 @@
           });
         });
       });
+      if (FLOW) { bindSend(box, postButton); }
     }
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
@@ -1306,6 +1325,11 @@
 
   $("rv-post").addEventListener("click", submitComment);
   $("rv-doc-post").addEventListener("click", submitDocumentComment);
+  if (FLOW) {
+    bindSend($("rv-comment"), $("rv-post"));
+    bindSend($("rv-doc-comment"), $("rv-doc-post"));
+    showKeyHints();
+  }
   $("rv-cancel").addEventListener("click", closeComposer);
   $("rv-toggle").addEventListener("click", function () {
     if (isMobile()) {
@@ -1327,7 +1351,14 @@
   $("rv-mclose").addEventListener("click", dismissView);
   $("rv-backdrop").addEventListener("click", dismissView);
   window.addEventListener("keydown", function (event) {
-    if (event && event.key === "Escape") { dismissView(); }
+    if (event && event.key === "Escape") {
+      if (FLOW && event.defaultPrevented) { return; }
+      if (FLOW && !isMobile() && !$("rv-composer").hidden && !$("rv-comment").value.trim()) {
+        closeComposer();
+        return;
+      }
+      dismissView();
+    }
     if (FLOW && event && copyKeyWanted(event)) {
       event.preventDefault();
       copyPassage(copyable);

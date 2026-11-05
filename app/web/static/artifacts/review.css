@@ -90,7 +90,8 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
 .rv-iconbtn.is-copied::after { content: "Copied"; margin-left: .3rem; font-size: .72rem; }
 .rv-retarget { margin: 0 0 .5rem; }
 
-.rv-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.rv-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; align-items: center; }
+.rv-keyhint { color: var(--muted); font-size: .75rem; }
 
 .rv-threads { list-style: none; margin: .3rem 0 0; padding: 0; }
 .rv-thread {
@@ -304,6 +305,7 @@ button.rv-who-btn:hover, button.rv-who-btn[aria-pressed="true"] { color: var(--a
 .rv-live[hidden] { display: none; }
 
 @media (max-width: 55rem) {
+  .rv-keyhint { display: none; }
   .rv { height: 100vh; height: 100dvh; overflow: hidden; }
   .rv-top { flex-wrap: nowrap; overflow-x: auto; padding: .35rem .6rem; gap: .4rem; }
   .rv-top > * { flex: none; }

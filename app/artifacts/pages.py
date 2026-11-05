@@ -1766,6 +1766,9 @@ def review_page(
         if comment_flow
         else ""
     )
+    def key_hint(hint_id: str) -> str:
+        return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
+
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
 
     body = f"""<div class="rv" id="rv-root">
@@ -1805,7 +1808,7 @@ def review_page(
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>{key_hint("rv-post-hint")}
 <button type="button" class="btn btn-sm" id="rv-cancel">Cancel</button>
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
@@ -1819,7 +1822,7 @@ older version may no longer match this text.</p>
 <textarea class="rv-field" id="rv-doc-comment"
   placeholder="Your overall notes, or a complete suggested text"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>{key_hint("rv-doc-post-hint")}
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
