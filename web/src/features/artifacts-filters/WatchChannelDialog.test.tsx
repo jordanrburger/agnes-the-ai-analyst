@@ -230,7 +230,9 @@ describe('WatchChannelDialog', () => {
         { channel: 'ch-2', events: ['version', 'comment'] },
       ]),
     )
-    expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent')
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
+    )
   })
 
   it('starts on a new channel when every saved one already watches this artifact', async () => {
