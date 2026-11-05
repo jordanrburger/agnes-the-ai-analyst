@@ -146,6 +146,8 @@ describe('FormPage — sections', () => {
     await user.click(await screen.findByRole('switch', { name: /Enabled/ }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...SETTINGS, enabled: true }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByRole('switch', { name: /Enabled/ })).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
