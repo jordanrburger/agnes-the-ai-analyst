@@ -122,8 +122,14 @@ while super admin mode is on:
 - An admin on a narrowed credential, an ordinary admin while super admin mode is on, and anyone
   granted collections one by one don't get those totals, so these reads stay as slow for them as they
   already were.
-- An admin can correct an entity only if they can read its evidence. The corrections list is filtered
-  and leaves out entity names, and ingest reports are redacted.
-- SharePoint connections show their graph counts as unavailable.
+- An admin can correct an entity only if they can read some of its own evidence. One known only from a
+  skill or memory item they can't read answers "not found", as an unknown entity does; getting access
+  to that skill or item is how to correct it.
+- The corrections list shows the entities an admin can read, with only the names that come from
+  evidence they can read. A correction on an entity that no longer exists is left out.
+- Ingest reports stay whole for document collections.
+- SharePoint connections show their graph counts, except with the visibility mode set to all evidence.
+- An admin on a narrowed credential, or an ordinary admin while super admin mode is on, sees corrections
+  without names and SharePoint counts as unavailable, as before.
 - **Turning off the sweep** stops new writes. What it already wrote stays, and follows
   the first setting.
