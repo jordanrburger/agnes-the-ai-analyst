@@ -204,8 +204,8 @@ tries again by itself after each answer finishes.
 
 ### If the server restarts while an answer is being written
 
-Unless your administrator has turned off durable answers, an answer that is being
-written when {{ brand }} restarts, or when the server running it is lost, ends
+On an instance with durable answers on, which is the default when {{ brand }} runs on
+Postgres, an answer that is being written when {{ brand }} restarts, or when the server running it is lost, ends
 as interrupted. You keep the part that had been written, and the conversation
 shows it marked as interrupted. Your question is not sent again by itself, so
 ask it again if you still need the answer. Work the answer had already done in
@@ -227,13 +227,13 @@ third time, the answer ends there and you can ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
 
 ### Stopping an answer
 
-Press **Stop** while an answer is being written. Unless your administrator has
-turned off durable answers, Stop also works after you reload the page or lose the
-connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+Press **Stop** while an answer is being written. With durable answers on (the
+default when {{ brand }} runs on Postgres), Stop also works after you reload the page
+or lose the connection. {{ brand }} first says "Stop requested" and keeps checking; it says
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
