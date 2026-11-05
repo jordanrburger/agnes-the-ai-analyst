@@ -7984,8 +7984,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("graph", "source_anchors_document_mode", False),
             "hint": (
                 "Lets graph.source_anchors work while sharepoint.read_model is document, with each source asking its "
-                "own access rule on every read. Needs graph.source_anchors on too. OFF: in document mode anchored "
-                "claims are hidden from everyone."
+                "own access rule on every read. Needs graph.source_anchors on too. Leave it off until the faster "
+                "document-mode facets and type map are released, or the Knowledge Map can fail for people who can "
+                "open most documents. OFF: in document mode anchored claims are hidden from everyone."
             ),
         },
         "type_first_edges": {

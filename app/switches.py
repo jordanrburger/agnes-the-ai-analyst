@@ -4436,7 +4436,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Source Record are read there too, each source asking its own access rule on every read, and a graph read "
             "of one relationship type starts from that type's own edges so it fits the time limit. Needs "
             "`graph_source_anchors` on too. Off: in document mode no such claim can be written and any already "
-            "written are hidden from everyone. Read on every graph read."
+            "written are hidden from everyone. Turn it on only once the document-mode facets and type map change "
+            "(#6705) has merged: before it, those reads time out for readers who can open half or more of the "
+            "documents, and the Knowledge Map fails for them. Read on every graph read."
         ),
     ),
     Switch(

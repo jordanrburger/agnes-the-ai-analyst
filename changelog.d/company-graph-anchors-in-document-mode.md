@@ -5,5 +5,6 @@
   `graph.source_anchors` work in document mode. Each read still asks the source's own access rule, record
   nodes keep their names and counts for readers who may open the source, and reads of one relationship type
   start from that type's own edges so they fit the time limit. Off, anchored claims stay hidden from everyone
-  in document mode, as before. For people who can open almost every document, a search for one record type
-  and the Knowledge Map's relationship counts can be slow there.
+  in document mode, as before. Leave it off until the faster document-mode facets and type map are released:
+  until then the Knowledge Map can fail for people who can open most documents, and a search for one record
+  type is slow for them.

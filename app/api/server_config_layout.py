@@ -2047,8 +2047,9 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets artifacts and tables be graph evidence while SharePoint permissions are read per document. Each "
         "read still checks whether the person may open the source. Needs artifacts and tables as graph evidence "
-        "turned on too. Off, claims evidenced this way are hidden from everyone while permissions are read per "
-        "document.",
+        "turned on too. Leave it off until the faster facets and type map for per-document permissions are "
+        "released: until then the Knowledge Map can fail for people who can open most documents. Off, claims "
+        "evidenced this way are hidden from everyone while permissions are read per document.",
         "control": "toggle",
     },
     "graph.type_first_edges": {
