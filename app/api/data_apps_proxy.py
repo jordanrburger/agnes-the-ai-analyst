@@ -182,18 +182,35 @@ _HOP_BY_HOP = {
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
 
 
-def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
+    name = name.strip().lower()
+    names = _AGNES_MAIN_HOST_COOKIE_NAMES if main_host else _AGNES_COOKIE_NAMES
+    return name in names or name.startswith(_AGNES_COOKIE_PREFIXES)
+
+
+def _cookie_leaves_app_host(set_cookie: str, host: str, app_path: str | None = None) -> bool:
     pair, *attributes = set_cookie.split(";")
-    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
-    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0]
+    if _is_agnes_cookie(name, main_host=app_path is not None):
         return True
     for attribute in attributes:
         key, _, value = attribute.partition("=")
+        key = key.strip().lower()
         domain = value.strip().lstrip(".").lower()
-        if key.strip().lower() == "domain" and domain and domain != host:
+        if key == "domain" and domain and domain != host:
+            return True
+        path = value.strip()
+        if (
+            app_path is not None
+            and key == "path"
+            and path.startswith("/")
+            and path != app_path
+            and not path.startswith(f"{app_path}/")
+        ):
             return True
     return False
 
@@ -784,19 +801,17 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
         await resp.aclose()
         await client.aclose()
 
+    app_path = None if request.scope.get("agnes_data_app_subdomain") else f"/apps/{slug}"
+    dropped = {"set-cookie", "clear-site-data"} | ({"service-worker-allowed"} if app_path else set())
     response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={
-            k: v
-            for k, v in resp.headers.items()
-            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
-        },
+        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() not in dropped},
         background=BackgroundTask(_close),
     )
     host = (request.url.hostname or "").lower()
     for set_cookie in resp.headers.get_list("set-cookie"):
-        if not _cookie_leaves_app_host(set_cookie, host):
+        if not _cookie_leaves_app_host(set_cookie, host, app_path):
             response.headers.append("set-cookie", set_cookie)
     return response
 

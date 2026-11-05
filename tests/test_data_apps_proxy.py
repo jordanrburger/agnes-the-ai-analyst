@@ -369,9 +369,7 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     assert "cookie" not in sent
 
 
-def test_proxy_keeps_app_cookies_on_the_app_host(
-    client_granted, fake_runner, running_app, proxy_env, monkeypatch
-):
+def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):
     import app.api.data_apps_proxy as proxy_api
 
     upstream_cookies = [
@@ -386,6 +384,7 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
         "theme=dark; Path=/",
         "app_session=abc; Path=/; HttpOnly",
         "pref=1; Domain=s.apps.example.com; Path=/",
+        "session=flask; Path=/; HttpOnly",
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -394,6 +393,7 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
             headers=[
                 ("content-type", "text/plain"),
                 ("clear-site-data", '"cookies"'),
+                ("service-worker-allowed", "/"),
                 *[("set-cookie", value) for value in upstream_cookies],
             ],
             stream=_AsyncByteStream([b"ok"]),
@@ -412,7 +412,49 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
     assert "theme=dark; Path=/" in cookies
     assert "app_session=abc; Path=/; HttpOnly" in cookies
     assert "pref=1; Domain=s.apps.example.com; Path=/" in cookies
+    assert "session=flask; Path=/; HttpOnly" in cookies
     assert "clear-site-data" not in r.headers
+    assert r.headers["service-worker-allowed"] == "/"
+
+
+def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake_runner, running_app, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+
+    upstream_cookies = [
+        "session=planted; Path=/; HttpOnly",
+        "Session=planted; Path=/apps/s/",
+        "access_token=planted; Path=/apps/s/",
+        "foo=planted; Path=/",
+        "bar=planted; Path=/apps/",
+        "baz=planted; Path=/apps/s2/",
+        "qux=planted; Path=/apps/s/; Path=/",
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/javascript"),
+                ("service-worker-allowed", "/"),
+                *[("set-cookie", value) for value in upstream_cookies],
+            ],
+            stream=_AsyncByteStream([b"ok"]),
+        )
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    r = client_granted.get("/apps/s/sw.js")
+
+    assert r.status_code == 200
+    cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+    assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s", "nopath=1", "relative=1; Path=x"]
+    assert "service-worker-allowed" not in r.headers
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
