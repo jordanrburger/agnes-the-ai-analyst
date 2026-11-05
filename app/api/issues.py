@@ -84,6 +84,7 @@ from src.issue_triage import (
     REFUSED_WITHDRAW,
     REFUSED_WITHDRAW_PENDING,
     REFUSED_WITHDRAWN,
+    resolve_responder,
 )
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
@@ -484,6 +485,10 @@ class IssueComment(BaseModel):
     author_email: str | None = None
     author_display_name: str | None = None
     author_kind: str
+    author_team: str | None = Field(
+        default=None,
+        description="The responder team a staff reply was written for, when the report had one; null otherwise.",
+    )
     body: str
     created_at: datetime
     uploads: list[IssueCommentUpload] = []
@@ -887,6 +892,18 @@ def _not_found(issue_ref: str) -> HTTPException:
 
 def _participates(repo: Any, row: dict, user_id: str) -> bool:
     return participants_on() and bool(repo.is_participant(row["id"], user_id))
+
+
+def _responder_team(row: dict) -> str | None:
+    rubric = active_rubric()
+    if rubric is None:
+        return None
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo().get(row["id"])
+    if triage is None or triage.get("responder_kind") != "group":
+        return None
+    return resolve_responder(rubric, triage.get("responder_id")).name
 
 
 def _staffs(row: dict, user: Any) -> bool:
@@ -2371,6 +2388,7 @@ async def add_comment(
         author_id=author_id,
         author_email=author_email,
         author_kind=kind,
+        author_team=_responder_team(row) if kind == "admin" else None,
         body=text,
         # Persisted for the same reason `screenshot_expected` is on the
         # report: the send queue is the other reader, and without it a worker
@@ -2409,6 +2427,12 @@ async def add_comment(
     # framework. Same idiom as `app/api/upload.py`. (The report path above is
     # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
     background.add_task(deliver_comment, comment)
+    from app.services.issue_reply_notify import REPLIED, clear_awaiting, notify_staff_reply
+
+    if kind != "admin":
+        background.add_task(clear_awaiting, row["id"], REPLIED)
+    elif not repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+        background.add_task(notify_staff_reply, row, comment)
     return {**comment, "uploads": uploads}
 
 
@@ -2517,9 +2541,11 @@ def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, ve
     from src.audit_helpers import log_safe
 
     log_safe(user_id=actor.get("id"), action="issue.resolved", resource=row["id"], params={})
+    from app.services.issue_reply_notify import notify_resolved
     from app.services.issue_responders import RESOLVED, close_items
 
     close_items(row["id"], RESOLVED)
+    notify_resolved(done, actor_id=actor.get("id"))
     return done
 
 
@@ -2590,10 +2616,12 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
     from src.audit_helpers import log_safe
 
     log_safe(user_id=actor.get("id"), action="issue.awaiting_reporter", resource=row["id"], params={"waiting": waiting})
-    if waiting:
-        from app.services.issue_reply_notify import notify_awaiting
+    from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting, notify_awaiting
 
+    if waiting:
         notify_awaiting(done, actor_id=actor.get("id"))
+    else:
+        clear_awaiting(done["id"], NO_LONGER_WAITING)
     return done
 
 
@@ -2709,7 +2737,8 @@ async def reassign_issue(
     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-    both with relink off,
+    both with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
+    where nobody holds it),
     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
@@ -2731,6 +2760,15 @@ async def reassign_issue(
         refusal = tracker_refusal(row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
+    from app.services.issue_responders import sees_report
+
+    if not await run_in_threadpool(sees_report, target, row):
+        raise _err(
+            409,
+            "responder_cannot_see",
+            f"#{row['number']} was filed from a page that needs a right, and nobody in {target.name} holds it.",
+            hint="Leave it with the coordinators, or grant the right to someone in that team first.",
+        )
     from src.issue_triage import relink_on, withdraw_on
 
     try:
@@ -2903,11 +2941,12 @@ async def mark_duplicate(
             **({"withdrawn_key": marked.withdrawn_key} if marked.withdrawn_key else {}),
         },
     )
-    from app.services.issue_reply_notify import notify_participant_added
+    from app.services.issue_reply_notify import clear_awaiting, notify_participant_added
     from app.services.issue_responders import RESOLVED, close_items
     from app.services.support_sender import send_pending_participants
 
     await run_in_threadpool(close_items, row["id"], RESOLVED)
+    await run_in_threadpool(clear_awaiting, row["id"], RESOLVED)
     for user_id in marked.added:
         background.add_task(notify_participant_added, original, user_id)
     if marked.added:

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.api.issues import IssueResponderMoveView, withheld_filters
@@ -48,10 +48,20 @@ class ResponderBody(BaseModel):
     group_id: str | None = Field(default=None, description="The group, for a `group` responder.")
 
 
+_RUBRIC_READ_ONLY = frozenset({"default_group_id", "enabled_at", "updated_at", "updated_by"})
+
+
 class RubricBody(BaseModel):
-    """The rubric an admin saves."""
+    """The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_read_only(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k not in _RUBRIC_READ_ONLY}
+        return data
 
     responders: list[ResponderBody] = Field(default_factory=list)
     coordinators_group_id: str | None = Field(

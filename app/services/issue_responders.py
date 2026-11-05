@@ -68,6 +68,25 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     return None
 
 
+def sees_report(responder: Responder, row: Mapping[str, Any]) -> bool:
+    from src.issue_privacy import issue_right
+
+    right = issue_right(row)
+    if right is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
+        return True
+    if not responder.group_id:
+        return False
+    from app.auth.super_admin import holds_right
+    from app.resource_types import ResourceType
+    from src.repositories import user_group_members_repo
+    from src.service_accounts import is_person
+
+    return any(
+        member.get("active") is not False and is_person(member) and holds_right(str(member["id"]), ResourceType(right))
+        for member in user_group_members_repo().list_members_for_group(responder.group_id)
+    )
+
+
 def reassign_choices(
     rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
 ) -> list[Responder]:
@@ -77,6 +96,7 @@ def reassign_choices(
         for r in live_targets(rubric)
         if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
         and (r.kind != "support_tracker" or tracker_ok)
+        and sees_report(r, row)
     ]
 
 

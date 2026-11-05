@@ -51,7 +51,7 @@ admins, or through triage to your teams and coordinators.
 | Where | Who | What it shows |
 | --- | --- | --- |
 | [My reports](/me/issues) | everyone | Your own reports. **Shared with me**: reports you were added to. **Assigned to my teams**: the reports your team holds, or the coordinators if you are one. |
-| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to. A team member gets a Needs you item for each report assigned to their team. |
+| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team. |
 | [Issue reports](/admin/issues) | admins | Every report, its conversation, its status and who holds it. |
 | Issue triage, opened from Issue reports | admins | How each team is doing, and every move between teams. |
 

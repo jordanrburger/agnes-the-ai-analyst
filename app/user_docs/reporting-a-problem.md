@@ -29,12 +29,15 @@ chart from it with a comment on the report: say which one.
 **Open** filter includes reports waiting for your reply. If your reports go to
 a support team, you also get a notification in your [Inbox](/inbox) when
 support replies, resolves your report, waits for your answer or closes it to
-replies.
+replies. When a team answers your report inside {{ brand }}, you get **New
+reply** when it replies and **Resolved** when it resolves the report, and its
+replies carry the team's name.
 
 A report marked **Waiting for your reply** needs an answer from you. The
 support team can mark it, and so, if your admin has turned this on, can your
 admins or the team that answers it. You and everyone added to the report get a
-notification with the same words. When the team or an admin asked, a reply
+notification with the same words, under **Needs you** in the Inbox, until one
+of you replies or the report stops waiting. When the team or an admin asked, a reply
 from any of you sets it back to Open.
 
 You can't close your own report. If the problem is sorted, reply and say so.
@@ -50,7 +53,8 @@ again.
 When support closes a report for good, it shows **Replies closed** and a
 **Report a new problem** button. If your admin has turned on follow-up
 tickets, neither shows: the reply box stays, and your reply opens a follow-up
-ticket.
+ticket. The notification then says **Ticket closed. A reply opens a follow-up
+ticket** instead of **Replies closed**.
 
 ## Duplicates
 
@@ -78,7 +82,9 @@ If your admin sends some reports to teams instead of a support team, My
 reports has an **Assigned to my teams** tab. Open a report to reply, resolve
 it, or reassign it to another team with a short reason. The reporter doesn't
 see who had it or why it moved. You get a notification in your Inbox when a
-report is assigned to your team.
+report is assigned to your team. A report filed from a page that needs a right,
+such as session transcripts or the audit log, goes to the coordinators, and
+can't be reassigned to a team where nobody holds that right.
 
 If your admin has turned this on, **Mark waiting on reporter** beside
 **Resolve** says you need an answer from the reporter: they get a notification,

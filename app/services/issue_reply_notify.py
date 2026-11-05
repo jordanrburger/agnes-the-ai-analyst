@@ -20,15 +20,20 @@ TRANSITION_EVENTS = {
     "resolved": "Resolved",
     "awaiting_customer": _AWAITING,
 }
+FOLLOW_UP_EVENT = "Ticket closed. A reply opens a follow-up ticket"
 
 
 PARTICIPANT_KIND = "issue_participant"
+AWAITING_KIND = "issue_awaiting_reply"
 ADDED_EVENT = "You were added to this report"
+STAFF_REPLY_EVENT = "New reply"
+REPLIED = "Replied"
+NO_LONGER_WAITING = "No longer waiting"
 
 
 def _payload(report: dict, event: str, event_key: str) -> dict:
     return {
-        "kind": "issue_support_reply",
+        "kind": AWAITING_KIND if event == _AWAITING else "issue_support_reply",
         "title": clip_text(report.get("title"), _TITLE_MAX) or "Issue",
         "body": row_body(event, issue_ref(report)),
         "url": f"/me/issues?report={report['id']}",
@@ -39,7 +44,8 @@ def _payload(report: dict, event: str, event_key: str) -> dict:
 
 
 def _for_participant(payload: dict, report: dict) -> dict:
-    return {**payload, "kind": PARTICIPANT_KIND, "url": f"/me/issues?scope=shared&report={report['id']}"}
+    kind = AWAITING_KIND if payload["kind"] == AWAITING_KIND else PARTICIPANT_KIND
+    return {**payload, "kind": kind, "url": f"/me/issues?scope=shared&report={report['id']}"}
 
 
 def _participants(report: dict) -> list[str]:
@@ -78,9 +84,19 @@ def record_report_update(updates: dict[str, dict[str, Any]], issue_id: str, resu
     entry["reply"] = result["last_new_support_comment_id"] or entry["reply"]
 
 
+def _transition_event(report: dict, transition: str) -> str:
+    if transition == "replies_closed":
+        from app.services.support_sender import follow_up_on
+        from src.repositories.issue_reports_pg import takes_replies
+
+        if takes_replies(closed=True, external_key=report.get("external_key"), follow_up=follow_up_on()):
+            return FOLLOW_UP_EVENT
+    return TRANSITION_EVENTS[transition]
+
+
 def _transition_payload(report: dict, transition: str, changed_at: datetime) -> dict:
     key = f"issue_transition:{report['id']}:{transition}:{changed_at.isoformat()}"
-    return _payload(report, TRANSITION_EVENTS[transition], key)
+    return _payload(report, _transition_event(report, transition), key)
 
 
 def _publish(report: dict, payload: dict, *, skip: str | None = None) -> None:
@@ -99,9 +115,37 @@ def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
         logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
 
 
+def clear_awaiting(issue_id: str, resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications(AWAITING_KIND, "issue_report", issue_id, resolution)
+
+
+def notify_staff_reply(report: dict, comment: Mapping[str, Any]) -> None:
+    try:
+        if report.get("created_by"):
+            payload = _payload(report, STAFF_REPLY_EVENT, f"issue_comment:{report['id']}:{comment['id']}")
+            _publish(report, payload, skip=comment.get("author_id"))
+    except Exception:
+        logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+
+
+def notify_resolved(report: dict, *, actor_id: str | None) -> None:
+    clear_awaiting(report["id"], TRANSITION_EVENTS["resolved"])
+    try:
+        if report.get("created_by"):
+            changed_at = report.get("resolved_at") or report["updated_at"]
+            _publish(report, _transition_payload(report, "resolved", changed_at), skip=actor_id)
+    except Exception:
+        logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+
+
 def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
     for issue_id, update in updates.items():
         try:
+            if update["before"]["status"] == "awaiting_customer" and update["after"]["status"] != "awaiting_customer":
+                resolved = update["after"]["status"] == "resolved"
+                clear_awaiting(issue_id, TRANSITION_EVENTS["resolved"] if resolved else NO_LONGER_WAITING)
             transition = report_transition(update["before"], update["after"])
             if not transition and not update["reply"]:
                 continue
