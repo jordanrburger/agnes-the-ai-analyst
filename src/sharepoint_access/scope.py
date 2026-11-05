@@ -59,6 +59,28 @@ def merge_params(*parts: Sql) -> dict[str, Any]:
     return merged
 
 
+def edges_at_nodes(
+    edge_type: str,
+    src_ids: list[str] | None,
+    dst_ids: list[str] | None,
+    anchor_ids: list[str] | None,
+) -> Sql | None:
+    clauses = []
+    params: dict[str, Any] = {"edge_type": edge_type}
+    if src_ids:
+        clauses.append("e.src = ANY(:src_ids)")
+        params["src_ids"] = list(src_ids)
+    if dst_ids:
+        clauses.append("e.dst = ANY(:dst_ids)")
+        params["dst_ids"] = list(dst_ids)
+    if anchor_ids:
+        clauses.append("(e.src = ANY(:anchor_ids) OR e.dst = ANY(:anchor_ids))")
+        params["anchor_ids"] = list(anchor_ids)
+    if not clauses:
+        return None
+    return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
+
+
 class LazyFlag:
     def __init__(self, resolve: Callable[[], bool]) -> None:
         self._resolve = resolve

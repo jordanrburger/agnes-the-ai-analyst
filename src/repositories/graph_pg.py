@@ -62,7 +62,7 @@ from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.sharepoint_access import acl_facets
-from src.sharepoint_access.scope import ReadScope, Sql, merge_params, prepares_source_anchors
+from src.sharepoint_access.scope import ReadScope, Sql, edges_at_nodes, merge_params, prepares_source_anchors
 
 logger = logging.getLogger(__name__)
 
@@ -3183,7 +3183,8 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True)
+        pin = edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids)
+        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True, pin=pin)
         src_ok = self._node_visible_sql("e.src", scope=scope)
         dst_ok = self._node_visible_sql("e.dst", scope=scope)
         clauses = ["e.type = :edge_type"]
@@ -3198,15 +3199,6 @@ class GraphPgRepository:
         if dst_type:
             clauses.append("fd.type = :dst_type")
             params["dst_type"] = dst_type
-        if src_ids:
-            clauses.append("e.src = ANY(:src_ids)")
-            params["src_ids"] = list(src_ids)
-        if dst_ids:
-            clauses.append("e.dst = ANY(:dst_ids)")
-            params["dst_ids"] = list(dst_ids)
-        if anchor_ids:
-            clauses.append("(e.src = ANY(:anchor_ids) OR e.dst = ANY(:anchor_ids))")
-            params["anchor_ids"] = list(anchor_ids)
         sql = sa.text(
             f"""
             WITH {cte}
@@ -3852,7 +3844,7 @@ class GraphPgRepository:
         return out
 
     def _visible_edges_for_corpus_cte(
-        self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False
+        self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False, pin: Optional[Sql] = None
     ) -> Sql:
         """SQL for an ``edge_visible(subject_id)`` CTE over EDGES evidenced
         by ``:corpus_id`` — the edge analogue of
@@ -3908,6 +3900,10 @@ class GraphPgRepository:
             "c.edge_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.edge_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
+        if pin is not None:
+            candidate_where += f" AND c.edge_id IN ({pin})"
+            membership_where += f" AND edge_id IN ({pin})"
+        pin_params = pin.params if pin is not None else {}
         candidates_sql = f"""
             edge_candidate_ids AS (
                 SELECT edge_id AS subject_id FROM edge_collection_membership
@@ -3942,7 +3938,8 @@ class GraphPgRepository:
                 SELECT cand.subject_id
                 FROM edge_candidates cand
             )
-            """
+            """,
+                dict(pin_params),
             )
         return Sql(
             candidates_sql
@@ -3954,7 +3951,7 @@ class GraphPgRepository:
                    OR EXISTS (SELECT 1 FROM claims c2 WHERE c2.edge_id = cand.subject_id AND {vis})
             )
             """,
-            dict(vis.params),
+            {**vis.params, **pin_params},
         )
 
     def count_visible_edges_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
