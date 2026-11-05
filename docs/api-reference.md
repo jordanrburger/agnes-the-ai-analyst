@@ -7959,6 +7959,72 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 
 - /api/admin/graph/alias-provenance/rebuild
 
+**Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
+(404 while it is off) and admin rights, and are CLI-reachable but not
+MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+from different permission groups.
+
+`POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
+transaction. Body: `{"merges": [{"canonical_id", "merged_id",
+"allow_disjoint": false, "drop_internal_edges": false,
+"keep_canonical_attr_values": false}], "dry_run": false}`.
+Response: `{"dry_run", "results": [{"canonical_id", "merged_id", "status":
+"merged" | "skipped" | "refused", "counts" | "reason", "message"}], "totals",
+"extraction_in_flight", "stopped_by", "not_attempted"}`. A merge moves aliases, claims and edges to the
+canonical Node. An edge the canonical already has collapses into it and keeps
+both sets of claims. A `possible_duplicate_of` edge between the two Nodes is
+dropped. Any other edge between them refuses the merge (`edge_between_nodes`)
+unless `drop_internal_edges` is set, because a relationship between two Nodes
+suggests they are different Entities. When both Nodes or Edges hold the same
+quote from the same document, one Claim stays and keeps the other's Attributes.
+If the two give different values for an Attribute the merge is refused
+(`claim_attrs_conflict`) unless `keep_canonical_attr_values` is set; the other
+value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
+back on undo. Other refusals: `disjoint_evidence`,
+`corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
+`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+facts-extraction pass or submitted batch is in flight; a dry run reports that
+in `extraction_in_flight` and still returns its counts. A real run checks again
+before each merge: extraction starting mid-run stops it at the next merge, the
+response gives `stopped_by` and `not_attempted`, and running the same list again
+later picks up where it stopped. Stop extraction workers and any other Graph
+Ingest producer before a real run: the check catches a pass, but a merge racing
+an ingest is not tested. Audit:
+`graph.merge.apply` per request, `graph.merge` per merge. CLI: `agnes admin
+graph merge --plan <file> [--dry-run]`. Build the plan with
+`scripts/facts_merge_plan.py`.
+
+- /api/admin/graph/merges/apply
+
+`GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
+`graph.merge.list`. CLI: `agnes admin graph merges`.
+
+- /api/admin/graph/merges
+
+`POST /api/admin/graph/merges/{merge_id}/undo` reverses one entry. A merged Node
+comes back under a new id, because Node ids are never reused. Undo the newest
+change to a Node first; an older one answers `409 later_change_first`. Evidence
+whose document was removed, replaced or re-extracted since is counted as gone,
+and new claims from a re-extraction stay on the canonical Node, so undo is
+reliable only before the next re-extraction of those documents. Apply merges
+after the last planned re-extraction: a re-extraction that no longer names an
+Entity lets the orphan sweep delete its Node, and the merge is not remembered. A
+new spelling becomes a new Node, which a fresh plan proposes again. Audit:
+`graph.split`. CLI: `agnes admin graph undo <id>`.
+
+- /api/admin/graph/merges/{merge_id}/undo
+
+`POST /api/admin/graph/nodes/{node_id}/separate` moves chosen claims and aliases
+off a Node onto a new one. Body: `{"aliases": [...], "claim_ids": [...] |
+"file_glob": "...", "dry_run": false}`. Claims on the Node's edges stay on the
+original and are reported as `edge_claims_left`. Refusals: `node_has_correction`,
+`unknown_alias`, `would_strip_aliases`, `unknown_claim`, `nothing_selected`,
+`would_empty_node`, `one_selector`, `no_alias`. Audit: `graph.node.separate`.
+Undo through the merge log. CLI: `agnes admin graph separate <node> --alias ...`.
+
+- /api/admin/graph/nodes/{node_id}/separate
+
 ### `/api/connectors` — Connector manifest
 
 - /api/connectors/manifest

@@ -204,6 +204,9 @@ POSTURE: dict[str, str] = {
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
+    "POST /api/admin/graph/merges/apply": "graph.merge.apply",
+    "POST /api/admin/graph/merges/{merge_id}/undo": "graph.split",
+    "POST /api/admin/graph/nodes/{node_id}/separate": "graph.node.separate",
     "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
@@ -1432,6 +1435,7 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/graph/merges": "graph.merge.list",
     "GET /api/agnes-features": "exempt:static",
     "GET /api/agnes-features/news": "exempt:static",
     "GET /api/agnes-features/{slug}": "exempt:static",

@@ -426,6 +426,7 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
+    "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),

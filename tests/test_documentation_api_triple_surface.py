@@ -4347,6 +4347,22 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/merges": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merges) but not MCP-exposed, "
+        "because the undo and apply routes beside it rewrite which evidence a Node holds"
+    ),
+    "/api/admin/graph/merges/apply": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merge) but not MCP-exposed: a person "
+        "reviews the plan file first, and a wrong merge can join evidence from different permission groups"
+    ),
+    "/api/admin/graph/merges/{merge_id}/undo": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph undo) but not MCP-exposed, same reason "
+        "as /api/admin/graph/merges/apply"
+    ),
+    "/api/admin/graph/nodes/{node_id}/separate": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph separate) but not MCP-exposed, same "
+        "reason as /api/admin/graph/merges/apply"
+    ),
     "/api/admin/graph/records/reconcile": (
         "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
         "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
