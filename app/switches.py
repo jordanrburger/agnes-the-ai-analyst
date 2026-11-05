@@ -4441,6 +4441,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_type_first_edges",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "type_first_edges"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "While `sharepoint_read_model` is `document`, a graph read of one relationship type that names no node "
+            "starts from that type's own edges and checks endpoints only on edges the caller can see. It returns "
+            "exactly what it did before. It keeps a read under the time limit when the caller can see only a few "
+            "edges of a large type, but makes a read of a large type the caller mostly can see a few seconds "
+            "slower. Off: the read runs as before. Collection mode is unaffected. Read on every graph read."
+        ),
+    ),
+    Switch(
         name="graph_exact_answers",
         purpose="rollout",
         issue=6500,

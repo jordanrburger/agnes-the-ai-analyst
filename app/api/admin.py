@@ -7979,6 +7979,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
+        "type_first_edges": {
+            "kind": "bool",
+            "default": _flag_default("graph", "type_first_edges", False),
+            "hint": (
+                "While sharepoint.read_model is document, a read of one relationship type that names no node starts "
+                "from that type's own edges. Same answers; fits the time limit when a reader sees few edges of a "
+                "large type, a few seconds slower when they see most of one. OFF: reads run as before."
+            ),
+        },
         "exact_answers": {
             "kind": "bool",
             "default": _flag_default("graph", "exact_answers", False),

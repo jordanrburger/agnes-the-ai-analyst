@@ -62,7 +62,14 @@ from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.sharepoint_access import acl_facets, fact_counts, graph_aggregate
-from src.sharepoint_access.scope import ReadScope, Sql, edges_at_nodes, merge_params, prepares_source_anchors
+from src.sharepoint_access.scope import (
+    ReadScope,
+    Sql,
+    edge_page,
+    edges_at_nodes,
+    merge_params,
+    prepares_source_anchors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -3161,39 +3168,17 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        pin = edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids)
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True, pin=pin)
-        src_ok = self._node_visible_sql("e.src", scope=scope)
-        dst_ok = self._node_visible_sql("e.dst", scope=scope)
-        clauses = ["e.type = :edge_type"]
-        params: Dict[str, Any] = {
-            "edge_type": edge_type,
-            "limit_plus_one": limit + 1,
-            **merge_params(cte, src_ok, dst_ok),
-        }
-        if src_type:
-            clauses.append("fs.type = :src_type")
-            params["src_type"] = src_type
-        if dst_type:
-            clauses.append("fd.type = :dst_type")
-            params["dst_type"] = dst_type
-        sql = sa.text(
-            f"""
-            WITH {cte}
-            SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type,
-                   (e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed
-            FROM edge_visible v
-            JOIN edges e ON e.id = v.subject_id
-            JOIN nodes fs ON fs.id = e.src
-            JOIN nodes fd ON fd.id = e.dst
-            WHERE {" AND ".join(clauses)}
-              AND {src_ok}
-              AND {dst_ok}
-            ORDER BY e.id
-            LIMIT :limit_plus_one
-            """
+        page = edge_page(
+            scope,
+            edge_type,
+            edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids),
+            lambda pin: self._visible_edges_for_corpus_cte(scope, all_collections=True, pin=pin),
+            lambda column: self._node_visible_sql(column, scope=scope),
+            src_type,
+            dst_type,
         )
-        rows = conn.execute(sql, params).mappings().all()
+        params = {**page.params, "edge_type": edge_type, "limit_plus_one": limit + 1}
+        rows = conn.execute(sa.text(page.text), params).mappings().all()
         return rows[:limit], len(rows) > limit
 
     def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:

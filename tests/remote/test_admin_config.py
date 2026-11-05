@@ -514,6 +514,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_route": SweptFlag(("graph", "record_route")),
     "artifact_comment_flow": SweptFlag(("features", "artifact_comment_flow")),
     "graph_exact_answers": SweptFlag(("graph", "exact_answers")),
+    "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
 }

@@ -2005,7 +2005,7 @@ FIELDS: dict[str, _Field] = {
     "graph.enabled": {
         "label": "Turn on node graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "basic",
         "help": "Turns on the node graph, which extracts facts and relationships from your "
         "Collections documents, each backed by a source quote. Off by default.",
@@ -2015,7 +2015,7 @@ FIELDS: dict[str, _Field] = {
     "graph.visibility_mode": {
         "label": "Who can see a graph node",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
@@ -2023,7 +2023,7 @@ FIELDS: dict[str, _Field] = {
     "graph.source_anchors": {
         "label": "Use artifacts and tables as graph evidence",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
@@ -2033,17 +2033,28 @@ FIELDS: dict[str, _Field] = {
     "graph.record_route": {
         "label": "Fill the graph from tables, metrics and artifacts",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
         "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.type_first_edges": {
+        "label": "Read one relationship type from its own edges",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "While SharePoint permissions are read per document, a list of one relationship type starts from that "
+        "type's own edges. The answers are the same. It keeps the list within the time limit when a person can see "
+        "only a few of a large type's relationships, and makes it a few seconds slower when they can see most of them. "
+        "Off, lists run as before.",
+        "control": "toggle",
+    },
     "graph.exact_answers": {
         "label": "Exact answers from the graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
@@ -2053,7 +2064,7 @@ FIELDS: dict[str, _Field] = {
     "graph.aggregate_max_concurrent": {
         "label": "Exact answers running at once",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "How many exact-answer reads one server process runs at once. Past this, a caller is told it's busy "
         "straight away, with no queue. Each read holds one database connection for up to 20 seconds.",
@@ -2061,7 +2072,7 @@ FIELDS: dict[str, _Field] = {
     "graph.record_skills_memory": {
         "label": "Add skills and organisational memory to the graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "The hourly sweep also records skills and organisational memory items, and which tables and metrics each "
         "one mentions, with no LLM call. Personal memory and chats never enter. Needs the sweep above turned on too. "
@@ -2074,7 +2085,7 @@ FIELDS: dict[str, _Field] = {
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long each Library graph query (the type map's node count, its edge count, and the "
@@ -4768,7 +4779,7 @@ FIELDS: dict[str, _Field] = {
     "features.graph_merge_tools": {
         "label": "Knowledge Graph merge tools",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
