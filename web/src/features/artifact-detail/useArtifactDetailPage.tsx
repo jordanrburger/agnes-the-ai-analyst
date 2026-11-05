@@ -1,7 +1,7 @@
 import { Button, Collapsible } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -442,14 +442,22 @@ export function useArtifactDetailPage(
     retry: false,
     queryFn: () => client.context(artifactId, editedPage),
   })
+  const editRequestHandled = useRef(false)
+  const openEditor = editor.mutate
   useEffect(() => {
-    if (!search.edit || !context) return
+    if (!search.edit) {
+      editRequestHandled.current = false
+      return
+    }
+    if (!context) return
     if (editedPage && pageEntry.isPending) return
+    if (editRequestHandled.current) return
+    editRequestHandled.current = true
     void navigate({ to: '.', search: (prev) => ({ ...prev, edit: undefined }), replace: true })
     const entry = editedPage ? pageEntry.data?.page_edit : context.edit
     if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
       window.location.assign(entry.agnes_url)
-    else if (entry?.state === 'edit') editor.mutate(editedPage)
+    else if (entry?.state === 'edit') openEditor(editedPage)
     else
       toast(
         context.settings_redesign_enabled
@@ -457,7 +465,15 @@ export function useArtifactDetailPage(
           : 'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
         'warning',
       )
-  }, [search.edit, context, navigate, editor, editedPage, pageEntry.isPending, pageEntry.data])
+  }, [
+    search.edit,
+    context,
+    navigate,
+    openEditor,
+    editedPage,
+    pageEntry.isPending,
+    pageEntry.data,
+  ])
 
   const openConfirm = (kind: ConfirmKind) => {
     setProblem(undefined)
