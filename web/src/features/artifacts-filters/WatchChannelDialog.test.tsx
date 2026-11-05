@@ -222,15 +222,15 @@ describe('WatchChannelDialog', () => {
     lookupFails = false
     await user.click(retry)
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
-        'aria-disabled',
-        'true',
-      ),
+      expect(screen.getByRole('combobox', { name: 'Where changes go' })).toBeEnabled(),
     )
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
-      expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
+      expect(sent('POST', '/api/artifacts/a1/watches').map((r) => r.body)).toEqual([
+        { channel: 'ch-2', events: ['version', 'comment'] },
+      ]),
     )
+    expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent')
   })
 
   it('starts on a new channel when every saved one already watches this artifact', async () => {
