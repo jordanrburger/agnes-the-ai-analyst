@@ -1762,7 +1762,7 @@ def get_visits(
     ctx: Any = Depends(_require_manage),
     svc: Any = Depends(_service),
 ) -> dict:
-    """Manage-only: measured public-link visits, newest first.
+    """Manage-only: measured visits, newest first.
 
     Visits with no trusted input (a link scanner, an unattended tab) are left
     out unless ``include_uninteracted`` is true; ``total`` counts the same set.

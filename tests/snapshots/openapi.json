@@ -178512,7 +178512,7 @@
     },
     "/api/artifacts/{artifact_id}/visits": {
       "get": {
-        "description": "Manage-only: measured public-link visits, newest first.\n\nVisits with no trusted input (a link scanner, an unattended tab) are left\nout unless ``include_uninteracted`` is true; ``total`` counts the same set.",
+        "description": "Manage-only: measured visits, newest first.\n\nVisits with no trusted input (a link scanner, an unattended tab) are left\nout unless ``include_uninteracted`` is true; ``total`` counts the same set.",
         "operationId": "get_visits_api_artifacts__artifact_id__visits_get",
         "parameters": [
           {

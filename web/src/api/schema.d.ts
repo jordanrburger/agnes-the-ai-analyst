@@ -15900,7 +15900,7 @@ export interface paths {
         };
         /**
          * Get Visits
-         * @description Manage-only: measured public-link visits, newest first.
+         * @description Manage-only: measured visits, newest first.
          *
          *     Visits with no trusted input (a link scanner, an unattended tab) are left
          *     out unless ``include_uninteracted`` is true; ``total`` counts the same set.

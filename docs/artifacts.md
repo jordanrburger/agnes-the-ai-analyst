@@ -2250,7 +2250,8 @@ visits. An expired but readable artifact is still measured.
   repeats the delivery with the same `event_id`; it never loses one, so
   receivers de-duplicate. The job payload holds only ids: the delivery builds
   the body from the frozen row at send time, with `ts` set to `closed_at`, so a
-  retry is byte-identical and the queue stores no label or number. With
+  retry is byte-identical (only `reader.signed_in` turns false if the account
+  is deleted in between) and the queue stores no label or number. With
   readership off or the artifact in the bin, the pending flag is cleared without
   sending; a queued delivery is dropped quietly, as it is when the row is gone.
 - **Labels.** The five standard `utm_*` parameters. The first occurrence wins; a
