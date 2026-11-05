@@ -29,7 +29,9 @@ export const ThreadHead = ({
   }
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-      <h3 className="tw:m-0 tw:min-w-0 tw:truncate tw:text-base tw:font-semibold">{title}</h3>
+      <h3 className="tw:m-0 tw:min-w-0 tw:truncate tw:text-base tw:font-semibold" title={title}>
+        {title}
+      </h3>
       {renaming && (
         <form
           className="tw:flex tw:items-center tw:gap-2"

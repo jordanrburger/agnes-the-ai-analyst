@@ -424,6 +424,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The record route's sweep was run by hand, with its counts per source kind and whether a large delete was allowed.",
     ),
+    "graph.records.remove": AuditEvent(
+        "graph.records.remove",
+        "mutation",
+        "Every Source Record of one kind was removed from the graph by hand, with how many went.",
+    ),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
@@ -2993,6 +2998,16 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.item_reported",
         "mutation",
         "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
+    "knowledge_report.sent": AuditEvent(
+        "knowledge_report.sent",
+        "mutation",
+        "A person reported a problem with a Knowledge item, asked for a decision about it, or asked for it to be defined.",
+    ),
+    "knowledge_report.resolved": AuditEvent(
+        "knowledge_report.resolved",
+        "mutation",
+        "A person marked a Knowledge report sent to them as resolved.",
     ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",

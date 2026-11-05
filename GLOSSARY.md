@@ -60,7 +60,7 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, and that a metric is computed from a table.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
 _Avoid_: Record sync, graph import
 
 **Quote**:
@@ -573,6 +573,34 @@ _Avoid_: Views, hits, page views, readership
 **Deployment**:
 One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
+
+## Brain
+
+The one place, behind the `knowledge` switch, where people see what Agnes knows about the business: definitions, Company Decisions and organizational Memory Items, grouped into Topics.
+
+**Brain**:
+The rail destination that gathers what Agnes knows about the business, grouped into Topics. It replaces Library and Decisions in the menu while the `knowledge` switch is on; its address stays `/knowledge`.
+_Avoid_: Knowledge (as the page name), knowledge base, Library (for the whole place)
+
+**Topic**:
+One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Ready Answers and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
+_Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different things)
+
+**Subject**:
+How Brain names a Memory Domain when it groups Topics, for example Finance or Sales. It is a label for browsing, not a separate store.
+_Avoid_: Area, category, subject (as in a graph Entity)
+
+**Learned**:
+The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
+_Avoid_: Memory (as the Brain list name), facts
+
+**Ready Answer**:
+How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
+_Avoid_: Saved query, snippet
+
+**Needs Review**:
+The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
+_Avoid_: Inbox (a different place), to-do
 
 ## Memory
 

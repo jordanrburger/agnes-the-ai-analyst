@@ -85,6 +85,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "source_anchors_repo() is PG-only (the Record Route writes graph Claims, and the graph is Postgres-only); see "
         "src/repositories/source_anchors_pg.py"
     ),
+    "POST /api/admin/graph/records/remove": (
+        "source_anchors_repo() is PG-only (it removes graph Claims, and the graph is Postgres-only); see "
+        "src/repositories/source_anchors_pg.py"
+    ),
     "POST /auth/tokens/telemetry": (
         "minting a telemetry token resolves `client_sessions_repo()`, PG-only (session telemetry ingest, "
         "A3 ratchet); the gate is a route dependency so it answers before body validation"
