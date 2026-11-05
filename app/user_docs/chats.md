@@ -258,15 +258,14 @@ to see where the answer ended". When nothing is running on the server, it says
 
 ### Sending another message while {{ brand }} is answering
 
-While an answer is being written, the send button is **Stop**, and you send
-your next message once the answer is done. When your administrator has turned
-on answering follow-up messages together, you can send while {{ brand }} is
-answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer stops that answer
-at the next safe point, never in the middle of a step that is running. The
-unfinished answer disappears, and {{ brand }} answers your earlier and your new
-message together in one reply. Several messages sent during one answer are
-answered together too. This works in the web chat only.
+By default, a message you send while an answer is being written waits, and
+{{ brand }} answers it on its own once the current answer is done. When your
+administrator has turned on answering follow-up messages together, a message
+you send mid-answer stops that answer at the next safe point, never in the
+middle of a step that is running. The unfinished answer disappears, and
+{{ brand }} answers your earlier and your new message together in one reply.
+Several messages waiting behind an answer are answered together too. This
+works in the web chat only.
 
 ### If you send messages very quickly
 

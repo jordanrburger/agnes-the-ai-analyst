@@ -44,7 +44,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_pin_to_home',
       'voice',
       'chat_stream_block_sealing',
-      'chat_merge_follow_ups',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -59,7 +58,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_pin_to_home: chat.pin_to_home,
         voice: chat.voice,
         chat_stream_block_sealing: chat.stream_block_sealing,
-        chat_merge_follow_ups: chat.merge_follow_ups,
       }
     },
   },

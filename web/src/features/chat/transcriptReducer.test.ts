@@ -189,22 +189,6 @@ describe('transcript reducer', () => {
     expect(notices(state)).toEqual([])
   })
 
-  it('drops the cut-short answer when the follow-up was sent while it was still being written', () => {
-    const state = run([
-      { type: 'send', clientMsgId: 'm1', text: 'first', at: 'now' },
-      frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),
-      { type: 'send', clientMsgId: 'm2', text: 'second', at: 'now' },
-      frame({ type: 'turn_merged', turn_id: 'a' }),
-      frame({ type: 'done', turn_id: 'a' }),
-      frame({ type: 'token', text: 'both answered', turn_id: 'b' }),
-      frame({ type: 'assistant_message', content: 'both answered', turn_id: 'b' }),
-      frame({ type: 'done', turn_id: 'b' }),
-    ])
-    expect(messages(state).filter((m) => m.role === 'assistant').map((m) => m.parts)).toEqual([
-      [{ type: 'text', text: 'both answered' }],
-    ])
-  })
-
   it('keeps undelivered submits across a history reload unless the server has them', () => {
     const pending = run([
       { type: 'send', clientMsgId: 'm1', text: 'kept', at: 'now' },

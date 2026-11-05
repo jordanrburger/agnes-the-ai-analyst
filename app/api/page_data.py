@@ -84,7 +84,6 @@ class ChatPageData(BaseModel):
     pin_to_home: bool
     voice: VoiceState
     stream_block_sealing: bool
-    merge_follow_ups: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -189,7 +188,6 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "pin_to_home": chat_pin_to_home_enabled(request) and not _is_view_as(user),
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
-        "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
     }
 
 

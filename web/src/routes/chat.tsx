@@ -126,7 +126,6 @@ function ChatRoute() {
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       pinToHome={bootstrap.chat_pin_to_home === true}
-      sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
       voice={bootstrap.voice}
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
