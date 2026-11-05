@@ -31,8 +31,8 @@ export const ChatLanding = ({
   return (
     <section
       aria-label="Start a conversation"
-      className="chat-gutter tw:mx-auto tw:grid tw:w-full tw:flex-1 tw:grid-rows-[1fr_auto_1fr] tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
-      style={{ maxWidth: 784 }}
+      className="chat-gutter tw:mx-auto tw:grid tw:w-full tw:flex-1 tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
+      style={{ maxWidth: 784, gridTemplateRows: '1fr auto 1fr' }}
     >
       <div className="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:self-end">
         <p className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-muted-foreground">
