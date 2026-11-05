@@ -1912,6 +1912,7 @@ older version may no longer match this text.</p>
 <button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
 <button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
+<p class="rv-live rv-note" id="rv-note" role="status" hidden></p>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
 published.</span>

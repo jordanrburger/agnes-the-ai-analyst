@@ -1985,7 +1985,8 @@ def _menu_tail(
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx) and (page is None or _page_comments_enabled()),
-        selection_comment=knowledge_enabled(),
+        selection_comment=knowledge_enabled()
+        and (page is not None or number is None or number == pub.get("head_version")),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),

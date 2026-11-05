@@ -406,6 +406,7 @@ def test_the_reader_offers_selection_commenting_only_while_the_switch_is_on(clie
     world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
     for path in (world["base"], f"/p/{world['share']}"):
         assert _menu(client, path, world["commenter"])["data-selection-comment"] == "1"
+    assert not _menu(client, f"/p/{world['share']}/v/1", world["commenter"]).has_attr("data-selection-comment")
     real_switch = switches.switch_value
     monkeypatch.setattr(
         switches, "switch_value", lambda name: False if name == "artifact_knowledge_spaces" else real_switch(name)

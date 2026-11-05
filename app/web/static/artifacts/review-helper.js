@@ -535,6 +535,29 @@
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
   });
 
+  function bestTies(hay, needle, prefix, suffix) {
+    var best = -1;
+    var ties = 0;
+    var from = 0;
+    for (;;) {
+      var at = hay.indexOf(needle, from);
+      if (at < 0) { break; }
+      var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
+        overlap(hay.slice(at + needle.length, at + needle.length + CTX), suffix, false);
+      if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      from = at + 1;
+    }
+    return ties;
+  }
+
+  function tiedBest(text, spec) {
+    var raw = bestTies(text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""));
+    if (raw > 0) { return raw > 1; }
+    var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
+    if (!needle) { return false; }
+    return bestTies(collapseFlat(text).text, needle, collapseText(spec.prefix), collapseText(spec.suffix)) > 1;
+  }
+
   function preselectPassage(data) {
     var spec = {
       exact: typeof data.exact === "string" ? data.exact.slice(0, MAX_EXACT) : "",
@@ -546,6 +569,10 @@
       var flat = flatten();
       var span = locate(flat.text, spec);
       range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
+      if (range && tiedBest(flat.text, spec)) {
+        post({ type: "pub-preselect-ambiguous" });
+        return;
+      }
     }
     var selection = window.getSelection();
     if (!range || !selection) { post({ type: "pub-preselect-missing" }); return; }

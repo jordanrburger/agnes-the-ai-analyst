@@ -138,6 +138,13 @@
     return el("span", "badge" + (kind ? " badge--" + kind : ""), text);
   }
 
+  function setNote(message) {
+    var note = $("rv-note");
+    if (!note) { return; }
+    note.textContent = message || "";
+    note.hidden = !message;
+  }
+
   function setError(node, message) {
     if (!node) { return; }
     node.classList.remove("wait");
@@ -1060,6 +1067,7 @@
   }
 
   function fillComposer(data) {
+    setNote("");
     releaseComposer();
     selection = data;
     $("rv-quote").textContent = data.exact;
@@ -1076,6 +1084,7 @@
 
   function startMobileComment() {
     if (!canComment) { return; }
+    setNote("");
     var action = $("rv-maction");
     if (pendingSelection || selection) {
       if (pendingSelection) { fillComposer(pendingSelection); }
@@ -1312,7 +1321,11 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "pub-ready") { frameReady = true; sendAnchors(); sendPreselect(); return; }
     if (data.type === "pub-preselect-missing") {
-      setError($("rv-error"), "That passage was not found in this version of the document.");
+      setNote("That passage was not found in this version of the document.");
+      return;
+    }
+    if (data.type === "pub-preselect-ambiguous") {
+      setNote("This passage appears more than once. Select a longer passage.");
       return;
     }
     if (data.type === "pub-scroll") {
@@ -1329,6 +1342,7 @@
     }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
+      if (picked) { setNote(""); }
       if (picked && picked.requested) {
         if (!canComment) { return; }
         if (isMobile()) {
