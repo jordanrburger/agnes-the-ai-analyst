@@ -20,6 +20,7 @@ configuration error, not something to paper over.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import collections
 import contextlib
@@ -952,6 +953,24 @@ def _schema_gap_names(diff: Any) -> tuple[str, list[str]]:
     return f"{op} {item.table.name}.{item.name}", [item.table.name, item.name]
 
 
+def _names_in_upgrade_code(source: str) -> set[str]:
+    tree = ast.parse(source)
+    tree.body = [node for node in tree.body if getattr(node, "name", None) != "downgrade"]
+    docstrings = {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+    }
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or id(node) in docstrings:
+            continue
+        foreign_key_target = "." in node.value and not re.search(r"\s", node.value)
+        if not foreign_key_target:
+            names.update(re.findall(r"\w+", node.value))
+    return names
+
+
 def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str]) -> list[str]:
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
@@ -959,18 +978,19 @@ def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str])
 
     importlib.import_module("src.models")
     script = ScriptDirectory.from_config(_alembic_config())
-    named: set[str] = set()
-    for stranded in repaired:
-        if stranded in RENUMBERED_REVISION_REPAIRS:
-            for rev_id in RENUMBERED_REVISION_REPAIRS[stranded]["apply"]:
-                named.update(re.findall(r"\w+", Path(script.get_revision(rev_id).path).read_text(encoding="utf-8")))
+    named_by_revision = [
+        _names_in_upgrade_code(Path(script.get_revision(rev_id).path).read_text(encoding="utf-8"))
+        for stranded in repaired
+        if stranded in RENUMBERED_REVISION_REPAIRS
+        for rev_id in RENUMBERED_REVISION_REPAIRS[stranded]["apply"]
+    ]
     migration_ctx = MigrationContext.configure(conn, opts={"compare_type": True, "compare_server_default": True})
     gaps = []
     for diff in compare_metadata(migration_ctx, Base.metadata):
         if (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_"):
             continue
         description, names = _schema_gap_names(diff)
-        if named.issuperset(names):
+        if any(named.issuperset(names) for named in named_by_revision):
             gaps.append(description)
     return sorted(gaps)
 
@@ -987,6 +1007,13 @@ def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
                 "(emergency only)."
             )
         conn.execute(sa.text("COMMENT ON TABLE alembic_version IS NULL"))
+
+
+def _finish_pending_repair_schema_check(engine: sa.Engine) -> None:
+    with engine.connect() as conn:
+        repaired = _repairs_awaiting_schema_check(conn)
+    if repaired:
+        _finish_repair_schema_check(engine, repaired)
 
 
 def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
@@ -1006,19 +1033,6 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
     ``alembic upgrade <rev>``, because that command resolves its *starting*
     point from the DB's own stamped revision, which here is the stranded id
     ``ScriptDirectory`` cannot locate at all.
-
-    Idempotent against a partially-applied prior attempt: every statement
-    a revision issues through ``alembic.op`` runs inside its own SAVEPOINT,
-    and a duplicate-object error (``_ALREADY_EXISTS_SQLSTATES``) skips that
-    statement alone, so the rest of the revision still runs, unless the rest
-    includes a data statement, which may already have run and so aborts the
-    repair. Any other error also aborts the whole repair: the surrounding transaction (and therefore the
-    re-stamp below) never commits, leaving the DB at ``current`` for the next
-    boot attempt or a manual fix rather than half-migrated. That includes a
-    duplicate-object error from a statement a revision runs directly on
-    ``op.get_bind()``. A skip proves only that an object of that name exists,
-    and a revision can stop early on its own catalog check, so the re-stamp
-    also records ``current`` for ``_finish_repair_schema_check``.
 
     Raises ``RuntimeError`` if the final re-stamp does not affect exactly
     one row (expected to always affect exactly one — callers hold
@@ -1119,6 +1133,7 @@ def ensure_pg_at_head() -> None:
         return
     if os.environ.get(_AUTO_MIGRATE_ENV, "1") == "0":
         assert_pg_at_head()
+        _finish_pending_repair_schema_check(get_engine())
         return
 
     revisions = _pg_revisions()
@@ -1202,10 +1217,7 @@ def ensure_pg_at_head() -> None:
                         "(emergency only)."
                     ) from exc
                 logger.warning("Postgres schema auto-migrated to head %s.", _revisions_label(revisions.heads))
-            with engine.connect() as conn:
-                repaired = _repairs_awaiting_schema_check(conn)
-            if repaired:
-                _finish_repair_schema_check(engine, repaired)
+            _finish_pending_repair_schema_check(engine)
         finally:
             lock_conn.execute(
                 sa.text("SELECT pg_advisory_unlock(:key)"),

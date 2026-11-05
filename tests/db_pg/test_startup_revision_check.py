@@ -520,12 +520,30 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
             db_pg.ensure_pg_at_head()
         assert _current_revision(pg_under_app) == head
 
+    monkeypatch.setenv("AGNES_PG_AUTO_MIGRATE", "0")
+    with pytest.raises(RuntimeError, match="ix_data_app_user_tags_user_tag"):
+        db_pg.ensure_pg_at_head()
+    monkeypatch.delenv("AGNES_PG_AUTO_MIGRATE")
+
     with pg_under_app.begin() as conn:
         conn.execute(sa.text("CREATE INDEX ix_data_app_user_tags_user_tag ON data_app_user_tags (user_id, tag)"))
 
     db_pg.ensure_pg_at_head()
     with pg_under_app.connect() as conn:
         assert db_pg._repairs_awaiting_schema_check(conn) == []
+
+    stranded = "0077_docstring_names_a_table"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0077_ontology_drafts",), stamp=head),
+    )
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE semantic_models ALTER COLUMN name DROP NOT NULL"))
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    db_pg.ensure_pg_at_head()
+    assert _current_revision(pg_under_app) == head
 
 
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(

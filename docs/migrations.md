@@ -460,14 +460,18 @@ So the re-stamp also records the stranded id in a comment on `alembic_version`,
 in the same transaction, and once the database reaches head the boot compares it
 with the SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
 migration chain. The comparison counts only what the replayed revisions name: a
-gap whose table and object both appear in the source of a revision in that repair's
-`apply`. Extra objects and differences elsewhere in the schema are ignored, so drift
-that has nothing to do with the repair cannot refuse the boot. Anything counted
+gap whose table and object are both named by the upgrade code of one revision in
+that repair's `apply`. Docstrings, `downgrade()` and `table.column` foreign-key
+targets do not count. Extra objects and differences elsewhere in the schema are
+ignored, so drift that has nothing to do with the repair should not refuse the boot.
+A table a revision only refers to can still count if that revision also uses the
+column's name, and then the fix is the same as for any other refusal. Anything counted
 refuses the boot and is named in the error: tables, columns and their types,
 nullability and defaults, indexes, unique constraints and foreign keys. The comment
 stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
-checked again on the next boot. A database with no comment is never compared, and
-ordinary migrations never run through any of this.
+checked again on the next boot, with `AGNES_PG_AUTO_MIGRATE=0` as well. A database
+with no comment is never compared, and ordinary migrations never run through any of
+this.
 
 The comparison has limits. Check constraints, views, triggers, functions and
 sequences are not in the models, so a guarded revision that stops early can still
