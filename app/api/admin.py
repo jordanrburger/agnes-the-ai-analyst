@@ -8595,8 +8595,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": ["org-wide"],
             "hint": (
                 "Under auto: which audience hints a create or update may carry and still apply without a person. "
-                "org-wide (default) and team; personal never applies automatically and an unknown value is "
-                "ignored. An empty list, or one with no known value, means org-wide only. The hint never changes "
+                "Only org-wide (default) and team are accepted; other values are refused with HTTP 422 before saving. "
+                "An empty list means org-wide only. The hint never changes "
                 "the proposal's scope. Read on every call."
             ),
         },
