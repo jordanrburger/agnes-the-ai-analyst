@@ -203,6 +203,36 @@ describe('WatchChannelDialog', () => {
     })
   })
 
+  it('holds the choice until it knows which channels the artifact already uses', async () => {
+    const user = userEvent.setup()
+    let lookupFails = true
+    const { onWatched } = mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING, AGENT], 'ch-1'),
+      'GET /api/artifacts/a1/watches': () =>
+        lookupFails
+          ? json({ detail: 'boom' }, 500)
+          : json({ data: [{ id: 'w0', channel_id: 'ch-1' }] }),
+      'POST /api/artifacts/a1/watches': () =>
+        json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
+    })
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getByRole('combobox', { name: 'Where changes go' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
+    expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(0)
+    lookupFails = false
+    await user.click(retry)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
+    )
+  })
+
   it('starts on a new channel when every saved one already watches this artifact', async () => {
     mount({
       'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING], 'ch-1'),

@@ -75,9 +75,9 @@ export function WatchChannelDialog({
     enabled: open,
     retry: false,
   })
-  const taken = watches.isPending
-    ? undefined
-    : new Set((watches.data ?? []).flatMap((w) => (w.channel_id ? [w.channel_id] : [])))
+  const taken = watches.isSuccess
+    ? new Set(watches.data.flatMap((w) => (w.channel_id ? [w.channel_id] : [])))
+    : undefined
 
   return (
     <>
@@ -94,6 +94,7 @@ export function WatchChannelDialog({
               channelsError={channels.error}
               taken={taken}
               takenError={watches.error}
+              retryTaken={() => void watches.refetch()}
               agents={agents.data}
               agentsFailed={agents.isError || channels.data?.agent_runs_available === false}
               refreshAgents={async () => (await agents.refetch()).data ?? []}
@@ -128,6 +129,7 @@ interface WatchFormProps {
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
   takenError: unknown
+  retryTaken: () => void
   agents: { id: string; name: string }[] | undefined
   agentsFailed: boolean
   refreshAgents: () => Promise<{ id: string; name: string }[]>
@@ -139,6 +141,8 @@ interface WatchFormProps {
 
 const TAKEN_HINT = 'Already on this artifact'
 
+const TAKEN_FAILED = 'Could not check which of your channels already watch this artifact.'
+
 function WatchForm({
   api,
   artifactId,
@@ -146,6 +150,7 @@ function WatchForm({
   channelsError,
   taken,
   takenError,
+  retryTaken,
   agents,
   agentsFailed,
   refreshAgents,
@@ -180,16 +185,6 @@ function WatchForm({
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
   }, [channelsError])
-
-  useEffect(() => {
-    if (takenError)
-      setError(
-        watchErrorText(
-          takenError,
-          'Could not check which of your channels already watch this artifact',
-        ),
-      )
-  }, [takenError])
 
   const createChannel = async (): Promise<{ id: string; isDefault: boolean }> => {
     const made = await draft.create()
@@ -260,6 +255,18 @@ function WatchForm({
             ))}
           </div>
 
+          {takenError ? (
+            <Alert
+              variant="error"
+              actions={
+                <Button type="button" variant="secondary" size="small" onClick={retryTaken}>
+                  Try again
+                </Button>
+              }
+            >
+              {watchErrorText(takenError, TAKEN_FAILED)}
+            </Alert>
+          ) : null}
           {error && <Alert variant="error">{error}</Alert>}
         </div>
       </Modal.Body>
@@ -271,7 +278,9 @@ function WatchForm({
           type="button"
           variant="primary"
           disabled={busy}
-          disabledReason={ready ? undefined : 'Waiting for your channels to load.'}
+          disabledReason={
+            ready ? undefined : takenError ? TAKEN_FAILED : 'Waiting for your channels to load.'
+          }
           onClick={() => void submit()}
         >
           Watch this artifact
