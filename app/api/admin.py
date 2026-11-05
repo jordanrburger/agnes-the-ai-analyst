@@ -803,8 +803,8 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_key_in_config",
                 f"{path}.{key}",
-                f"a provider's key is never part of the configuration; set it with "
-                f"agnes admin ai-key set --provider {name}",
+                f"a provider's key is never part of the configuration; once the provider is saved, set it on its "
+                f"card under Connections, or with agnes admin ai-key set --provider {name}",
             )
         if key not in _PROVIDER_FIELDS:
             raise _ai_routing_refusal(
