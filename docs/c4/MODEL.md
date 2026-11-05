@@ -3591,6 +3591,8 @@ agnes init, onboard, update, update-workspace, self-upgrade and desktop download
   - → `cliClients` User scope and agent-client adapters — Runs the user-scope, telemetry and Codex workspace steps [in-process]
   - → `cliPush` Session and content upload — Records the content-export policy and retracts sessions marked private [in-process]
   - → `packageIndex` Python package index — uv resolves dependencies when it installs or self-upgrades the CLI [HTTPS]
+- Used by:
+  - ← `cliMcp` Stdio MCP server — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 
 ##### Session and content upload — `cliPush`
 
@@ -3639,6 +3641,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
   - → `cliQuery` Query, catalog and snapshots — Snapshot tools and local knowledge search [in-process]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_search tool [HTTPS]
   - → `gwChatApi` Chat API — chat_upload_file tool [HTTPS]
+  - → `cliConverge` Init, update and hooks — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 - Used by:
   - ← `sandbox` Chat sandbox — Runs the agnes stdio MCP server per session [stdio]
 

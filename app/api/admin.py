@@ -8926,6 +8926,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "home_numbers_guided_add": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "hint": (
+                "A guided way to add a number on Home: Your numbers stays visible with nothing "
+                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
+                "asking Agnes to track a number happens inside the dialog. Needs Home on."
+            ),
+        },
         "home_usage_numbers": {
             "kind": "bool",
             "default": _flag_default("features", "home_usage_numbers", False),
@@ -8933,6 +8942,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
                 "(questions asked, agent runs finished, active people) that need no artifact. "
                 "Admins can also pin the instance-wide ones. Needs Home on."
+            ),
+        },
+        "home_semantic_metric_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "hint": (
+                "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
+                "may read, and a pinned one shows as a live number computed with their access. "
+                "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
         "library_knowledge_map": {

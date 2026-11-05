@@ -176,11 +176,7 @@ export function useReportActionPage({
                       {
                         label: 'Result',
                         value: (
-                          <AppLink
-                            href={earlierRun.external_link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
+                          <AppLink href={earlierRun.external_link} external>
                             {earlierRun.external_link}
                           </AppLink>
                         ),

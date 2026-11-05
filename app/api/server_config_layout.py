@@ -2253,6 +2253,16 @@ FIELDS: dict[str, _Field] = {
         "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
+    "features.home_numbers_guided_add": {
+        "label": "Guided number adding on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Keeps Your numbers on Home with nothing pinned, explains in plain words what a person "
+        "can do when there is nothing to pick, and lets them describe a number to track inside the "
+        "Add numbers dialog.",
+        "control": "toggle",
+    },
     "features.home_usage_numbers": {
         "label": "Usage numbers on Home",
         "area": "look",
@@ -2260,6 +2270,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
+        "control": "toggle",
+    },
+    "features.home_semantic_metric_numbers": {
+        "label": "Metrics on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
+        "each computed with the person's own access. Needs Home and Artifacts on.",
         "control": "toggle",
     },
     "features.new_look": {

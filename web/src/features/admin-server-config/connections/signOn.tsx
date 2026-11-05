@@ -296,8 +296,8 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   )}
                   {ready && (
                     <Button size="small" variant="secondary" asChild>
-                      <AppLink href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
-                        Try a real sign-in ↗
+                      <AppLink href="/auth/sso/login?mode=test" external>
+                        Try a real sign-in
                       </AppLink>
                     </Button>
                   )}

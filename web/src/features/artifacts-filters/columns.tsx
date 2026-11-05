@@ -639,7 +639,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
       <DropdownMenu.Content align="end" data-row-activate-ignore>
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
-            <AppLink href={row.url} target="_blank" rel="noopener noreferrer">
+            <AppLink href={row.url} external>
               {app ? 'Open app' : 'Open in new tab'}
             </AppLink>
           </DropdownMenu.Item>
@@ -730,8 +730,7 @@ function PreviewLink({
   return (
     <AppLink
       href={opens}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       tabIndex={-1}
       aria-hidden
       data-row-actions

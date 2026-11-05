@@ -182,8 +182,7 @@ function CurationDraft({
           href={
             spaceReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ?? readerUrl
           }
-          target="_blank"
-          rel="noopener noreferrer"
+          external
         >
           Preview Home Page
         </AppLink>
