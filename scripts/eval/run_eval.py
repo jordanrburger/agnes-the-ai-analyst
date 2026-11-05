@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -51,7 +52,10 @@ def _resume_hint(args: argparse.Namespace) -> str:
 
 
 def _budget_stop(exc: BudgetExceeded, args: argparse.Namespace) -> int:
-    print(f"[run_eval] {exc}\nresume with:\n{_resume_hint(args)}", file=sys.stderr)
+    print(
+        f"[run_eval] {exc}\nspend so far counts toward --max-usd, so raise it, then resume with:\n{_resume_hint(args)}",
+        file=sys.stderr,
+    )
     return EXIT_BUDGET
 
 
@@ -76,7 +80,12 @@ def _cmd_lock(args: argparse.Namespace) -> int:
 def _cmd_check(args: argparse.Namespace) -> int:
     from scripts.eval.checks import CheckRefused, CheckRequest, run_check
     from scripts.eval.kinds import KindError
+    from scripts.eval.spend import RoundBusy
 
+    def stop(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
     request = CheckRequest(
         kind=args.kind,
         candidate=args.candidate,
@@ -100,6 +109,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     except (
         CheckRefused,
         KindError,
+        RoundBusy,
         LockMismatch,
         CredentialMissing,
         PreflightError,
@@ -157,6 +167,7 @@ def _cmd_build_company(args: argparse.Namespace) -> int:
         vertex_project=args.vertex_project,
         vertex_region=args.vertex_region,
         command=_resume_hint(args),
+        plan_only=args.plan_only,
     )
     try:
         result = build_company(request)
@@ -249,7 +260,7 @@ def _build_parser() -> argparse.ArgumentParser:
     check_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     check_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     check_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Baseline answer cache root")
-    check_p.add_argument("--out", type=Path, default=None, help="Write result.json, summary.md and answers.jsonl here")
+    check_p.add_argument("--out", type=Path, default=None, help="Keep checkpoint.jsonl here, then write result.json, summary.md and answers.jsonl; rerun to resume")
     check_p.set_defaults(func=_cmd_check)
 
     build_p = sub.add_parser(
@@ -270,6 +281,9 @@ def _build_parser() -> argparse.ArgumentParser:
     build_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     build_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Per-document checkpoints")
     build_p.add_argument("--out", type=Path, default=None, help="Where to save the build (default: saved_build/ by the lock)")
+    build_p.add_argument(
+        "--plan-only", action="store_true", help="Print the command, estimate and prompt size, then stop before any call"
+    )
     build_p.set_defaults(func=_cmd_build_company)
 
     load_p = sub.add_parser("load-build", help="Load the lock's saved build onto a stack, with no model call.")
