@@ -115589,7 +115589,7 @@ export interface operations {
     get_artifact_page_context_api_artifacts__artifact_id__page_context_get: {
         parameters: {
             query?: {
-                page?: string | null;
+                page_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

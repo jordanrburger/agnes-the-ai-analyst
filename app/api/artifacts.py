@@ -913,14 +913,14 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
 def get_artifact_page_context(
     request: Request,
-    page: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"),
+    page_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
     from app.artifacts.page_context import page_context
 
     user, pub, level = ctx
-    return page_context(request, user, pub, level, svc, page)
+    return page_context(request, user, pub, level, svc, page_id)
 
 
 @router.get("/{artifact_id}/ask-context", response_model=ArtifactAskContext)

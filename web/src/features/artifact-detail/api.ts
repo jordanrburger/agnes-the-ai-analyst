@@ -182,7 +182,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
   context: (id: string, page?: string): Promise<PageContext> =>
     unwrap(
       api.GET('/api/artifacts/{artifact_id}/page-context', {
-        params: { path: { artifact_id: id }, ...(page ? { query: { page } } : {}) },
+        params: { path: { artifact_id: id }, ...(page ? { query: { page_id: page } } : {}) },
       }),
     ),
   versions: (id: string): Promise<VersionsResponse> =>

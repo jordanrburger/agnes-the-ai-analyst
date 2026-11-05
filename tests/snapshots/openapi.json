@@ -182200,7 +182200,7 @@
           },
           {
             "in": "query",
-            "name": "page",
+            "name": "page_id",
             "required": false,
             "schema": {
               "anyOf": [
@@ -182212,7 +182212,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Page"
+              "title": "Page Id"
             }
           },
           {
