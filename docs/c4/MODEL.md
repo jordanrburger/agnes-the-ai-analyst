@@ -1306,6 +1306,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Watches, grants and mention fan-out [in-process]
   - ← `apiStackApi` Stack and library API — Sharing a Library item also grants artifact access [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Grants and removes members' editor access to the session artifact [in-process]
   - ← `wkDeliveries` Outbound deliveries — Watch merge rules and share_notify email and chat sends [in-process]
 
 ##### Artifacts live data — `apiArtifactsLiveData`
@@ -2046,7 +2047,31 @@ Team conversations with one shared agent, behind the chat_channels switch: chann
   - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
 - Used by:
   - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
+
+##### Contributed channels and Collaborative Sessions — `gwContributedChannels`
+
+*Component · FastAPI, Python*
+
+Behind the channel_shared_context switch, Postgres only: members bring their own items to a channel, each running as its contributor; a conversation is promoted into a session whose invited members lend a read-only part of their harness and get a private member session. src/chat_channels/contributions.py, collaborative.py, member_sessions.py, app/api/chat_channel_contributions.py, collaborative_sessions.py, collaborative_seat.py, collaborative_artifact.py.
+
+- Uses:
+  - → `gwChatChannels` Chat Channels — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
+  - → `appState` App state — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
+  - → `gwGuardRailGate` Guard-rail decision function — Every use of a lent harness and every gated data read [in-process]
+  - → `apiArtifactsSharing` Artifacts sharing — Grants and removes members' editor access to the session artifact [in-process]
+
+##### Guard-rail decision function — `gwGuardRailGate`
+
+*Component · Python*
+
+Decides each use of a lent harness against the lender's guard rails before it runs: fixed rules first, then earlier answers, then the instance's own model; refuses when the model cannot answer. src/chat_channels/guard_rail_gate.py, guard_rail_classifier.py, guard_rail_drafts.py.
+
+- Uses:
+  - → `wkLlmClient` LLM extraction client — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
+- Used by:
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Every use of a lent harness and every gated data read [in-process]
 
 ##### Agent exchanges and handoffs — `gwAgentExchanges`
 
@@ -2785,6 +2810,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `apiUsage` Usage and sessions admin API — Telemetry ask and facet-model resolution [in-process]
   - ← `apiSessionPipeline` Session pipeline — Verification and facet extraction [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Purchase-intent consistency check [in-process]
+  - ← `gwGuardRailGate` Guard-rail decision function — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call summary [in-process]
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
@@ -3279,6 +3305,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]

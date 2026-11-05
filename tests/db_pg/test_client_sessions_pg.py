@@ -222,6 +222,49 @@ def test_replace_source_drops_the_old_rows_of_that_source(repo):
     assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
 
 
+def test_the_stored_count_and_span_match_the_events_after_every_kind_of_write(repo, pg_engine_with_schema):
+    hashed = "u:h:" + "d" * 32
+    steps = [
+        ({"source": "telemetry"}, _turn()),
+        ({"source": "telemetry"}, _turn()),
+        (
+            {"source": "telemetry"},
+            [make_event("claude_code", "s1", "r:b", "tool_result", T0 + timedelta(seconds=60), ref="b", content="o")],
+        ),
+        (
+            {"source": "telemetry"},
+            [
+                make_event(
+                    "claude_code", "s1", "t:b", "tool_call", T0 + timedelta(seconds=50), ref="b", tool_name="Bash"
+                )
+            ],
+        ),
+        ({"source": "file"}, [make_event("claude_code", "s1", "m:x", "response", T0, ref="req2", content="all")]),
+        ({"source": "telemetry"}, [make_event("claude_code", "s1", hashed, "usage", T0, model="m", input_tokens=5)]),
+        (
+            {"source": "file", "drop_hashed_usage": True},
+            [make_event("claude_code", "s1", "u:req9", "usage", T0, model="m", input_tokens=5)],
+        ),
+        (
+            {"source": "file", "replace_source": "telemetry"},
+            [make_event("claude_code", "s1", "p:f", "prompt", T0 - timedelta(seconds=5), content="from file")],
+        ),
+    ]
+    for options, events in steps:
+        repo.append(events, received_at=T0, **options)
+        row = repo.find("claude_code", "s1")
+        with pg_engine_with_schema.connect() as conn:
+            actual = conn.execute(
+                sa.text(
+                    "select count(*), min(occurred_at), max(occurred_at) from client_session_events "
+                    "where part = :p and session_id = :s"
+                ),
+                {"p": row["part"], "s": row["id"]},
+            ).one()
+        assert (row["events"], row["first_event_at"], row["last_event_at"]) == tuple(actual)
+    assert row["events"] == 3
+
+
 def test_telemetry_may_not_replace_file_events(repo, pg_engine_with_schema):
     repo.append([make_event("claude_code", "s1", "m:x", "response", T0, content="full")], source="file", received_at=T0)
     with pytest.raises(ValueError):

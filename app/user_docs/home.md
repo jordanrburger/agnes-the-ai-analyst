@@ -41,7 +41,7 @@ Your arrangement is kept with your account, so it follows you to another browser
 A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. You can pin up to eight. The **Add a number** tile after your numbers offers two ways to get one:
 
 - **Pick one** lists every such query you can read; pick one and it becomes a tile.
-- **Ask {{ brand }} to build one** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
+- **Ask {{ brand }}** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
 
 Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home.
 

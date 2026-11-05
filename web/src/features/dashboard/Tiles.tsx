@@ -504,7 +504,7 @@ export function addTileActions({
   return {
     actions: [
       { label: 'Pick one', onClick: onPick },
-      { label: `Ask ${brand} to build one`, onClick: () => onBuild(trackPrompt('')), ask: true },
+      { label: `Ask ${brand}`, onClick: () => onBuild(trackPrompt('')), ask: true },
     ],
   }
 }

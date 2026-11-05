@@ -5041,6 +5041,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "chat_channels.guard_rail_classifier_model": {
+        "label": "Model that checks guard rails in Collaborative Sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The model the instance's provider uses to decide each use of a lent harness against its lender's guard rails: a tier (haiku, sonnet, opus) or a model id. Empty means the instance's configured model.",
+    },
+    "features.channel_shared_context_enabled": {
+        "label": "Let people share their own context in channels and sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Members bring their own items to a channel, and a chat can become a Collaborative Session where invited people lend a read-only part of their harness under their own guard rails. Needs Chat Channels. Off by default.",
+    },
     "features.agent_glass_avatars_enabled": {
         "label": "Show glass-bot avatars for agents",
         "area": "server",
@@ -5160,6 +5174,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most tables and collections one channel scope may hold.",
     },
+    "chat_channels.max_contributions": {
+        "label": "Contributions per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most live contributions one contributed channel may hold.",
+    },
+    "chat_channels.contribution_text_max_chars": {
+        "label": "Longest contributed instructions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters of instructions a member can contribute to a channel.",
+    },
+    "chat_channels.contribution_kinds": {
+        "label": "Kinds members may contribute",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Which kinds of things members may contribute to contributed channels. Empty means every kind.",
+    },
     "features.autonomous_agent_enabled": {
         "label": "Let agents work on their own",
         "area": "server",
@@ -5264,6 +5299,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
+    },
+    "features.watch_channel_edit": {
+        "label": "Let people edit their watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "My watches offers Edit on each channel, and a URL channel can move to a new receiver URL without "
+        "being removed and added back to every artifact. Off by default.",
     },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",

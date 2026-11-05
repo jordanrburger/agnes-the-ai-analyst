@@ -56,6 +56,13 @@ def _last_response(messages: list[Any]) -> Any:
     return next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
 
 
+def _model_settings(max_tokens: int, disable_thinking: bool) -> dict:
+    settings: dict = {"max_tokens": max_tokens}
+    if disable_thinking:
+        settings["anthropic_thinking"] = {"type": "disabled"}
+    return settings
+
+
 class PydanticAIExtractor(AnthropicExtractor):
     def __init__(self, spec: ModelSpec, *, structured_output: str = "strict") -> None:
         if structured_output not in _OUTPUT_MODES:
@@ -81,6 +88,7 @@ class PydanticAIExtractor(AnthropicExtractor):
         system: str | None = None,
         *,
         deadline_at: float | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         logger.info(
             "LLM runtime extraction attempt %d/%d, provider=%s, model=%s, schema=%s",
@@ -92,7 +100,9 @@ class PydanticAIExtractor(AnthropicExtractor):
         )
         for index, mode in enumerate(self._output_modes):
             try:
-                return self._extract_once(prompt, max_tokens, json_schema, schema_name, system, mode, deadline_at)
+                return self._extract_once(
+                    prompt, max_tokens, json_schema, schema_name, system, mode, deadline_at, disable_thinking
+                )
             except LLMUnsupportedError:
                 if index == len(self._output_modes) - 1:
                     raise
@@ -110,6 +120,7 @@ class PydanticAIExtractor(AnthropicExtractor):
         system: str | None,
         mode: str,
         deadline_at: float | None,
+        disable_thinking: bool = False,
     ) -> dict:
         from src.observability import trace_generation
 
@@ -124,7 +135,9 @@ class PydanticAIExtractor(AnthropicExtractor):
             trace.set_input(prompt)
             try:
                 outcome = run_coroutine(
-                    lambda: self._run(prompt, max_tokens, json_schema, schema_name, system, mode, deadline_at)
+                    lambda: self._run(
+                        prompt, max_tokens, json_schema, schema_name, system, mode, deadline_at, disable_thinking
+                    )
                 )
             except LLMError:
                 raise
@@ -166,6 +179,7 @@ class PydanticAIExtractor(AnthropicExtractor):
         system: str | None,
         mode: str,
         deadline_at: float | None,
+        disable_thinking: bool = False,
     ) -> _Outcome:
         from pydantic_ai import Agent, NativeOutput, PromptedOutput, RunUsage, StructuredDict, capture_run_messages
         from pydantic_ai.exceptions import UnexpectedModelBehavior
@@ -178,7 +192,9 @@ class PydanticAIExtractor(AnthropicExtractor):
             with capture_run_messages() as messages:
                 try:
                     result = await agent.run(
-                        prompt, model_settings={"max_tokens": max_tokens}, timeout=_left(deadline_at)
+                        prompt,
+                        model_settings=_model_settings(max_tokens, disable_thinking),
+                        timeout=_left(deadline_at),
                     )
                 except UnexpectedModelBehavior as exc:
                     last = _last_response(messages)

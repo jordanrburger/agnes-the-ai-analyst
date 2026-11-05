@@ -8,10 +8,10 @@ import {
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
+  OverflowMenu,
   RowActions,
   StateView,
   StatusMark,
-  type RowAction,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import {
@@ -20,7 +20,9 @@ import {
   type WatchChannel,
 } from '../artifacts-filters/watchChannelApi'
 import type { ArtifactWatchesApi } from './api'
-import { deliveryLine, runLine, testResultLine, type Line } from './text'
+import { EditChannelDialog, type ChannelEditOptions } from './EditChannelDialog'
+import { deliveryLine, runLine } from './text'
+import { LineText, SEND_TEST, useChannelTest } from './useChannelTest'
 
 export interface ChannelListProps {
   api: ArtifactWatchesApi
@@ -28,6 +30,7 @@ export interface ChannelListProps {
   agentNames: AgentNames
   agentsAvailable: boolean
   onChanged: () => void
+  edit?: ChannelEditOptions
 }
 
 export function ChannelList({
@@ -36,8 +39,10 @@ export function ChannelList({
   agentNames,
   agentsAvailable,
   onChanged,
+  edit,
 }: ChannelListProps) {
   const [removing, setRemoving] = useState<WatchChannel | null>(null)
+  const [editing, setEditing] = useState<WatchChannel | null>(null)
   const [busy, setBusy] = useState(false)
 
   if (!channels.length)
@@ -81,6 +86,7 @@ export function ChannelList({
                   agentNames={agentNames}
                   agentsAvailable={agentsAvailable}
                   onChanged={onChanged}
+                  onEdit={edit ? () => setEditing(channel) : undefined}
                   onRemove={() => setRemoving(channel)}
                 />
               ))}
@@ -98,6 +104,16 @@ export function ChannelList({
         onCancel={() => setRemoving(null)}
         onConfirm={() => void remove()}
       />
+      {edit && editing && (
+        <EditChannelDialog
+          key={editing.id}
+          api={api}
+          channel={editing}
+          options={edit}
+          onClose={() => setEditing(null)}
+          onSaved={onChanged}
+        />
+      )}
     </>
   )
 }
@@ -108,6 +124,7 @@ interface ChannelRowProps {
   agentNames: AgentNames
   agentsAvailable: boolean
   onChanged: () => void
+  onEdit?: () => void
   onRemove: () => void
 }
 
@@ -117,25 +134,13 @@ function ChannelRow({
   agentNames,
   agentsAvailable,
   onChanged,
+  onEdit,
   onRemove,
 }: ChannelRowProps) {
-  const [testing, setTesting] = useState(false)
-  const [result, setResult] = useState<Line | null>(null)
+  const { testing, result, sendTest } = useChannelTest(api, channel.id)
   const active = channel.active !== false
   const delivery = deliveryLine(channel)
   const run = runLine(channel, agentsAvailable)
-
-  const sendTest = async () => {
-    setTesting(true)
-    setResult({ text: 'Sending a test…', failed: false })
-    try {
-      setResult(testResultLine(await api.testChannel(channel.id)))
-    } catch (e) {
-      setResult({ text: e instanceof Error ? e.message : String(e), failed: true })
-    } finally {
-      setTesting(false)
-    }
-  }
 
   const update = async (patch: { is_default?: boolean; active?: boolean }) => {
     try {
@@ -146,14 +151,35 @@ function ChannelRow({
     }
   }
 
-  const actions: RowAction[] = [
-    { label: 'Test', disabled: testing, onClick: () => void sendTest() },
-    ...(channel.is_default
-      ? []
-      : [{ label: 'Make default', onClick: () => void update({ is_default: true }) }]),
-    { label: active ? 'Pause' : 'Resume', onClick: () => void update({ active: !active }) },
-    { label: 'Remove', tone: 'danger', onClick: onRemove },
-  ]
+  const makeDefault = () => void update({ is_default: true })
+  const toggle = () => void update({ active: !active })
+  const action = onEdit ? (
+    <OverflowMenu
+      label={`Actions for ${channel.name}`}
+      variant="invisible"
+      items={[
+        {
+          label: SEND_TEST,
+          disabled: testing,
+          disabledReason: 'A test is on its way.',
+          onSelect: () => void sendTest(),
+        },
+        { label: 'Edit', onSelect: onEdit },
+        ...(channel.is_default ? [] : [{ label: 'Make default', onSelect: makeDefault }]),
+        { label: active ? 'Pause' : 'Resume', onSelect: toggle },
+        { label: 'Remove', danger: true, onSelect: onRemove },
+      ]}
+    />
+  ) : (
+    <RowActions
+      actions={[
+        { label: 'Test', disabled: testing, onClick: () => void sendTest() },
+        ...(channel.is_default ? [] : [{ label: 'Make default', onClick: makeDefault }]),
+        { label: active ? 'Pause' : 'Resume', onClick: toggle },
+        { label: 'Remove', tone: 'danger', onClick: onRemove },
+      ]}
+    />
+  )
 
   return (
     <ListRow
@@ -197,11 +223,7 @@ function ChannelRow({
           )}
         </span>
       }
-      action={<RowActions actions={actions} />}
+      action={action}
     />
   )
-}
-
-function LineText({ line }: { line: Line }) {
-  return <span className={line.failed ? 'tw:text-destructive' : undefined}>{line.text}</span>
 }

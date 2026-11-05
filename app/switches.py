@@ -2725,6 +2725,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="watch_channel_edit",
+        purpose="rollout",
+        issue=6612,
+        introduced="2026-11-05",
+        config_keys=("features", "watch_channel_edit"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit a watch channel: My watches gets an Edit action per channel (name, digest, auth header, "
+            "and the receiver URL of a URL channel), and PATCH /api/me/artifact-watch-channels/{id}, "
+            "`agnes artifact channel update --url` and MCP `artifact_watch_channel_update` accept a new URL. "
+            "The channel keeps its id, watches and signing secret. Off: no Edit action, and a new URL "
+            "answers `409 watch_channel_edit_disabled`; the other channel updates work as before."
+        ),
+    ),
+    Switch(
         name="personal_artifact_agent",
         purpose="rollout",
         introduced="2026-10-13",
@@ -2903,6 +2923,33 @@ SWITCHES: tuple[Switch, ...] = (
             "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
             "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="channel_shared_context",
+        purpose="rollout",
+        issue=5151,
+        introduced="2026-10-27",
+        config_keys=("features", "channel_shared_context_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Contributed channels and Collaborative Sessions. A chat channel created with `context_mode: "
+            "contributed` lets every member bring their own things for the channel's agent (tables, data packages, "
+            "collections, read-only tools of an MCP connection they are signed in to, Store skills and plugins, "
+            "uploads, memory notes and written instructions; `POST /api/v1/chat-channels/{id}/contributions`). A "
+            "Collaborative Session is such a channel made by promoting a conversation "
+            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend the read-only part of their harness they pick under their own guard "
+            "rails and get a member session. Every contribution runs as the member who contributed it and every use "
+            "is checked again; every use of a lent harness is decided against the lender's guard rails first "
+            "(allow, refuse, or ask the lender). Needs `chat_channels`. Off: the routes answer "
+            "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
+            "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
+            "are unaffected. Postgres only."
         ),
     ),
     Switch(

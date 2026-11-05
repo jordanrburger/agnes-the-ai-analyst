@@ -5924,7 +5924,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/me/super-admins — `GET` → `{mode, super_admins: [{name, email}]}`: who the super admins are, so a person refused with `super_admin_required` knows whom to ask. Only each one's name and email (the addresses in `access.super_admins`, with `name: null` for one that has no account yet, and the active members of the `Super Admin` group), never the membership source. `mode` is `off` with an empty list while super admin mode is off. Any signed-in person with their own session or personal access token; an agent, a service account, or a chat or MCP credential gets `403`. CLI `agnes super-admins`; no MCP tool, since agents are refused.
 - /api/me/artifact-watches — `GET` every artifact the caller watches, each with `artifact_title`, `channel_name`, `events` and its last `last_status`/`last_error` (`skipped` when access was revoked or the artifact trashed).
 - /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `artifacts.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15), auth_header?: {name, value}}` → `201` (`auth_header` is for `url` channels only and is never returned: rows carry `auth_header_name` and `auth_header_set`); a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
-- /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?, auth_header?}` (`active: true` also clears the failure streak; `auth_header` omitted keeps it, an object replaces it, `null` removes it); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
+- /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, url?, instruction?, deliver_to?, digest_minutes?, active?, auth_header?}` (`active: true` also clears the failure streak; `auth_header` omitted keeps it, an object replaces it, `null` removes it; `url` moves a url channel to a new receiver with the same SSRF checks as create, keeping its id, watches and signing secret and clearing its failure streak and last status, needs `auth_header` in the same request when one is stored (`409 auth_header_reentry_required`), is refused on an agent channel (`400 invalid_content`) and answers `409 watch_channel_edit_disabled` while the `watch_channel_edit` switch is off); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
 - /api/me/artifact-watch-channels/{channel_id}/test — `POST`: a url channel gets one signed `artifacts.changed` POST with `test: true` now (`{ok, status_code, error, duration_ms}`); an agent channel runs the agent once with a test notice (`{ok, job_id, run_id}`) and relays its answer like a real one. Never counts toward auto-disable.
 - /api/me/artifact-follows — the caller's follow list. `GET` returns `{follows: [{artifact_id, title, url, source, state, expires_at}], count, limit, skipped}`; `skipped` holds automatic follows refused at the cap (`artifacts.follows.max_per_user`, default 500). Artifacts the caller can no longer read are left out. `POST {artifact}` (id or share id; `404 artifact_not_found` when unreadable) follows by hand and clears an earlier unfollow (`409 follow_limit_reached` at the cap). Every `/api/me/artifact-follows`, `/api/me/artifact-events` and `/api/me/personal-agent/settings` route answers `409 personal_artifact_agent_disabled` while the `personal_artifact_agent` switch is off, `409 personal_artifact_agent_not_available` (`reason: "audience"`) to a person outside the groups set by `personal_agent.include_groups` / `exclude_groups`, and `403 follow_requires_user_credential` to an agent credential, reads included. Audited `artifact.follow.add`. CLI `agnes artifact follow list|add`, MCP `artifact_follow_list` / `artifact_follow_add`.
 - /api/me/artifact-follows/{artifact_id} — `DELETE` unfollows (`204`): undelivered events for the artifact are cancelled and automatic following stays off for it until a manual follow. Audited `artifact.follow.remove`. CLI `agnes artifact follow remove`, MCP `artifact_follow_remove`.
@@ -7716,9 +7716,9 @@ and notice to `--json`.
 
 **Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
-extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists every
-visible edge of ONE type with both endpoints as full subjects, optionally
-following a second type one hop from each edge's `extend_from` endpoint —
+extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists up to
+`limit` visible edges of ONE type, with no paging and no total, each with both
+endpoints as full subjects, optionally following a second type one hop from each edge's `extend_from` endpoint —
 "which X relate to which Y" in one request instead of one `neighbors` call
 per root. Same gate as `neighbors`, all in SQL before `LIMIT`: the edge needs
 its own readable claim (or a `revealed` correction), BOTH endpoints must be
@@ -11671,6 +11671,49 @@ Covered by the path list:
 - /api/admin/chat-channels
 - /api/admin/chat-channels/{channel_id}
 - /api/admin/chat-channels/{channel_id}/archive
+
+### `/api/v1/collaborative-sessions` and contributed channels — Collaborative Sessions
+
+Behind the switch `channel_shared_context` (default off, Postgres only; `501 requires_postgres_backend` on a DuckDB app-state instance). A contributed channel (`context_mode: contributed`) lets each member bring their own items (`/chat-channels/{channel_id}/contributions*`, `/context*`), each running as its contributor and checked at every use. A Collaborative Session is a contributed channel made by promoting a conversation (`POST /api/v1/collaborative-sessions`); invited people accept (`…/invitations/{invitation_id}/accept`, `409 invitation_not_pending` with `current_status` when it was already answered, also when two accepts race) and lend the read-only part of their harness they pick (`scope`; `GET /api/v1/me/harness-options` lists what they could lend). A lent harness never carries memory notes, standing instructions or the Personal Knowledge Repository. Every use of a lent harness is decided before it runs: fixed rules refuse any change and any tool named for deleting, granting, sending or administering, then the decision function reads the lender's guard rails on the instance's own model; when it cannot answer, the use is refused with `403 guard_rail_classifier_unavailable`. `GET /api/v1/me/harness-options` carries `decision_function_ready`. A turn another session started in a member session is decided as that sender's use, and `post-to-main` from such a turn answers `409 post_to_main_needs_member`. `POST /chat-channels/{id}/members` on a session answers `409 collaborative_session_needs_invitation`. A conversation that is private or read a repository or SharePoint files answers `409 conversation_not_promotable`. `GET …/harness-uses` is the lender's list of every use with its decision and reason. On a message, the `arguments` and `result_summary` of a call to another member's item are empty: only that member reads them. Every member reads every member's guard rails. An invitee's `drafted_guard_rails` are shown to the invitee alone and never hold their Sharing Rules. `GET /api/v1/collaborative-sessions` returns the caller's own rules as `my_sharing_rules` while `agent_exchanges` is on, and the web forms start from them; an accept that sends no text stores only the drafted text. Removing a member, archiving and deleting end the editor access a session gave to its artifact. When that fails, removing someone else, archiving and deleting answer `503 artifact_access_not_revoked` and the session or member stays (a removed member's harness has already stopped); retrying finishes the job. A person leaving themselves always leaves, and the audit row records `artifact_access_revoke_failed: true`. The `/api/v1/channel-seat/*` routes answer only the channel's agent (a seat token). Detail per route is in the OpenAPI descriptions; user guide: `app/user_docs/collaborative-sessions.md`.
+
+Covered by the path list:
+
+- /api/v1/channel-seat/collab/artifact
+- /api/v1/channel-seat/collab/changes
+- /api/v1/channel-seat/collab/events
+- /api/v1/channel-seat/collab/message-session
+- /api/v1/channel-seat/collab/post-to-main
+- /api/v1/channel-seat/collab/requests
+- /api/v1/channel-seat/collab/requests/{request_id}/done
+- /api/v1/channel-seat/context
+- /api/v1/channel-seat/context/{contribution_id}
+- /api/v1/channel-seat/context/{contribution_id}/call
+- /api/v1/chat-channels/{channel_id}/context
+- /api/v1/chat-channels/{channel_id}/context-blocks
+- /api/v1/chat-channels/{channel_id}/context-blocks/{kind}/{ref_id}
+- /api/v1/chat-channels/{channel_id}/context-policy
+- /api/v1/chat-channels/{channel_id}/contribution-options
+- /api/v1/chat-channels/{channel_id}/contributions
+- /api/v1/chat-channels/{channel_id}/contributions/batch
+- /api/v1/chat-channels/{channel_id}/contributions/copy
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject
+- /api/v1/collaborative-sessions
+- /api/v1/collaborative-sessions/{session_id}
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer
+- /api/v1/collaborative-sessions/{session_id}/guard-rails/me
+- /api/v1/collaborative-sessions/{session_id}/harness-uses
+- /api/v1/collaborative-sessions/{session_id}/invitations
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline
+- /api/v1/me/guard-rails
+- /api/v1/me/guard-rails/suggest
+- /api/v1/me/guard-rails/{rail_id}
+- /api/v1/me/harness-options
 ### `/api/v1/agents/{agent_id}/instruction-revisions` — Instruction history
 
 Every change to an agent's own instructions (the `system_prompt` the builder calls *Instructions*) records an Instruction Revision in the same transaction: an edit in the builder, through `PUT /api/v1/agents/{agent_id}` or the CLI, a new agent, a template preview, a Personal agent's built-in rules, and a restore. A save that leaves the text as it was records nothing. The first revision of each agent was copied from its text when the history began (`source: import`). Revisions are never deleted. Postgres only (`501 requires_postgres_backend` on a DuckDB app-state instance); recorded whether or not the `agent_instruction_history` switch is on, which opens these routes (`409 agent_instruction_history_disabled` while off). The agent's owner reads and restores. An admin reads any agent they reach and restores only the system agents they may manage (`403 agent_not_owned` otherwise). Anyone else, including a person the agent is shared with, gets `404 agent_not_found`.

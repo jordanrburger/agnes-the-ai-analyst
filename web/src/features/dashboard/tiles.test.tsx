@@ -119,7 +119,7 @@ describe('Add a number', () => {
       },
     ]
     const onTrack = renderTiles(vi.fn(), client(pinned))
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes to build one' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes' }))
     expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
