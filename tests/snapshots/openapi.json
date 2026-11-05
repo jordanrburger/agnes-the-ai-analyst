@@ -57695,11 +57695,16 @@
           "artifacts": {
             "title": "Artifacts",
             "type": "boolean"
+          },
+          "guided_add": {
+            "title": "Guided Add",
+            "type": "boolean"
           }
         },
         "required": [
           "artifacts",
-          "agents"
+          "agents",
+          "guided_add"
         ],
         "title": "HomePageData",
         "type": "object"

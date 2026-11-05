@@ -8926,6 +8926,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "home_numbers_guided_add": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "hint": (
+                "A guided way to add a number on Home: Your numbers stays visible with nothing "
+                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
+                "asking Agnes to track a number happens inside the dialog. Needs Home on."
+            ),
+        },
         "home_usage_numbers": {
             "kind": "bool",
             "default": _flag_default("features", "home_usage_numbers", False),

@@ -2050,7 +2050,17 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
