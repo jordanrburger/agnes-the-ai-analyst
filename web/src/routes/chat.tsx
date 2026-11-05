@@ -92,6 +92,7 @@ function ChatRoute() {
         threadId={thread ?? null}
         viewerEmail={user.email ?? undefined}
         brand={instance.brand_short ?? instance.brand}
+        agentPanel={bootstrap.flags?.guards.agent_panel === true}
         onThreadChange={onThreadChange}
         onLeave={() => void navigate({ search: {} })}
       />
@@ -126,6 +127,7 @@ function ChatRoute() {
       mediaUpload={bootstrap.chat_media_upload}
       pinToHome={bootstrap.chat_pin_to_home === true}
       voice={bootstrap.voice}
+      agentPanel={bootstrap.flags?.guards.agent_panel === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}

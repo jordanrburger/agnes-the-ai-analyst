@@ -353,7 +353,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Agent panel, agent conversation, runs
 
-- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane)
+- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane; shown only while `agent_panel` is on, as the island gate did, from the bootstrap `flags.guards.agent_panel`)
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)

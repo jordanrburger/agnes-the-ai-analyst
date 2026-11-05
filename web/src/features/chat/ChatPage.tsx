@@ -171,6 +171,7 @@ export interface ChatPageProps {
   mediaUpload: MediaUpload | undefined
   pinToHome: boolean
   voice: Bootstrap['voice']
+  agentPanel: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -206,6 +207,7 @@ export const ChatPage = ({
   mediaUpload,
   pinToHome,
   voice,
+  agentPanel,
   onCreated,
   onOpen,
   onClearLink,
@@ -455,6 +457,8 @@ export const ChatPage = ({
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const paneAgent = agentPanel ? panelAgent : null
+  const openerAgent = panelInParent ? panelAgent : paneAgent
   const pageAgent = parentPanel.agent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
@@ -1144,7 +1148,7 @@ export const ChatPage = ({
       ) : (
         <ChatLayout
           sideKind={
-            (sidePane.isOpen('agent') && panelAgent !== null) ||
+            (sidePane.isOpen('agent') && paneAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
                 (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
@@ -1195,8 +1199,8 @@ export const ChatPage = ({
                 <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
               )}
               {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
-              {sidePane.isOpen('agent') && panelAgent && (
-                <AgentPane api={api} agentId={panelAgent} onClose={() => sidePane.close('agent')} />
+              {sidePane.isOpen('agent') && paneAgent && (
+                <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
               )}
             </>
           }
@@ -1221,7 +1225,7 @@ export const ChatPage = ({
                 menu={menu}
                 titleOpensAgent={embeddedAgent !== null}
                 onOpenAgent={
-                  panelAgent
+                  openerAgent
                     ? panelInParent
                       ? parentPanel.show
                       : () => sidePane.open('agent')
@@ -1252,7 +1256,7 @@ export const ChatPage = ({
                   ) : undefined
                 }
                 panelToggle={
-                  (chatId && lookNext && !panelInParent) || panelAgent ? (
+                  (chatId && lookNext && !panelInParent) || openerAgent ? (
                     <>
                       {chatId && lookNext && !panelInParent && (
                         <FilesPanelButton
@@ -1261,7 +1265,7 @@ export const ChatPage = ({
                           onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                         />
                       )}
-                      {panelAgent && (
+                      {openerAgent && (
                         <AgentPanelButton
                           open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                           onClick={
