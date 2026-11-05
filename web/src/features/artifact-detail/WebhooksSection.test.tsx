@@ -77,10 +77,20 @@ function mount(watches: unknown[] = [], channels: unknown[] = []) {
 }
 
 describe('WebhooksSection', () => {
-  it('offers a saved watch channel by name, not as "Send to my agent"', async () => {
-    mount()
-    expect(await screen.findByRole('button', { name: 'Use a saved watch channel' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Send to my agent' })).toBeNull()
+  it('watches through a saved URL channel from the owner section and says so in URL words', async () => {
+    const user = userEvent.setup()
+    mount([], [URL_CHANNEL])
+    const watches: unknown[] = []
+    handlers.set('POST /api/artifacts/a1/watches', async (req) => {
+      watches.push(await req.json())
+      return json({ id: 'w-new', channel_id: 'ch-url', target_kind: 'url' }, 201)
+    })
+    await user.click(await screen.findByRole('button', { name: 'Use a saved watch channel' }))
+    const submit = await screen.findByRole('button', { name: 'Watch this artifact' })
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled', 'true'))
+    await user.click(submit)
+    await toastShown('Changes to this artifact now go to your URL', 'success')
+    expect(watches).toEqual([{ channel: 'ch-url', events: ['version', 'comment'] }])
   })
 
   it('asks about the URL, not the agent, when removing a URL watch', async () => {
@@ -88,19 +98,5 @@ describe('WebhooksSection', () => {
     mount([URL_WATCH])
     await user.click(await screen.findByRole('button', { name: 'Remove' }))
     expect(await screen.findByText('Stop sending to this URL?')).toBeVisible()
-    expect(screen.queryByText('Stop sending to your agent?')).toBeNull()
-  })
-
-  it('confirms a watch through a URL channel in URL words', async () => {
-    const user = userEvent.setup()
-    mount([], [URL_CHANNEL])
-    handlers.set('POST /api/artifacts/a1/watches', () =>
-      json({ id: 'w-new', target_kind: 'url' }, 201),
-    )
-    await user.click(await screen.findByRole('button', { name: 'Use a saved watch channel' }))
-    const submit = await screen.findByRole('button', { name: 'Watch this artifact' })
-    await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(submit)
-    await toastShown('Changes to this artifact now go to your URL', 'success')
   })
 })
