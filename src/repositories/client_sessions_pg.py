@@ -143,6 +143,11 @@ class GroupEntry:
 
 
 @dataclass(frozen=True)
+class PrivateMarksLock:
+    client_session_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
 class GroupOutcome:
     session_id: str | None
     private: bool
@@ -452,8 +457,10 @@ _GROUP_INSERT_SESSIONS = sa.text(
 )
 _GROUP_SESSIONS = (
     "select s.id, s.client, s.client_session_id, s.part, s.owner_user_id, s.owner_source, s.identity_id, s.folder "
-    "from client_sessions s join unnest(cast(:clients as text[]), cast(:ids as text[])) as k(client, client_session_id) "
-    "on s.client = k.client and s.client_session_id = k.client_session_id order by s.id"
+    "from client_sessions s "
+    "join unnest(cast(:clients as text[]), cast(:ids as text[])) as k(client, client_session_id) "
+    "on s.client = k.client and s.client_session_id = k.client_session_id "
+    "order by s.client, s.client_session_id"
 )
 _GROUP_UPDATE_SESSIONS = sa.text(
     "update client_sessions s set last_received_at = greatest(s.last_received_at, v.now), "
@@ -634,14 +641,16 @@ class ClientSessionsPgRepository:
         if batches:
             conn.execute(_INSERT_BATCH, [_batch_params(batch) for batch in batches])
 
-    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> None:
+    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> PrivateMarksLock:
+        ids = frozenset(client_session_ids)
         conn.execute(
             sa.text(
-                "select count(pg_advisory_xact_lock(:ns, k)) from "
-                "(select distinct hashtext(s) as k from unnest(cast(:ids as text[])) as s order by 1) as keys"
+                "select pg_advisory_xact_lock(:ns, k) from "
+                "(select distinct hashtext(s) as k from unnest(cast(:ids as text[])) as s) as keys order by k"
             ),
-            {"ns": _PRIVATE_LOCK_NAMESPACE, "ids": list(client_session_ids)},
+            {"ns": _PRIVATE_LOCK_NAMESPACE, "ids": sorted(ids)},
         )
+        return PrivateMarksLock(ids)
 
     def user_by_email_in(self, conn: Connection, email: str) -> dict[str, Any] | None:
         row = (
@@ -924,9 +933,13 @@ class ClientSessionsPgRepository:
             {"p": part, "sid": sid, "refs": refs},
         ).rowcount
 
-    def append_group_in(self, conn: Connection, entries: Sequence[GroupEntry]) -> tuple[list[GroupOutcome], list[str]]:
+    def append_group_in(
+        self, conn: Connection, marks: PrivateMarksLock, entries: Sequence[GroupEntry]
+    ) -> tuple[list[GroupOutcome], list[str]]:
         keys = sorted({(entry.client, entry.client_session_id) for entry in entries})
-        self.lock_private_marks_in(conn, [client_session_id for _, client_session_id in keys])
+        unlocked = {client_session_id for _, client_session_id in keys} - marks.client_session_ids
+        if unlocked:
+            raise ValueError(f"private marks of {sorted(unlocked)} are not locked in this transaction")
         markers = self._private_markers_of(conn, sorted({client_session_id for _, client_session_id in keys}))
         creators: dict[tuple[str, str], GroupEntry] = {}
         for entry in entries:

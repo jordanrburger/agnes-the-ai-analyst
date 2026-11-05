@@ -4043,9 +4043,10 @@ SWITCHES: tuple[Switch, ...] = (
             "number of set-based statements, instead of one transaction and about thirty statements per batch. "
             "Sessions, events, owners, private marks and raw batch copies come out as when the batches are "
             "processed one by one in received order; a session's revision moves once per group. A batch tried "
-            "before, or one that cannot be decoded, is processed on its own as before, and when a group fails "
-            "its batches are processed one by one. Off: one batch per transaction, as before. Needs "
-            "`otlp_store_first` to have filled the inbox. Postgres only. Read on every claim."
+            "before, or one that cannot be decoded, is processed on its own in its place among the others, and "
+            "a group that fails is tried once more or its batches are processed one by one. Off: one batch per "
+            "transaction, as before. Needs `otlp_store_first` to have filled the inbox. Postgres only. Read on "
+            "every claim."
         ),
     ),
     Switch(

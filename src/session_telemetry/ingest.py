@@ -210,7 +210,7 @@ def _append_group(
         for event in batches[index].events:
             by_session[(event.client, event.client_session_id)].append(event)
         plans.append((index, by_session, sorted({*by_session, *batches[index].claims})))
-    repo.lock_private_marks_in(conn, sorted({sid for _, _, keys in plans for _, sid in keys}))
+    marks = repo.lock_private_marks_in(conn, sorted({sid for _, _, keys in plans for _, sid in keys}))
     identities = _group_identities(repo, conn, batches, plans)
     users_by_email: dict[str, dict | None] = {}
     users_by_id: dict[str, dict | None] = {}
@@ -256,7 +256,7 @@ def _append_group(
                 )
             )
         spans.append((index, start, len(entries)))
-    outcomes, changed = repo.append_group_in(conn, entries)
+    outcomes, changed = repo.append_group_in(conn, marks, entries)
     stored = []
     for index, start, end in spans:
         mine = outcomes[start:end]

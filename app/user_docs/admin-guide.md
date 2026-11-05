@@ -943,7 +943,7 @@ telemetry inbox.
 - With the `otlp_grouped_drain` switch also on, the background worker
   processes up to 32 waiting batches at a time instead of one, so it keeps up
   with many more clients. The sessions it stores are the same; a group that
-  fails is processed one batch at a time.
+  fails is tried again or processed one batch at a time.
 
 ### People whose telemetry went quiet
 
