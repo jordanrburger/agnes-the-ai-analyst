@@ -139,19 +139,30 @@ class AgnesLedger:
         self.finished_at = self.clock()
         self.pending.append((record, estimate, self.finished_at))
 
-    def settle_ready(self) -> list[RunRecord]:
+    def _settle_each(
+        self, pending: Sequence[tuple[RunRecord, float, float]], keep: Callable[[RunRecord], None] | None
+    ) -> list[RunRecord]:
+        out = []
+        for record, estimate, _ in pending:
+            settled = self._settle_one(record, estimate)
+            if keep is not None:
+                keep(settled)
+            out.append(settled)
+        return out
+
+    def settle_ready(self, keep: Callable[[RunRecord], None] | None = None) -> list[RunRecord]:
         cutoff = self.clock() - agnes.LEDGER_FLUSH_S
         ready = [p for p in self.pending if p[2] <= cutoff]
         self.pending = [p for p in self.pending if p[2] > cutoff]
-        return [self._settle_one(record, estimate) for record, estimate, _ in ready]
+        return self._settle_each(ready, keep)
 
-    def settle(self) -> list[RunRecord]:
+    def settle(self, keep: Callable[[RunRecord], None] | None = None) -> list[RunRecord]:
         if not self.pending:
             return []
         if any((r.raw or {}).get("session_id") for r, _, _ in self.pending):
             self.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (self.clock() - self.finished_at)))
         pending, self.pending = self.pending, []
-        return [self._settle_one(record, estimate) for record, estimate, _ in pending]
+        return self._settle_each(pending, keep)
 
     def _charge_estimate(self, record: RunRecord, estimate: float, problem: str) -> RunRecord:
         self.budget.settle("relay", estimate, estimate)

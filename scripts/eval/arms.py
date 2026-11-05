@@ -257,7 +257,9 @@ def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]
 
 
 class AskTimeLimit(ArmExecutionError):
-    pass
+    def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.result = result
 
 
 class ChatSurface(AgentSurface):
@@ -292,7 +294,10 @@ class ChatSurface(AgentSurface):
             )
             if resp.status_code == 200:
                 body = resp.json()
-                return {"answer": body.get("answer"), "raw": body}
+                result = {"answer": body.get("answer"), "raw": body}
+                if time.monotonic() >= deadline:
+                    raise AskTimeLimit(f"the answer took longer than {timeout_s:.0f}s", result)
+                return result
             if resp.status_code == 202:
                 job_id = resp.json()["job_id"]
                 return self._poll_job(client, job_id, deadline, timeout_s)
@@ -439,7 +444,10 @@ class ChatSurface(AgentSurface):
                 f"job {job_id} did not complete (status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
             )
         result = job.get("result") or {}
-        return {"answer": result.get("answer"), "raw": job}
+        answer = {"answer": result.get("answer"), "raw": job}
+        if time.monotonic() >= deadline:
+            raise AskTimeLimit(f"job {job_id} finished after {timeout_s:.0f}s", answer)
+        return answer
 
 
 class SlackSurface(AgentSurface):

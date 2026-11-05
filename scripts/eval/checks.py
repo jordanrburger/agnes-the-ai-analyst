@@ -70,10 +70,12 @@ DEFAULT_CACHE_DIR = Path(".eval-cache")
 ASK_TIMEOUT_S = 300.0
 ERROR_TIME_LIMIT = "time_limit"
 ERROR_ASK_FAILED = "ask_failed"
+ERROR_CAPTURE_FAILED = "capture_failed"
 CHECKPOINT_FILE = "checkpoint.jsonl"
 ON_STACK_KINDS = frozenset({"relay", "improve"})
 LEARNED_KINDS = frozenset({"relay", "answer"})
 UPDATED_FIELDS = ("model", "cost_usd", "error", "error_kind", "graded")
+CHARGED_WITH_A_ROW = frozenset({"relay", "answer", "judge", "judge2"})
 ITEMS_PAGE = 200
 UNVERIFIED_MODEL = "no llm_calls rows"
 DEFAULT_ESTIMATE = {
@@ -911,7 +913,17 @@ def ask(
     empty = Answer(case.id, arm, run_index, "", created_at=started)
     try:
         result = surface.ask(case.question, token=token, timeout_s=timeout_s)
-    except (AskTimeLimit, httpx.TimeoutException) as exc:
+    except AskTimeLimit as exc:
+        late = exc.result or {}
+        return replace(
+            empty,
+            answer=str(late.get("answer") or ""),
+            session_id=surface.session_id(late) if late else None,
+            error=f"stopped at the {timeout_s:.0f}s answer limit: {exc}",
+            error_kind=ERROR_TIME_LIMIT,
+            elapsed_s=elapsed(),
+        )
+    except httpx.TimeoutException as exc:
         stopped = f"stopped at the {timeout_s:.0f}s answer limit: {exc}"
         return replace(empty, error=stopped, error_kind=ERROR_TIME_LIMIT, elapsed_s=elapsed())
     except (ArmExecutionError, httpx.HTTPError) as exc:
@@ -923,7 +935,12 @@ def ask(
         calls = surface.fetch_tool_calls(result, token=token, timeout_s=timeout_s)
     except (ArmExecutionError, httpx.HTTPError) as exc:
         return replace(
-            empty, session_id=session_id, error=str(exc), error_kind=ERROR_ASK_FAILED, elapsed_s=answered_in
+            empty,
+            answer=str(result.get("answer") or ""),
+            session_id=session_id,
+            error=f"the answer came back but its transcript could not be read: {exc}",
+            error_kind=ERROR_CAPTURE_FAILED,
+            elapsed_s=answered_in,
         )
     error = None if results is not None else "tool results unobservable: the response carried no session_id"
     return Answer(
@@ -965,6 +982,7 @@ class Checkpoint:
     spend: list[tuple[str, float]] = field(default_factory=list)
     stack_start: tuple[float, int] = (0.0, 0)
     stack_fingerprint: str | None = None
+    charges: list[tuple[str, float]] = field(default_factory=list)
 
     @classmethod
     def open(
@@ -1014,6 +1032,9 @@ class Checkpoint:
         if row["type"] == "spend":
             self.spend.append((str(row["kind"]), float(row["usd"])))
             return
+        self.spend += [(str(kind), float(usd)) for kind, usd in row.get("charges") or ()]
+        if row["type"] == "charges":
+            return
         key = (str(row["key"][0]), str(row["key"][1]), int(row["key"][2]))
         if row["type"] == "second":
             self.second[key] = Graded(**row["graded"])
@@ -1028,6 +1049,10 @@ class Checkpoint:
         else:
             self.unsettled.add(key)
 
+    def _take_charges(self) -> list[tuple[str, float]]:
+        charges, self.charges = self.charges, []
+        return charges
+
     def _append(self, row: Mapping[str, Any]) -> None:
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, sort_keys=True, default=str) + "\n")
@@ -1041,7 +1066,7 @@ class Checkpoint:
             row = {"type": "update", "fields": {name: whole[name] for name in UPDATED_FIELDS}}
         else:
             row = {"type": "answer", "fields": asdict(answer)}
-        self._append({**row, "key": list(key), "settled": settled})
+        self._append({**row, "key": list(key), "settled": settled, "charges": self._take_charges()})
         self.answers[key] = answer
         if settled:
             self.unsettled.discard(key)
@@ -1050,11 +1075,18 @@ class Checkpoint:
 
     def record_second(self, answer: Answer, graded: Graded) -> None:
         key = _answer_key(answer)
-        self._append({"type": "second", "key": list(key), "graded": asdict(graded)})
+        self._append({"type": "second", "key": list(key), "graded": asdict(graded), "charges": self._take_charges()})
         self.second[key] = graded
 
-    def record_spend(self, kind: str, usd: float) -> None:
-        self._append({"type": "spend", "kind": kind, "usd": usd})
+    def charge(self, kind: str, usd: float) -> None:
+        if kind in CHARGED_WITH_A_ROW:
+            self.charges.append((kind, usd))
+        else:
+            self._append({"type": "spend", "kind": kind, "usd": usd})
+
+    def flush_charges(self) -> None:
+        if self.charges:
+            self._append({"type": "charges", "charges": self._take_charges()})
 
 
 @dataclass
@@ -1092,16 +1124,12 @@ class ArmRun:
             ledger.hold(_record(answer, case.question, case.asker), estimate)
             held[(answer.case_id, answer.run_index)] = answer
 
-        def settled(records: Sequence[RunRecord]) -> list[Answer]:
-            out = []
-            for record in records:
-                key = (record.prompt_id, record.run_index)
-                answer = self._settled(held.pop(key), record)
-                if self.checkpoint is not None:
-                    self.checkpoint.record(answer)
-                done[key] = answer
-                out.append(answer)
-            return out
+        def keep(record: RunRecord) -> None:
+            key = (record.prompt_id, record.run_index)
+            answer = self._settled(held.pop(key), record)
+            if self.checkpoint is not None:
+                self.checkpoint.record(answer)
+            done[key] = answer
 
         try:
             for case, run_index in slots:
@@ -1111,13 +1139,14 @@ class ArmRun:
                     hold(prior, 0.0)
                 elif prior is not None:
                     done[(case.id, run_index)] = prior
-            settled(ledger.settle())
+            ledger.settle(keep)
             for case, run_index in slots:
                 if (case.id, run_index) in done:
                     continue
-                for answer in settled(ledger.settle_ready()):
+                for record in ledger.settle_ready(keep):
+                    slot = (record.prompt_id, record.run_index)
                     if self.grade is not None:
-                        done[(answer.case_id, answer.run_index)] = self.grade(answer)
+                        done[slot] = self.grade(done[slot])
                 if self.meter is not None:
                     self.meter.read()
                 estimate = self.budget.reserve("relay")
@@ -1139,7 +1168,7 @@ class ArmRun:
             ledger.pending.clear()
             raise
         finally:
-            settled(ledger.settle())
+            ledger.settle(keep)
         if self.meter is not None:
             self.meter.read()
         return [done[(case.id, run_index)] for case, run_index in slots]
@@ -1462,6 +1491,8 @@ class _Grader:
         result = replace(answer, graded=graded)
         if self.checkpoint is not None and graded is not None:
             self.checkpoint.record(result)
+        elif self.checkpoint is not None:
+            self.checkpoint.flush_charges()
         return result
 
 
@@ -1671,7 +1702,7 @@ def _run_check(
     if checkpoint is not None:
         for spent_kind, usd in checkpoint.spend:
             budget.settle(spent_kind, 0.0, usd)
-        budget.journal = checkpoint.record_spend
+        budget.journal = checkpoint.charge
     meter = StackMeter(driver.admin, budget.observe_stack, *stack_start, trust_zero=scripted)
     meter.read()
     grader = _Grader(judge, budget, settings, cases, checkpoint)
@@ -1768,6 +1799,8 @@ def _run_check(
                 budget.settle("judge2", estimate_2, estimate_2)
                 if checkpoint is not None and second is not None:
                     checkpoint.record_second(a, second)
+                elif checkpoint is not None:
+                    checkpoint.flush_charges()
             if second is not None and a.graded is not None:
                 pairs.append(second.passed == a.graded.passed)
         agreement = round(sum(pairs) / len(pairs), 4) if pairs else None

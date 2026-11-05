@@ -216,7 +216,10 @@ A paid run names its judge credential and a cap:
   - Spend so far counts toward `--max-usd`, so raise it to resume after a cap stop.
   - The check refuses a checkpoint from a different lock, kind, tier, judge, candidate, case set or stack URL. If the
     stack's agents, memory or access changed since the run began, it resumes and says so in the result's notes.
-  - An answer that failed to ask is asked again. One stopped by the time limit isn't.
+  - An answer that failed to ask is asked again. One stopped by the time limit isn't, and neither is one whose transcript
+    couldn't be read: it keeps its answer and session with `error_kind: capture_failed`.
+  - A charge and the row it belongs to are written together, so a kill can't count an answer's cost twice. A kill between
+    a judge's reply and that write loses the grade, so that answer is judged again and one judge call goes uncounted.
   - An answer running when the run is killed is asked again, and the first turn keeps running, so that one can be paid for
     twice. The stack's total counts both.
   - A SIGTERM stops the run at once and reverts a temporary candidate agent. The resume then waits about 35 s to settle the
@@ -224,7 +227,8 @@ A paid run names its judge credential and a cap:
   - `result.json`, `summary.md` and `answers.jsonl` are still written only when the run finishes. A proposal check also
     caches a finished baseline arm.
 - **The answer time limit is `answer_time_limit_s` in the lock,** 300 s when the lock doesn't set it. It covers the whole
-  answer, including the wait on the first request, which the server caps at 600 s. An answer it stops has `error_kind:
+  answer, including the wait on the first request, which the server caps at 600 s. An answer that arrives after the limit
+  is stopped too, and keeps its text and session so its real cost is read. An answer it stops has `error_kind:
   time_limit` in `answers.jsonl`, and other failures to ask have `ask_failed`. The server has no way to cancel the turn, so
   it keeps running and its spend reaches the total above. Each answer also records how long it took in `elapsed_s`.
 - **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
