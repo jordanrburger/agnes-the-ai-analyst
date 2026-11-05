@@ -8,7 +8,7 @@
 
 **Not for:** a picker or search inside a dialog, side panel or popover that closes when the choice is made (its state ends with it), a composer, and Jinja pages.
 
-**Why:** Decision D22 says a list's state (view, search, filters, ordering) lives in the URL, but on 2026-11-05 82 page lists in 72 files kept their search term in component state: a reload, a Back press or a link sent to a colleague dropped it, while the neighbouring lists kept theirs. `features/improvement/listState.ts` (`useListState`) already does it right for the Improvement pages. TEAG-1453.
+**Why:** Decision D22 says a list's state (view, search, filters, ordering) lives in the URL, but on 2026-11-05 81 page lists in 71 files kept their search term in component state: a reload, a Back press or a link sent to a colleague dropped it, while the neighbouring lists kept theirs. `features/improvement/listState.ts` (`useListState`) already does it right for the Improvement pages. TEAG-1453.
 
 **Enforcement:**
 
@@ -17,6 +17,6 @@
 
 **Known gaps:**
 
-- 72 files with 82 lists are `debt`. Each moves to the URL with one shared hook; promoting `useListState` from `features/improvement` into `web/src/patterns` needs the frontend lead's approval (D47) and comes first.
+- 71 files with 81 lists are `debt`. Each moves to the URL with one shared hook; promoting `useListState` from `features/improvement` into `web/src/patterns` needs the frontend lead's approval (D47) and comes first.
 - Filters, view tabs and ordering held in component state are not detected yet; only the search term is.
 - A search inside a dialog or panel is exempted by hand as `not-a-page`; a file that holds both a page search and a dialog search (the Pages section and its page-history dialog) counts both, because exemptions are per file. The guard counts findings per file, so a new search that replaces an old one in a listed file keeps the count and passes.
