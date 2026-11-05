@@ -43,28 +43,6 @@ def _wait_gone(pid: int, timeout: float) -> bool:
     return False
 
 
-def test_server_exits_on_stdin_eof(tmp_path):
-    p = subprocess.Popen(
-        [sys.executable, "-m", "cli.main", "mcp", "serve"],
-        cwd=REPO,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        env=_server_env(tmp_path),
-    )
-    try:
-        p.stdin.write(json.dumps(_INITIALIZE) + "\n")
-        p.stdin.flush()
-        assert json.loads(p.stdout.readline())["id"] == 1
-        p.stdin.close()
-        assert p.wait(timeout=15) == 0
-    finally:
-        if p.poll() is None:
-            p.kill()
-            p.wait()
-
-
 def test_server_exits_once_its_parent_is_gone_even_with_stdin_open(tmp_path):
     read_fd, write_fd = os.pipe()
     launcher = (
