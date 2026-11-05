@@ -1077,8 +1077,11 @@ the viewer. The proxy keeps an app's HTTP responses from touching that cookie
 app's own host, and drops `Clear-Site-Data`. On the main host (path-prefix
 serving at `/apps/<slug>/`) it also drops a `Set-Cookie` for Starlette's
 `session` cookie (OAuth state and `login_next`), one whose `Path` lies outside
-`/apps/<slug>/`, and the `Service-Worker-Allowed` header, so an app cannot set
-cookies for, or register a service worker over, the rest of the Agnes origin; on
+`/apps/<slug>/` or that carries a `Domain`, and the origin-wide
+`Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,
+`Reporting-Endpoints` and `Set-Login` headers, so an app cannot set cookies for,
+register a service worker over, or change browser policy for the rest of the
+Agnes origin; on
 its own subdomain an app keeps its own `session` cookie. It cannot stop the app's own
 script. JavaScript on the app host can write
 `document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent

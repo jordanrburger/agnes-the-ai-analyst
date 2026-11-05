@@ -428,6 +428,7 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         "bar=planted; Path=/apps/",
         "baz=planted; Path=/apps/s2/",
         "qux=planted; Path=/apps/s/; Path=/",
+        "dom=planted; Domain=testserver; Path=/apps/s/",
         "inside=1; Path=/apps/s/",
         "bare=1; Path=/apps/s",
         "nopath=1",
@@ -440,6 +441,11 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
             headers=[
                 ("content-type", "text/javascript"),
                 ("service-worker-allowed", "/"),
+                ("strict-transport-security", "max-age=0"),
+                ("nel", '{"report_to":"app","max_age":31536000}'),
+                ("report-to", '{"group":"app","max_age":31536000,"endpoints":[{"url":"https://evil.example/r"}]}'),
+                ("reporting-endpoints", 'app="https://evil.example/r"'),
+                ("set-login", "logged-in"),
                 *[("set-cookie", value) for value in upstream_cookies],
             ],
             stream=_AsyncByteStream([b"ok"]),
@@ -454,7 +460,15 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
     assert r.status_code == 200
     cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
     assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s", "nopath=1", "relative=1; Path=x"]
-    assert "service-worker-allowed" not in r.headers
+    for header in (
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+    ):
+        assert header not in r.headers
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):

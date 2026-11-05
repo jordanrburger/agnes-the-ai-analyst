@@ -184,6 +184,9 @@ _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
+    {"service-worker-allowed", "strict-transport-security", "nel", "report-to", "reporting-endpoints", "set-login"}
+)
 
 
 def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
@@ -201,7 +204,7 @@ def _cookie_leaves_app_host(set_cookie: str, host: str, app_path: str | None = N
         key, _, value = attribute.partition("=")
         key = key.strip().lower()
         domain = value.strip().lstrip(".").lower()
-        if key == "domain" and domain and domain != host:
+        if key == "domain" and domain and (app_path is not None or domain != host):
             return True
         path = value.strip()
         if (
@@ -802,7 +805,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
         await client.aclose()
 
     app_path = None if request.scope.get("agnes_data_app_subdomain") else f"/apps/{slug}"
-    dropped = {"set-cookie", "clear-site-data"} | ({"service-worker-allowed"} if app_path else set())
+    dropped = {"set-cookie", "clear-site-data"} | (_MAIN_HOST_DROPPED_RESPONSE_HEADERS if app_path else set())
     response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
