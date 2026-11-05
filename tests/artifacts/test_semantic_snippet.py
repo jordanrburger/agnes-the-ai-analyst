@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 import pytest
 
 from src.artifacts.semantic_search import _best_section
