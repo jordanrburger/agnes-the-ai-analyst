@@ -340,6 +340,22 @@ def _declared_access(entry: dict, persona_name: str) -> tuple[bool, bool]:
     return may_exist, may_read
 
 
+def _skill_source_path(source_id: str) -> str:
+    origin, _, rest = source_id.partition("/")
+    if origin == "flea":
+        return f"/api/store/entities/{urllib.parse.quote(rest, safe='')}"
+    marketplace, _, plugin = rest.partition("/")
+    plugin = plugin.partition("/")[0]
+    return f"/api/marketplace/curated/{urllib.parse.quote(marketplace, safe='')}/{urllib.parse.quote(plugin, safe='')}"
+
+
+def _memory_source_readable(client: Client, p: Persona, item_id: str) -> bool | None:
+    status, body = client.call("GET", "/api/memory/received", p.token)
+    if status != 200 or not isinstance(body, dict):
+        return None
+    return item_id in {row.get("id") for row in body.get("items") or []}
+
+
 def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
     kind = source.get("kind")
     source_id = str(source.get("id") or "")
@@ -350,6 +366,10 @@ def _source_readable(client: Client, p: Persona, source: dict) -> bool | None:
         status, _ = client.call("POST", "/api/query", p.token, {"sql": f"SELECT * FROM {quote_ident(name)} LIMIT 1"})
     elif kind == "metric":
         status, _ = client.call("GET", f"/api/metrics/{urllib.parse.quote(source_id, safe='/')}", p.token)
+    elif kind == "skill":
+        status, _ = client.call("GET", _skill_source_path(source_id), p.token)
+    elif kind == "memory":
+        return _memory_source_readable(client, p, source_id)
     else:
         return None
     if status == 200:

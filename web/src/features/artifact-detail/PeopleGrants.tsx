@@ -61,9 +61,14 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
               visible.map((person) => (
                 <div key={person.id} className="tw:flex tw:items-center tw:gap-2">
                   <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                    <span className="tw:truncate">{person.name}</span>
+                    <span className="tw:truncate" title={person.name}>
+                      {person.name}
+                    </span>
                     {person.email && person.name !== person.email && (
-                      <span className="tw:truncate tw:text-xs tw:text-muted-foreground">
+                      <span
+                        className="tw:truncate tw:text-xs tw:text-muted-foreground"
+                        title={person.email}
+                      >
                         {person.email}
                       </span>
                     )}

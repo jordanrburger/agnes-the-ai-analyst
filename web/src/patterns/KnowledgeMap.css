@@ -610,14 +610,6 @@
   align-items: center;
 }
 
-.knowledge-map__only {
-  display: none;
-}
-
-.knowledge-map__legend li:is(:hover, :focus-within) .knowledge-map__only {
-  display: inline-flex;
-}
-
 .knowledge-map__hidden {
   gap: 4px;
   padding-inline-start: 8px;

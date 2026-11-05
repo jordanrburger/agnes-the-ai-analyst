@@ -7608,7 +7608,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
+                "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
             ),
@@ -7636,6 +7636,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "How many exact-answer reads one server process runs at once. Past this a caller gets a busy answer "
                 "at once, with no queue. Each read holds one database connection for up to 20 seconds."
+            ),
+        },
+        "record_skills_memory": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_skills_memory", False),
+            "hint": (
+                "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
+                "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
+                "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
+                "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
+                "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
         "library_read_timeout_s": {
@@ -8177,14 +8188,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
                 "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
                 "rejects such a PDF as a scan."
-            ),
-        },
-        "chat_user_message_echo": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_message_echo", False),
-            "hint": (
-                "Show a question typed in one browser tab of a web chat to every other tab attached to the "
-                "same conversation. OFF shows it only in the tab that sent it until the conversation is reloaded."
             ),
         },
         "open_counts": {
@@ -9017,6 +9020,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "knowledge_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_enabled", False),
+            "hint": (
+                "Knowledge in the menu: definitions, decisions and company memory in one place, with "
+                "the Library slimmed to data and files. OFF by default: nothing changes."
+            ),
+        },
         "agents_inbox_next_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
@@ -9205,6 +9216,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "graph_merge_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_merge_tools", False),
+            "hint": (
+                "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
+                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "personal_memory_capture": {
@@ -11666,6 +11685,8 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
     return warnings
 
 
