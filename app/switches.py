@@ -4079,6 +4079,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge_repository_sharing",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-11-01",
+        config_keys=("features", "knowledge_repository_sharing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Shared Areas: a person reads the notes other people share with them from their Personal Knowledge "
+            "Repositories (shared_with_me, shared_knowledge_search, shared_knowledge_read, `agnes knowledge-repo "
+            "shared`). The owner marks what is shared in their own Scout vault; Agnes reads that from each pushed "
+            "commit and checks it, with the reader's and the owner's account and group membership, on every read. "
+            "A note is shared only with the people and Agnes groups it names, never the whole organisation, and "
+            "never because of a role. Inside chat only in a conversation that is the reader's alone, which the "
+            "first shared read makes private. Every read and every search hit is recorded for the owner, never "
+            "the reader's search text. Off: the routes answer 404 and the tools are not listed. Needs "
+            "`knowledge_repository`. Postgres only. Read on every call."
+        ),
+    ),
+    Switch(
         name="connection_agent_tool_grants",
         purpose="rollout",
         issue=4330,

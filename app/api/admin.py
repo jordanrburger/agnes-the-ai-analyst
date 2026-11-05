@@ -8644,6 +8644,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
             ),
         },
+        "knowledge_repository_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_sharing", False),
+            "hint": (
+                "Let people read the notes others share with them from their Personal Knowledge Repositories, "
+                "only in their own private conversations or on their own token. Sharing is marked in each owner's "
+                "own vault. Needs repository hosting. OFF by default: nothing is shared with anyone."
+            ),
+        },
         "knowledge_repository_capture": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_repository_capture", False),

@@ -221,6 +221,12 @@ def _gate_knowledge() -> bool:
     return bool(get_knowledge_enabled())
 
 
+def _gate_knowledge_repository_sharing() -> bool:
+    from src.knowledge_repository.shared import enabled
+
+    return enabled()
+
+
 def _gate_knowledge_repository() -> bool:
     from app.switches import switch_value
 
@@ -392,6 +398,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,
+    "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
     "agent_exchanges": _gate_agent_exchanges,
