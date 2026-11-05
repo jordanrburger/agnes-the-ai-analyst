@@ -76,11 +76,9 @@ Two more things can happen on top of this:
   default because it costs AI tokens for every document.
 - **Copies on computers** (automatic). When someone works with
   {{ brand }} through an AI agent on their own computer, the agent keeps a
-  search copy of the collections that person can read. It refreshes the copy
-  in the background each time a session starts, so after the one-time setup
-  nobody has to run anything (in Codex, the person trusts the {{ brand }}
-  hooks once). Very large collections are left out. When the person's access ends, the
-  next refresh removes the copy.
+  search copy of the collections that person can read. Very large
+  collections are left out. When the person's access ends, the copy is
+  removed.
 
 A document's status in its collection tells you where it is: **Pending**,
 **Processing**, **Indexed**, **Needs review** (no usable text came out of
