@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 import pytest
 import sqlalchemy as sa
+import yaml
 from fastapi.routing import APIRoute
 
 from tests.db_pg.test_artifact_admin_surface_pg import (
@@ -251,3 +253,48 @@ def test_every_admin_route_that_writes_a_grant_refuses_agent_tokens(env, shared_
             if response.status_code != 403 or "sandbox_credential_not_allowed" not in response.text:
                 admitted.append((method, path, response.status_code))
     assert admitted == []
+
+
+def _embedded_credential(response) -> str | None:
+    assert response.status_code in (200, 201), response.text
+    return urlsplit(response.json()["git_clone_url"]).password
+
+
+def test_admin_agent_token_gets_no_credential_for_someone_elses_app(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("Postgres-only surfaces (A3 ratchet)")
+    from app import instance_config
+    from app.auth.jwt import verify_token
+    from src.repositories import data_apps_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    state_dir = seeded_app_both["data_dir"] / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+    instance_config._instance_config = None
+
+    authors = user_groups_repo().create(name="authors", created_by="admin1")
+    resource_grants_repo().create(authors["id"], "data_app_authoring", "data_app_authoring")
+    user_group_members_repo().add_member("analyst1", authors["id"], source="admin", added_by="admin1")
+    data_apps_repo().create(slug="theirs", name="theirs", owner_user_id="analyst1")
+    data_apps_repo().create(slug="mine", name="mine", owner_user_id="admin1")
+
+    client = seeded_app_both["client"]
+    theirs = "/api/data-apps/theirs/git-credential"
+    mine = "/api/data-apps/mine/git-credential"
+
+    for agent_token in (_connector_token(), _kai_engine_token()):
+        refused = client.post(theirs, headers=agent_token)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+    assert _embedded_credential(client.post(mine, headers=_connector_token())) is None
+    assert _embedded_credential(client.post(mine, headers=_kai_engine_token())) is not None
+    assert _embedded_credential(client.post(theirs, headers=_auth(seeded_app_both["analyst_token"]))) is not None
+
+    for person in (_auth(seeded_app_both["admin_token"]), _admin_pat("stack")):
+        issued = _embedded_credential(client.post(theirs, headers=person))
+        assert verify_token(issued)["sub"] == "analyst1"
+
+    monkeypatch.setattr("src.data_apps.git_repos.ensure_branch", lambda slug, branch, base: None)
+    draft = client.post("/api/data-apps/theirs/drafts", json={"branch": "kai"}, headers=_kai_engine_token())
+    assert _embedded_credential(draft) is None
