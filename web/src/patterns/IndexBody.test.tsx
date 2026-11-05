@@ -152,6 +152,14 @@ describe('IndexBody layout', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Group, 2/ }))
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
+
+  it('announces group rows at the level the host gives them', () => {
+    const groups = [{ key: 'g', label: 'Group', rows: ROWS }]
+    const { rerender } = render(body({ rows: undefined, groups }))
+    expect(screen.getByRole('heading', { name: /^Group/ })).toHaveAttribute('aria-level', '2')
+    rerender(body({ rows: undefined, groups, groupHeadingLevel: 4 }))
+    expect(screen.getByRole('heading', { level: 4, name: /^Group/ })).toBeInTheDocument()
+  })
 })
 
 describe('IndexBody selection slot', () => {

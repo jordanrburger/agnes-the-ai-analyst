@@ -788,6 +788,11 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
     except Exception as exc:
         logger.warning("rebuild_source(%s) after derived-table purge failed: %s", source_name, exc)
 
+    from app.api.v2_catalog import invalidate_for_table
+
+    for table_id in table_ids:
+        invalidate_for_table(table_id)
+
 
 def _schedule_derived_purge(corpus_id: str, file_id: str | None = None) -> None:
     """Route a derived-table purge to the right executor.

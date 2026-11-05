@@ -3906,7 +3906,7 @@ SWITCHES: tuple[Switch, ...] = (
             "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
             "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
             "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
-            "`503` with `Retry-After: 1` while the inbox holds more than 512 MiB of unprocessed batches, or when the "
+            "`503` with `Retry-After: 1` while the inbox holds more than its limit (512 MiB by default, `session_telemetry.inbox_limit_mib`) of unprocessed batches, or when the "
             "database does not answer in time. "
             "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
@@ -4118,10 +4118,29 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Graph claims evidenced by a Source Record (an artifact or a table) instead of a Document: on every "
+            "Graph claims evidenced by a Source Record (an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_record_route",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-04",
+        config_keys=("graph", "record_route"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fill the graph from Source Records with no LLM call: an hourly sweep writes tables, metrics and "
+            "artifacts as claims, including which artifact uses which table or metric and which metric is computed "
+            "from which table. Needs `graph_source_anchors` on too. Off: the sweep does nothing and what it wrote "
+            "stays, read under `graph_source_anchors`."
         ),
     ),
 )

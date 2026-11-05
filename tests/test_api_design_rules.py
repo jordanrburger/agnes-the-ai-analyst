@@ -172,6 +172,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # a single addressable resource.
         "/api/admin/graph/stats/rebuild",
         "/api/admin/graph/alias-provenance/rebuild",
+        "/api/admin/graph/records/reconcile",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection

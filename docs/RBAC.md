@@ -716,6 +716,15 @@ for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MC
 tools therefore work only over a person's own token, not from a chat agent or a
 connector. The other `require_admin` routes are not covered by this refusal.
 
+The same refusal covers one route that is not admin-gated:
+`POST /api/data-apps/{slug}/git-credential`, when the token belongs to an admin
+who does not own the app, even if that admin is also a collaborator. The
+credential it issues carries the app owner's identity for 24 hours, so an agent
+token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
+draft on such a token but returns a URL with no credential. The app's owner and a
+collaborator who is not an admin keep both routes on their own connector and Kai
+tokens, and a browser session and a stack PAT are unchanged.
+
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants

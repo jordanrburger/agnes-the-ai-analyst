@@ -803,8 +803,8 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_key_in_config",
                 f"{path}.{key}",
-                f"a provider's key is never part of the configuration; set it with "
-                f"agnes admin ai-key set --provider {name}",
+                f"a provider's key is never part of the configuration; once the provider is saved, set it on its "
+                f"card under Connections, or with agnes admin ai-key set --provider {name}",
             )
         if key not in _PROVIDER_FIELDS:
             raise _ai_routing_refusal(
@@ -4636,6 +4636,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every call."
             ),
         },
+        "inbox_limit_mib": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Size (64-32768 MiB) of the telemetry inbox: while the batches waiting for the worker add up to "
+                "more than this the receiver answers 503 with Retry-After: 1. Raise it when the worker cannot "
+                "keep up at peak. A value outside the range or not a whole number counts as 512. Needs the "
+                "otlp_store_first switch. Applies within a few seconds, no restart."
+            ),
+        },
     },
     "knowledge": {
         "retrieval": {
@@ -7597,9 +7607,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact or a table): on every read the source's "
+                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
+            ),
+        },
+        "record_route": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_route", False),
+            "hint": (
+                "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
+                "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
         "library_read_timeout_s": {
@@ -11558,12 +11576,19 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.switches import switch_value
     from src.sharepoint_access import read_model
     from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
     patch = sections.get("graph")
-    turned_on = isinstance(patch, dict) and bool(patch.get("source_anchors"))
-    return [f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}"] if turned_on and read_model.current() == "document" else []
+    if not isinstance(patch, dict):
+        return []
+    warnings: list[str] = []
+    if patch.get("source_anchors") and read_model.current() == "document":
+        warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
+        warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    return warnings
 
 
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
@@ -19501,6 +19526,10 @@ def unregister_table(
 
         cascade = repo.unregister(table_id)
 
+    from src.record_route import forget_source_record
+
+    forget_source_record("table", table_id)
+
     # Drop the canonical parquet for materialized rows. Path layout:
     # `${DATA_DIR}/extracts/<source_type>/data/<name>.parquet` — the
     # filename is keyed by `table_registry.name` (matches sync_state
@@ -20258,6 +20287,11 @@ def _discover_and_register_tables(
         except Exception as e:
             logger.warning("Failed to register %s: %s", entry["table_id"], e)
             errors += 1
+
+    if table_names:
+        from app.api.v2_catalog import invalidate_all
+
+        invalidate_all()
 
     if plan["existing_drift"]:
         logger.warning(

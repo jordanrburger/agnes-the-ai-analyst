@@ -48,8 +48,12 @@ One Document or Source Record asserting one thing about one Entity or Relationsh
 _Avoid_: Statement, fact, evidence
 
 **Source Record**:
-A table, metric, artifact, skill, plugin, agent, memory item or entity-list row that a Claim cites instead of a Document. On every read, that object's own access rule decides whether the caller may use the Claim.
+A table, metric, artifact, skill, plugin, agent, memory item or entity-list row that a Claim cites instead of a Document. On every read, that object's own access rule decides whether the caller may use the Claim. A Claim that cites one links to that object's own page.
 _Avoid_: Anchor, source document, record (unqualified)
+
+**Record Route**:
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, and that a metric is computed from a table.
+_Avoid_: Record sync, graph import
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
@@ -1747,7 +1751,7 @@ The responder that takes every issue report nobody else does: when triage is uns
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
-A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked. A relink lifts the release.
+A support tracker key an issue report has let go of, when support declined the report or a coordinator or an admin withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder they picked. A relink lifts the release.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
 
 **Responder Queue**:

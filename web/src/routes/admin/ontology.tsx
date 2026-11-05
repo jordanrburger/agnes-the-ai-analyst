@@ -195,6 +195,9 @@ function AdminOntologyRoute() {
       failed={
         <StateView
           state={failure.blocked ? 'blocked' : 'failed'}
+          size="page"
+          titleAs="h1"
+          title="Ontology builder"
           message={failure.message}
           action={
             !graphEnabled ? (

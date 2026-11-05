@@ -65,7 +65,7 @@ from cli.lib.pull import PullResult, _override_server_env, run_pull
 from cli.lib.session_paths import user_settings_path
 from cli.lib.shortcut import install_launcher_shortcut
 from cli.lib.tty import stdin_is_interactive as _stdin_is_interactive
-from cli.server_moved import classify_redirect, is_redirect
+from cli.server_moved import classify_redirect, edge_auth_message, is_redirect
 
 # Legacy substring that flags an already-bootstrapped workspace. Pre-rebrand
 # default CLAUDE.md templates rendered `# {{ instance.name }} — AI Data
@@ -821,6 +821,8 @@ def init(
                         "cross-origin hop. Re-run setup against the new address with the command above; "
                         "the setup token is unchanged."
                     )
+                elif code == "edge_auth_required":
+                    detail["hint"] = edge_auth_message(exchange_resp.status_code, server_url)
                 elif code == "insecure_redirect":
                     detail["blocked_target"] = target
                     detail["hint"] = (

@@ -3005,6 +3005,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/records/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Records Reconcile
+         * @description Run the record route's sweep now and report it per source kind. The
+         *     hourly job never takes ``allow_large_delete``: only this route does, and it
+         *     refuses a credential an agent carries.
+         */
+        post: operations["graph_records_reconcile_api_admin_graph_records_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -19032,7 +19054,8 @@ export interface paths {
          *     they're a ref + a registry row layered on top of the parent's); the
          *     clone URL handed back points at the parent's repo, since that's the repo
          *     the branch — and thus any push — actually lives in; it carries a minted
-         *     credential only for a PAT, browser or Kai-engine caller
+         *     credential only for a PAT, browser or Kai-engine caller, and never for a
+         *     Kai engine token of an Admin who does not own the app
          *     (``_git_url_for_caller``).
          *
          *     The draft starts with its parent's data identity and follows later changes
@@ -19127,6 +19150,12 @@ export interface paths {
         /**
          * Mint Git Credential
          * @description Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
+         *
+         *     An Admin reaching someone else's app on an MCP connector, Kai engine or
+         *     chat token gets `403 sandbox_credential_not_allowed`, even when also a
+         *     collaborator: that credential would carry the owner's identity and outlive
+         *     the token that asked for it. The app's owner and a collaborator who is not
+         *     an Admin keep this route on those tokens.
          *
          *     A chat-session caller gets the credential-free relay URL
          *     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
@@ -21296,7 +21325,8 @@ export interface paths {
          *     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
          *     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
          *     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-         *     both with relink off,
+         *     both with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
+         *     where nobody holds it),
          *     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
          */
         post: operations["reassign_issue_api_issues__issue_id__reassign_post"];
@@ -32832,8 +32862,8 @@ export interface paths {
          * @description Mint a short-lived signed link a browser can open without a token.
          *
          *     Owner-only, same scoping as the files listing. Only a deliverable can be
-         *     linked: the file must exist under `outputs/`, so a workspace file the
-         *     agent did not produce answers the same `404` as a missing one.
+         *     linked: the file must exist under `outputs/`; a path elsewhere answers
+         *     `404 file_not_found` with a hint saying so.
          *     The link is `GET /api/v1/files/shared/{token}` on the instance's public
          *     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
          *     when it is an absolute http(s) origin; the request's own host is never
@@ -56913,6 +56943,11 @@ export interface components {
             author_id?: string | null;
             /** Author Kind */
             author_kind: string;
+            /**
+             * Author Team
+             * @description The responder team a staff reply was written for, when the report had one; null otherwise.
+             */
+            author_team?: string | null;
             /** Body */
             body: string;
             /**
@@ -62071,6 +62106,8 @@ export interface components {
             curator: boolean;
             /** Curator Tools */
             curator_tools?: boolean | null;
+            /** Data Requests */
+            data_requests?: boolean | null;
             /** Five Tabs */
             five_tabs?: boolean | null;
             /** Metric Owner */
@@ -67448,6 +67485,48 @@ export interface components {
              */
             status: "current" | "delayed" | "halted";
         };
+        /** RecordKindReport */
+        RecordKindReport: {
+            /** Anchors */
+            anchors?: number | null;
+            /** Below Floor */
+            below_floor: number;
+            /** Created */
+            created: number;
+            /** Deleted */
+            deleted: number;
+            /** Errors */
+            errors: number;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            /** Unchanged */
+            unchanged: number;
+            /** Updated */
+            updated: number;
+            /** Would Delete */
+            would_delete?: number | null;
+        };
+        /** RecordReconcileRequest */
+        RecordReconcileRequest: {
+            /**
+             * Allow Large Delete
+             * @default false
+             */
+            allow_large_delete: boolean;
+            /** Kind */
+            kind?: string | null;
+        };
+        /** RecordReconcileResult */
+        RecordReconcileResult: {
+            /** Kinds */
+            kinds: components["schemas"]["RecordKindReport"][];
+            /** Orphans Deleted */
+            orphans_deleted: number;
+            /** Status */
+            status: string;
+        };
         /** ReextractResult */
         ReextractResult: {
             row: components["schemas"]["FacetRow"] | null;
@@ -68590,7 +68669,7 @@ export interface components {
         };
         /**
          * RubricBody
-         * @description The rubric an admin saves.
+         * @description The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.
          */
         RubricBody: {
             /**
@@ -86996,6 +87075,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_records_reconcile_api_admin_graph_records_reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RecordReconcileRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordReconcileResult"];
                 };
             };
             /** @description Not authenticated */

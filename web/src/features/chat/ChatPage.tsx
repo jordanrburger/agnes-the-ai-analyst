@@ -160,6 +160,7 @@ export interface ChatPageProps {
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
+  agentProfiles: boolean
   agentConversations: boolean
   link: DiscussSearch
   workflow?: string
@@ -171,6 +172,7 @@ export interface ChatPageProps {
   mediaUpload: MediaUpload | undefined
   pinToHome: boolean
   voice: Bootstrap['voice']
+  agentPanel: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -194,6 +196,7 @@ export const ChatPage = ({
   landingPreview,
   viewer,
   embeddedAgent,
+  agentProfiles,
   agentConversations,
   link,
   workflow,
@@ -205,6 +208,7 @@ export const ChatPage = ({
   mediaUpload,
   pinToHome,
   voice,
+  agentPanel,
   onCreated,
   onOpen,
   onClearLink,
@@ -250,8 +254,10 @@ export const ChatPage = ({
   const agents = useQuery({
     queryKey: ['chat', 'agents', 'picker'],
     queryFn: () => client.agents(),
+    enabled: agentProfiles,
     staleTime: 60_000,
   })
+  const agentsPending = agentProfiles && agents.isPending
   const embeddedProfile = embeddedAgent
     ? agents.data?.find((a) => a.id === embeddedAgent || a.slug === embeddedAgent)
     : undefined
@@ -452,6 +458,8 @@ export const ChatPage = ({
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const paneAgent = agentPanel ? panelAgent : null
+  const openerAgent = panelInParent ? panelAgent : paneAgent
   const pageAgent = parentPanel.agent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
@@ -752,7 +760,7 @@ export const ChatPage = ({
     }
   })
   useEffect(() => {
-    if (!lookingForMain || embeddedAgent === null || agents.isPending) return
+    if (!lookingForMain || embeddedAgent === null || agentsPending) return
     let cancelled = false
     findMainConversation(client, embeddedAgent, agents.data).then(
       (sessionId) => {
@@ -767,10 +775,10 @@ export const ChatPage = ({
     return () => {
       cancelled = true
     }
-  }, [lookingForMain, embeddedAgent, client, agents.isPending, agents.data])
+  }, [lookingForMain, embeddedAgent, client, agentsPending, agents.data])
 
   const paneAgentId = panelInParent
-    ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
+    ? (embeddedProfile?.id ?? (agentsPending ? null : embeddedAgent))
     : null
   const transcriptShown = !session.loading && !lookingForMain
   useHeaderShownReport(transcriptShown ? paneAgentId : null)
@@ -965,7 +973,7 @@ export const ChatPage = ({
   useAgentLink({
     agentRef: linkedAgent,
     question: link.q,
-    settled: !agents.isPending,
+    settled: !agentsPending,
     agents: agents.data,
     conversations: agentConversations,
     client,
@@ -1143,7 +1151,7 @@ export const ChatPage = ({
       ) : (
         <ChatLayout
           sideKind={
-            (sidePane.isOpen('agent') && panelAgent !== null) ||
+            (sidePane.isOpen('agent') && paneAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
                 (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
@@ -1194,8 +1202,8 @@ export const ChatPage = ({
                 <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
               )}
               {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
-              {sidePane.isOpen('agent') && panelAgent && (
-                <AgentPane api={api} agentId={panelAgent} onClose={() => sidePane.close('agent')} />
+              {sidePane.isOpen('agent') && paneAgent && (
+                <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
               )}
             </>
           }
@@ -1221,7 +1229,7 @@ export const ChatPage = ({
                 menu={menu}
                 titleOpensAgent={embeddedAgent !== null}
                 onOpenAgent={
-                  panelAgent
+                  openerAgent
                     ? panelInParent
                       ? parentPanel.show
                       : () => sidePane.open('agent')
@@ -1252,7 +1260,7 @@ export const ChatPage = ({
                   ) : undefined
                 }
                 panelToggle={
-                  (chatId && lookNext && !panelInParent) || panelAgent ? (
+                  (chatId && lookNext && !panelInParent) || openerAgent ? (
                     <>
                       {chatId && lookNext && !panelInParent && (
                         <FilesPanelButton
@@ -1261,7 +1269,7 @@ export const ChatPage = ({
                           onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                         />
                       )}
-                      {panelAgent && (
+                      {openerAgent && (
                         <AgentPanelButton
                           open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                           onClick={

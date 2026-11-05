@@ -2245,6 +2245,9 @@ class ArtifactsService:
         version = self.repo.get_version(artifact["id"], int(head))
         return self._inherited_queries(version) if version else None
 
+    def head_dependencies(self, artifact: dict) -> dict[str, list[str]]:
+        return self.live_data.dependencies_of(self._head_manifest(artifact))
+
     def tables_unreadable_by(self, artifact: dict, identity_user_id: str) -> list[str]:
         manifest = self._head_manifest(artifact)
         if manifest is None or not manifest.queries:
@@ -2578,6 +2581,9 @@ class ArtifactsService:
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+        from src.record_route import forget_source_record
+
+        forget_source_record("artifact", artifact_id)
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
         try:

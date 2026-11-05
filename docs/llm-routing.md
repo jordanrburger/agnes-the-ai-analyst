@@ -720,11 +720,18 @@ ai:
   `CLOUD_ML_REGION` never move its calls.
 - **Keys.** A provider's key is its own vault row,
   `ai/providers/<name>/api_key`, set with `agnes admin ai-key set --provider
-  <name>` or `PUT /api/admin/ai/providers/{name}/key`. It is never part of the
-  configuration, and a provider never falls back to the instance's AI key
-  (`ai/api_key`, `ai.api_key`) or the environment: with no key of its own,
-  calls routed to it fail with a message naming the command. Vertex uses
-  Google ADC, as the `ai:` provider does.
+  <name>`, `PUT /api/admin/ai/providers/{name}/key` or the provider's card under
+  Connections on the AI page of `/admin/server-config`, which reads the same
+  routes and the provider's status from the routes view; without Postgres that
+  view answers `501`, and each card then says so in place of the destination
+  and the address check. A provider with no key is also listed on the overview,
+  linking to its card. The key is never part of the configuration, and a
+  provider never falls back to the instance's AI key (`ai/api_key`,
+  `ai.api_key`) or the environment: with no key of its own, calls routed to it
+  fail with a message naming the command. Vertex uses Google ADC, as the `ai:`
+  provider does, so a Vertex provider needs no key and gets no card; a key
+  still saved in its vault row gets one, only so that it can be removed, and
+  removing it changes nothing for the calls.
 - **A new subprocessor is acknowledged.** A provider is identified by its
   company or endpoint: Anthropic, Google Cloud (Vertex AI), Google (Gemini
   API), OpenAI, or the host of an `openai_compat` `base_url`. A save whose
@@ -752,11 +759,11 @@ ai:
   attribute `agnes.named_provider`, and its `llm_calls` row has the provider's
   name in `upstream`.
 - **With the switch off** `ai.providers` is ignored at call time, the key
-  routes answer `404 llm_model_routing_disabled` and the overview lists no
-  provider problems. A save is still checked, and still asks for the
-  acknowledgement: turning the switch on later starts routing to the stored
-  providers without another question, so the question is asked when a
-  provider is saved.
+  routes answer `404 llm_model_routing_disabled`, the key cards are not shown
+  and the overview lists no provider problems. A save is still checked, and
+  still asks for the acknowledgement: turning the switch on later starts
+  routing to the stored providers without another question, so the question
+  is asked when a provider is saved.
 
 ### Call sites with special rules
 

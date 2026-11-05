@@ -1275,6 +1275,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
         "session telemetry arriving before they are listed as gone quiet.",
     },
+    "session_telemetry.inbox_limit_mib": {
+        "label": "Telemetry inbox limit (MiB)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How much unprocessed session telemetry (64-32768 MiB, 512 by default) the inbox holds before the "
+        "server asks clients to retry a second later. Raise it when the background worker cannot keep up at peak.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -1868,9 +1876,19 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact or a table instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.record_route": {
+        "label": "Fill the graph from tables, metrics and artifacts",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
+        "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
+        "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {
@@ -2627,8 +2645,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "The AI model that picks a responder for each new issue report. "
-        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "help": "The AI model that picks a responder for each new issue report. A model set here wins, "
+        "unless Model routes has a route for issue triage. "
+        "Blank uses Claude Sonnet 5.5 on Anthropic or Vertex, or the default AI model when Sonnet 5.5 isn't "
+        "available there, and the default AI model on any other provider.",
         "control": "model",
     },
     "issue_triage.confidence_threshold": {
@@ -4046,8 +4066,9 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
         "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
-        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Set each "
-        "one's key with agnes admin ai-key set --provider NAME. Used while Route AI calls by task is on.",
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Once "
+        "saved, each one that needs a key has a card for it under Connections; agnes admin ai-key set --provider "
+        "NAME sets the same key. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",

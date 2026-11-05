@@ -102,7 +102,7 @@ class _StderrTail:
 
     def cause(self) -> str:
         text = " ".join(self._last.split())
-        return text if len(text) <= _CAUSE_MAX_CHARS else text[: _CAUSE_MAX_CHARS - 3] + "..."
+        return text if len(text) <= _CAUSE_MAX_CHARS else "..." + text[-(_CAUSE_MAX_CHARS - 3) :]
 
 
 @contextlib.contextmanager

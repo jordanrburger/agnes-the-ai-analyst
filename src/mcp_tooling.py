@@ -525,6 +525,9 @@ def _fence_graph_claim(claim: Any) -> Any:
     document = claim.get("document")
     if isinstance(document, dict):
         fenced["document"] = {**document, **{f: _fence_strings(document[f]) for f in ("name", "path") if f in document}}
+    source_record = claim.get("source_record")
+    if isinstance(source_record, dict):
+        fenced["source_record"] = {**source_record, "id": _fence_strings(source_record.get("id"))}
     return fenced
 
 

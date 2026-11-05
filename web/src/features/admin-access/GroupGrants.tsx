@@ -9,6 +9,7 @@ import {
   TIER_HELP,
   TIER_LABEL,
   selectColumn,
+  useSectionSubheadingLevel,
   type Column,
   type GrantTier,
   type IndexGroup,
@@ -75,6 +76,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
   const [revoking, setRevoking] = useState<GroupGrant | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
+  const subheadingLevel = useSectionSubheadingLevel()
 
   const tierColumn = selectColumn<GroupGrant, GrantTier>({
     id: 'tier',
@@ -128,6 +130,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         rows={items}
         rowKey={(item) => item.key}
         groups={mode === 'change' ? byKind(items) : undefined}
+        groupHeadingLevel={subheadingLevel}
         tableExtraClassName="data-table--stack"
         state={items.length === 0 ? 'empty' : 'ready'}
         messages={{ loading: 'Loading grants', empty: `${name} is granted nothing here yet.` }}

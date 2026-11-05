@@ -270,7 +270,8 @@ required*, *transcript access required* or *audit log access required*. The
 pages and menu entries a Content admin cannot use are hidden. **Report a
 problem** on a transcript or audit log page sends no screenshot, such a report
 is visible only to holders of the matching right, and it leaves {{ brand }} only
-as a "restricted report" notice without its text.
+as a "Restricted report" post, without its text, in the chat channel new
+reports are posted to.
 
 How a super admin is named: the operator lists the first ones, by email, in the
 instance configuration file (`access.super_admins`), and switches the mode on

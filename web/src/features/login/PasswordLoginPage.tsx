@@ -25,7 +25,7 @@ export function PasswordLoginPage({
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
-      <AuthLayout.Content>
+      <div className="tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col tw:gap-6">
         <LoginCard>
           {googleUrl ? (
             <LoginHeading
@@ -80,7 +80,7 @@ export function PasswordLoginPage({
             </>
           ) : null}
         </LoginCard>
-      </AuthLayout.Content>
+      </div>
     </AuthLayout>
   )
 }

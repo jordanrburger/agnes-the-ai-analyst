@@ -744,11 +744,21 @@ ignored:
   OpenAI account for one model or a gateway in your own region. A route or tier
   that names one of those models runs on that named provider; nothing else
   moves. It shows while **Route AI calls by task** is on. Each named provider
-  has its own key, set with `agnes admin ai-key set --provider NAME`; it never
-  uses the instance's AI key. A named provider your instance does not use yet
-  receives customer data, so {{ brand }} asks you to confirm it as a new
-  subprocessor before it saves. A gateway's address must also be allowed by
-  whoever runs the server; until it is, the save is refused.
+  has its own key, and it never uses the instance's AI key. Once a named
+  provider is saved, it gets its own card under **Connections** on the AI page
+  of [Instance settings](/admin/server-config), next to the AI key. The card
+  shows whether the key is saved, the models the provider serves and where
+  customer data goes, and marks a missing key or a gateway address the server
+  refuses. A provider with no key also shows on the Overview, which links to
+  its card. A super admin sets, replaces or removes the key on the card. From
+  the command line, `agnes admin ai-key set --provider NAME` and
+  `agnes admin ai-key clear --provider NAME` do the same. The key is never
+  shown again. A provider on Google Cloud (Vertex) needs no key and gets no
+  card, unless a key is still saved for it; that card stays until the key is
+  removed. A named provider your instance does not use yet receives customer
+  data, so {{ brand }} asks you to confirm it as a new subprocessor before it
+  saves. A gateway's address must also be allowed by whoever runs the server;
+  until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
@@ -887,14 +897,16 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds about 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up. The
+- The inbox holds about 512 MiB of waiting batches by default; change the
+  limit (64 to 32768 MiB) with `session_telemetry.inbox_limit_mib` in
+  [Instance settings](/admin/server-config), which applies within seconds.
+  Above it the server asks the client to retry a second later until the worker catches up. The
   telemetry health report counts these requests as *Refused, inbox full*.
   Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
-  count toward the 512 MiB.
+  count toward the limit.
 - A session marked private while its batch is still waiting is stored the
   same way as later telemetry for it: its content is erased and no raw copy
   is kept. Permanently deleting an account also deletes its waiting batches.

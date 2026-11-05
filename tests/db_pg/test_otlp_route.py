@@ -351,11 +351,39 @@ def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_ful
     from src.session_telemetry import inbox
 
     signal, body = _logs_body()
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", len(body) + 10)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: len(body) + 10)
     assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
     refused = _post(otlp_client, signal, body, telemetry_token)
     assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
     assert len(_inbox(pg_engine)) == 1
+
+
+def test_the_receiver_refuses_once_pending_bytes_pass_the_configured_inbox_limit(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app import instance_config
+    from src.session_telemetry import inbox
+
+    config = instance_config.load_instance_config()
+    monkeypatch.setattr(
+        instance_config, "_instance_config", {**config, "session_telemetry": {"inbox_limit_mib": 64}}
+    )
+    with pg_engine.begin() as conn:
+        row_id = conn.execute(
+            sa.text(
+                "insert into otlp_inbox (received_at, signal, user_id, body, size_bytes, next_attempt_at) "
+                "values (now(), 'logs', 'analyst1', :body, :size, now()) returning id"
+            ),
+            {"body": b"x", "size": 60 * inbox.MIB},
+        ).scalar_one()
+    signal, body = _logs_body()
+    assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("update otlp_inbox set size_bytes = :size where id = :id"), {"size": 65 * inbox.MIB, "id": row_id})
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+    refused = _post(otlp_client, signal, body, telemetry_token)
+    assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
 
 
 def test_an_undecodable_batch_is_answered_200_kept_as_failed_and_tried_again_after_a_deploy(
@@ -505,7 +533,7 @@ def test_a_full_inbox_reads_the_pending_total_once_per_interval_and_again_after_
             raise OperationalError(statement, {}, Exception("connection lost"))
 
     sa.event.listen(engine, "before_cursor_execute", count_reads)
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 1)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: 1)
     monkeypatch.setattr(inbox, "_NEAR_CAP_CHECK_SECONDS", 3600)
     monkeypatch.setattr(inbox, "_pending", 2)
     monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
