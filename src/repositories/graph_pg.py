@@ -3780,7 +3780,7 @@ class GraphPgRepository:
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
         return out
 
-    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> int:
+    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> Optional[int]:
         """Caller-scoped count of facts evidenced by ``corpus_id`` — the
         Library collection card's "M facts" number (spec §13.2 "Library").
         Cheap: one indexed-`corpus_id` query, no traversal. Two callers with
@@ -3791,7 +3791,7 @@ class GraphPgRepository:
         access to `corpus_id` at all (not gated here — the caller of this
         method is expected to have already confirmed collection access)
         would still see only `revealed` subjects, if any."""
-        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id, 0)
+        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id)
 
     def count_visible_nodes_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
         """Batch form of :meth:`count_visible_nodes_for_collection` — same
