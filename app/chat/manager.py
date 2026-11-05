@@ -4787,6 +4787,8 @@ class ChatManager:
         context: str | None,
         draft: dict | None,
     ) -> tuple[Path, CompanionResolution | None]:
+        from app.chat.copilot_policy import copilot_enabled
+
         session_path = self._workdir_mgr.user_sessions_root(session.user_email) / session.id
         skip_personal_marketplace = bool(
             session.surface == Surface.WEB
@@ -4797,6 +4799,7 @@ class ChatManager:
             and not session_path.exists()
             and not session_path.is_symlink()
             and early_admission.enabled(self._config)
+            and copilot_enabled(self._config)
             and getattr(self._config, "provider", "") == "docker"
             and self._current_runtime() == "docker"
             and getattr(self._config, "harness", "claude-code") == "copilot"

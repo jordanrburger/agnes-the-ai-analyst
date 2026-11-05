@@ -3484,15 +3484,17 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     config = ChatConfig(enabled=True, provider="docker", harness="copilot")
     assert not _chat_harness_ok(config)
     assert not copilot_enabled(config)
+    assert durable_turns.enabled()
     assert not any(
         (
-            durable_turns.enabled(),
             early_admission.enabled(),
             agent_jobs.durable_runs_enabled(),
             agent_run_cancel.enabled(),
         )
     )
     assert not copilot_background_runs.enabled()
+    settings["features"]["chat_durable_turns"] = False
+    assert not durable_turns.enabled()
     settings["features"]["copilot_conversations"] = True
     assert copilot_enabled(config)
     assert not _chat_harness_ok(config)
@@ -3583,9 +3585,9 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     _select_harness(settings, "claude-code")
     assert not selected_copilot()
     assert "agent_run_cancel" in feature_hidden_tool_names()
+    assert durable_turns.enabled()
     assert not any(
         (
-            durable_turns.enabled(),
             early_admission.enabled(),
             agent_jobs.durable_runs_enabled(),
             agent_run_cancel.enabled(),

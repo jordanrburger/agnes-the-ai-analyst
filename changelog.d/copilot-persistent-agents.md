@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Database moves preserve model-call intents using their call identifiers, and instance settings expose the Copilot rollout switch.
 - Idle Copilot crashes can recreate their runner without clearing a replacement. Cancelling a queued question preserves the running answer's identity, and Stop after reopening includes both running and queued questions.
 - Stop records its request before signalling, preserves already completed answers and works through the owning gateway. Run details share Stop progress and errors with conversation controls; task-update controls recover from history receipts after reconnecting.
 - Preparation reads bounded context files away from the gateway event loop. Shutdown honors the remaining drain budget and retains ownership of unfinished workers instead of claiming they have stopped.

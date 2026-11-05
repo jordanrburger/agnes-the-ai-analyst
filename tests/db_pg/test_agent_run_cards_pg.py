@@ -216,17 +216,20 @@ def test_one_run_comes_back_as_its_card_and_only_to_its_owner(env, monkeypatch):
         prompt="p",
         started_at=now,
     )
-    monkeypatch.setattr(instance_config, "_instance_config", {"features": {"agent_run_cancel": False}})
+    settings = {"features": {"agent_run_cancel": False}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
     monkeypatch.setattr(manager, "_current_manager", client.app.state.chat_manager)
-    for provider, harness, expected in (
-        ("docker", "claude-code", False),
-        ("docker", "copilot", True),
-        ("kai-agent", "copilot", False),
+    for provider, harness in (
+        ("docker", "claude-code"),
+        ("docker", "copilot"),
+        ("kai-agent", "copilot"),
     ):
         client.app.state.chat_manager._config = ChatConfig(enabled=True, provider=provider, harness=harness)
-        active = client.get("/api/chat/agents/helper/runs/r_live").json()
-        assert (active["live"], active["can_cancel"]) == (True, expected)
-        assert run_can_cancel(env["runs"].get("r_live"), run_viewer(TEST_USER, False)) is expected
+        for enabled in (False, True):
+            settings["features"]["agent_run_cancel"] = enabled
+            active = client.get("/api/chat/agents/helper/runs/r_live").json()
+            assert (active["live"], active["can_cancel"]) == (True, enabled)
+            assert run_can_cancel(env["runs"].get("r_live"), run_viewer(TEST_USER, False)) is enabled
     assert client.get("/api/chat/agents/helper/runs/nope").status_code == 404
     env["current"]["user"] = OTHER_USER
     assert client.get("/api/chat/agents/helper/runs/r_one").status_code == 404

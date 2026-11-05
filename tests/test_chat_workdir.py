@@ -1388,7 +1388,7 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
         lambda *keys, default=None: {
             ("features", "chat_early_admission"): mode != "admission-off",
             ("features", "chat_durable_turns"): True,
-            ("features", "copilot_harness"): mode != "copilot-off",
+            ("features", "copilot_conversations"): mode != "copilot-off",
         }.get(keys, default),
     )
     monkeypatch.setattr(durable_turns, "use_pg", lambda: True)
@@ -1409,7 +1409,7 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
 
     session_dir, companion = manager._prepare_single_user_workspace(row, None, None, None, None)
 
-    assert stale.exists() is (mode in {"pilot", "admission-off", "copilot-off"})
+    assert stale.exists() is (mode == "pilot")
     assert companion is None
     assert (
         session_dir / ".claude/agnes-marketplace/plugins/reports/commands/reports-ship.md"

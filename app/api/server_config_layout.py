@@ -3731,8 +3731,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. "
-        "Selecting Copilot enables its conversation and background-work capabilities on Postgres. Needs a restart.",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Copilot requires its "
+        "conversation rollout and durable-run prerequisites on Postgres. Changing the engine needs a restart.",
     },
     "chat.copilot.conversation.model": {
         "label": "Copilot conversation model",
@@ -4804,6 +4804,15 @@ FIELDS: dict[str, _Field] = {
         },
         "control": "radio",
         "essential": 32,
+    },
+    "features.copilot_conversations": {
+        "label": "Copilot conversations",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
+        "background work. Requires Postgres, durable chat turns, early admission, durable agent jobs and run "
+        "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.copilot_gateway_foreground": {
         "label": "Copilot foreground conversations",

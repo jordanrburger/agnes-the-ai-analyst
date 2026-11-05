@@ -372,7 +372,8 @@ def test_routed_cost_counts_each_surviving_turn_once_and_never_reprices(sessions
         {"id": session.id}, exported_messages, exported_calls, [], [], content_mode="full"
     )
     assert exported["total_cost"] == ({2: 1.0, 1: 0.125, 0: None}[observed])
-    assert exported["cost_status"] == ({2: "ledger", 1: "partial", 0: "unavailable"}[observed])
+    assert exported_calls["routed_cost_complete"] is False
+    assert exported["cost_status"] == ("partial" if observed else "unavailable")
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM chat_messages WHERE session_id = :sid"), {"sid": session.id})
     assert messages.cost_breakdown(session_id=session.id, limit=None) == []

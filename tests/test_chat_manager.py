@@ -3564,7 +3564,9 @@ def test_crash_respawn_refreshes_sandbox_refs(manager: ChatManager):
         # spawns h2 and must refresh the persisted refs.
         h1.exit_code = 1
         h1.killed = True  # FakeHandle.wait() returns once killed flips
-        assert await _wait_until(lambda: manager._repo.get_session(s.id).sandbox_id == "sbx-new")
+        assert await _wait_until(
+            lambda: manager._live[s.id].handle is h2 and manager._repo.get_session(s.id).sandbox_id == "sbx-new"
+        )
         row = manager._repo.get_session(s.id)
         assert manager._live[s.id].handle is h2
         assert row.runner_pid == h2.pid

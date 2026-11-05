@@ -153,6 +153,7 @@ def _handle(env, chat_id: str):
 def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_successful_delivery(
     env, monkeypatch, failure
 ):
+    from app.chat.durable_turns import ChatTurnQuiescing
     from app.chat.manager import UserMessagePersistedButUndelivered
     from src.repositories import agent_conversation_repo, agents_repo, users_repo
 
@@ -193,7 +194,14 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
         assert len(pending) == 10
         handle = _handle(env, chat_id)
         entered, release = asyncio.Event(), asyncio.Event()
+        proof_entered, proof_release = asyncio.Event(), asyncio.Event()
         original_stdin = handle.stdin
+        original_stdin_property = type(handle).stdin
+
+        async def verify_terminated(*, sandbox_id):
+            proof_entered.set()
+            await proof_release.wait()
+            return sandbox_id == handle.sandbox_id and handle.killed
 
         class ControlledStdin:
             def write(self, data):
@@ -212,6 +220,7 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
             monkeypatch.setattr(type(repo), "unseen_agent_posts", broken_read)
         else:
             monkeypatch.setattr(type(handle), "stdin", property(lambda self: ControlledStdin()))
+            monkeypatch.setattr(env.provider, "verify_terminated", verify_terminated, raising=False)
         send = asyncio.create_task(env.mgr.send_user_message(chat_id, "What changed?", client_msg_id="failed-send"))
         if failure == "drain":
             await asyncio.wait_for(entered.wait(), timeout=5)
@@ -222,10 +231,27 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
         assert [p.id for p in original_read(chat_id)] == [p.id for p in pending]
         if failure == "read":
             assert _user_msgs(handle) == []
+        else:
+            try:
+                await asyncio.wait_for(proof_entered.wait(), timeout=5)
+                with pytest.raises(ChatTurnQuiescing):
+                    await env.mgr.send_user_message(
+                        chat_id, "Wait for confirmed retirement", client_msg_id="unconfirmed-retry"
+                    )
+                assert [p.id for p in original_read(chat_id)] == [p.id for p in pending]
+            finally:
+                proof_release.set()
+            assert await _wait_until(lambda: chat_id not in env.mgr._live)
+            assert handle.killed and env.repo.get_session(chat_id).sandbox_id is None
         monkeypatch.setattr(type(repo), "unseen_agent_posts", lambda self, *a, **k: original_read(*a, **k))
-        monkeypatch.setattr(type(handle), "stdin", property(lambda self: original_stdin))
+        monkeypatch.setattr(type(handle), "stdin", original_stdin_property)
+        if failure == "drain":
+            await env.mgr.attach(chat_id, FakeWS())
         current_message = "Start a new independent audit of the saved results.\nKeep existing approval requirements."
         await env.mgr.send_user_message(chat_id, current_message, client_msg_id="next-send")
+        replacement = _handle(env, chat_id)
+        assert (replacement is handle) is (failure == "read")
+        handle = replacement
         wire = _user_msgs(handle)[-1]["text"]
         encoded, suffix = wire.split("<untrusted_agent_posts>\n", 1)[1].split("\n</untrusted_agent_posts>", 1)
         data = json.loads(encoded)

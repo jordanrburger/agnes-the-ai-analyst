@@ -581,7 +581,7 @@ def test_expired_paused_owner_resumes_without_replacing_or_replaying_the_runner(
     from tests.test_chat_durable_turns import VerifyingProvider, _manager
 
     repo, _config, settings = admission_service
-    settings["features"].update(copilot_harness=True, copilot_model_routing=True)
+    settings["features"].update(copilot_conversations=True, copilot_model_routing=True)
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "resume-gateway")
     provider = VerifyingProvider()
     manager = _manager(tmp_path, provider, repo)
