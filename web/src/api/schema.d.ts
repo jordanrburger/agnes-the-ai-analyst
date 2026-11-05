@@ -6973,7 +6973,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Semantic Drafter Unreadable Tables
+         * @description Uncovered tables the semantic-drafter identity cannot read, with why.
+         *
+         *     The auto-draft sweep skips these. ``package`` is the smallest Data
+         *     Package holding the table, which ``POST`` on this path would grant.
+         */
+        get: operations["list_semantic_drafter_unreadable_tables_api_admin_semantic_coverage_drafter_access_get"];
         put?: never;
         /**
          * Grant Semantic Drafter Access
@@ -50657,6 +50664,15 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DrafterAccessPackage */
+        DrafterAccessPackage: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Table Count */
+            table_count: number;
+        };
         /** DrafterAccessRequest */
         DrafterAccessRequest: {
             /** Table Ids */
@@ -75465,6 +75481,24 @@ export interface components {
              */
             updates_unread: number;
         };
+        /** UnreadableTable */
+        UnreadableTable: {
+            /** Name */
+            name: string;
+            package: components["schemas"]["DrafterAccessPackage"] | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "package_not_granted" | "not_in_a_data_package";
+            /** Table Id */
+            table_id: string;
+        };
+        /** UnreadableTablesResponse */
+        UnreadableTablesResponse: {
+            /** Tables */
+            tables: components["schemas"]["UnreadableTable"][];
+        };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
             /** Action Policy */
@@ -94577,6 +94611,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_semantic_drafter_unreadable_tables_api_admin_semantic_coverage_drafter_access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadableTablesResponse"];
                 };
             };
             /** @description Not authenticated */

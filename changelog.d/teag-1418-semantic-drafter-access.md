@@ -5,7 +5,8 @@
   its Data Package is not granted to the drafter. `agnes admin semantic coverage grant-drafter TABLE_ID…`
   (`POST /api/admin/semantic-coverage/drafter-access`) grants the `Semantic drafter` system group, whose only
   member is the identity the sweep runs as, the smallest Data Package holding each table, so the next sweep
-  drafts it. The grant is audited as `semantic_drafter.access_grant` and can be revoked on the Access page.
+  drafts it. The semantic layer page's Health tab lists these tables with a confirmed Grant button, and
+  `/admin` shows them under Needs fixing. The grant is audited as `semantic_drafter.access_grant` and can be revoked on the Access page.
 
 ### Fixed
 - **Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are no longer reported as

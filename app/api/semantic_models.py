@@ -702,6 +702,38 @@ class DrafterAccessResponse(BaseModel):
     not_in_a_data_package: list[str]
 
 
+class DrafterAccessPackage(BaseModel):
+    id: str
+    name: str
+    table_count: int
+
+
+class UnreadableTable(BaseModel):
+    table_id: str
+    name: str
+    reason: Literal["package_not_granted", "not_in_a_data_package"]
+    package: DrafterAccessPackage | None
+
+
+class UnreadableTablesResponse(BaseModel):
+    tables: list[UnreadableTable]
+
+
+@router.get("/api/admin/semantic-coverage/drafter-access", response_model=UnreadableTablesResponse)
+def list_semantic_drafter_unreadable_tables(user: dict = Depends(require_admin)):
+    """Uncovered tables the semantic-drafter identity cannot read, with why.
+
+    The auto-draft sweep skips these. ``package`` is the smallest Data
+    Package holding the table, which ``POST`` on this path would grant.
+    """
+    from app.switches import switch_value
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return {"tables": unreadable_uncovered_tables()}
+
+
 @router.post("/api/admin/semantic-coverage/drafter-access", response_model=DrafterAccessResponse)
 def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depends(require_admin)):
     """Let the semantic-drafter identity read the given uncovered tables.

@@ -4816,6 +4816,10 @@ table) or `not_in_a_data_package`. The sweep skips such tables.
 
 - /api/admin/semantic-coverage/drafter-access
 
+`GET /api/admin/semantic-coverage/drafter-access` (admin; same switch) lists only
+those tables: `{"tables": [{"table_id", "name", "reason", "package"}]}`. It backs
+the semantic layer page's Health tab and the `/admin` "Needs fixing" row.
+
 `POST /api/admin/semantic-coverage/drafter-access` (admin; `semantic_drafter_access`
 switch, 404 when off) takes `{"table_ids": [...]}` and grants the
 `Semantic drafter` system group, whose only member is the drafter identity,

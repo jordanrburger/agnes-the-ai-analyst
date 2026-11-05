@@ -52,6 +52,18 @@ def drafter_access(table_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     return access
 
 
+def unreadable_uncovered_tables() -> list[dict[str, Any]]:
+    from src.semantic_coverage import tables_without_semantic_coverage
+
+    tables = tables_without_semantic_coverage()
+    access = drafter_access(table["id"] for table in tables)
+    return [
+        {"table_id": table["id"], "name": table.get("name") or table["id"], **access[table["id"]]}
+        for table in tables
+        if table["id"] in access
+    ]
+
+
 def _drafter_group_id(drafter_id: str) -> str:
     from src.repositories import user_group_members_repo, user_groups_repo
 

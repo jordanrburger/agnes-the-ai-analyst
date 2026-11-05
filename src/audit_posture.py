@@ -2266,6 +2266,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
     "GET /api/admin/semantic-coverage": "exempt:ui_support",
+    "GET /api/admin/semantic-coverage/drafter-access": "exempt:ui_support",
     "GET /api/admin/semantic-models": "exempt:ui_support",
     "GET /api/admin/semantic-models/{model_id:path}": "exempt:ui_support",
     "GET /api/admin/semantic-sources": "exempt:ui_support",

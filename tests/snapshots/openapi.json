@@ -43894,6 +43894,29 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DrafterAccessPackage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table_count"
+        ],
+        "title": "DrafterAccessPackage",
+        "type": "object"
+      },
       "DrafterAccessRequest": {
         "properties": {
           "table_ids": {
@@ -114688,6 +114711,60 @@
         "title": "UnreadCount",
         "type": "object"
       },
+      "UnreadableTable": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrafterAccessPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "package_not_granted",
+              "not_in_a_data_package"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "name",
+          "reason",
+          "package"
+        ],
+        "title": "UnreadableTable",
+        "type": "object"
+      },
+      "UnreadableTablesResponse": {
+        "properties": {
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/UnreadableTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables"
+        ],
+        "title": "UnreadableTablesResponse",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "action_policy": {
@@ -147156,6 +147233,60 @@
       }
     },
     "/api/admin/semantic-coverage/drafter-access": {
+      "get": {
+        "description": "Uncovered tables the semantic-drafter identity cannot read, with why.\n\nThe auto-draft sweep skips these. ``package`` is the smallest Data\nPackage holding the table, which ``POST`` on this path would grant.",
+        "operationId": "list_semantic_drafter_unreadable_tables_api_admin_semantic_coverage_drafter_access_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadableTablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Semantic Drafter Unreadable Tables",
+        "tags": [
+          "semantic-models"
+        ]
+      },
       "post": {
         "description": "Let the semantic-drafter identity read the given uncovered tables.\n\nGrants the ``Semantic drafter`` system group, whose only member is that\nidentity, the smallest Data Package holding each table. A table in no\nData Package cannot be fixed here and is returned under\n``not_in_a_data_package``.",
         "operationId": "grant_semantic_drafter_access_api_admin_semantic_coverage_drafter_access_post",
