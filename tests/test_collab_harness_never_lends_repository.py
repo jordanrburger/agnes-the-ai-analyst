@@ -45,7 +45,11 @@ def lender_world(monkeypatch):
     tools = {
         "src-self": [_tool("src-self", "list_tables")],
         "src-alias": [_tool("src-alias", n) for n in ("query", "catalog", "schema", "whoami", "collections_list")],
-        "src-vault": [_tool("src-vault", "knowledge_repository_read"), _tool("src-vault", "list_folders")],
+        "src-vault": [
+            _tool("src-vault", "knowledge_repository_read"),
+            _tool("src-vault", "shared_knowledge_read"),
+            _tool("src-vault", "list_folders"),
+        ],
         "src-crm": [_tool("src-crm", "list_accounts")],
     }
     monkeypatch.setenv("AGNES_BASE_URL", OWN_HOST)

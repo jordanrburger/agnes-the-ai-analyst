@@ -1131,6 +1131,26 @@ def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table()
     )
 
 
+@pytest.mark.parametrize(
+    ("repository_on", "sharing_on", "listed"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_shared_tools_need_the_repository_switch_and_the_sharing_switch(
+    monkeypatch, repository_on, sharing_on, listed
+):
+    from app import instance_config
+    from app.api.mcp.foundation_tools import SHARED_KNOWLEDGE_TOOL_NAMES, feature_hidden_tool_names
+
+    def switch(section, key, **_kwargs):
+        if section == "knowledge_repository":
+            return repository_on
+        return sharing_on if key == "knowledge_repository_sharing" else False
+
+    monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", switch)
+    hidden = feature_hidden_tool_names()
+    assert SHARED_KNOWLEDGE_TOOL_NAMES.isdisjoint(hidden) if listed else SHARED_KNOWLEDGE_TOOL_NAMES <= hidden
+
+
 def test_switch_independent_tools_are_registered_and_ungated():
     from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
 

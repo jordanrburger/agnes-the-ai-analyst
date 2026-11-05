@@ -721,6 +721,18 @@ def _push_maintenance_schedule() -> "str | None":
     return "every 5m"
 
 
+def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-repository-relabel-sweep row")
+        return None
+    return "every 15m"
+
+
 def _admin_queue_notifications_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1216,6 +1228,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "knowledge-repository-relabel-sweep": {
+        "kind": "knowledge-repository-relabel-sweep",
+        "idempotency_key": "knowledge-repository-relabel-sweep",
     },
     "push-maintenance": {
         "kind": "push-maintenance",
@@ -1945,6 +1961,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    relabel_sweep_sched = _knowledge_repository_relabel_sweep_schedule()
+    if relabel_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-repository-relabel-sweep",
+                relabel_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-repository-relabel-sweep"],
             )
         )
 

@@ -445,6 +445,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "knowledge_repository_sharing": SweptFlag(
+        ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
+    ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
     ),

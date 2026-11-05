@@ -687,12 +687,24 @@ _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), 
 A person's own notes, kept by their Scout engine and hosted by Agnes for that person alone. Interface text says Scout where it means the Scout product (its engine, its runs, its plugin); the thing Agnes stores is the Personal Knowledge Repository.
 
 **Personal Knowledge Repository**:
-A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session (in a Slack direct message, only the notes not marked private); admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Personal Memory Notes drawn from it stay in the person's own notebook and reach only their own Private Sessions. Scout calls the same thing the vault.
+A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session (in a Slack direct message, only the notes not marked private); admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent, except a Shared Area the person opened to that other person. Personal Memory Notes drawn from it stay in the person's own notebook and reach only their own Private Sessions. Scout calls the same thing the vault.
 _Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
 
 **Local-Only Path**:
 A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
 _Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
+
+**Shared Area**:
+A folder, or a single note, of a Personal Knowledge Repository that its owner shared with named people or groups, read-only, through their own agents. The owner marks it in their own vault. Sharing names people and groups, never a role, and never the whole organisation.
+_Avoid_: Public, published (nothing leaves the instance), lend (that is a Collaborative Session, where a person's live access runs for others), federation (Scout's word for the policy keys only)
+
+**Shared With Me**:
+The notes of other people's Personal Knowledge Repositories that are shared with the caller, read only on the caller's own credential or in their own Private Session.
+_Avoid_: Inbox, public notes, team notes
+
+**Share Read**:
+One read of a shared note by a person or agent other than its owner, recorded for the owner, either opened in full or shown as a snippet in a search result. It never records what the reader searched for.
+_Avoid_: Access log, view
 
 **Repository Writer Lease**:
 The right to write a Personal Knowledge Repository, held by one place at a time, the person's own computer or Agnes, for a bounded time, so two Scout Runs never write it at once. Reading needs no lease, and a holder that lost the lease cannot write afterwards.
