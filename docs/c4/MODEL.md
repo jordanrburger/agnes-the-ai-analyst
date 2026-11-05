@@ -3584,6 +3584,7 @@ agnes init, onboard, update, update-workspace, self-upgrade and desktop download
   - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - → `claudeCode` Claude Code workspace — Workspace hooks, status line, slash commands and the CLAUDE.md profile block [File]
   - → `codex` Codex workspace — Re-converges the Codex workspace configuration [File]
+  - → `grokBot` Grok Bot computer — Copies the marketplace skills into the Bot's skill folder and removes the ones it wrote that the person lost [File]
   - → `cliPull` Pull and distribution sync — Runs the data pull step [in-process]
   - → `cliStack` Stack, library and marketplace commands — Runs the marketplace step [in-process]
   - → `cliSharedContracts` CLI and server shared contracts — Client ids and the launcher word [in-process]
@@ -3786,6 +3787,16 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
   - ← `cliConverge` Init, update and hooks — Re-converges the Codex workspace configuration [File]
   - ← `cliPush` Session and content upload — Reads Codex rollout files [File]
   - ← `cliClients` User scope and agent-client adapters — config.toml with the MCP entry and OTLP exporter; hooks plugin [File + codex CLI]
+
+### Grok Bot computer — `grokBot`
+
+*Container · Grok Bot*
+
+The cloud computer a Grok Bot works on. It reads skills only from its own skill folder, which the CLI fills with the skills of the person's marketplace plugins when the grok_bot_skills switch is on.
+
+- Used by:
+  - ← `analyst` Data analyst — Works here
+  - ← `cliConverge` Init, update and hooks — Copies the marketplace skills into the Bot's skill folder and removes the ones it wrote that the person lost [File]
 
 ## External systems
 

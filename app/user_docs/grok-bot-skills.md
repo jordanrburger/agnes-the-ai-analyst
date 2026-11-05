@@ -26,9 +26,11 @@ to the Bot through a secret field, not as a message.
 ```bash
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 agnes auth import-token --server {{ server_url }}
-agnes init --server-url {{ server_url }}
+mkdir -p ~/agnes && cd ~/agnes && agnes init --server-url {{ server_url }}
 agnes update
 ```
+
+`agnes init` creates the workspace folder once; afterwards `agnes update` works from any folder.
 
 Start a new conversation afterwards. A Bot reads its skills when a conversation
 starts, so a skill added in the middle of one shows up in the next.
@@ -43,6 +45,7 @@ come back with the same commands.
 
 - Only the Bot's own computer is filled. A folder on your laptop is not read by
   a Bot, even when it runs commands there.
+- Only the default CLI profile is synced; a named profile leaves the Bot's skill folder alone.
 - The Bot has to reach {{ brand }} from its computer. On a private instance, ask
   your administrator how a Grok Bot reaches it.
 - A skill that calls a service on a private network works only where that

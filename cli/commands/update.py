@@ -805,8 +805,17 @@ def _step_grok_bot_skills(*, report: list[dict]) -> None:
     from cli.lib.marketplace import clone_dir
     from cli.lib.server_features import GROK_BOT_SKILLS, cached_server_features
 
+    from cli.profile import DEFAULT_PROFILE, active_profile
+
     library = grok_bot_skills.library_dir()
-    if library is None or GROK_BOT_SKILLS not in cached_server_features() or not (clone_dir() / ".git").is_dir():
+    marketplace_failed = any(row["stage"] == "marketplace" and row["status"] == "error" for row in report)
+    if (
+        library is None
+        or marketplace_failed
+        or active_profile() != DEFAULT_PROFILE
+        or GROK_BOT_SKILLS not in cached_server_features()
+        or not (clone_dir() / ".git").is_dir()
+    ):
         return
     result = grok_bot_skills.sync_skills(clone_dir(), library)
     detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"

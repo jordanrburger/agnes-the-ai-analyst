@@ -22,10 +22,14 @@ def _marketplace(root, plugins: dict[str, dict[str, str]]):
 def test_skills_are_copied_refreshed_and_removed_with_the_marketplace(tmp_path):
     market, library = tmp_path / "market", tmp_path / "workflows"
     _marketplace(market, {"data": {"query": "v1", "export": "v1"}})
+    helper = market / "plugins" / "data" / "skills" / "query" / "run.sh"
+    helper.write_text("echo hi", encoding="utf-8")
+    helper.chmod(0o755)
     first = sync_skills(market, library)
     assert sorted(first.written) == ["export", "query"]
     assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"
     assert not (library / "query").is_symlink()
+    assert os.access(library / "query" / "run.sh", os.X_OK)
 
     assert sync_skills(market, library).written == []
 
@@ -44,9 +48,11 @@ def test_a_skill_folder_agnes_did_not_write_is_left_alone(tmp_path):
     _marketplace(market, {"data": {"query": "from agnes"}})
     (library / "query").mkdir(parents=True)
     (library / "query" / "SKILL.md").write_text("mine", encoding="utf-8")
+    (library / ".query.agnes-tmp").mkdir()
     result = sync_skills(market, library)
     assert result.skipped == ["query"] and result.written == []
     assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "mine"
+    assert (library / ".query.agnes-tmp").is_dir()
 
 
 def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):
@@ -78,6 +84,24 @@ def test_nothing_outside_the_clone_or_the_bot_folder_is_read_or_deleted(tmp_path
     assert not (library / "elsewhere").exists()
     assert (library / "query" / "SKILL.md").exists()
     assert not (library / "query" / "leak.txt").exists()
+
+
+def test_a_folder_left_half_written_is_repaired_and_a_layout_change_is_noticed(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "v1"}})
+    (library / "query").mkdir(parents=True)
+    (library / MANIFEST).write_text(json.dumps({"query": ""}), encoding="utf-8")
+    sync_skills(market, library)
+    assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"
+
+    skill = market / "plugins" / "data" / "skills" / "query"
+    (skill / "a").write_text("x", encoding="utf-8")
+    (skill / "b").write_text("y", encoding="utf-8")
+    sync_skills(market, library)
+    (skill / "a").write_text("xby", encoding="utf-8")
+    (skill / "b").unlink()
+    assert sync_skills(market, library).written == ["query"]
+    assert not (library / "query" / "b").exists()
 
 
 def test_a_corrupt_manifest_stops_the_run_and_changes_nothing(tmp_path):
@@ -130,6 +154,9 @@ def test_the_update_step_needs_the_bot_folder_and_the_server_switch(box):
     assert report == [] and not (box / "agent-data" / "workflows").exists()
 
     store_server_features({GROK_BOT_SKILLS})
+    _step_grok_bot_skills(report=[{"stage": "marketplace", "status": "error", "detail": "refresh failed"}])
+    assert not (box / "agent-data" / "workflows").exists()
+
     _step_grok_bot_skills(report=report)
     assert report[0]["stage"] == "grok-bot-skills" and report[0]["status"] == "updated"
     assert (box / "agent-data" / "workflows" / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"

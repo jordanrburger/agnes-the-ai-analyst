@@ -4,12 +4,14 @@ import hashlib
 import json
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from cli.profile import atomic_write_text
 
 MANIFEST = ".agnes-managed.json"
+PENDING = ""
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -33,8 +35,10 @@ def _files(folder: Path) -> list[Path]:
 def _digest(folder: Path) -> str:
     digest = hashlib.sha256()
     for path in _files(folder):
-        digest.update(path.relative_to(folder).as_posix().encode())
-        digest.update(path.read_bytes())
+        data = path.read_bytes()
+        executable = b"x" if path.stat().st_mode & 0o111 else b"-"
+        for part in (path.relative_to(folder).as_posix().encode(), executable, str(len(data)).encode(), data):
+            digest.update(part + b"\0")
     return digest.hexdigest()
 
 
@@ -44,7 +48,8 @@ def _wanted(marketplace: Path) -> dict[str, Path]:
     for skill_file in sorted(marketplace.glob("plugins/*/skills/*/SKILL.md")):
         folder = skill_file.parent
         names = (folder.name, folder.parent.parent.name)
-        if skill_file.resolve().is_relative_to(root) and all(_SAFE_NAME.fullmatch(n) for n in names):
+        in_clone = skill_file.resolve() == root.joinpath(*skill_file.relative_to(marketplace).parts)
+        if in_clone and all(_SAFE_NAME.fullmatch(n) for n in names):
             owners.setdefault(folder.name, []).append(folder)
     wanted = {name: folders[0] for name, folders in owners.items() if len(folders) == 1}
     for name, folders in owners.items():
@@ -58,14 +63,16 @@ def _wanted(marketplace: Path) -> dict[str, Path]:
 
 
 def _copy(source: Path, target: Path) -> None:
-    staging = target.with_name(f".{target.name}.agnes-tmp")
-    shutil.rmtree(staging, ignore_errors=True)
-    for path in _files(source):
-        destination = staging / path.relative_to(source)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, destination)
-    shutil.rmtree(target, ignore_errors=True)
-    staging.rename(target)
+    staging = Path(tempfile.mkdtemp(prefix=".agnes-", suffix=".tmp", dir=target.parent))
+    try:
+        for path in _files(source):
+            destination = staging / path.relative_to(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(path, destination)
+        shutil.rmtree(target, ignore_errors=True)
+        staging.rename(target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _read_manifest(manifest: Path) -> dict[str, str]:
@@ -74,8 +81,12 @@ def _read_manifest(manifest: Path) -> dict[str, str]:
     except FileNotFoundError:
         return {}
     if not isinstance(stored, dict):
-        raise ValueError(f"{manifest} is not a JSON object")
+        raise TypeError(f"{manifest} is not a JSON object")
     return {k: v for k, v in stored.items() if _SAFE_NAME.fullmatch(k)}
+
+
+def _write_manifest(manifest: Path, entries: dict[str, str]) -> None:
+    atomic_write_text(manifest, json.dumps(entries, indent=2, sort_keys=True))
 
 
 def sync_skills(marketplace: Path, library: Path) -> SyncResult:
@@ -83,23 +94,26 @@ def sync_skills(marketplace: Path, library: Path) -> SyncResult:
     manifest = library / MANIFEST
     previous = _read_manifest(manifest)
     library.mkdir(parents=True, exist_ok=True)
-    current: dict[str, str] = {}
-    for slug, source in _wanted(marketplace).items():
-        target = library / slug
-        if slug not in previous and target.exists():
+    wanted = _wanted(marketplace)
+    digests: dict[str, str] = {}
+    for slug, source in wanted.items():
+        if slug in previous or not (library / slug).exists():
+            digests[slug] = _digest(source)
+        else:
             result.skipped.append(slug)
-            continue
-        current[slug] = _digest(source)
-        if previous.get(slug) != current[slug] or not target.is_dir():
-            _copy(source, target)
-            result.written.append(slug)
-    for slug in previous.keys() - current.keys():
+    stale = [slug for slug, digest in digests.items() if previous.get(slug) != digest or not (library / slug).is_dir()]
+    if stale:
+        _write_manifest(manifest, {**previous, **dict.fromkeys(stale, PENDING)})
+    for slug in stale:
+        _copy(wanted[slug], library / slug)
+        result.written.append(slug)
+    for slug in previous.keys() - digests.keys():
         shutil.rmtree(library / slug, ignore_errors=True)
         if (library / slug).exists():
-            current[slug] = previous[slug]
+            digests[slug] = PENDING
             result.failed.append(slug)
         else:
             result.removed.append(slug)
-    if current != previous:
-        atomic_write_text(manifest, json.dumps(current, indent=2, sort_keys=True))
+    if digests != previous:
+        _write_manifest(manifest, digests)
     return result
