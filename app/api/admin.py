@@ -8724,6 +8724,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "admin_apps_status_marks": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_apps_status_marks", False),
+            "hint": (
+                "Admin -> Apps shows app states with the shared status marks; a running app stays "
+                "unmarked. OFF: the coloured state badges."
+            ),
+        },
         "mutation_success_toast": {
             "kind": "bool",
             "default": _flag_default("features", "mutation_success_toast", False),
