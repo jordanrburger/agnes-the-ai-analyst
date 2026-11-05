@@ -1017,7 +1017,7 @@ def test_menu_count_respects_hidden_comments(client, published, monkeypatch):
         artifact_id=published["artifact"]["id"],
         comments_visible=False,
     )
-    assert "data-open-comments" not in _menu_tag(client, published)
+    assert 'data-open-comments="0"' in _menu_tag(client, published)
 
 
 def test_menu_count_leaves_out_form_answers(client, published, monkeypatch):
@@ -1028,7 +1028,7 @@ def test_menu_count_leaves_out_form_answers(client, published, monkeypatch):
         body="answer",
         origin="form",
     )
-    assert "data-open-comments" not in _menu_tag(client, published)
+    assert 'data-open-comments="0"' in _menu_tag(client, published)
 
 
 def test_menu_count_absent_when_switch_off(client, published, monkeypatch):
