@@ -1079,6 +1079,8 @@ def test_crash_respawns_with_notice(manager: ChatManager):
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
         await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        await attach_task
+        initial_ready_count = sum(m.get("type") == "ready" for m in ws.sent)
         # Simulate crash by signalling EOF and non-zero exit
         handles[0].emit_eof()
         handles[0].killed = True  # makes wait() return 137 immediately
@@ -1087,8 +1089,9 @@ def test_crash_respawns_with_notice(manager: ChatManager):
         )
         crashed = [m for m in ws.sent if m.get("type") == "error" and m.get("kind") == "subprocess_crashed"]
         assert crashed, "expected crash notice"
+        assert await _wait_until(lambda: sum(m.get("type") == "ready" for m in ws.sent) > initial_ready_count)
         ready = [m for m in ws.sent if m.get("type") == "ready"]
-        assert ready, "expected ready frame after respawn"
+        assert len(ready) == initial_ready_count + 1, "expected one new ready frame after respawn"
 
         await manager.kill(s.id, reason="test_done")
         handles[1].emit_eof()
@@ -4059,7 +4062,8 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
 
         ws2 = FakeWS()
         attach_task2 = asyncio.create_task(mgr.attach(s.id, ws2))
-        await _wait_until(lambda: (live := mgr._live.get(s.id)) is not None and live.state == SessionState.ACTIVE)
+        await asyncio.wait_for(attach_task2, timeout=15)
+        assert _ws_seated(mgr, s.id, ws2)
 
         live = mgr._live.get(s.id)
         assert live is not None and live.state == SessionState.ACTIVE
