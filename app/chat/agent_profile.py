@@ -98,11 +98,6 @@ agnes query "SELECT ..."      # run the query
   `agnes catalog --metrics --show <category>/<name>`. Never invent one.
 - An empty catalog means you hold no data grants — say so plainly instead
   of substituting another source.
-- Query only tables `agnes catalog` lists. A table named in these
-  instructions, your notes or a semantic model may still be outside what
-  you can read; a 403 on a table is final for this run. Do not retry it or
-  guess another name for it — say in your answer which table you could not
-  read, as the refusal words it, and continue with what you can.
 - Full querying protocol (remote tables, snapshots, scan-cost limits):
   `agnes skills show agnes-data-querying`.
 """
@@ -1178,9 +1173,7 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning(
-            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
-        )
+        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
         return False, None
 
 

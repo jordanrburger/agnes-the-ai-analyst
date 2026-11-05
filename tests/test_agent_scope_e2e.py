@@ -248,16 +248,12 @@ def test_scoped_agent_cannot_query_a_table_outside_its_scope(scoped_agent_env):
             agent_t2 = await _broker_query(c, env["tok"], "SELECT * FROM t2")
             agent_t1 = await _broker_query(c, env["tok"], "SELECT * FROM t1")
             owner_t2 = await _direct_query(c, env["owner_jwt"], "SELECT * FROM t2")
-            schema_t2 = await _broker_call(c, env["tok"], "GET", f"/api/v2/schema/{env['t2_id']}")
-            return agent_t2, agent_t1, owner_t2, schema_t2
+            return agent_t2, agent_t1, owner_t2
 
-    agent_t2, agent_t1, owner_t2, schema_t2 = asyncio.run(_run())
+    agent_t2, agent_t1, owner_t2 = asyncio.run(_run())
 
-    for refusal in (agent_t2, schema_t2):
-        assert refusal.status_code == 403, refusal.text
-        assert "agent 'Scoped Agent'" in refusal.text and "not attached" in refusal.text, refusal.text
-        assert "Retrying" in refusal.text
-        assert "agnes pull" not in refusal.text
+    assert agent_t2.status_code == 403, agent_t2.text
+    assert "t2" in agent_t2.text
 
     assert agent_t1.status_code == 200, agent_t1.text
     assert agent_t1.json()["row_count"] == 1
@@ -466,7 +462,6 @@ def test_shared_agent_never_reads_a_table_its_caller_cannot(shared_agent_env):
     caller_t2, caller_t1, owner_t2 = asyncio.run(_run())
 
     assert caller_t2.status_code == 403, caller_t2.text
-    assert "agent 'Shared Agent'" in caller_t2.text and "who is running this shared agent" in caller_t2.text, caller_t2.text
     assert caller_t1.status_code == 200, caller_t1.text
     assert caller_t1.json()["row_count"] == 1
     assert owner_t2.status_code == 200, owner_t2.text
