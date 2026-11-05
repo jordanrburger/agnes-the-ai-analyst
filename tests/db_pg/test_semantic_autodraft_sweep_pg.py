@@ -52,7 +52,7 @@ def _backdate_stamp(table_id: str, seconds: float) -> None:
 @pytest.fixture(autouse=True)
 def drafter_reads_every_table(monkeypatch):
     """Baseline: the semantic-drafter identity can read every registered table."""
-    import src.rbac as rbac
+    from src import rbac
 
     unreadable: set[str] = set()
     monkeypatch.setattr(rbac, "can_access_table", lambda user, table_id, conn=None: table_id not in unreadable)

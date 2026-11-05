@@ -758,9 +758,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt
-    from src.rbac import can_access_table
     from src.semantic_coverage import tables_without_semantic_coverage
 
     drafter = ensure_semantic_drafter_user()
