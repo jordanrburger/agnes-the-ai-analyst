@@ -1,10 +1,3 @@
-"""issue_comments.author_team
-
-Revision ID: 0470_issue_comment_author_team
-Revises: 0469_llm_calls_route_hop
-Create Date: 2026-11-05
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

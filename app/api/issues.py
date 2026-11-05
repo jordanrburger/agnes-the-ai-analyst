@@ -2317,8 +2317,10 @@ def remove_participant(
         resource=row["id"],
         params={"participant_id": target, "left": target == caller},
     )
+    from app.services.issue_reply_notify import LEFT_REPORT, clear_awaiting
     from app.services.support_sender import send_pending_participants
 
+    background.add_task(clear_awaiting, row["id"], LEFT_REPORT, user_id=target)
     background.add_task(send_pending_participants, issue_id=row["id"])
 
 

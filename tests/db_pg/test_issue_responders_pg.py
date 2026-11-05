@@ -1422,3 +1422,17 @@ def test_a_staff_reply_and_a_resolve_inside_agnes_tell_the_reporter_and_particip
     assert _bodies("analyst1", "issue_support_reply") == sorted(news)
     assert _bodies("dup0", "issue_participant") == sorted([*news, f"You were added to this report · #{n}"])
     assert _bodies("member1", "issue_participant") == [f"New reply · #{n}", f"You were added to this report · #{n}"]
+
+
+def test_a_participant_who_leaves_a_waiting_report_loses_its_waiting_item(env):
+    env["flags"]["issue_awaiting_reporter"] = True
+    env["flags"]["issue_participants"] = True
+    people = _people(1)
+    row = _triaged(env)
+    _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
+    assert _await(env, row["id"], env["member"], version=_version(env, row["id"], env["member"])).status_code == 200
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 1)
+
+    left = env["client"].delete(f"/api/issues/{row['id']}/participants/me", headers=auth(people["dup0"]))
+    assert left.status_code == 204, left.text
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 0)

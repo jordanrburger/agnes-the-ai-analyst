@@ -29,6 +29,7 @@ ADDED_EVENT = "You were added to this report"
 STAFF_REPLY_EVENT = "New reply"
 REPLIED = "Replied"
 NO_LONGER_WAITING = "No longer waiting"
+LEFT_REPORT = "No longer on this report"
 
 
 def _payload(report: dict, event: str, event_key: str, *, awaiting: bool = False) -> dict:
@@ -121,10 +122,10 @@ def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
     _notify(report, lambda: _transition_payload(report, "awaiting_customer", report["updated_at"]), skip=actor_id)
 
 
-def clear_awaiting(issue_id: str, resolution: str) -> None:
+def clear_awaiting(issue_id: str, resolution: str, *, user_id: str | None = None) -> None:
     from app.notifications import resolve_target_notifications
 
-    resolve_target_notifications(AWAITING_KIND, "issue_report", issue_id, resolution)
+    resolve_target_notifications(AWAITING_KIND, "issue_report", issue_id, resolution, user_id=user_id)
 
 
 def notify_staff_reply(report: dict, comment: Mapping[str, Any]) -> None:
