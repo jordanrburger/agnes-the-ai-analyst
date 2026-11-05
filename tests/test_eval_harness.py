@@ -995,12 +995,15 @@ def test_check_killed_mid_arm_resumes_without_asking_a_finished_answer_again(tmp
     with pytest.raises(CheckRefused, match="candidate"):
         _check(tmp_path, stack, prompt_elsewhere, out=out)
 
+    stack.agents["a-eval"]["updated_at"] = "changed since the run began"
     result = _check(tmp_path, stack, prompt, out=out)
 
     assert result.status == "verified"
     assert stack.asks == {"eval-agent": 14, "eval-candidate": 14}
+    assert any("changed between the stop and this resume" in note for note in result.notes)
     answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
     assert len(answers) == 28 and all(a["graded"] for a in answers)
+    assert all(a["elapsed_s"] is not None for a in answers)
 
 
 class FlushLagStack:
@@ -1095,6 +1098,7 @@ def test_answer_limit_is_a_lock_setting_and_spans_the_wait_and_the_poll():
 
     limited = checks.ask(driver, {case.asker: "t"}, case, **common)
     assert limited.error_kind == checks.ERROR_TIME_LIMIT
+    assert limited.elapsed_s is not None
     assert "0s answer limit" in limited.error
     status["value"] = "failed"
     assert checks.ask(driver, {case.asker: "t"}, case, **common).error_kind == checks.ERROR_ASK_FAILED

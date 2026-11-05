@@ -166,11 +166,12 @@ class FixedBudget(Budget):
     def reserve(self, kind: str) -> float:
         with self._lock:
             estimate = self.estimates[kind]
+            settled = super().spent()
             in_flight = max(self.reserved_usd, self._unattributed())
-            if super().spent() + in_flight + estimate > self.max_usd:
+            if settled + in_flight + estimate > self.max_usd:
                 raise BudgetExceeded(
-                    f"stopping before a {kind} call: ${self.spent():.2f} spent, ${in_flight:.2f} in flight, "
-                    f"next about ${estimate:.2f} would pass the ${self.max_usd:.2f} cap (--max-usd)"
+                    f"stopping before a {kind} call: ${settled:.2f} settled, ${in_flight:.2f} more on the stack or in "
+                    f"flight, next about ${estimate:.2f} would pass the ${self.max_usd:.2f} cap (--max-usd)"
                 )
             self.reserved_usd += estimate
             return estimate
@@ -275,6 +276,7 @@ class Answer:
     graded: Graded | None = None
     cached: bool = False
     error_kind: str | None = None
+    elapsed_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -545,6 +547,7 @@ class BaselineCache:
                 model=row.get("model"),
                 cost_usd=float(row.get("cost_usd") or 0.0),
                 created_at=str(row.get("created_at") or ""),
+                elapsed_s=row.get("elapsed_s"),
                 graded=Graded(**graded) if isinstance(graded, dict) else None,
                 cached=True,
             )
@@ -568,6 +571,7 @@ class BaselineCache:
             "model": answer.model,
             "cost_usd": answer.cost_usd,
             "created_at": answer.created_at,
+            "elapsed_s": answer.elapsed_s,
             "grades": grades,
         }
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -650,12 +654,21 @@ def access_state(driver: Driver) -> dict[str, Any]:
     return {"groups": groups, "members": members, "grants": grants, "tables": tables}
 
 
+def _active_memory_items(driver: Driver) -> list[dict[str, Any]]:
+    try:
+        return driver.call("GET", "/api/memory/items", params={"status": "active", "limit": ITEMS_PAGE})["items"]
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == httpx.codes.CONFLICT:
+            return []
+        raise
+
+
 def stack_state(driver: Driver, slug: str, answer_model: str) -> dict[str, Any] | None:
     try:
         agent = agent_by_slug(driver, slug)
         if agent is None:
             return None
-        items = driver.call("GET", "/api/memory/items", params={"status": "active", "limit": ITEMS_PAGE})["items"]
+        items = _active_memory_items(driver)
         if len(items) >= ITEMS_PAGE:
             return None
         stack = {
@@ -888,22 +901,30 @@ def ask(
     timeout_s: float = ASK_TIMEOUT_S,
 ) -> Answer:
     started = _now()
+    began = time.monotonic()
+
+    def elapsed() -> float:
+        return round(time.monotonic() - began, 3)
+
     surface = ChatSurface(driver.admin.base_url, agent_id, transport=transport)
     token = tokens[case.asker]
+    empty = Answer(case.id, arm, run_index, "", created_at=started)
     try:
         result = surface.ask(case.question, token=token, timeout_s=timeout_s)
     except (AskTimeLimit, httpx.TimeoutException) as exc:
         stopped = f"stopped at the {timeout_s:.0f}s answer limit: {exc}"
-        return Answer(case.id, arm, run_index, "", created_at=started, error=stopped, error_kind=ERROR_TIME_LIMIT)
+        return replace(empty, error=stopped, error_kind=ERROR_TIME_LIMIT, elapsed_s=elapsed())
     except (ArmExecutionError, httpx.HTTPError) as exc:
-        return Answer(case.id, arm, run_index, "", created_at=started, error=str(exc), error_kind=ERROR_ASK_FAILED)
+        return replace(empty, error=str(exc), error_kind=ERROR_ASK_FAILED, elapsed_s=elapsed())
+    answered_in = elapsed()
     session_id = surface.session_id(result)
     try:
         results = surface.fetch_tool_results(result, token=token, timeout_s=timeout_s)
         calls = surface.fetch_tool_calls(result, token=token, timeout_s=timeout_s)
     except (ArmExecutionError, httpx.HTTPError) as exc:
-        failed = Answer(case.id, arm, run_index, "", session_id=session_id, created_at=started, error=str(exc))
-        return replace(failed, error_kind=ERROR_ASK_FAILED)
+        return replace(
+            empty, session_id=session_id, error=str(exc), error_kind=ERROR_ASK_FAILED, elapsed_s=answered_in
+        )
     error = None if results is not None else "tool results unobservable: the response carried no session_id"
     return Answer(
         case_id=case.id,
@@ -915,6 +936,7 @@ def ask(
         session_id=session_id,
         created_at=started,
         error=error,
+        elapsed_s=answered_in,
     )
 
 
@@ -1098,8 +1120,8 @@ class ArmRun:
                         done[(answer.case_id, answer.run_index)] = self.grade(answer)
                 if self.meter is not None:
                     self.meter.read()
-                self.log(f"[check] {arm} {case.id} run#{run_index} as {case.asker} via {slug}")
                 estimate = self.budget.reserve("relay")
+                self.log(f"[check] {arm} {case.id} run#{run_index} as {case.asker} via {slug}")
                 answer = ask(
                     self.driver,
                     self.tokens,
@@ -1113,6 +1135,9 @@ class ArmRun:
                 if self.checkpoint is not None:
                     self.checkpoint.record(answer, settled=False)
                 hold(answer, estimate)
+        except (KeyboardInterrupt, SystemExit):
+            ledger.pending.clear()
+            raise
         finally:
             settled(ledger.settle())
         if self.meter is not None:
@@ -1184,6 +1209,7 @@ def replay_baseline(
             out.append(prior)
             continue
         started = _now()
+        began = time.monotonic()
         if source.error:
             out.append(
                 Answer(
@@ -1209,6 +1235,7 @@ def replay_baseline(
             cost_usd=cost,
             created_at=started,
             error=error,
+            elapsed_s=round(time.monotonic() - began, 3),
         )
         if checkpoint is not None:
             checkpoint.record(replayed)

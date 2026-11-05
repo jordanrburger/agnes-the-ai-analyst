@@ -219,9 +219,14 @@ A paid run names its judge credential and a cap:
   - An answer that failed to ask is asked again. One stopped by the time limit isn't.
   - An answer running when the run is killed is asked again, and the first turn keeps running, so that one can be paid for
     twice. The stack's total counts both.
+  - A SIGTERM stops the run at once and reverts a temporary candidate agent. The resume then waits about 35 s to settle the
+    answers the kill left unsettled.
   - `result.json`, `summary.md` and `answers.jsonl` are still written only when the run finishes. A proposal check also
     caches a finished baseline arm.
 - **The answer time limit is `answer_time_limit_s` in the lock,** 300 s when the lock doesn't set it. It covers the whole
   answer, including the wait on the first request, which the server caps at 600 s. An answer it stops has `error_kind:
   time_limit` in `answers.jsonl`, and other failures to ask have `ask_failed`. The server has no way to cancel the turn, so
-  it keeps running and its spend reaches the total above.
+  it keeps running and its spend reaches the total above. Each answer also records how long it took in `elapsed_s`.
+- **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
+  stub run therefore proves the path and says nothing about the cap. On a scripted run a total of $0 is accepted. On a paid
+  run, three reads in which new calls appear with the total still at $0 stop the run, because its spend can't be trusted.
