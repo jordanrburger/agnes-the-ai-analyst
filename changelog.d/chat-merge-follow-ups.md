@@ -5,5 +5,4 @@
   text disappears from the chat, and the agent answers the earlier and the new message together
   in one reply, with the stopped answer's tokens counted in it. Messages waiting behind an answer
   are answered together too. Scheduled, topic and API turns never merge, and the stopped turn is
-  recorded as stopped, not failed. Native runner only; off by default
-  ([#5724](https://github.com/keboola/agnes-the-ai-analyst/pull/5724)).
+  recorded as stopped, not failed. Native runner only; off by default.

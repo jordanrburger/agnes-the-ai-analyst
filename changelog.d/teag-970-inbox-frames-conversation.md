@@ -4,4 +4,4 @@
   conversation; the Inbox refused to frame the chat page, so the panel showed
   only the notice text. It now shows the conversation, where you can read
   what happened and reply. See
-  [Notifications](app/user_docs/notifications.md).
+  [Notifications](/documentation/notifications).

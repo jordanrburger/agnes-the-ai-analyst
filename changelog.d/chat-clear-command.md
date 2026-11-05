@@ -9,4 +9,4 @@
   deleted. It works in a main conversation with an agent, in `agnes chat` and in
   `POST /api/v1/sessions/{id}/messages` (a `CONTEXT_CLEARED` event, then
   `RUN_FINISHED`), the composer's slash menu offers it, and it is refused while
-  an answer is being written. See [Clearing the context](app/user_docs/clear-context.md).
+  an answer is being written. See [Clearing the context](/documentation/clear-context).
