@@ -788,3 +788,163 @@ def test_a_pending_page_that_attaches_brings_its_saved_asset_refs(world):
     )
     assert attached is not None
     assert [r["holder_kind"] for r in refs_of(world, aid, sha)] == ["working_copy"]
+
+
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41" + bytes(range(200))
+MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + bytes(range(200))
+
+
+def test_a_link_to_a_video_or_audio_asset_is_a_player_and_other_links_stay_links(world, client):
+    artifact = world["make"]()
+    aid, share = artifact["id"], artifact["share_id"]
+    video, audio, image = (put(world, aid, MP4, "clip.mp4"), put(world, aid, MP3, "song.mp3"), put(world, aid, PNG))
+    markdown = (
+        f"# Media\n\n[Demo clip](agnes-asset:{video})\n\n"
+        f"Listen to [the song](agnes-asset:{audio}) now.\n\n[a picture](agnes-asset:{image})\n"
+    )
+    version = publish(world, aid, markdown, 1)
+    page = client.get(f"/p/{share}").text
+    assert re.search(r'<video[^>]* controls preload="metadata" src="/p/[^"]+/assets/' + video, page)
+    assert re.search(r'<audio[^>]* controls preload="metadata" src="/p/[^"]+/assets/' + audio, page)
+    assert page.count(">Demo clip</span>") == 1 and page.count(">the song</span>") == 1
+    assert "Listen to " in page and " now." in page
+    assert re.search(r'<a href="/p/[^"]+/assets/' + image + r'[^"]*">a picture</a>', page)
+    for sha in (video, audio, image):
+        assert refs_of(world, aid, sha) == [
+            {"holder_kind": "revision", "holder_id": home_page_id(aid), "revision": version["number"]}
+        ]
+    source = client.get(f"/p/{share}/source").text
+    assert f"[Demo clip](agnes-asset:{video})" in source
+    assert f"agnes-asset:{video}" in client.get(f"/p/{share}/raw").text
+
+
+def test_a_subpage_link_to_a_video_is_a_player_too(world, client):
+    artifact = world["make"]()
+    aid = artifact["id"]
+    video = put(world, aid, MP4, "clip.mp4")
+    page = world["pages"].create(
+        actor=OWNER_ACTOR, artifact_id=aid, title="Appendix", markdown=f"# Appendix\n\n[Clip](agnes-asset:{video})\n"
+    )
+    html = client.get(f"/p/{artifact['share_id']}/pages/{page['id']}").text
+    assert "<video" in html and html.count(">Clip</span>") == 1
+
+
+def test_a_hash_of_another_artifact_or_an_unfinished_upload_never_becomes_a_player(world):
+    from src.artifacts import asset_refs
+    from src.artifacts.builder import build_from_markdown
+
+    first, second = world["make"](), world["make"]()
+    foreign = put(world, second["id"], MP4, "clip.mp4")
+    pending = "6" * 64
+    world["assets"].reserve(
+        first["id"],
+        pending,
+        size=3,
+        media_type="video/mp4",
+        media_class="video",
+        filename=None,
+        actor=OWNER,
+        holder="upload:x",
+        max_bytes=10**9,
+        max_count=100,
+        pending_ttl_s=1800,
+        lease_ttl_s=60,
+    )
+    assert world["assets"].ready_media_classes(first["id"], [foreign, pending]) == {}
+    assert world["assets"].ready_media_classes(second["id"], [foreign, pending]) == {foreign: "video"}
+    lookup = asset_refs.media_lookup(first["id"])
+    html = build_from_markdown(f"[a](agnes-asset:{foreign}) [b](agnes-asset:{pending})", media=lookup).html
+    assert "<video" not in html and html.count("<a href=") == 2
+
+
+def test_one_batch_resolves_every_link_of_a_page(world, monkeypatch):
+    from src.artifacts import asset_refs
+    from src.artifacts.builder import build_from_markdown
+
+    artifact = world["make"]()
+    hashes = [put(world, artifact["id"], MP4 + bytes([i]), f"c{i}.mp4") for i in range(5)]
+    calls: list[list[str]] = []
+    real = world["assets"].ready_media_classes
+    monkeypatch.setattr(
+        world["assets"], "ready_media_classes", lambda aid, found: calls.append(list(found)) or real(aid, found)
+    )
+    markdown = "\n\n".join(f"[c{i}](agnes-asset:{sha})" for i, sha in enumerate(hashes + hashes))
+    html = build_from_markdown(markdown, media=asset_refs.media_lookup(artifact["id"])).html
+    assert len(calls) == 1 and sorted(calls[0]) == sorted(hashes)
+    assert html.count("<video") == 10
+
+
+def test_a_store_outage_in_the_pending_page_check_is_not_reported_as_an_invalid_page(monkeypatch):
+    from src.artifacts import working_copies as wc
+    from src.artifacts.errors import StoreUnavailable
+    from src.artifacts.pages import ArtifactPagesService
+
+    def outage(*_args, **_kwargs):
+        raise StoreUnavailable("the store is unavailable")
+
+    monkeypatch.setattr(wc, "pages_switch_on", lambda: True)
+    monkeypatch.setattr(ArtifactPagesService, "validate_page", outage)
+    service = wc.WorkingCopies(None, lambda: None, None, {}, object())
+    monkeypatch.setattr(service, "_check_size", lambda _markdown: None)
+    with pytest.raises(StoreUnavailable):
+        service._preflight([{"id": "wc", "title": "Page", "markdown": "# Page"}], "artifact")
+
+
+def test_a_failed_media_lookup_stops_the_publish_instead_of_publishing_plain_links(world, monkeypatch):
+    from src.artifacts.errors import StoreUnavailable
+
+    artifact = world["make"]()
+    aid = artifact["id"]
+    video = put(world, aid, MP4, "clip.mp4")
+    before = len(world["repo"].list_versions(aid))
+
+    def broken(*_):
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(world["assets"], "ready_media_classes", broken)
+    with pytest.raises(StoreUnavailable) as refused:
+        publish(world, aid, f"[Clip](agnes-asset:{video})\n", 1)
+    assert refused.value.status == 503
+    assert len(world["repo"].list_versions(aid)) == before
+
+
+def test_with_the_switch_off_a_video_link_stays_a_link(world):
+    from src.artifacts import asset_refs
+    from src.artifacts.builder import build_from_markdown
+
+    artifact = world["make"]()
+    video = put(world, artifact["id"], MP4, "clip.mp4")
+    world["state"]["knowledge"] = False
+    lookup = asset_refs.media_lookup(artifact["id"])
+    assert lookup is None
+    html = build_from_markdown(f"[Clip](agnes-asset:{video})", media=lookup).html
+    assert "<video" not in html and f'<a href="agnes-asset:{video}">Clip</a>' in html
+
+
+def test_opening_a_video_or_audio_asset_directly_downloads_it_but_playing_it_streams(world, client):
+    artifact, video = published(world, MP4, name="clip.mp4")
+    path = f"/p/{artifact['share_id']}/assets/{video}"
+    owner = {"x-test-user": OWNER}
+    token_url = signed(world, client, artifact, video)
+
+    by_token = client.get(token_url, headers={"sec-fetch-dest": "document"})
+    assert by_token.status_code == 200 and by_token.content == MP4
+    assert by_token.headers["content-disposition"].startswith('attachment; filename="clip.mp4"')
+    by_session = client.get(path, headers={**owner, "sec-fetch-dest": "document"})
+    assert by_session.status_code == 200 and by_session.headers["content-disposition"].startswith("attachment")
+    assert "content-disposition" in client.head(token_url, headers={"sec-fetch-dest": "document"}).headers
+
+    for dest in ("video", "audio", "empty"):
+        played = client.get(token_url, headers={"sec-fetch-dest": dest, "range": "bytes=0-9"})
+        assert played.status_code == 206 and played.content == MP4[:10], dest
+        assert "content-disposition" not in played.headers, dest
+    for headers in ({}, {"x-test-user": OWNER}):
+        plain = client.get(path if headers else token_url, headers=headers)
+        assert plain.status_code == 200 and "content-disposition" not in plain.headers
+
+
+def test_opening_an_image_directly_still_shows_it(world, client):
+    artifact, sha = published(world)
+    shown = client.get(signed(world, client, artifact, sha), headers={"sec-fetch-dest": "document"})
+    assert shown.status_code == 200 and "content-disposition" not in shown.headers
+    assert shown.headers["content-type"] == "image/png"

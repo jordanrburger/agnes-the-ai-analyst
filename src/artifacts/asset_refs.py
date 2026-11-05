@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
 
-from src.artifacts.errors import UnknownAsset
+from src.artifacts.errors import StoreUnavailable, UnknownAsset
 
 PREFIX = "agnes-asset:"
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -234,6 +234,28 @@ def assets_repo() -> Any:
         return artifact_assets_repo()
     except RequiresPostgresBackend:
         return None
+
+
+MediaLookup = Callable[[Sequence[str]], Mapping[str, str]]
+
+
+def media_lookup(artifact_id: str | None) -> MediaLookup | None:
+    if not artifact_id or not switch_on():
+        return None
+    repo = assets_repo()
+    if repo is None:
+        return None
+
+    def lookup(hashes: Sequence[str]) -> Mapping[str, str]:
+        try:
+            return repo.ready_media_classes(str(artifact_id), list(hashes))
+        except Exception as exc:
+            raise StoreUnavailable(
+                "the media files of this artifact could not be checked, so nothing was published",
+                hint="try again shortly",
+            ) from exc
+
+    return lookup
 
 
 @dataclass(frozen=True)

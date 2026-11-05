@@ -173,6 +173,7 @@ class ArtifactPagesService:
 
     def _checked(
         self,
+        artifact_id: str,
         title: str,
         note: str | None,
         content: dict,
@@ -191,10 +192,11 @@ class ArtifactPagesService:
             content=content,
             design_systems=self.artifacts._design_repo(content, RefChange.of(None)),
             design_store=self.artifacts.store,
+            media=asset_refs.media_lookup(artifact_id),
         )
 
-    def _validated(self, title: str, note: str | None, content: dict) -> Any:
-        return self._checked(title, note, content)["built"]
+    def _validated(self, artifact_id: str, title: str, note: str | None, content: dict) -> Any:
+        return self._checked(artifact_id, title, note, content)["built"]
 
     def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
         parent = self._parent(actor, artifact_id)
@@ -333,7 +335,7 @@ class ArtifactPagesService:
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         checked = self._checked(
-            title, None, self._content(markdown, html, markdown_source), summary, keywords, properties
+            artifact_id, title, None, self._content(markdown, html, markdown_source), summary, keywords, properties
         )
         built = checked["built"]
         page_id = "ap_" + uuid4().hex
@@ -402,7 +404,13 @@ class ArtifactPagesService:
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         checked = self._checked(
-            selected_title, note, self._content(markdown, html, markdown_source), summary, keywords, properties
+            artifact_id,
+            selected_title,
+            note,
+            self._content(markdown, html, markdown_source),
+            summary,
+            keywords,
+            properties,
         )
         built = checked["built"]
         return self.artifacts._write_version(
@@ -426,12 +434,12 @@ class ArtifactPagesService:
             in_version_txn=in_version_txn,
         )
 
-    def validate_page(self, title: str, markdown: str) -> Any:
+    def validate_page(self, artifact_id: str, title: str, markdown: str) -> Any:
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         if not markdown.strip():
             raise InvalidContent("A page must not be empty")
-        built = self._validated(title, None, self._content(markdown, None, None))
+        built = self._validated(artifact_id, title, None, self._content(markdown, None, None))
         document, source_bytes, _ = built
         self.artifacts.check_built_sizes(document, source_bytes)
         return built
@@ -449,7 +457,7 @@ class ArtifactPagesService:
         editor_gate: bool = False,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
-        built = self.validate_page(title, markdown)
+        built = self.validate_page(artifact_id, title, markdown)
         try:
             return self.write_version(
                 artifact_id=artifact_id,

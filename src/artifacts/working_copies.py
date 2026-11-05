@@ -27,6 +27,7 @@ from src.artifacts.errors import (
     NotMarkdownSource,
     PublishInProgress,
     StaleRevision,
+    StoreUnavailable,
     TooLarge,
     WorkingCopyLimit,
     WorkingCopyNotFound,
@@ -1032,9 +1033,13 @@ class WorkingCopies:
             try:
                 self._check_size(child["markdown"])
                 built = pages.validate_page(
-                    subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE), child["markdown"]
+                    str(artifact_id or ""),
+                    subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE),
+                    child["markdown"],
                 )
                 asset_refs.prepare(str(artifact_id or ""), built[0].html)
+            except StoreUnavailable:
+                raise
             except ArtifactError as exc:
                 problems.append(
                     {"working_copy_id": child["id"], "title": child["title"], "code": exc.code, "message": exc.message}

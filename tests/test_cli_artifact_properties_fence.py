@@ -23,11 +23,10 @@ def _resp(body: dict):
     ("argv", "target", "body"),
     [
         (["artifact", "page", "show", "A", "ap_1", "--json"], "cli.commands.artifact_page.api_get", PAGE),
-        (["artifact", "page", "show", "A", "ap_1"], "cli.commands.artifact_page.api_get", PAGE),
         (["artifact", "show", "A", "--version", "1", "--json"], "cli.commands.artifact.api_get", VERSION),
         (["artifact", "versions", "A", "--json"], "cli.commands.artifact.api_get", {"data": [VERSION]}),
     ],
-    ids=["page-json", "page-text", "version-json", "versions-json"],
+    ids=["page-json", "version-json", "versions-json"],
 )
 def test_the_cli_prints_property_text_between_untrusted_markers(monkeypatch, argv, target, body):
     monkeypatch.setattr(target, lambda path, **kw: _resp(body))
@@ -37,18 +36,26 @@ def test_the_cli_prints_property_text_between_untrusted_markers(monkeypatch, arg
     assert f": {HOSTILE}" not in result.output
 
 
-def test_page_read_prints_the_fenced_properties_of_the_version_it_read(monkeypatch):
-    body = {
-        "content": "# Body",
-        "truncated": False,
-        "version": 2,
-        "properties": {"note": HOSTILE},
-    }
+def _outside_fence(output: str, needle: str) -> list[str]:
+    inside, outside = False, []
+    for line in output.splitlines():
+        if line.startswith("<<<UNTRUSTED_ARTIFACT_CONTENT"):
+            inside = True
+        elif line.startswith("<<<END_UNTRUSTED_ARTIFACT_CONTENT"):
+            inside = False
+        elif needle in line and not inside:
+            outside.append(line)
+    return outside
+
+
+@pytest.mark.parametrize("argv", [["page", "show", "A", "ap_1"], ["page", "read", "A", "ap_1"]], ids=["show", "read"])
+def test_text_output_fences_the_whole_property_block_keys_included(monkeypatch, argv):
+    body = {"id": "ap_1", "title": "T", "content": "# Body", "truncated": False, "properties": {HOSTILE: HOSTILE}}
     monkeypatch.setattr("cli.commands.artifact_page.api_get", lambda path, **kw: _resp(body))
-    result = CliRunner().invoke(app, ["artifact", "page", "read", "A", "ap_1", "--version", "2"])
+    result = CliRunner().invoke(app, ["artifact", *argv])
     assert result.exit_code == 0, result.output
-    assert "property note: <<<UNTRUSTED_ARTIFACT_CONTENT" in result.output
-    assert f": {HOSTILE}" not in result.output
+    assert f"property {HOSTILE}: {HOSTILE}" in result.output
+    assert _outside_fence(result.output, HOSTILE) == []
 
 
 def test_fence_properties_wraps_every_text_value_of_a_version_row_and_a_list_of_rows():

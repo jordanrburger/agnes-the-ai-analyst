@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from src.artifacts.asset_refs import MediaLookup
 from src.artifacts.builder import BuiltDocument, design_header_of, render_markdown
 from src.artifacts.errors import DesignSystemInvalid, DesignSystemUnavailable, NotFound
 from src.artifacts.page_settings import DESIGN_REF_RE, page_family_key
@@ -179,6 +180,7 @@ def render_page(
     store: Any,
     web_editor: bool = True,
     fallback_design_ref: str | None = None,
+    media: MediaLookup | None,
 ) -> BuiltDocument:
     design = None
     if web_editor:
@@ -192,4 +194,4 @@ def render_page(
                     hint="try again shortly",
                 )
             design = load_page_design(header.ref, design_systems, store)
-    return render_markdown(markdown, title, web_editor=web_editor, design=design)
+    return render_markdown(markdown, title, web_editor=web_editor, design=design, media=media)

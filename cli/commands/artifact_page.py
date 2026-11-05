@@ -39,15 +39,12 @@ def _metadata(summary: str | None, keywords: str | None) -> dict:
 def _print_properties(properties: dict | None) -> None:
     from src.artifacts.agent_access import fence_untrusted
 
-    for key, value in sorted((properties or {}).items()):
-        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
-        typer.echo(f"property {key}: {fence_untrusted(text)}")
-
-
-def _print_fenced_properties(properties: dict | None) -> None:
-    for key, value in sorted((properties or {}).items()):
-        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
-        typer.echo(f"property {key}: {text}")
+    lines = [
+        f"property {key}: {json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value}"
+        for key, value in sorted((properties or {}).items())
+    ]
+    if lines:
+        typer.echo(fence_untrusted("\n".join(lines)))
 
 
 def _output(response, artifact_id: str, as_json: bool, *, published: bool = False) -> None:
@@ -122,6 +119,7 @@ def read(
     _check(response, artifact_id)
     from src.artifacts.agent_access import fence_properties
 
+    raw_properties = response.json().get("properties")
     body = fence_properties(response.json())
     body.update(source="server", untrusted=True)
     body["content"] = fence_untrusted(body["content"])
@@ -129,7 +127,7 @@ def read(
         typer.echo(json.dumps(body, indent=2, default=str))
     else:
         typer.echo(body["content"])
-        _print_fenced_properties(body.get("properties"))
+        _print_properties(raw_properties)
         if body.get("truncated"):
             typer.echo(f"Continue with --offset {body['next_offset']}")
         typer.echo("source: server")

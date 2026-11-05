@@ -3090,7 +3090,12 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
             title = page_title(row["markdown"], title, artifact["title"]) or ""
     svc = _service()
     built = render_page(
-        row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
+        row["markdown"],
+        title or None,
+        design_systems=svc.design_systems,
+        store=svc.store,
+        web_editor=True,
+        media=None,
     )
     svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
     built_html = page_links.rewrite_text(built.html, page_links.resolver_for(artifact, svc))

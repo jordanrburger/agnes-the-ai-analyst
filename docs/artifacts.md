@@ -5760,12 +5760,24 @@ answers `416 Content-Range: bytes */size`. `HEAD` ignores `Range` and `If-Range`
 missing backend object answers `HEAD` and `416` with the same `404` as `GET`; range digits are bounded and ASCII. The body streams through `ObjectStore.iter_range` under the per-process
 stream limit, which is taken before the object opens (a full limit answers `503` with `Retry-After` at once, no queue)
 and given back when the client goes away. Headers on `200`,
-`206`, `HEAD` and `416`: the stored type for the allowlisted image, video and audio types and
+`206`, `HEAD` and `416`: the stored type for the allowlisted image, video and audio types (a top-level navigation,
+`Sec-Fetch-Dest: document`, to a video or audio asset gets `Content-Disposition: attachment` too, for a token and a
+session alike, because the sandboxed asset CSP cannot show a native media document; subrequests stay inline with
+ranges) and
 `application/octet-stream` with `Content-Disposition: attachment` (filename escaped) for every other file, `nosniff`,
 `no-referrer`, `private, no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. There is no presigned
 redirect. The access log drops the query of this route. With the switch on the document CSP adds only that document's own
 `{origin}/p/{share}/assets/` path to `img-src` and `media-src`, never the whole reader origin. SVG `<image href>`,
 `xlink:href`, `srcset` and CSS URLs are not asset positions and stay unsupported.
+
+**Players.** When Markdown becomes stored HTML, a link whose destination is `agnes-asset:<hash>` and whose hash is a
+READY asset of THIS artifact of class video or audio renders as `<video|audio controls preload="metadata" src="agnes-asset:<hash>">`
+followed by the link text as a caption, once. The lookup (`asset_refs.media_lookup`) is a required, explicit argument
+of `render_markdown`, `render_page`, `ArtifactsService._build`, `validate_version_input` and the Page checks, resolved in
+one batch per render; context-free renders pass `None`, and so do home creation (no artifact id yet) and the working-copy
+preview, which keeps a link. A failing lookup refuses the publish with `storage_unavailable` instead of storing plain
+links. The Markdown source keeps the link; the stored `video.src` / `audio.src` keeps the reference and delivery rewrites
+it. Unknown hash, other artifact, not ready or another class stays an ordinary link; with the switch off nothing changes.
 
 **Page links and backlinks.** Every revision of the home page and of each Page stores
 the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw
