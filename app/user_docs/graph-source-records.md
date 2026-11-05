@@ -110,12 +110,16 @@ admin mode on, an admin who cannot open the artifact gets "not found".
 
 ## What skills and memory change for admins
 
-Once any skill or memory record exists, every graph read an admin makes checks access claim by
-claim, because an admin has no automatic access to those sources. This applies to all graph reads, not only
+Once any skill or memory record exists, most graph reads an admin makes check access claim by
+claim, because an admin has no automatic access to those sources. This applies well beyond
 reads of skills and memory:
 
-- Library collection counts, the type map, facets and collection summaries get slower. On a graph
-  of millions of claims they can pass the time limit, so leave this off on a large graph for now.
+- The type map, facets and collection summaries get slower. On a graph of millions of claims they
+  can pass the time limit, so leave this off on a large graph for now.
+- Library collection counts stay fast for an admin whose access reaches all collections at once: an
+  admin on a full credential, or a super admin while super admin mode is on. They don't for an admin on
+  a narrowed credential, an ordinary admin while super admin mode is on, or anyone granted collections
+  one by one. With the graph visibility mode set to all evidence, they slow down too.
 - An admin can correct an entity only if they can read its evidence. The corrections list is filtered
   and leaves out entity names, and ingest reports are redacted.
 - SharePoint connections show their graph counts as unavailable.
