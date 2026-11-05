@@ -472,6 +472,7 @@ def test_relocate_installs_into_the_env_dirs_and_keeps_the_old_launcher_on_failu
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status["last_outcome"] == ("success" if verify_ok else "failure")
 
+
 _VENV = "C:\\Users\\u\\AppData\\Roaming\\uv\\tools\\agnes-the-ai-analyst"
 _BIN = "C:\\Users\\u\\.local\\bin\\agnes.exe"
 
@@ -572,7 +573,7 @@ def test_the_registered_mcp_command_is_recognised_as_a_server(monkeypatch, profi
     monkeypatch.setattr(global_scope, "_profile", lambda: profile)
     monkeypatch.setattr(global_scope, "_agnes_binary", lambda: _BIN)
     argv = global_scope._mcp_add_argv(["claude"])
-    registered = argv[argv.index("--") + 1:]
+    registered = argv[argv.index("--") + 1 :]
 
     assert h._launcher_in(subprocess.list2cmdline(registered)) == _BIN
     assert h._launcher_in(subprocess.list2cmdline([*registered[:-1], "statusline"])) is None
