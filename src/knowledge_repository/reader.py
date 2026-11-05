@@ -11,6 +11,7 @@ PRIVACY = "privacy"
 LEASE_KEEPER = "lease_keeper"
 SHARED = "shared"
 SHARED_DIRECTORY = "shared_directory"
+RELABEL_SWEEP = "relabel_sweep"
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,10 @@ class RepositoryReader:
     @classmethod
     def lease_keeper(cls) -> RepositoryReader:
         return cls(kind=LEASE_KEEPER)
+
+    @classmethod
+    def relabel_sweep(cls) -> RepositoryReader:
+        return cls(kind=RELABEL_SWEEP)
 
     @classmethod
     def shared(cls, reader_user_id: str, owner_user_id: str, session_id: str | None = None) -> RepositoryReader:
@@ -123,6 +128,10 @@ class RepositoryReader:
     def require_metadata(self) -> None:
         if self.kind != METADATA:
             raise ValueError("this repository read serves counts only")
+
+    def require_relabel_sweep(self) -> None:
+        if self.kind != RELABEL_SWEEP:
+            raise ValueError("this index read lists repositories to relabel for the sweep job only")
 
     def require_lease_keeper(self) -> None:
         if self.kind != LEASE_KEEPER:

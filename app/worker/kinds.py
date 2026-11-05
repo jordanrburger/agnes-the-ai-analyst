@@ -1539,6 +1539,12 @@ def _run_knowledge_repository_index(payload: dict) -> dict:
     return run(payload)
 
 
+def _run_knowledge_repository_relabel_sweep(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run_relabel_sweep
+
+    return run_relabel_sweep(payload)
+
+
 def _run_artifacts_index(payload: dict) -> dict:
     """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
     from src.artifacts.links import run_index_job
@@ -3021,6 +3027,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-watch",
             handler=_run_workflow_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-relabel-sweep",
+            handler=_run_knowledge_repository_relabel_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

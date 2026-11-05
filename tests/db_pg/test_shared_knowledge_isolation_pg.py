@@ -454,11 +454,11 @@ def test_a_note_with_a_value_yaml_cannot_build_does_not_break_the_index(shared_w
     assert owner_read.status_code == 200
 
 
-def test_a_repository_labelled_by_an_earlier_classifier_shares_without_a_new_push(shared_world, monkeypatch):
+def test_a_repository_labelled_by_an_earlier_classifier_shares_without_a_new_push(shared_world):
     import sqlalchemy as sa
 
-    from src.knowledge_repository import shared
-    from src.repositories import knowledge_repository_index_repo
+    from src.knowledge_repository.indexer import JOB_KIND, run, run_relabel_sweep
+    from src.repositories import jobs_repo, knowledge_repository_index_repo
 
     with knowledge_repository_index_repo()._engine.begin() as conn:
         conn.execute(
@@ -467,18 +467,19 @@ def test_a_repository_labelled_by_an_earlier_classifier_shares_without_a_new_pus
                 "label = jsonb_set(jsonb_set(label, '{classifier_version}', '2'), '{federation_scope}', '[]')"
             )
         )
-    queued: list[str] = []
-    monkeypatch.setattr(shared, "enqueue", queued.append)
-    monkeypatch.setattr(shared, "_stale_labels_cleared", False)
+        conn.execute(sa.text("DELETE FROM jobs WHERE kind = :kind"), {"kind": JOB_KIND})
     search = {"params": {"q": SHARED_WORD}, "headers": _bearer(shared_world.readers.max)}
 
     assert shared_world.client.get("/api/v1/me/shared-knowledge/search", **search).json()["results"] == []
-    assert queued == ["analyst1"]
+    assert jobs_repo().list_by_idempotency_prefix(f"{JOB_KIND}:analyst1") == []
+    assert run_relabel_sweep({}) == {"status": "ok", "queued": 1}
+    job = jobs_repo().list_by_idempotency_prefix(f"{JOB_KIND}:analyst1")[0]
+    assert job["payload_json"] == {"user_id": "analyst1"}
 
-    assert _index_owner()["status"] == "indexed"
+    assert run(job["payload_json"])["status"] == "indexed"
     results = shared_world.client.get("/api/v1/me/shared-knowledge/search", **search).json()["results"]
     assert PLAN in {hit["path"] for hit in results}
-    assert queued == ["analyst1"] and shared._stale_labels_cleared is True
+    assert run_relabel_sweep({}) == {"status": "ok", "queued": 0}
     assert _index_owner()["status"] == "current"
 
 

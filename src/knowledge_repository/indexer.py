@@ -13,6 +13,7 @@ from src.knowledge_repository.reader import RepositoryReader
 logger = logging.getLogger(__name__)
 
 JOB_KIND = "knowledge-repository-index"
+RELABEL_SWEEP_LIMIT = 100
 MAX_INDEXED_BYTES = 2 * 1024 * 1024
 _MAX_PASSES = 5
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -293,6 +294,22 @@ def run(payload: dict) -> dict:
 
         capture.after_index(user_id, str(result["head_sha"]), base)
     return result
+
+
+def run_relabel_sweep(_payload: dict) -> dict:
+    from src.knowledge_repository import settings
+
+    if not settings.feature_enabled():
+        return {"status": "disabled", "queued": 0}
+    _, index = _repos()
+    owners = index.owners_with_stale_labels(
+        reader=RepositoryReader.relabel_sweep(),
+        classifier_version=privacy.CLASSIFIER_VERSION,
+        limit=RELABEL_SWEEP_LIMIT,
+    )
+    for owner_id in owners:
+        enqueue(owner_id)
+    return {"status": "ok", "queued": len(owners)}
 
 
 def ensure_current(user_id: str, row: dict[str, Any] | None) -> bool:
