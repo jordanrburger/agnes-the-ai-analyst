@@ -707,6 +707,53 @@ class ReadScope:
             f" AND NOT EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND {not_anchor_sql('s.corpus_id')})"
         )
 
+    def readable_natural_keys(self, conn: Any, corrections: list[dict[str, Any]]) -> list[Any]:
+        edges = [c["subject_id"] for c in corrections if c["subject_kind"] == "edge"]
+        ends: dict[str, tuple[str, str]] = {}
+        if edges:
+            rows = conn.execute(sa.text("SELECT id, src, dst FROM edges WHERE id = ANY(:rs_ids)"), {"rs_ids": edges})
+            ends = {row[0]: (row[1], row[2]) for row in rows}
+        wanted: set[tuple[str, str]] = set()
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                wanted.update((c["subject_id"], name) for name in keys.get("aliases") or [] if isinstance(name, str))
+            elif isinstance(keys, list) and len(keys) == 3 and c["subject_id"] in ends:
+                src, dst = ends[c["subject_id"]]
+                wanted.update(pair for pair in ((src, keys[0]), (dst, keys[2])) if isinstance(pair[1], str))
+        readable: set[tuple[str, str]] = set()
+        if wanted:
+            rule = self.alias_visible("na", "FALSE")
+            query = sa.text(
+                "SELECT na.fact_id, na.natural_key FROM node_aliases na"
+                " WHERE na.fact_id = ANY(:rs_fact_ids) AND na.natural_key = ANY(:rs_names)"
+                f" AND {rule.text}"
+            )
+            params = {
+                **rule.params,
+                "rs_fact_ids": sorted({fact for fact, _ in wanted}),
+                "rs_names": sorted({name for _, name in wanted}),
+            }
+            readable = {(row[0], row[1]) for row in conn.execute(query, params)}
+        out: list[Any] = []
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                names = [n for n in keys.get("aliases") or [] if (c["subject_id"], n) in readable]
+                out.append({**keys, "aliases": names})
+            elif isinstance(keys, list) and len(keys) == 3:
+                src, dst = ends.get(c["subject_id"], ("", ""))
+                out.append(
+                    [
+                        keys[0] if (src, keys[0]) in readable else None,
+                        keys[1],
+                        keys[2] if (dst, keys[2]) in readable else None,
+                    ]
+                )
+            else:
+                out.append(None)
+        return out
+
     def single_alias_fallback_filter(self, alias: str) -> str:
         if not self._anchor_reads.exist:
             return ""

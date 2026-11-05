@@ -75,7 +75,12 @@ from src.repositories.graph_pg import (
     IngestUnresolvedDocIds,
 )
 from src.sharepoint_access import turn_marks
-from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
+from src.sharepoint_access.admin_surface import (
+    filter_corrections,
+    redact_ingest_runs,
+    shown_natural_keys,
+    subject_visible,
+)
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -993,7 +998,9 @@ def upsert_correction(
         "subject_id": subject_id,
         "verdict": body.verdict,
         "reason": body.reason,
-        "natural_keys": natural_keys if scope.admin_surface_open else None,
+        "natural_keys": shown_natural_keys(
+            scope, [{"subject_kind": subject_kind, "subject_id": subject_id, "natural_keys": natural_keys}]
+        )[0],
     }
 
 

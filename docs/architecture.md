@@ -894,6 +894,13 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
   (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
   only while every anchor collection that exists answers "all". A credential that is
   narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- Without them, an admin who reads every collection keeps four abilities, each by the subject's own
+  evidence (`src/sharepoint_access/admin_surface.py`). Correcting a subject needs a readable Claim of its
+  own, so a subject behind a refusing kind answers 404, as an unknown id does. The corrections list and
+  the `PUT` response keep only the names `alias_visible` admits (`readable_natural_keys`), and an edge
+  endpoint it refuses becomes `None`; the stored snapshot stays whole, and a correction whose subject no
+  longer exists stays out. Ingest reports stay whole for document collections. SharePoint scope counts
+  follow `document_evidence_open`. Any other admin gets no names and `unavailable` counts.
 - A `revealed` correction shows attributes but never the name of a source the reader
   cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
   document name in a conflict entry when the caller cannot read that document. Document
