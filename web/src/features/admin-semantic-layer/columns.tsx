@@ -93,6 +93,10 @@ export const UNREADABLE_COLUMNS: Column<UnreadableTable>[] = [
   { id: 'reason', header: 'Why the sweep skips it', cell: unreadableReason },
 ]
 
+export function unreadableSearchText(row: UnreadableTable): string[] {
+  return [row.name, row.table_id, row.package?.name ?? '']
+}
+
 export const MUTE_COLUMNS: Column<Mute>[] = [
   { id: 'scope', header: 'Scope', cell: (row) => <code>{row.scope}</code> },
   {

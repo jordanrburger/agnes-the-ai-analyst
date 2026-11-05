@@ -3528,6 +3528,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.semantic_drafter_access": {
+        "label": "Show tables the auto-draft sweep cannot read",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
+        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
+        "control": "toggle",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",

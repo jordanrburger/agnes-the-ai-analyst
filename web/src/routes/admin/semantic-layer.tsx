@@ -33,6 +33,7 @@ import {
   MUTE_COLUMNS,
   muteSearchText,
   UNREADABLE_COLUMNS,
+  unreadableSearchText,
 } from '../../features/admin-semantic-layer/columns'
 import { MuteDialog, ResolveDialog, TagDialog } from '../../features/admin-semantic-layer/dialogs'
 import { healthFindings } from '../../features/admin-semantic-layer/health'
@@ -124,6 +125,7 @@ function AdminSemanticLayerRoute() {
   const [muting, setMuting] = useState(false)
   const [resolving, setResolving] = useState<FeedbackItem | null>(null)
   const [granting, setGranting] = useState<UnreadableTable | null>(null)
+  const [unreadableFilter, setUnreadableFilter] = useState('')
 
   useEffect(() => {
     document.title = `Semantic layer health — ${bootstrap.instance.name}`
@@ -313,6 +315,14 @@ function AdminSemanticLayerRoute() {
               title="Tables the auto-draft sweep cannot read"
               meta="The sweep drafts as the semantic-drafter identity, which only reads tables in Data Packages granted to it."
               query={unreadable}
+              toolbarLabel="Search tables"
+              search={{
+                label: 'Filter tables',
+                placeholder: 'Filter tables…',
+                value: unreadableFilter,
+                onChange: setUnreadableFilter,
+                searchText: unreadableSearchText,
+              }}
               count={{ noun: 'table' }}
               body={{
                 columns: UNREADABLE_COLUMNS,
