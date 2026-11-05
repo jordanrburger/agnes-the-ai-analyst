@@ -24,6 +24,7 @@ class Emitted:
     value: str | None
     doc: str
     context: str = ""
+    evidence: str = ""
 
 
 def _slug(entity_id: Any) -> str:
@@ -43,8 +44,9 @@ def _context(claim: Mapping[str, Any], *parts: Any) -> str:
 def _attr_items(
     claim: Mapping[str, Any], prefix: Any, subject: str, target: str | None, doc: str, context: str
 ) -> list[Emitted]:
+    evidence = normalise_text(" ".join(_quotes(claim)))
     return [
-        Emitted("attr", f"{prefix}.{attr}", subject, target, normalise_text(str(value)), doc, context)
+        Emitted("attr", f"{prefix}.{attr}", subject, target, normalise_text(str(value)), doc, context, evidence)
         for attr, value in (claim.get("attrs") or {}).items()
         if attr not in IDENTITY_ATTRS and value not in (None, "", [], {})
     ]
@@ -106,11 +108,11 @@ def _value_matches(fact: Mapping[str, Any], value: str) -> bool:
     return name in value or _leading_number(value, name)
 
 
-def _names_subject_in_context(fact: Mapping[str, Any], item: Emitted) -> bool:
+def _evidence_names_subject(fact: Mapping[str, Any], item: Emitted) -> bool:
     aliases = fact.get("subject_aliases")
     if not aliases or item.doc not in _documents(fact):
         return False
-    return any(normalise_text(str(alias)) in item.context for alias in aliases)
+    return any(re.search(rf"(?<!\w){re.escape(normalise_text(str(alias)))}(?!\w)", item.evidence) for alias in aliases)
 
 
 def _value_names(fact: Mapping[str, Any]) -> frozenset[str]:
@@ -128,7 +130,7 @@ def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
         if item.kind == "attr":
             if item.value is None or not _value_matches(fact, item.value):
                 return False
-            return item.subject in subjects or _names_subject_in_context(fact, item)
+            return item.subject in subjects or _evidence_names_subject(fact, item)
         return _same_edge(item, relation, subjects, _value_names(fact))
     if item.kind == "edge":
         return _same_edge(item, relation, subjects, _forms(fact, "object"))
@@ -202,9 +204,7 @@ def _period_forms(period: Any) -> list[str]:
 
 def _kept(wanted: Iterable[Any], items: Iterable[Emitted]) -> bool:
     terms = [normalise_text(str(term)) for term in wanted]
-    return any(
-        any(term in normalise_text(f"{i.name} {i.context} {i.value or ''}") for term in terms) for i in items
-    )
+    return any(any(term in normalise_text(f"{i.name} {i.context} {i.value or ''}") for term in terms) for i in items)
 
 
 def _rate(part: int, whole: int) -> float | None:

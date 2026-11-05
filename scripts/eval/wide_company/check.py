@@ -14,7 +14,7 @@ from scripts.eval.corpus_gen import load_company, load_jsonl
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 from scripts.eval.wide_company.cases import QUOTA, TIERS, all_audiences, readable_by
 from scripts.eval.wide_company.documents import MONEY_RELATIONS, entity_terms, period_forms, term_pattern, value_forms
-from scripts.eval.wide_company.generate import summarize
+from scripts.eval.wide_company.generate import fact_fields, summarize
 from scripts.eval.wide_company.shapes import LIST_CAP, SHAPES, SLICE_1_SHAPES
 from scripts.eval.wide_company.world import EVERYONE, Fact, View, World, load_truth
 
@@ -43,16 +43,36 @@ def stated_in(world: World, fact: Fact, text: str) -> bool:
     return any(all(p.search(line) for p in patterns) for line in text.splitlines())
 
 
+def _row_problems(world: World, fact: Fact, row: Mapping[str, Any], texts: Mapping[str, str]) -> list[str]:
+    problems = [
+        f"facts.jsonl has {key}={row.get(key)!r} for {fact.id}, the truth tables say {expected!r}"
+        for key, expected in fact_fields(world, fact).items()
+        if row.get(key) != expected
+    ]
+    docs = list(row["docs"])
+    if docs != sorted(set(docs)) or not docs or row["doc"] != docs[0]:
+        problems.append(f"facts.jsonl has the wrong document list for {fact.id}")
+    surfaces = entity_terms(world, fact.object) if fact.object else value_forms(fact)
+    if row["object_name"] not in surfaces:
+        problems.append(f"facts.jsonl names {row['object_name']!r} for {fact.id}, which isn't one of its written forms")
+    elif str(row["object_name"]).casefold() not in texts.get(str(row["doc"]), "").casefold():
+        problems.append(f"{row['doc']} does not contain {row['object_name']!r} for {fact.id}")
+    return problems
+
+
 def _statements(
     world: World, fact_rows: list[dict[str, Any]], texts: Mapping[str, str], audiences: Mapping[str, str]
 ) -> tuple[dict[str, set[str]], list[str]]:
     verified: dict[str, set[str]] = defaultdict(set)
     problems: list[str] = []
+    repeated = [fact_id for fact_id, count in Counter(str(row["id"]) for row in fact_rows).items() if count > 1]
+    problems += [f"facts.jsonl repeats {fact_id}" for fact_id in repeated]
     for row in fact_rows:
         fact = world.facts.get(str(row["id"]))
         if fact is None:
             problems.append(f"facts.jsonl names {row['id']}, which the truth tables lack")
             continue
+        problems += _row_problems(world, fact, row, texts)
         for doc_id in row["docs"]:
             if doc_id not in texts:
                 problems.append(f"{fact.id} names the missing document {doc_id}")
@@ -88,6 +108,8 @@ def _case_problems(
         return [f"{case_id}: the truth tables cannot answer it"]
     if result.answer != case["answer"]:
         problems.append(f"{case_id}: the truth tables say {result.answer}, the case says {case['answer']}")
+    if result.question != case["question"]:
+        problems.append(f"{case_id}: its parameters ask {result.question!r}, the case asks {case['question']!r}")
     company = shape.compute(View(world, all_audiences()), list(case["params"]))
     expected_company = company.answer if company and company.answer != result.answer else None
     if case.get("company_answer") != expected_company:
