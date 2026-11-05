@@ -342,6 +342,10 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 **Artifact Page**:
 A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page can sit under another Page of the same Artifact, which forms the page tree under the Home Page. A Page is not an independently shared member of a Space.
 
+**Origin**:
+Where an Artifact came from, fixed when it is created and never changed: a person, an agent, or an outside system whose content was imported (Confluence, Notion). It travels with the Artifact through an export and import, and the Artifacts list can be narrowed to one Origin. Not a data Source, and not the Artifact's `imported_from` claim about an earlier Agnes export.
+_Avoid_: Source (a Source is a data connection), provenance, creator
+
 **Backlink**:
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
 _Avoid_: Incoming reference, referrer
@@ -391,7 +395,7 @@ The second host an instance serves Artifacts from (`artifacts.<domain>`), where 
 _Avoid_: Hub, artifacts domain, share host
 
 **Visit**:
-One load of an Artifact's document or Page on its public link by someone with no sign-in on the Reader host, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit, and a Visit names nobody. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
+One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
 _Avoid_: Session, pageview, read (for this record)
 
 **Active time**:

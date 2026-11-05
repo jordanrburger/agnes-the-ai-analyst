@@ -370,6 +370,7 @@ html.agnes-presenting .pubchip { display: none; }
      inside a document a reader might not trust), and the chat/manage rows
      are already gated server side by whether `data-ask`/`data-discuss`/
      `data-manage` carry a URL at all. */
+  var named = script.getAttribute("data-named") === "1";
   var viewAs = script.getAttribute("data-view-as") === "1";
   var mayComment = script.getAttribute("data-may-comment") === "1";
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
@@ -546,7 +547,11 @@ html.agnes-presenting .pubchip { display: none; }
   }
 
   if (readershipOn) {
-    statusLine("Reads, time and scroll depth are recorded");
+    statusLine(
+      named
+        ? "Reads, time and scroll depth are recorded under your name"
+        : "Reads, time and scroll depth are recorded"
+    );
   }
 
   /* Never a name or email -- the document around this tag is the author's,

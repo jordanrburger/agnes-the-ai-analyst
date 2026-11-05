@@ -1,5 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
-import type { ArtifactRowData, ListQuery } from './types'
+import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
@@ -32,6 +32,7 @@ export const FACET_KEYS = [
   'data',
   'owner',
   'agent',
+  'origin',
   'topic',
   'access',
   'edited',
@@ -82,6 +83,17 @@ export const SORT_LABELS: Record<Sort, string> = {
   title: 'Title',
   opens: 'Most opened',
   relevance: 'Best match',
+}
+
+export const ORIGIN_LABELS: Readonly<Record<string, string>> = {
+  person: 'People',
+  agent: 'Agents',
+  confluence: 'Confluence',
+  notion: 'Notion',
+}
+
+export function originLabel(origin: string): string {
+  return ORIGIN_LABELS[origin] ?? origin.charAt(0).toUpperCase() + origin.slice(1)
 }
 
 export const ROW_LIMIT = 200
@@ -297,7 +309,18 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
+  const origins = splitValues(search.origin)
+  if (origins.length === 1 && origins[0]) query.origin = origins[0]
   return query
+}
+
+export function originFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery: FacetQuery = { ...query }
+  delete facetQuery.origin
+  delete (facetQuery as Partial<ListQuery>).limit
+  delete (facetQuery as Partial<ListQuery>).offset
+  delete (facetQuery as Partial<ListQuery>).sort
+  return facetQuery
 }
 
 export function clearFilters(search: FiltersSearch): FiltersSearch {

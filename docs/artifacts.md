@@ -1601,6 +1601,26 @@ Admins), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
+Every artifact has an **Origin**, written at creation and never changed:
+`agent` when an agent created it, else `person`; an import of an archive keeps
+the archive's value (`confluence`, `notion`). The column is `artifacts.origin`
+(`text NOT NULL DEFAULT 'person'`, a lowercase slug, no enum, so a new origin
+needs no migration); the migration backfilled `agent` for rows with a
+creating agent. It is written whatever the `confluence_import` switch says.
+`origin` (`GET /api/artifacts?origin=<value>`, also on `/facets`,
+`agnes artifact list --origin`, MCP `artifact_list(origin=…)`) is one more
+filter in the shared `_list_view_where`, so the list, the facets, the owner
+suggestions and both search candidate sets agree and honour access. It is
+behind the rollout switch `confluence_import`: while off, an explicit `origin`
+answers `404 confluence_import_disabled`, `GET /api/artifacts/facets` omits
+`origins` and the page has no Origin filter. With it on, `origins` counts each
+origin over the other active filters and ignores the `origin` selection, so
+the menu keeps every value. The web list sends `origin` to the server (it is
+part of the query and cache keys) because the list is paged. A ZIP export of a
+non-`person` artifact writes `artifact.origin` and the required capability
+`origin`; an archive with it is refused with `422 unsupported_content` while
+the switch is off, and a `person` archive carries neither.
+
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
 <user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
 `owner_user_id` filter — not to be confused with `q`, which only ORs an
@@ -2142,10 +2162,12 @@ readers, anonymous opens, last opened) over the per-reader table. Not
 separately audited beyond the route's own read posture, since it exposes
 nothing an owner/manager could not already infer from the artifact itself.
 
-### Visits: time and scroll on public links
+### Visits: time and scroll
 
-With `readership_enabled` on, on Postgres app state, a public-link reader who
-has no reader-host session is measured as well (TEAG-1394). It has no rollout switch by a
+With `readership_enabled` on, on Postgres app state, every reader of an
+artifact is measured: a public-link reader with no reader-host session
+anonymously, and a signed-in reader on any artifact under their own identity
+(TEAG-1394). It has no rollout switch by a
 deliberate product decision (exception to the repository's rollout rule, to be
 re-confirmed before this leaves `rnd`), so `readership_enabled` is the only
 gate, and deploying turns measuring on for artifacts that already have it on.
@@ -2154,16 +2176,21 @@ gate, and deploying turns measuring on for artifacts that already have it on.
 (`/p/{s}/pages/{id}`, `/v/{n}`), written to `artifact_visits`. `/raw`,
 `/review`, embeds and Space indexes are not measured. Each route calls
 `_engagement_tail` by name, so no shared helper can start measuring elsewhere.
-A reader with a reader-host session is never measured, nor is view-as or a
-preview; someone signed in only on the main app is anonymous to this host and
-is measured. A row has no name, IP or browser, only the labels below, the Page,
-the version and the numbers. A reload is a new visit; several Pages are several
+A view-as open and a preview are never measured. Someone signed in only on the
+main app is anonymous to this host and is measured as anonymous. A signed-in
+reader's row carries `user_id` (set null if the account is deleted) and the
+reader session binding (`reader_binding`), both written by the server when the
+page is served and never taken from the token or the report; the binding is
+cleared when the visit closes. No row has an IP or browser, only the labels
+below, the Page, the version and the numbers. A reload is a new visit; several Pages are several
 visits. An expired but readable artifact is still measured.
 
 - **Token.** `pages.engagement_script_tag` puts a purpose-only JWT
   (`typ=artengage`, 24 hours) on the script tag, binding the artifact, share
   id, `share_generation`, `password_epoch`, a server-generated visit id, Page,
-  version and labels. No other verifier accepts it. The document is served
+  version and labels. It never holds a name, user id, email or session binding;
+  a signed-in reader's token only adds the claim `nam: true`. No other verifier
+  accepts it. The document is served
   `private, no-store`, so the token is not cached. Author code can read it: the
   numbers are **untrusted document telemetry**, and it can send them only for
   its own load.
@@ -2173,8 +2200,16 @@ visits. An expired but readable artifact is still measured.
   `CORS_ORIGINS` are unchanged. The route reads no cookie, never consults
   `origin_allowed`, reads at most 4 KB of a streamed body and always answers
   `204` with no body. At each write it re-checks that the artifact exists and is
-  not in the bin, the share id, generation and password epoch are unchanged, the
-  link is still public and readership is on.
+  not in the bin, the share id, generation and password epoch are unchanged,
+  readership is on and, for an anonymous token, the link is still public. A
+  named token (`nam`) is also checked against the stored row: the row must be
+  open and belong to this artifact, the account must exist and be active, the
+  stored session binding must still be live (`binding_holds`), the account must
+  still hold at least read access and the backing account's audience must still
+  cover the artifact. Any failure drops the report silently, and a named report
+  never inserts a row. A per-IP ingress limit of `6000/minute` runs before the
+  body is read; after the token is verified the limit is `600/minute` per IP
+  for an anonymous token and `30/minute` per visit for a named one.
 - **Bounds.** Only a higher `seq` is accepted, so a stale report never moves
   `last_report_at`. Active time is capped at the server's elapsed time since
   `started_at` plus a fixed 2 s, so an immediate forged first report cannot reach
@@ -2182,7 +2217,10 @@ visits. An expired but readable artifact is still measured.
   is inserted by the first report, under `max_new_visits_per_hour` per artifact;
   above that, or above the per-IP report limit, measuring is skipped silently.
   A host gets at most 60 tokens per hour per artifact and then no tag, so one
-  host cannot burn the hourly cap. The
+  host cannot burn the hourly cap. A signed-in reader's visit is inserted when
+  the page is served (`seq` 0, `admit_named`), is not counted in
+  `max_new_visits_per_hour` and does not use up its cap, and is limited to 60
+  tokens per hour per user and artifact. The
   labels are frozen from the token. `started_at` is the load, the token's mint
   time, so a late first report is bounded the same way. The cap is exact under
   concurrency: the insert branch takes a per-artifact advisory lock.
@@ -2204,13 +2242,16 @@ visits. An expired but readable artifact is still measured.
 - **Webhook.** The opt-in event `engagement` sends `artifact.changed` with
   `kinds: ["engagement"]`, a stable `event_id` of `evt_<visit>` and an
   `engagement` object: `visit_id`, `utm`, `page_id`, `version_number`,
-  `started_at`, `closed_at`, `active_seconds`, `scroll_max_pct`, `scroll_mode`.
+  `started_at`, `closed_at`, `active_seconds`, `scroll_max_pct`, `scroll_mode`
+  and `reader: {"signed_in": bool}`. A delivery never carries a name, email or
+  user id.
   A second step of the job queues one `artifact-webhook-deliver` per active
   subscribed webhook, then clears `webhook_pending`. A crash between the two
   repeats the delivery with the same `event_id`; it never loses one, so
   receivers de-duplicate. The job payload holds only ids: the delivery builds
   the body from the frozen row at send time, with `ts` set to `closed_at`, so a
-  retry is byte-identical and the queue stores no label or number. With
+  retry is byte-identical (only `reader.signed_in` turns false if the account
+  is deleted in between) and the queue stores no label or number. With
   readership off or the artifact in the bin, the pending flag is cleared without
   sending; a queued delivery is dropped quietly, as it is when the row is gone.
 - **Labels.** The five standard `utm_*` parameters. The first occurrence wins; a
@@ -2221,8 +2262,10 @@ visits. An expired but readable artifact is still measured.
   nothing.
 - **Reading.** `GET /api/artifacts/{id}/visits` (manage, same gate as `/reads`)
   takes `limit`, `offset` and `include_uninteracted`, and by default hides
-  visits with no trusted input, such as a link scanner. CLI: `agnes artifact
-  visits`. MCP: `artifact_visits`.
+  visits with no trusted input, such as a link scanner. Each visit has a
+  `reader`: `{kind: "user", user_id, name, email}` for a signed-in reader or
+  `{kind: "anonymous", name: "Anonymous"}`. `reader_binding` is never returned.
+  CLI: `agnes artifact visits`. MCP: `artifact_visits`.
 - **Settings.** `artifacts.engagement.idle_seconds` (60), `report_seconds` (15),
   `close_minutes` (15), `min_active_seconds` (10), `max_new_visits_per_hour`
   (500), read per call. `retention.artifact_visits_days` (365) prunes visits in
@@ -6393,7 +6436,8 @@ in `src/artifacts/viewer_authors.py`.
   session and CSRF token, never by the document. The exception is
   `POST /p/{s}/engagement`: a document can send the numbers of its own load and
   nothing else, no content and no other row, on a purpose-only token with no
-  reader identity. The exception was accepted for the `rnd` build and has to be
+  reader identity: the identity of a signed-in reader is held server-side on
+  the visit row and the token carries none. The exception was accepted for the `rnd` build and has to be
   re-confirmed before `main`. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
   `tests/test_artifacts_engagement.py`.
 - **ART-5 — Every artifact owns exactly one home page row, derived from its id.**

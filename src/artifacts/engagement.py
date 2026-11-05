@@ -13,8 +13,10 @@ log = logging.getLogger(__name__)
 
 REPORT_MAX_BYTES = 4096
 SCROLL_MODES = ("document", "element", "none")
+INGRESS_RATE_LIMIT = "6000/minute"
 IP_RATE_LIMIT = "600/minute"
 TOKEN_RATE_LIMIT = "60/hour"
+NAMED_REPORT_RATE_LIMIT = "30/minute"
 MAX_SEQ = 2**31 - 1
 MAX_ACTIVE_SECONDS = 7 * 24 * 3600
 CLOSE_BATCHES_PER_RUN = 20
@@ -51,17 +53,24 @@ def _on_postgres() -> bool:
     return use_pg()
 
 
-def link_open(artifact: dict) -> bool:
+def measuring_open(artifact: dict) -> bool:
     from app.artifacts.access import artifacts_enabled
-    from app.instance_config import artifacts_config
 
     return (
         _on_postgres()
         and artifacts_enabled()
         and artifact.get("status") != "trashed"
+        and bool(artifact.get("readership_enabled"))
+    )
+
+
+def link_open(artifact: dict) -> bool:
+    from app.instance_config import artifacts_config
+
+    return (
+        measuring_open(artifact)
         and artifact.get("visibility") == "public"
         and artifacts_config().get("external_access") != "deny"
-        and bool(artifact.get("readership_enabled"))
     )
 
 
@@ -70,6 +79,35 @@ def mint_visit(
 ) -> tuple[str, dict[str, int]]:
     token = mint_engagement_token(
         artifact, visit_id=str(uuid.uuid4()), version_number=version_number, page_id=page_id, utm=utm
+    )
+    return token, settings()
+
+
+def mint_named_visit(
+    artifact: dict,
+    *,
+    user_id: str,
+    binding: dict[str, Any],
+    version_number: int | None,
+    page_id: str | None,
+    utm: dict[str, str],
+) -> tuple[str, dict[str, int]]:
+    from src.repositories import artifact_visits_repo
+
+    visit_id = str(uuid.uuid4())
+    admitted = artifact_visits_repo().admit_named(
+        visit_id=visit_id,
+        artifact_id=str(artifact["id"]),
+        user_id=user_id,
+        reader_binding=binding,
+        page_id=page_id,
+        version_number=version_number,
+        utm=utm,
+    )
+    if not admitted:
+        raise RuntimeError("visit not admitted")
+    token = mint_engagement_token(
+        artifact, visit_id=visit_id, version_number=version_number, page_id=page_id, utm=utm, named=True
     )
     return token, settings()
 
@@ -121,17 +159,59 @@ def _token_binds(claims: dict, artifact: dict, share_id: str) -> bool:
     )
 
 
+def _verified_claims(raw: bytes) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    report = parse_report(raw)
+    if report is None:
+        return None
+    claims = read_engagement_token(report["token"])
+    if claims is None or not claims.get("vis"):
+        return None
+    return report, claims
+
+
+def named_visit_id(raw: bytes) -> str | None:
+    verified = _verified_claims(raw)
+    if verified is None or verified[1].get("nam") is not True:
+        return None
+    return str(verified[1]["vis"])
+
+
+def _named_reader_holds(visit_id: str, artifact: dict) -> bool:
+    from app.artifacts.access import at_least
+    from app.artifacts.reader_auth import binding_holds, reader_level
+    from src.artifacts.audience import audience_covers
+    from src.repositories import artifact_visits_repo, users_repo
+
+    row = artifact_visits_repo().open_named(visit_id)
+    if row is None or str(row["artifact_id"]) != str(artifact["id"]):
+        return False
+    user_id = str(row["user_id"])
+    user = users_repo().get_by_id(user_id)
+    if user is None or not bool(user.get("active", True)) or user.get("deactivated_at"):
+        return False
+    binding = row["reader_binding"]
+    if not isinstance(binding, dict) or not binding_holds(binding, user_id):
+        return False
+    if not at_least(reader_level(user, artifact), "read"):
+        return False
+    return audience_covers(artifact)
+
+
 def accept_report(share_id: str, raw: bytes) -> bool:
     from src.repositories import artifact_visits_repo, artifacts_repo
 
-    report = parse_report(raw)
-    if report is None:
+    verified = _verified_claims(raw)
+    if verified is None:
         return False
-    claims = read_engagement_token(report["token"])
-    if claims is None or not claims.get("vis"):
-        return False
+    report, claims = verified
+    named = claims.get("nam") is True
     artifact = artifacts_repo().get_by_share_id(share_id)
-    if artifact is None or not _token_binds(claims, artifact, share_id) or not link_open(artifact):
+    if artifact is None or not _token_binds(claims, artifact, share_id):
+        return False
+    if named:
+        if not measuring_open(artifact) or not _named_reader_holds(str(claims["vis"]), artifact):
+            return False
+    elif not link_open(artifact):
         return False
     started = claims.get("iat")
     if not isinstance(started, int):
@@ -151,6 +231,7 @@ def accept_report(share_id: str, raw: bytes) -> bool:
         scroll_mode=report["scroll_mode"],
         interacted=report["interacted"],
         max_new_per_hour=config["max_new_visits_per_hour"],
+        insert=not named,
     )
 
 
@@ -158,7 +239,20 @@ def utm_labels(row: dict) -> dict[str, str]:
     return {name.removeprefix("utm_"): row[name] for name in UTM_PARAMS if row.get(name)}
 
 
-def public_visit(row: dict) -> dict[str, Any]:
+def reader_of(row: dict, users: dict[str, dict | None]) -> dict[str, Any]:
+    user_id = str(row.get("user_id") or "")
+    if not user_id:
+        return {"kind": "anonymous", "name": "Anonymous"}
+    user = users.get(user_id) or {}
+    return {
+        "kind": "user",
+        "user_id": user_id,
+        "name": user.get("name") or user.get("email") or user_id,
+        "email": user.get("email"),
+    }
+
+
+def public_visit(row: dict, users: dict[str, dict | None] | None = None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "page_id": row.get("page_id"),
@@ -172,6 +266,7 @@ def public_visit(row: dict) -> dict[str, Any]:
         "started_at": row["started_at"],
         "last_report_at": row["last_report_at"],
         "closed_at": row.get("closed_at"),
+        "reader": reader_of(row, users or {}),
     }
 
 
@@ -198,6 +293,7 @@ def webhook_body(visit: dict, *, artifact_id: str, url: str | None) -> dict[str,
             "active_seconds": visit["active_seconds"],
             "scroll_max_pct": visit.get("scroll_max_pct"),
             "scroll_mode": visit["scroll_mode"],
+            "reader": {"signed_in": visit.get("user_id") is not None},
         },
     }
 

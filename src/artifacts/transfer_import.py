@@ -364,6 +364,11 @@ def _unsupported_content(manifest: Manifest) -> list[str]:
 
         if not original_dates.enabled():
             items.append("capability:original_dates")
+    if "origin" in manifest.required_capabilities:
+        from src.artifacts import page_tree
+
+        if not page_tree.enabled():
+            items.append("capability:origin")
     return items
 
 
@@ -615,6 +620,7 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
             lease_seconds=ACCEPT_LEASE_S,
             progress=progress,
             imported_from=_original_claim(manifest),
+            origin=manifest.artifact.origin,
         )
     row = repo.get_import_row(artifact_id)
     return Accepted(row or {"id": artifact_id, "import_state": "importing"}, True)

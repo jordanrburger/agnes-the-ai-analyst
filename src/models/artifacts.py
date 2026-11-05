@@ -194,6 +194,7 @@ class Artifact(Base):
     original_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     original_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'person'"))
     imported_from: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     import_state: Mapped[str | None] = mapped_column(String, nullable=True)
     import_digest: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -220,6 +221,7 @@ class Artifact(Base):
         CheckConstraint(
             "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifacts_last_edited_original"
         ),
+        CheckConstraint("origin ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_artifacts_origin"),
         Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
         CheckConstraint(
             "import_state IS NULL OR import_state IN ('importing', 'failed')", name="ck_artifacts_import_state"
@@ -614,6 +616,8 @@ class ArtifactVisit(Base):
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     webhook_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    user_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reader_binding: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         CheckConstraint("scroll_mode IN ('document', 'element', 'none')", name="ck_artifact_visits_scroll_mode"),

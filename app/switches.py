@@ -3672,7 +3672,8 @@ SWITCHES: tuple[Switch, ...] = (
             "MCP `artifact_page_move`, `agnes artifact page move`) and creating a page under a parent. Off: move "
             "and create-with-parent answer `404 confluence_import_disabled`, the page list keeps its flat order, "
             "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
-            "lists, sorts and shows its source dates; off, the system dates. Stored trees are kept and every "
+            "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
+            "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
             "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),

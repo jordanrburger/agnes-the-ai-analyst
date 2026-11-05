@@ -1654,6 +1654,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
+            origin="agent" if self._agent_id(actor) else "person",
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
@@ -3718,8 +3719,16 @@ class ArtifactsService:
         page = artifact_visits_repo().list(
             artifact_id, include_uninteracted=include_uninteracted, limit=limit, offset=offset
         )
+        from src.repositories import users_repo
+
+        users = users_repo()
+        people: dict[str, dict | None] = {}
+        for row in page["rows"]:
+            uid = str(row.get("user_id") or "")
+            if uid and uid not in people:
+                people[uid] = users.get_by_id(uid)
         return {
-            "visits": [public_visit(row) for row in page["rows"]],
+            "visits": [public_visit(row, people) for row in page["rows"]],
             "total": page["total"],
             "limit": limit,
             "offset": offset,

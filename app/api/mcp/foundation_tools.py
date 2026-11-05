@@ -13132,6 +13132,7 @@ def register_foundation_tools(
         made_by_agents: bool = False,
         watching: bool = False,
         report: bool = False,
+        origin: str | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -13181,6 +13182,10 @@ def register_foundation_tools(
                     version holds at least one query bound to an approved
                     metric or a certified query. Ignored while metric
                     governance is off.
+            origin: Only artifacts of this origin: ``"person"``, ``"agent"``,
+                    ``"confluence"`` or ``"notion"``. Answers
+                    ``confluence_import_disabled`` while the Confluence
+                    import is off. Omit for all.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
@@ -13223,6 +13228,8 @@ def register_foundation_tools(
             params["watching"] = True
         if report:
             params["report"] = True
+        if origin is not None:
+            params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -13242,17 +13249,20 @@ def register_foundation_tools(
         has_live_data: bool | None = None,
         include_trashed: bool = True,
         report: bool = False,
+        origin: str | None = None,
     ) -> dict:
         """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
 
         Takes the same filters as ``artifact_list`` and counts exactly the
         rows that list would return (the ``status`` counts ignore the
         ``status`` filter so every state shows at once). ``report=True``
-        counts only reports, as on ``artifact_list``.
+        counts only reports, as on ``artifact_list``. ``origin`` filters as
+        there; ``origins`` counts every origin and ignores it.
 
         Returns ``{"status": {"draft", "final", "trashed"}, "topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
         "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
+        "origins": [{"origin", "count"}] (absent while the import is off),
         "my_labels": [{"tag", "count"}] | null, "total"}``. Topics are the
         current versions' keywords, top 20. Mirrors
         ``GET /api/artifacts/facets`` and ``agnes artifact facets``.
@@ -13275,6 +13285,8 @@ def register_foundation_tools(
             params["include_trashed"] = False
         if report:
             params["report"] = True
+        if origin is not None:
+            params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -14071,10 +14083,11 @@ def register_foundation_tools(
     async def artifact_visits(
         artifact_id: str, include_uninteracted: bool = False, limit: int = 50, offset: int = 0
     ) -> dict:
-        """Read an artifact's measured public-link visits — owner or manager only.
+        """Read an artifact's measured visits — owner or manager only.
 
-        One row per document load with its UTM label, Page, active time and
-        furthest scroll position. These numbers are untrusted telemetry from
+        One row per document load with its reader (a signed-in person by
+        name, or Anonymous for a public-link reader), UTM label, Page, active
+        time and furthest scroll position. These numbers are untrusted telemetry from
         the reader's browser: a signal, not proof.
 
         Args:
@@ -14086,7 +14099,8 @@ def register_foundation_tools(
 
         Returns ``{"visits": [{"id", "page_id", "page_title", "version_number",
         "utm", "active_seconds", "scroll_max_pct", "scroll_mode", "interacted",
-        "started_at", "last_report_at", "closed_at"}, ...], "total", "limit",
+        "started_at", "last_report_at", "closed_at", "reader": {"kind",
+        "name", "user_id", "email"}}, ...], "total", "limit",
         "offset"}``. Mirrors ``GET /api/artifacts/{id}/visits`` and
         ``agnes artifact visits``.
         """

@@ -16,9 +16,10 @@ readers see a one-line "Reads, time and scroll depth are recorded" notice.
 (`total`, `unique_readers`, …) and recent reads. Public-link readers
 without an identity are counted, never identified.
 
-With readership on, each load of a public link by someone with no reader-host
-session is also a **visit**: `artifact_visits(id)` / `agnes artifact visits ID`
-lists its UTM label, Page, `active_seconds` and `scroll_max_pct` (null when not
+With readership on, each load of the artifact by any reader is also a **visit**
+(a signed-in reader by name, a public-link reader as Anonymous):
+`artifact_visits(id)` / `agnes artifact visits ID`
+lists its `reader`, UTM label, Page, `active_seconds` and `scroll_max_pct` (null when not
 measurable). Loads with no trusted input stay hidden unless you pass
 `include_uninteracted=True`. Treat the numbers as a signal: they come from the
 reader's browser, and author code can influence them.
@@ -44,7 +45,8 @@ CLI: `agnes artifact webhook add ID --url URL --events version,comment`.
   `{"event", "artifact_id", "url", "kinds", "ts", "event_id"}` — never the
   content; read the details back through the API. `event_id` is stable
   across retries, so de-duplicate on it. `engagement` also carries an
-  `engagement` object with the visit's label and numbers, and may be delivered
+  `engagement` object with the visit's label and numbers and
+  `reader: {"signed_in": bool}` (never a name, email or user id), and may be delivered
   twice with the same `event_id`.
 - The response's `secret` is shown once. The receiver verifies the
   `x-agnes-signature` header (`sha256=<hex>`), an HMAC-SHA256 of the raw

@@ -14003,7 +14003,9 @@ export interface paths {
          *     queries (0 when the metric governance switch is off, in which case
          *     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
          *     caller's visibility. A restricted principal gets ``400 person_only_filter``
-         *     for ``tag``, ``watching`` and ``made_by_agents``.
+         *     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
+         *     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
+         *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -14135,7 +14137,9 @@ export interface paths {
          *     shows at once. Topics are the head version's keywords, normalized, top 20,
          *     counted per distinct artifact. ``my_labels`` is the caller's private labels
          *     and is ``null`` for an agent or shared-session credential. ``report`` keeps
-         *     only reports, as on the list.
+         *     only reports, as on the list. ``origins`` counts each origin over the same
+         *     rows except that it ignores ``origin``; it is absent while the
+         *     ``confluence_import`` switch is off.
          */
         get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
@@ -16055,7 +16059,7 @@ export interface paths {
         };
         /**
          * Get Visits
-         * @description Manage-only: measured public-link visits, newest first.
+         * @description Manage-only: measured visits, newest first.
          *
          *     Visits with no trusted input (a link scanner, an unattended tab) are left
          *     out unless ``include_uninteracted`` is true; ``total`` counts the same set.
@@ -42161,6 +42165,11 @@ export interface components {
             /** Next Version */
             next_version?: number | null;
             /**
+             * Origin
+             * @description Where it came from: person, agent, confluence or notion.
+             */
+            origin?: string | null;
+            /**
              * Original Created At
              * @description When an imported artifact was first created at its source; absent for one made here.
              */
@@ -42301,6 +42310,13 @@ export interface components {
             /** Tag */
             tag: string;
         };
+        /** ArtifactFacetOrigin */
+        ArtifactFacetOrigin: {
+            /** Count */
+            count: number;
+            /** Origin */
+            origin: string;
+        };
         /** ArtifactFacetOwner */
         ArtifactFacetOwner: {
             /** Count */
@@ -42337,6 +42353,11 @@ export interface components {
              * @description The caller's private labels over the filtered rows; null for an agent credential.
              */
             my_labels?: components["schemas"]["ArtifactFacetLabel"][] | null;
+            /**
+             * Origins
+             * @description Rows per origin, ignoring the origin filter; absent while confluence_import is off.
+             */
+            origins?: components["schemas"]["ArtifactFacetOrigin"][] | null;
             /** Owners */
             owners: components["schemas"]["ArtifactFacetOwner"][];
             status: components["schemas"]["ArtifactFacetStatus"];
@@ -42959,6 +42980,11 @@ export interface components {
             /** Opens Unique */
             opens_unique?: number | null;
             /**
+             * Origin
+             * @description Where it came from: person, agent, confluence or notion.
+             */
+            origin?: string | null;
+            /**
              * Original Created At
              * @description When an imported artifact was first created at its source; absent for one made here.
              */
@@ -43172,6 +43198,11 @@ export interface components {
             meta_url?: string | null;
             /** Next Version */
             next_version?: number | null;
+            /**
+             * Origin
+             * @description Where it came from: person, agent, confluence or notion.
+             */
+            origin?: string | null;
             /**
              * Original Created At
              * @description When an imported artifact was first created at its source; absent for one made here.
@@ -43987,7 +44018,7 @@ export interface components {
         };
         /**
          * ArtifactVisit
-         * @description One measured document load on a public link. ``utm`` holds the short
+         * @description One measured document load. ``utm`` holds the short
          *     names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
          *     the link carried; ``scroll_mode`` ``none`` means scroll was not measurable.
          */
@@ -44006,6 +44037,7 @@ export interface components {
             page_id?: string | null;
             /** Page Title */
             page_title?: string | null;
+            reader: components["schemas"]["ArtifactVisitReader"];
             /** Scroll Max Pct */
             scroll_max_pct?: number | null;
             /**
@@ -44021,6 +44053,23 @@ export interface components {
             };
             /** Version Number */
             version_number?: number | null;
+        };
+        /**
+         * ArtifactVisitReader
+         * @description Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader.
+         */
+        ArtifactVisitReader: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "user" | "anonymous";
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id?: string | null;
         };
         /** ArtifactVisitsResponse */
         ArtifactVisitsResponse: {
@@ -111647,6 +111696,7 @@ export interface operations {
                 owner?: string | null;
                 agent?: string | null;
                 id?: string | null;
+                origin?: string | null;
                 made_by_agents?: boolean;
                 report?: boolean;
                 watching?: boolean;
@@ -112002,6 +112052,7 @@ export interface operations {
                 keyword?: string | null;
                 owner?: string | null;
                 agent?: string | null;
+                origin?: string | null;
                 made_by_agents?: boolean;
                 report?: boolean;
                 watching?: boolean;

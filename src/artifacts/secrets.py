@@ -360,7 +360,13 @@ def read_data_token(value: str) -> dict[str, Any] | None:
 
 
 def mint_engagement_token(
-    artifact: dict, *, visit_id: str, version_number: int | None, page_id: str | None, utm: dict[str, str]
+    artifact: dict,
+    *,
+    visit_id: str,
+    version_number: int | None,
+    page_id: str | None,
+    utm: dict[str, str],
+    named: bool = False,
 ) -> str:
     claims: dict[str, Any] = {
         "art": str(artifact["id"]),
@@ -372,6 +378,8 @@ def mint_engagement_token(
         "ver": int(version_number) if version_number is not None else None,
         "utm": dict(utm),
     }
+    if named:
+        claims["nam"] = True
     return create_access_token(
         "", "", timedelta(seconds=ENGAGEMENT_TOKEN_TTL_SECONDS), typ=ENGAGEMENT_TOKEN_TYPE, extra_claims=claims
     )

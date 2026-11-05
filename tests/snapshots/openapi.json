@@ -12769,6 +12769,18 @@
             ],
             "title": "Next Version"
           },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
           "original_created_at": {
             "anyOf": [
               {
@@ -13259,6 +13271,24 @@
         "title": "ArtifactFacetLabel",
         "type": "object"
       },
+      "ArtifactFacetOrigin": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "count"
+        ],
+        "title": "ArtifactFacetOrigin",
+        "type": "object"
+      },
       "ArtifactFacetOwner": {
         "properties": {
           "count": {
@@ -13356,6 +13386,21 @@
             ],
             "description": "The caller's private labels over the filtered rows; null for an agent credential.",
             "title": "My Labels"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactFacetOrigin"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows per origin, ignoring the origin filter; absent while confluence_import is off.",
+            "title": "Origins"
           },
           "owners": {
             "items": {
@@ -15688,6 +15733,18 @@
             ],
             "title": "Opens Unique"
           },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
           "original_created_at": {
             "anyOf": [
               {
@@ -16594,6 +16651,18 @@
               }
             ],
             "title": "Next Version"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
           },
           "original_created_at": {
             "anyOf": [
@@ -19711,7 +19780,7 @@
         "type": "object"
       },
       "ArtifactVisit": {
-        "description": "One measured document load on a public link. ``utm`` holds the short\nnames (``source``, ``medium``, ``campaign``, ``term``, ``content``) that\nthe link carried; ``scroll_mode`` ``none`` means scroll was not measurable.",
+        "description": "One measured document load. ``utm`` holds the short\nnames (``source``, ``medium``, ``campaign``, ``term``, ``content``) that\nthe link carried; ``scroll_mode`` ``none`` means scroll was not measurable.",
         "properties": {
           "active_seconds": {
             "title": "Active Seconds",
@@ -19774,6 +19843,9 @@
             ],
             "title": "Page Title"
           },
+          "reader": {
+            "$ref": "#/components/schemas/ArtifactVisitReader"
+          },
           "scroll_max_pct": {
             "anyOf": [
               {
@@ -19832,9 +19904,55 @@
           "scroll_mode",
           "interacted",
           "started_at",
-          "last_report_at"
+          "last_report_at",
+          "reader"
         ],
         "title": "ArtifactVisit",
+        "type": "object"
+      },
+      "ArtifactVisitReader": {
+        "description": "Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "anonymous"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ArtifactVisitReader",
         "type": "object"
       },
       "ArtifactVisitsResponse": {
@@ -175782,7 +175900,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -175922,6 +176040,22 @@
                 }
               ],
               "title": "Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
             }
           },
           {
@@ -176529,7 +176663,7 @@
     },
     "/api/artifacts/facets": {
       "get": {
-        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list.",
+        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list. ``origins`` counts each origin over the same\nrows except that it ignores ``origin``; it is absent while the\n``confluence_import`` switch is off.",
         "operationId": "list_facets_api_artifacts_facets_get",
         "parameters": [
           {
@@ -176652,6 +176786,22 @@
                 }
               ],
               "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
             }
           },
           {
@@ -185206,7 +185356,7 @@
     },
     "/api/artifacts/{artifact_id}/visits": {
       "get": {
-        "description": "Manage-only: measured public-link visits, newest first.\n\nVisits with no trusted input (a link scanner, an unattended tab) are left\nout unless ``include_uninteracted`` is true; ``total`` counts the same set.",
+        "description": "Manage-only: measured visits, newest first.\n\nVisits with no trusted input (a link scanner, an unattended tab) are left\nout unless ``include_uninteracted`` is true; ``total`` counts the same set.",
         "operationId": "get_visits_api_artifacts__artifact_id__visits_get",
         "parameters": [
           {

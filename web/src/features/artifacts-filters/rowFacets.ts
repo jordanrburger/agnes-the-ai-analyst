@@ -9,6 +9,7 @@ import {
   REPORT,
   STATIC_DATA,
   YOU,
+  originLabel,
   type FacetKey,
   type Place,
 } from './state'
@@ -40,6 +41,7 @@ const COMMENTS = ['Has open comments', 'No open comments'] as const
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
 export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
+  'origin',
   'tags',
   'data',
   'topic',
@@ -123,6 +125,13 @@ export function rowFacets(
       key: 'agent',
       label: 'Agent',
       values: (row) => (row.created_by_agent_name ? [row.created_by_agent_name] : []),
+    },
+    {
+      key: 'origin',
+      label: 'Origin',
+      values: (row) => [row.origin ?? 'person'],
+      display: originLabel,
+      single: true,
     },
     {
       key: 'topic',
