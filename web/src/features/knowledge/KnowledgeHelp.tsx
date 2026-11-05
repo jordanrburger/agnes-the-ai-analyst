@@ -212,6 +212,8 @@ interface Step {
   value: Concept
   title: string
   description: string
+  explain: string
+  glyph: 'library' | 'flag' | 'certified' | 'question' | 'group'
   tag: string
   scene: ReactNode
   link?: { href: string; label: string }
@@ -222,6 +224,9 @@ const STEPS: readonly Step[] = [
     value: 'topic',
     title: 'One topic, one business idea',
     description: 'Definition, decisions, learned, data.',
+    explain:
+      'A topic gathers one idea in one place: what it means, what people agreed, what Agnes learned and the data behind it.',
+    glyph: 'library',
     tag: 'Topic',
     scene: <TopicScene />,
     link: { href: '/knowledge/topics', label: 'Browse topics' },
@@ -230,6 +235,9 @@ const STEPS: readonly Step[] = [
     value: 'trust',
     title: 'What agents follow first',
     description: 'Decisions first, documents last.',
+    explain:
+      'When sources disagree, agents follow decisions first, then definitions, then what Agnes learned, then documents.',
+    glyph: 'flag',
     tag: 'Order of trust',
     scene: <TrustScene />,
     link: { href: '/knowledge/decisions', label: 'See decisions' },
@@ -238,6 +246,9 @@ const STEPS: readonly Step[] = [
     value: 'status',
     title: 'Every item has a status',
     description: 'From not reviewed to agreed.',
+    explain:
+      'Agents rely on agreed items. Anything out of date or in conflict is flagged so a person can look.',
+    glyph: 'certified',
     tag: 'Status',
     scene: <StatusScene />,
   },
@@ -245,6 +256,9 @@ const STEPS: readonly Step[] = [
     value: 'review',
     title: 'What needs you',
     description: 'Conflicts, confirmations, questions.',
+    explain:
+      'Needs review collects what only a person can settle: items that disagree, decisions to confirm and open questions.',
+    glyph: 'question',
     tag: 'Needs review',
     scene: <ReviewScene />,
     link: { href: '/knowledge/review', label: 'Open Needs review' },
@@ -253,6 +267,9 @@ const STEPS: readonly Step[] = [
     value: 'applies',
     title: 'Who it applies to',
     description: 'The company, a group, or just you.',
+    explain:
+      'Most knowledge applies to the whole company or one team. Notes that are only for you live in Settings › Memory.',
+    glyph: 'group',
     tag: 'Applies to',
     scene: <AppliesScene />,
     link: { href: '/knowledge/memory', label: 'Open Learned' },
@@ -265,21 +282,15 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
   const narrow = useNarrow()
   const step = STEPS.find((s) => s.value === picked) ?? STEPS[0]!
   const stage = (
-    <section aria-label={step.title} className="make-stage brain-stage" data-concept={step.value}>
-      <span className="make-stage__tag">{step.tag}</span>
-      <div className="make-stage__view" key={step.value}>
+    <section aria-label={step.title} className="brain-stage" data-concept={step.value}>
+      <div className="brain-stage__art" key={step.value}>
         {step.scene}
       </div>
-      {step.link ? (
-        <div className="brain-stage__foot">
-          <Button asChild variant="secondary" size="small">
-            <AppLink href={step.link.href}>
-              {step.link.label}
-              <ArrowRight aria-hidden size={14} />
-            </AppLink>
-          </Button>
-        </div>
-      ) : null}
+      <div className="brain-stage__caption" key={`${step.value}-caption`}>
+        <span className="brain-stage__eyebrow">{step.tag}</span>
+        <h3 className="brain-stage__title">{step.title}</h3>
+        <p className="brain-stage__text">{step.explain}</p>
+      </div>
     </section>
   )
   const show = () => {
@@ -302,17 +313,25 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
         open={open}
         title="How Brain works"
         size="wide"
+        body="Where your company’s knowledge lives, and how agents use it."
         onDismiss={() => setOpen(false)}
         actions={
-          <Button type="button" variant="invisible" onClick={() => setOpen(false)}>
-            Close
-          </Button>
+          <>
+            {step.link ? (
+              <Button asChild variant="secondary">
+                <AppLink href={step.link.href}>
+                  {step.link.label}
+                  <ArrowRight aria-hidden size={14} />
+                </AppLink>
+              </Button>
+            ) : null}
+            <Button type="button" onClick={() => setOpen(false)}>
+              Got it
+            </Button>
+          </>
         }
       >
-        <p className="brain-guide__lead">
-          Where your company’s knowledge lives, and how agents use it.
-        </p>
-        <div className="make-guide">
+        <div className="make-guide brain-guide">
           <div className="make-guide__side">
             <ChoiceList<Concept>
               label="How Brain works"
@@ -324,6 +343,7 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
                 value: s.value,
                 title: s.title,
                 description: s.description,
+                leading: <KindTile kind={s.glyph} tone="data" size={32} />,
                 detail: narrow ? stage : undefined,
               }))}
             />
