@@ -3551,6 +3551,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="confluence_import",
+        purpose="rollout",
+        issue=6640,
+        introduced="2026-11-05",
+        config_keys=("features", "confluence_import"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Confluence import with the page tree, original dates and Origin. The page tree lets an "
+            "artifact's pages sit under one another: moving a page (`POST /api/artifacts/{id}/pages/{page}/move`, "
+            "MCP `artifact_page_move`, `agnes artifact page move`) and creating a page under a parent. Off: move "
+            "and create-with-parent answer `404 confluence_import_disabled`, the page list keeps its flat order, "
+            "and an archive that needs the `page_tree` capability is refused. Stored trees are kept and every "
+            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="usage_visible_to_everyone",
         purpose="rollout",
         issue=5376,

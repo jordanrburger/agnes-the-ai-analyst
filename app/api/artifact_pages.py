@@ -32,6 +32,7 @@ class PageItem(BaseModel):
     published_version: int | None = None
     latest_version: int | None = None
     position: int = 0
+    parent_page_id: str | None = None
     trashed_at: datetime | None = None
     summary: str | None = None
     keywords: list[str] = Field(default_factory=list)
@@ -51,6 +52,12 @@ class PageCreate(BaseModel):
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
     properties: dict[str, Any] | None = None
+    parent_page_id: str | None = Field(default=None, max_length=100)
+
+
+class PageMove(BaseModel):
+    parent_page_id: str | None = Field(max_length=100)
+    position: int | None = Field(default=None, ge=0, le=100000)
 
 
 class PagePublish(BaseModel):
@@ -179,6 +186,22 @@ def trash_page(
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return Response(status_code=204)
+
+
+@router.post("/{artifact_id}/pages/{page_id}/move", response_model=PageItem)
+def move_page(
+    artifact_id: str, page_id: str, body: PageMove, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> dict:
+    try:
+        return svc.move(
+            actor=_actor(user[0], level=user[2]),
+            artifact_id=artifact_id,
+            page_id=page_id,
+            parent_page_id=body.parent_page_id,
+            position=body.position,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 @router.post("/{artifact_id}/pages/{page_id}/restore", status_code=204)

@@ -145,6 +145,9 @@ def create(
     properties_file: Path | None = typer.Option(
         None, "--properties-file", exists=True, dir_okay=False, help="JSON object of properties for the first revision."
     ),
+    parent: str | None = typer.Option(
+        None, "--parent", help="Page to create this page under; leaving it out or `home` puts it at the top level."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a Markdown or HTML subpage using its parent artifact's permissions."""
@@ -157,7 +160,30 @@ def create(
                 **_content(markdown, html, markdown_source),
                 **_metadata(summary, keywords),
                 **({"properties": properties} if properties is not None else {}),
+                **({"parent_page_id": parent} if parent is not None else {}),
             },
+        ),
+        artifact_id,
+        as_json,
+    )
+
+
+@page_app.command("move", rich_help_panel="Write")
+def move(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    parent: str = typer.Option(..., "--parent", help="Page to move this page under, or `home` for the top level."),
+    position: int | None = typer.Option(None, "--position", min=0, help="Place among its siblings; default is last."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Move a page under another page of the same artifact, or to the top level.
+
+    A page cannot go under itself or one of its descendants, and the tree is limited to 11 levels.
+    """
+    _output(
+        api_post(
+            f"/api/artifacts/{artifact_id}/pages/{page_id}/move",
+            json={"parent_page_id": None if parent == "home" else parent, "position": position},
         ),
         artifact_id,
         as_json,

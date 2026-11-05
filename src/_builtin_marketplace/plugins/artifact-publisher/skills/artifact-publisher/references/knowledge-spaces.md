@@ -306,6 +306,13 @@ can list trash with `artifact_page_list(include_trashed=True)`. The Home
 Page uses the Artifact's ordinary lifecycle rather than page trash. A final
 or trashed parent cannot receive content edits; a content grant cannot reopen it.
 
+Where the instance has the page tree on, `artifact_page_move` places a Page under another
+published Page of the same Artifact, or at the top level with `parent_page_id=null`;
+`artifact_page_create` takes the same `parent_page_id`. A Page cannot go under itself or a
+descendant and the tree holds at most 11 levels. Trashing a Page lifts its child Pages one
+level up. Without the page tree the tool is not listed and the call answers
+`confluence_import_disabled`.
+
 ## Explicit agent content editing grants
 
 Only the human Artifact owner, using a human credential, can list, grant or

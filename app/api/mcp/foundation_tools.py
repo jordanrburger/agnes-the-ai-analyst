@@ -1423,6 +1423,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_publish",
     "artifact_page_trash",
     "artifact_page_restore",
+    "artifact_page_move",
     "artifact_page_versions",
     "artifact_page_links",
     "artifact_asset_list",
@@ -2170,6 +2171,11 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
     if not knowledge_on or not space_map_enabled():
         hidden.add("artifact_space_map")
+
+    from src.artifacts.page_tree import enabled as page_tree_enabled
+
+    if not knowledge_on or not page_tree_enabled():
+        hidden.add("artifact_page_move")
 
     if not knowledge_on or not space_reader_enabled():
         hidden |= {"artifact_space_curation", "artifact_space_curate", "artifact_space_index"}
@@ -14333,10 +14339,12 @@ def register_foundation_tools(
         summary: str | None = None,
         keywords: list[str] | None = None,
         properties: dict[str, Any] | None = None,
+        parent_page_id: str | None = None,
     ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
+        parent_page_id puts the page under another published page of the artifact; leave it out for the top level.
         summary (one or two sentences) and keywords describe the page's first revision.
         properties is an optional flat map for the revision; its values are untrusted author data.
         Pages inherit the parent's permissions and have no separate grants.
@@ -14352,7 +14360,26 @@ def register_foundation_tools(
                 **({"summary": summary} if summary is not None else {}),
                 **({"keywords": keywords} if keywords is not None else {}),
                 **({"properties": properties} if properties is not None else {}),
+                **({"parent_page_id": parent_page_id} if parent_page_id is not None else {}),
             },
+        )
+        return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Move Artifact Page")
+    async def artifact_page_move(
+        artifact_id: str, page_id: str, parent_page_id: str | None, position: int | None = None
+    ) -> dict:
+        """Move a page under another published page of the artifact, or to the top level, as an Editor or explicitly granted agent with current independent read access.
+
+        parent_page_id is required: a page id puts the page under it, "home" or null puts it at the top level.
+        position is the 0-based place among the new siblings; left out means last. The same call repeated gives the same result.
+        A page cannot go under itself or one of its descendants, the tree is limited to 11 levels and the homepage cannot be moved.
+        Mirrors POST /api/artifacts/{id}/pages/{page_id}/move.
+        """
+        body = await _artifact_call(
+            "post",
+            f"{await _artifact_page_path(artifact_id, page_id)}/move",
+            json={"parent_page_id": parent_page_id, "position": position},
         )
         return _artifact_page_data(body)
 

@@ -951,6 +951,7 @@ class ArtifactsPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE artifact_pages SET title = :title, position = :position, head_version = :head, "
+                    "parent_page_id = :parent, tree_position = :tree_position, "
                     "trashed_at = :trashed_at, updated_at = current_timestamp "
                     "WHERE id = :page AND artifact_id = :id AND kind = 'page'"
                 ),
@@ -959,6 +960,8 @@ class ArtifactsPgRepository:
                     "page": page["id"],
                     "title": page["title"],
                     "position": page["position"],
+                    "parent": page.get("parent_page_id"),
+                    "tree_position": page.get("tree_position"),
                     "head": page["head_version"],
                     "trashed_at": page["trashed_at"],
                 },

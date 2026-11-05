@@ -15,7 +15,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_serializer,
+)
 
 from src.artifacts.errors import ArtifactError, TooLarge
 
@@ -32,7 +41,7 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree"})
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
     "image/png": "png",
@@ -240,6 +249,14 @@ class PageEntry(_Model):
     head_mode: Literal["latest", "pinned"] | None = None
     projection: FileRef | None = None
     aliases: list[str] = Field(default_factory=list, max_length=MAX_PAGE_ALIASES)
+    parent_id: str | None = Field(default=None, max_length=100)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_parent(self, handler: Any) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("parent_id") is None:
+            data.pop("parent_id", None)
+        return data
 
 
 class RevisionTarget(_Model):
@@ -932,6 +949,22 @@ def _check_aliases(pages: list[PageEntry]) -> None:
             seen.add(alias)
 
 
+def _check_page_tree(manifest: Manifest, pages: dict[str, PageEntry], numbers: dict[str, set[int]]) -> None:
+    from src.artifacts import page_tree
+
+    links = {p.id: p.parent_id for p in manifest.pages if p.parent_id is not None}
+    if bool(links) != ("page_tree" in manifest.required_capabilities):
+        raise _inconsistent("the archive's page tree does not match its declared page_tree capability")
+    problem = page_tree.check_archive_links(
+        links,
+        {page_id: page.trashed for page_id, page in pages.items()},
+        {page_id for page_id, found in numbers.items() if found},
+        HOME_PAGE_ID,
+    )
+    if problem is not None:
+        raise _inconsistent(problem)
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
@@ -959,6 +992,7 @@ def check_consistency(manifest: Manifest) -> None:
         if revision.number in numbers[revision.page_id]:
             raise _inconsistent(f"revision {revision.page_id}:{revision.number} appears more than once")
         numbers[revision.page_id].add(revision.number)
+    _check_page_tree(manifest, pages, numbers)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files

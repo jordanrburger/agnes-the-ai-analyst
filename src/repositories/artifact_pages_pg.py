@@ -101,6 +101,45 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
+    def tree_rows(self, conn: Connection, artifact_id: str) -> builtins.list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text(
+                    "SELECT id, parent_page_id, tree_position, position, created_at, trashed_at, head_version "
+                    "FROM artifact_pages WHERE artifact_id = :artifact AND kind = 'page'"
+                ),
+                {"artifact": artifact_id},
+            ).mappings()
+        ]
+
+    def set_parent(self, conn: Connection, artifact_id: str, page_id: str, parent_page_id: str | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET parent_page_id = :parent WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
+            ),
+            {"parent": parent_page_id, "artifact": artifact_id, "page": page_id},
+        )
+
+    def promote_children(self, conn: Connection, artifact_id: str, page_id: str, new_parent: str | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET parent_page_id = :parent WHERE artifact_id = :artifact "
+                "AND parent_page_id = :page AND kind = 'page' AND trashed_at IS NULL"
+            ),
+            {"parent": new_parent, "artifact": artifact_id, "page": page_id},
+        )
+
+    def set_tree_positions(self, conn: Connection, artifact_id: str, ordered_ids: builtins.list[str]) -> None:
+        if not ordered_ids:
+            return
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET tree_position = :position WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
+            ),
+            [{"position": index, "artifact": artifact_id, "page": page} for index, page in enumerate(ordered_ids)],
+        )
+
     def set_position(self, conn: Connection, page_id: str, position: int) -> None:
         conn.execute(
             sa.text(
@@ -128,11 +167,14 @@ class ArtifactPagesPgRepository:
         *,
         page_id: str | None = None,
         position: int = 0,
+        parent_page_id: str | None = None,
         conn: Connection | None = None,
     ) -> dict[str, Any]:
         if conn is None:
             with self.engine.begin() as opened:
-                return self.create(artifact_id, title, page_id=page_id, position=position, conn=opened)
+                return self.create(
+                    artifact_id, title, page_id=page_id, position=position, parent_page_id=parent_page_id, conn=opened
+                )
         if page_id is not None:
             conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
         if page_id is not None and self.alias_target(artifact_id, page_id, conn=conn) is not None:
@@ -140,14 +182,15 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_pages (id, artifact_id, title, position) "
-                    "VALUES (:id, :artifact, :title, :position) RETURNING *"
+                    "INSERT INTO artifact_pages (id, artifact_id, title, position, parent_page_id) "
+                    "VALUES (:id, :artifact, :title, :position, :parent) RETURNING *"
                 ),
                 {
                     "id": page_id or "ap_" + uuid4().hex,
                     "artifact": artifact_id,
                     "title": title,
                     "position": position,
+                    "parent": parent_page_id,
                 },
             )
             .mappings()

@@ -1510,6 +1510,9 @@ def _page_create(ctx: _Ctx) -> None:
     _page_content(ctx)
     _page_metadata(ctx)
     ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
+    parent = ctx.get("parent_page_id")
+    if parent is not None:
+        ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
 
 
 def _page_publish(ctx: _Ctx) -> None:
@@ -1558,6 +1561,16 @@ def _page_trash(ctx: _Ctx) -> None:
     ctx.note(
         "The page can be restored with the same identity and version history. The homepage cannot be removed here."
     )
+
+
+def _page_move(ctx: _Ctx) -> None:
+    _page_target(ctx, "move a page")
+    parent = ctx.get("parent_page_id")
+    ctx.fact("New parent page", "Top level" if parent in (None, "home") else _str(parent))
+    position = ctx.get("position")
+    if isinstance(position, int) and not isinstance(position, bool):
+        ctx.fact("Position among siblings", str(position))
+    ctx.note("Only the page's place in the tree changes; its identity, content and version history stay.")
 
 
 def _page_restore(ctx: _Ctx) -> None:
@@ -1665,6 +1678,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_page_move": ("Move a page in the tree", _page_move),
     "artifact_asset_delete": ("Delete an unused asset", _asset_delete),
     "artifact_space_curate": ("Curate a Space", _space_curate),
     "artifact_space_set": ("Change Space status", _space_set),

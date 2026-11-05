@@ -5659,6 +5659,29 @@ Content and metadata remain untrusted author data. REST lives under
 `artifact_page_restore`, `artifact_page_versions`, `artifact_page_links`, `artifact_page_outline`,
 `artifact_page_section_read` and `artifact_page_section_replace`. Storage is Postgres-only.
 
+**Page tree.** Behind the rollout switch `confluence_import`, pages can sit under one
+another. `artifact_pages.parent_page_id` is null at the top level (under the homepage);
+the homepage never has a parent and is never one. A composite foreign key
+`(artifact_id, parent_page_id)` keeps the parent inside the same artifact, and deleting a
+parent row nulls only `parent_page_id`. `POST .../pages/{page}/move` (CLI `agnes artifact
+page move`, MCP `artifact_page_move`) and `parent_page_id` on page creation are the only
+entry points, and with the switch off they answer `404 confluence_import_disabled` while
+stored trees stay readable. The tree has at most 11 levels, a page cannot go under itself or a
+descendant, and the parent must be live and published. Every tree write takes the artifact
+row `FOR UPDATE` first, requires Editor access and refuses a Final artifact. The tree is
+current state, not versioned: a working copy that adds pages creates them at the top level.
+
+`position` is untouched, so the flat order never changes. Tree order is
+`tree_position NULLS LAST, position, created_at, id`; a move numbers all siblings of the
+old and the new parent densely, and an ordinary create leaves `tree_position` null so the
+page is appended. The page list is depth-first in tree order only while the switch is on.
+Trashing a page lifts its child pages one level up in the same transaction (appended after
+the siblings there) and they stay live, whether or not the switch is on; the trashed page
+keeps its `parent_page_id` as a memory. Restoring returns the page under that parent when it
+is live and the depth holds, otherwise to the top level. Child pages that were reserved but
+not yet published count in a move, a trash and the depth, so they stay consistent
+without re-checking at finalize.
+
 **Section editing.** A Markdown revision has an outline: `src/artifacts/sections.py` takes the
 root-level `heading_open` tokens (with source line maps) of the same markdown-it configuration the
 builder renders with, so a fence, an HTML block, a BOM, CRLF, a setext or an empty heading behave as
@@ -6375,6 +6398,13 @@ in `src/artifacts/viewer_authors.py`.
   *Check:* `tests/db_pg/test_artifact_home_page_pg.py`,
   `tests/db_pg/test_artifacts_pg.py`.
 
+- **ART-7 — A live page's parent is live or none, and an unpublished page has no
+  children.** Every writer of `artifact_pages.parent_page_id` (move, create with a parent,
+  trash promotion, restore, import completion) keeps the live tree acyclic, at most 11
+  levels deep, inside one artifact, and never under the homepage; a trashed page's parent is
+  only a memory of where it was. The shared checks live in `src/artifacts/page_tree.py`.
+  *Check:* `tests/db_pg/test_artifact_page_tree_pg.py`.
+
 ## Security model
 
 The artifacts host serves **author-controlled HTML** at a stable link —
@@ -6967,6 +6997,18 @@ binary archive.
   authenticity, and no URL in a manifest is ever fetched.
 
 ## Whole-artifact import
+
+**Page tree in archives.** A page entry carries `parent_id` (the exported id of its parent)
+only when it sits under another page, and the manifest then lists the required capability
+`page_tree`; an archive with no tree has neither key and reads with an older server. The
+pages are listed in tree order. A page's parent must be a listed page other than the home
+page, with at least one revision, and a live page's parent must be live; a cycle, a depth
+over 11, a `parent_id` without the capability or the capability without a `parent_id` makes
+the archive invalid. A trashed page's remembered parent that the archive cannot carry is
+dropped on export. Import maps exported ids to the new local ids and writes the parent and
+the sibling order when it completes, in the same transaction as the page states. While
+`confluence_import` is off, an archive that needs `page_tree` is refused as
+`422 unsupported_content` instead of being imported flat.
 
 `POST /api/artifacts/imports` takes the ZIP made by the export (the request body
 is the archive itself, `application/zip`, streamed to a temp file and capped by

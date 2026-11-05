@@ -4573,6 +4573,15 @@ FIELDS: dict[str, _Field] = {
         "visible when their documents are locked; locked descendants stay hidden. Requires published Spaces.",
         "control": "toggle",
     },
+    "features.confluence_import": {
+        "label": "Confluence import and page tree",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Pages of an artifact can sit under one another: move a page, or create it under a parent. "
+        "Turning it off keeps stored trees and shows the pages flat.",
+        "control": "toggle",
+    },
     "features.artifact_knowledge_spaces": {
         "label": "Artifact knowledge for agents",
         "area": "integrations",
