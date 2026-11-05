@@ -1,6 +1,5 @@
 {
   "apply": [
-    "0459_ops_label_model_only",
     "0460_personal_agent_about",
     "0461_agent_task_wait",
     "0462_agent_settings_versions",
