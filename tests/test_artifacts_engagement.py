@@ -496,7 +496,10 @@ def test_a_view_as_open_is_not_measured_even_with_a_binding(measured, named):
 
 
 def test_a_personal_access_token_open_is_not_measured(measured, named):
-    assert b"engagement" not in _named_tail(measured, binding={"sb": "pat", "pjti": "j1"})
+    visits, _ = named
+
+    assert _named_tail(measured, binding={"sb": "pat", "pjti": "j1"}) == b""
+    assert visits.admitted == []
 
 
 def test_a_named_report_is_taken_while_the_reader_still_holds_the_page(measured, named):
