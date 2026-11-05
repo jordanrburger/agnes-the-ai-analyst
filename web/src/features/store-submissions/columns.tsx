@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { StatusMark, Timestamp, type Column } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
@@ -117,9 +118,9 @@ export function submissionColumns(
       cell: (s) => (
         <>
           <span style={{ color: 'var(--text-secondary, #6b7280)', fontSize: 11 }}>{s.type}</span>{' '}
-          <a href={`/admin/store/submissions/${s.id}`}>
+          <AppLink href={`/admin/store/submissions/${s.id}`}>
             <strong>{storeDisplayName(s.name)}</strong>
-          </a>
+          </AppLink>
         </>
       ),
     },

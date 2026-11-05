@@ -688,6 +688,46 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_numbers_guided_add",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=5313,
+        config_keys=("features", "home_numbers_guided_add"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A guided way to add a number on Home: with nothing pinned, Your numbers stays on Home "
+            "with its Add a number button instead of a Start here card, the Add numbers dialog says "
+            "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
+            "track a number is typed inside the dialog and opens a chat that is already working on "
+            "it. Off: the dialog and Start here behave as before. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="home_semantic_metric_numbers",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=5313,
+        config_keys=("features", "home_semantic_metric_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
+            "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
+            "with the person's access, table access policies included. Off: the dialog shows no metrics "
+            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
+            "Postgres-backed instance."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",
@@ -1701,6 +1741,24 @@ SWITCHES: tuple[Switch, ...] = (
             "An action whose success the page declares (saving or removing a session annotation, "
             "saving or deleting a saved session view, starting a cache warmup) confirms with a "
             "short success message. Off: those actions finish without a message, as before."
+        ),
+    ),
+    Switch(
+        name="admin_apps_status_marks",
+        purpose="rollout",
+        issue=6534,
+        introduced="2026-11-05",
+        config_keys=("features", "admin_apps_status_marks"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin -> Apps shows an app's state with the shared status marks: deploying, sleeping, "
+            "stopped and failed apps carry a mark and a running app stays unmarked. Off: the "
+            "coloured state badges, as before."
         ),
     ),
     Switch(
@@ -2763,6 +2821,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="watch_channel_edit",
+        purpose="rollout",
+        issue=6612,
+        introduced="2026-11-05",
+        config_keys=("features", "watch_channel_edit"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit a watch channel: My watches gets an Edit action per channel (name, digest, auth header, "
+            "and the receiver URL of a URL channel), and PATCH /api/me/artifact-watch-channels/{id}, "
+            "`agnes artifact channel update --url` and MCP `artifact_watch_channel_update` accept a new URL. "
+            "The channel keeps its id, watches and signing secret. Off: no Edit action, and a new URL "
+            "answers `409 watch_channel_edit_disabled`; the other channel updates work as before."
+        ),
+    ),
+    Switch(
         name="personal_artifact_agent",
         purpose="rollout",
         introduced="2026-10-13",
@@ -2960,6 +3038,33 @@ SWITCHES: tuple[Switch, ...] = (
             "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
             "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="channel_shared_context",
+        purpose="rollout",
+        issue=5151,
+        introduced="2026-10-27",
+        config_keys=("features", "channel_shared_context_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Contributed channels and Collaborative Sessions. A chat channel created with `context_mode: "
+            "contributed` lets every member bring their own things for the channel's agent (tables, data packages, "
+            "collections, read-only tools of an MCP connection they are signed in to, Store skills and plugins, "
+            "uploads, memory notes and written instructions; `POST /api/v1/chat-channels/{id}/contributions`). A "
+            "Collaborative Session is such a channel made by promoting a conversation "
+            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend the read-only part of their harness they pick under their own guard "
+            "rails and get a member session. Every contribution runs as the member who contributed it and every use "
+            "is checked again; every use of a lent harness is decided against the lender's guard rails first "
+            "(allow, refuse, or ask the lender). Needs `chat_channels`. Off: the routes answer "
+            "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
+            "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
+            "are unaffected. Postgres only."
         ),
     ),
     Switch(
@@ -3895,9 +4000,11 @@ SWITCHES: tuple[Switch, ...] = (
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
             "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
             "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
-            "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
-            "a model the price table does not know is priced at the default price, and no shadow run starts. "
-            "Read on every call and every run."
+            "in-process LLM runtime. On, a super admin can replay a sample of stored conversation analyses on "
+            "another model and compare the answers and the cost (`agnes admin telemetry route-compare`). "
+            "Off: every call uses its feature's model setting or `ai.model`, as before, "
+            "a model the price table does not know is priced at the default price, and no shadow run or route "
+            "comparison starts. Read on every call and every run."
         ),
     ),
     Switch(

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -236,8 +237,9 @@ function AdminAgentsRoute() {
         <p className="apg-sec-desc">
           An agent reaches what its owner can, narrowed to what the owner attached, plus anything an
           admin granted it directly. Someone it's shared with gets answers with their own access,
-          limited to the agent's. Change who can use an agent on <a href="/admin/access">Access</a>;
-          the agent itself is edited by its owner on their own Agents page.
+          limited to the agent's. Change who can use an agent on{' '}
+          <AppLink href="/admin/access">Access</AppLink>; the agent itself is edited by its owner on
+          their own Agents page.
         </p>
       }
       sections={

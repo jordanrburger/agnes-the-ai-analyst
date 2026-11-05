@@ -862,6 +862,11 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   workload and purpose routes to, and an estimate of what one would cost on
   another model from its recorded token mix; see
   [Cost preview](llm-routing.md#cost-preview).
+- `POST /api/admin/telemetry/route-compare` and `.../route-compare/{job_id}`
+  (`agnes admin telemetry route-compare`) — replays a purpose's stored answers
+  on another model and reports agreement and cost; its calls are in the ledger
+  as purpose `shadow_compare`, see
+  [Comparing before routing](llm-routing.md#comparing-before-routing).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything

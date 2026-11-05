@@ -701,6 +701,7 @@ from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
+from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -792,6 +793,7 @@ from app.api.certification_requests import router as certification_requests_rout
 from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
+from app.api.chat_channel_contributions import router as chat_channel_contributions_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
@@ -802,6 +804,9 @@ from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
+from app.api.collaborative_artifact import router as collaborative_artifact_router
+from app.api.collaborative_seat import router as collaborative_seat_router
+from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
@@ -3945,6 +3950,10 @@ def create_app() -> FastAPI:
     app.include_router(chat_channels_router)
     app.include_router(chat_channels_agent_router)
     app.include_router(chat_channels_admin_router)
+    app.include_router(chat_channel_contributions_router)
+    app.include_router(collaborative_sessions_router)
+    app.include_router(collaborative_artifact_router)
+    app.include_router(collaborative_seat_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
@@ -4194,6 +4203,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
+    app.include_router(admin_route_compare_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)

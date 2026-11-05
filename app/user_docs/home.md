@@ -41,9 +41,9 @@ Your arrangement is kept with your account, so it follows you to another browser
 A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. You can pin up to eight. The **Add a number** tile after your numbers offers two ways to get one:
 
 - **Pick one** lists every such query you can read; pick one and it becomes a tile.
-- **Ask {{ brand }} to build one** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
+- **Ask {{ brand }}** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
 
-Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home.
+Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home. When your admin has turned on guided number adding, Home keeps **Your numbers** with its **Add a number** button in view before your first number instead, and **Start here** doesn't repeat it.
 
 **Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again. The card offers the way out that fits the failure:
 
@@ -61,6 +61,14 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
 - A pinned number that fails offers **Retry**. One that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
+
+## Metrics
+
+When your admin has turned metrics on Home on, **Add a number** also has a **Metrics** group: the metrics your organization has defined, such as revenue or active customers, limited to those whose data you can read. Pick one and it shows on Home as a live number, computed from the metric's own definition with your access, so it never shows rows you couldn't query yourself.
+
+- A metric that gives one number per period (per month, for example) shows the latest period, the change against the period before, and a small trend line.
+- A metric that can't be shown as a single number, such as one broken down by plan, says so instead of a number and can't be pinned.
+- A metric's value is worked out again each time Home loads it. If the metric is deleted, metrics on Home are turned off, or you lose access to its data, the tile says so instead of a number.
 
 ## Usage numbers
 

@@ -300,8 +300,8 @@ def facts_neighbors(
     Pass --edge-types when you know it — a well-connected subject can carry
     many relationship types, and omitting --edge-types returns ALL of them.
     Run `agnes graph type-map` first for a cheap list of valid edge type
-    names with a count each. For EVERY relationship of one type (not just
-    one subject's), use `agnes graph edges <edge_type>` instead.
+    names with a count each. To list one relationship type across subjects
+    (up to 100, not a total), use `agnes graph edges <edge_type>` instead.
 
     Re-checks visibility at EVERY hop: an edge into a subject whose claims
     you cannot read is dropped silently, never revealed as "there but
@@ -381,12 +381,16 @@ def facts_edges(
     limit: Optional[int] = typer.Option(None, "--limit", min=1, max=100, help="Max edges per hop (server caps at 100)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Every readable relationship of ONE type, both ends included, in one
-    call (TCRD-295) — the shape of "which A relate to which B": list the
+    """Up to 100 readable relationships of ONE type, both ends included, in
+    one call (TCRD-295) — the shape of "which A relate to which B": list the
     type, optionally filter by endpoint type or anchor on one id, follow a
     second type one hop with --extend, and get the quotes to cite with
     --claims. Use `agnes graph neighbors` only when you start from ONE
     known subject.
+
+    No paging, count or sum: a `(truncated: ...)` note naming `result`,
+    `extension` or `output` means edges were cut, so don't report the list as
+    a total. `agnes graph type-map` has the exact count per type.
 
     Edges and both endpoints are filtered to what YOU can read; an unknown
     or unreadable type is an empty page, not an error (spec §5 rule 2).

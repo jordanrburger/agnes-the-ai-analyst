@@ -174,6 +174,9 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.shadow_runs": AuditEvent(
         "usage.shadow_runs", "read", "An admin read how shadow runs compared with the real agent runs."
     ),
+    "usage.route_compare_result": AuditEvent(
+        "usage.route_compare_result", "read", "An admin read the result of an LLM route comparison run."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -581,6 +584,11 @@ CATALOG: dict[str, AuditEvent] = {
     "update_table": AuditEvent("update_table", "mutation", "A table's registration was updated."),
     "usage.prune": AuditEvent("usage.prune", "mutation", "Admin-triggered pruning of usage session data."),
     "usage.reprocess": AuditEvent("usage.reprocess", "mutation", "Admin-triggered reprocessing of session usage."),
+    "usage.route_compare": AuditEvent(
+        "usage.route_compare",
+        "mutation",
+        "An admin priced the comparison of one LLM purpose on another model, or started it as a paid run.",
+    ),
     "user_display_name_updated": AuditEvent(
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
@@ -1314,6 +1322,60 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A running channel turn was cancelled because a condition it needs no longer held.",
     ),
+    "chat_channel.contribution_add": AuditEvent(
+        "chat_channel.contribution_add", "mutation", "A member contributed one of their own items to a channel."
+    ),
+    "chat_channel.contribution_update": AuditEvent(
+        "chat_channel.contribution_update",
+        "mutation",
+        "A contributor changed the title, text or tools of a contribution.",
+    ),
+    "chat_channel.contribution_withdraw": AuditEvent(
+        "chat_channel.contribution_withdraw",
+        "mutation",
+        "A contributor withdrew a contribution, or it ended because the contributor left the channel.",
+    ),
+    "chat_channel.contribution_remove": AuditEvent(
+        "chat_channel.contribution_remove", "mutation", "A channel owner or manager removed a member's contribution."
+    ),
+    "chat_channel.contribution_approve": AuditEvent(
+        "chat_channel.contribution_approve", "mutation", "A channel owner or manager approved a pending contribution."
+    ),
+    "chat_channel.contribution_reject": AuditEvent(
+        "chat_channel.contribution_reject", "mutation", "A channel owner or manager rejected a pending contribution."
+    ),
+    "chat_channel.contribution_use": AuditEvent(
+        "chat_channel.contribution_use",
+        "read",
+        "A channel's agent used a member's contribution in a turn, or was refused it with the reason.",
+    ),
+    "chat_channel.guard_rails_update": AuditEvent(
+        "chat_channel.guard_rails_update", "mutation", "A contributor changed the guard rails of their contribution."
+    ),
+    "chat_channel.contribution_copy": AuditEvent(
+        "chat_channel.contribution_copy",
+        "mutation",
+        "A member shared their own contributions from another channel into this one, with their guard rails.",
+    ),
+    "guard_rail.create": AuditEvent(
+        "guard_rail.create", "mutation", "A person saved a guard rail to their own guard rail library."
+    ),
+    "guard_rail.suggest": AuditEvent(
+        "guard_rail.suggest", "read", "A person asked the server-side model to propose guard rails for what they share."
+    ),
+    "guard_rail.update": AuditEvent("guard_rail.update", "mutation", "A person edited a guard rail in their library."),
+    "guard_rail.retire": AuditEvent(
+        "guard_rail.retire", "mutation", "A person retired a guard rail from their library."
+    ),
+    "chat_channel.context_policy": AuditEvent(
+        "chat_channel.context_policy", "mutation", "A channel owner or manager changed the channel's context policy."
+    ),
+    "chat_channel.context_block": AuditEvent(
+        "chat_channel.context_block", "mutation", "A channel owner or manager blocked an item in a channel."
+    ),
+    "chat_channel.context_unblock": AuditEvent(
+        "chat_channel.context_unblock", "mutation", "A channel owner or manager lifted a block in a channel."
+    ),
     "chat_channel.messages_read": AuditEvent(
         "chat_channel.messages_read", "read", "A member read the messages of a channel thread."
     ),
@@ -1323,6 +1385,101 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.admin_archive": AuditEvent("chat_channel.admin_archive", "mutation", "An admin archived a channel."),
     "chat_channel.admin_delete": AuditEvent(
         "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
+    ),
+    "collaborative_session.create": AuditEvent(
+        "collaborative_session.create",
+        "mutation",
+        "A person promoted one of their conversations into a Collaborative Session, lent their harness and invited people.",
+    ),
+    "collaborative_session.invite": AuditEvent(
+        "collaborative_session.invite",
+        "mutation",
+        "An owner or manager of a Collaborative Session invited more people to it.",
+    ),
+    "collaborative_session.accept": AuditEvent(
+        "collaborative_session.accept",
+        "mutation",
+        "A person accepted an invitation, set their guard rails and lent what they picked of their harness to the session.",
+    ),
+    "collaborative_session.decline": AuditEvent(
+        "collaborative_session.decline",
+        "mutation",
+        "A person declined an invitation to a Collaborative Session.",
+    ),
+    "collaborative_session.invitation_cancel": AuditEvent(
+        "collaborative_session.invitation_cancel",
+        "mutation",
+        "The sender, an owner or a manager cancelled a pending invitation to a Collaborative Session.",
+    ),
+    "collaborative_session.artifact_create": AuditEvent(
+        "collaborative_session.artifact_create",
+        "mutation",
+        "The main session's agent created the session's artifact as the member who asked; every member got editor access.",
+    ),
+    "collaborative_session.artifact_update": AuditEvent(
+        "collaborative_session.artifact_update",
+        "mutation",
+        "The main session's agent published a new version of the session's artifact as the member who asked.",
+    ),
+    "collaborative_session.guard_rail_answer": AuditEvent(
+        "collaborative_session.guard_rail_answer",
+        "mutation",
+        "A lender answered the decision function's question about a use of their harness.",
+    ),
+    "collaborative_session.read": AuditEvent(
+        "collaborative_session.read",
+        "read",
+        "A member opened a Collaborative Session: its members, their guard rails and what each lent.",
+    ),
+    "collaborative_session.questions_read": AuditEvent(
+        "collaborative_session.questions_read",
+        "read",
+        "A member read the guard rail questions they lend or ask about in a Collaborative Session.",
+    ),
+    "collaborative_session.harness_uses_read": AuditEvent(
+        "collaborative_session.harness_uses_read",
+        "read",
+        "A lender read the list of uses of their lent harness, with who asked and the arguments.",
+    ),
+    "collaborative_session.changes_read": AuditEvent(
+        "collaborative_session.changes_read",
+        "read",
+        "The session's agent read what changed in the main session since a member last looked.",
+    ),
+    "chat_channel.context_read": AuditEvent(
+        "chat_channel.context_read",
+        "read",
+        "A member read a contributed channel's context: every member's contributions with their contributor.",
+    ),
+    "collaborative_session.artifact_read": AuditEvent(
+        "collaborative_session.artifact_read",
+        "read",
+        "The session's agent read the Collaborative Session's artifact as the member who asked.",
+    ),
+    "collaborative_session.guard_rails_update": AuditEvent(
+        "collaborative_session.guard_rails_update",
+        "mutation",
+        "A member replaced the guard rails document their lent harness is used under.",
+    ),
+    "collaborative_session.post_to_main": AuditEvent(
+        "collaborative_session.post_to_main",
+        "mutation",
+        "A member session's agent posted a text its member agreed to into the main session.",
+    ),
+    "collaborative_session.message_session": AuditEvent(
+        "collaborative_session.message_session",
+        "mutation",
+        "A session's agent sent a message into another member's session.",
+    ),
+    "collaborative_session.request_create": AuditEvent(
+        "collaborative_session.request_create",
+        "mutation",
+        "The main session's agent addressed a request to a member of the session.",
+    ),
+    "collaborative_session.request_done": AuditEvent(
+        "collaborative_session.request_done",
+        "mutation",
+        "The main session's agent marked a member request done.",
     ),
     "agent.allow_in_channels": AuditEvent(
         "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."
@@ -1989,6 +2146,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
+    ),
+    "home.metric.read": AuditEvent(
+        "home.metric.read", "read", "A person read a semantic-layer metric's value on their Home."
     ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."

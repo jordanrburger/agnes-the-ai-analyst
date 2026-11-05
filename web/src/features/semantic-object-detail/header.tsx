@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { DetailHeader, PageHeaderFact } from '../../patterns'
 import { modelHref } from './links'
@@ -84,7 +85,7 @@ export function objectHeader(
     facts: facts(detail),
     secondaryAction: detail.registry_href ? (
       <Button asChild variant="secondary">
-        <a href={detail.registry_href}>Open in the metric registry</a>
+        <AppLink href={detail.registry_href}>Open in the metric registry</AppLink>
       </Button>
     ) : undefined,
     menu: isAdmin ? [{ label: 'Semantic layer health', href: '/admin/semantic-layer' }] : undefined,

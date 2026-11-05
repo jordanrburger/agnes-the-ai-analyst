@@ -273,12 +273,8 @@ function PageRead({
         <>
           {readerEnabled && openUrl && (
             <Button asChild variant="primary">
-              <AppLink
-                href={readerHref(openUrl) ?? openUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {pageVersion ? `Open Page v${pageVersion} ↗` : 'Open Page ↗'}
+              <AppLink href={readerHref(openUrl) ?? openUrl} external>
+                {pageVersion ? `Open Page v${pageVersion}` : 'Open Page'}
               </AppLink>
             </Button>
           )}
@@ -366,11 +362,7 @@ function PageRead({
               header: 'Version',
               cell: (row) =>
                 readerEnabled && row.reader_url ? (
-                  <AppLink
-                    href={readerHref(row.reader_url) ?? row.reader_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <AppLink href={readerHref(row.reader_url) ?? row.reader_url} external>
                     v{row.number}
                   </AppLink>
                 ) : (

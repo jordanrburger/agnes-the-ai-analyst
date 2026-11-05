@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
@@ -628,9 +629,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
       <DropdownMenu.Content align="end" data-row-activate-ignore>
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
-            <a href={row.url} target="_blank" rel="noopener noreferrer">
+            <AppLink href={row.url} external>
               {app ? 'Open app' : 'Open in new tab'}
-            </a>
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {ctx.canWebEdit?.(row) === true && (
@@ -642,12 +643,12 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a
+          <AppLink
             href={ctx.detailsHref(row)}
             title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
           >
             {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
-          </a>
+          </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
@@ -656,7 +657,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         )}
         {!trashed && (!app || row.my_tags != null) && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>Edit my labels…</a>
+            <AppLink href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>
+              Edit my labels…
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&
@@ -665,7 +668,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
-              <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
+              <AppLink href={ctx.detailsHref(row, 'pd-access')}>Share…</AppLink>
             </DropdownMenu.Item>
           ))}
         {canEdit && !trashed && (
@@ -715,10 +718,9 @@ function PreviewLink({
   const opens = readerUrl(row)
   if (!opens) return <>{preview}</>
   return (
-    <a
+    <AppLink
       href={opens}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -726,7 +728,7 @@ function PreviewLink({
       className={className}
     >
       {preview}
-    </a>
+    </AppLink>
   )
 }
 

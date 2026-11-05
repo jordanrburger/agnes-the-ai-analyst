@@ -1,7 +1,7 @@
 import { Alert, Button, Combobox, FormGroup, Label, RadioGroup, Select } from '@keboola/design'
 import { useId } from 'react'
 import { AppLink, matchesAllTerms } from '../../patterns'
-import type { ChannelDraft } from './useChannelDraft'
+import { HEADER_BOUND_TO_URL, type ChannelDraft, type HeaderMode } from './useChannelDraft'
 import {
   AUTH_HEADER_HELP,
   DEFAULT_INSTRUCTION,
@@ -27,6 +27,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
     url: useId(),
     headerName: useId(),
     headerValue: useId(),
+    headerMode: useId(),
     digest: useId(),
     name: useId(),
   }
@@ -42,36 +43,43 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
     </Button>
   )
 
+  const picking = !draft.editing
+  const storedHeader = draft.editing?.auth_header_set
+    ? (draft.editing.auth_header_name ?? 'the header')
+    : null
+
   return (
     <>
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <p id={ids.kind} className={SECTION_TITLE}>
-          What happens on a change
-        </p>
-        <RadioGroup<ChannelKind>
-          variant="radio-block"
-          aria-labelledby={ids.kind}
-          value={draft.kind}
-          onValueChange={draft.setKind}
-        >
-          <RadioGroup.Item
-            value="agent"
-            description="It reads the change and writes you a short note about what it means."
+      {picking && (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <p id={ids.kind} className={SECTION_TITLE}>
+            What happens on a change
+          </p>
+          <RadioGroup<ChannelKind>
+            variant="radio-block"
+            aria-labelledby={ids.kind}
+            value={draft.kind}
+            onValueChange={draft.setKind}
           >
-            My agent
-          </RadioGroup.Item>
-          <RadioGroup.Item
-            value="url"
-            description="Agnes sends a signed notice to a system of yours."
-          >
-            A URL
-          </RadioGroup.Item>
-        </RadioGroup>
-      </div>
+            <RadioGroup.Item
+              value="agent"
+              description="It reads the change and writes you a short note about what it means."
+            >
+              My agent
+            </RadioGroup.Item>
+            <RadioGroup.Item
+              value="url"
+              description="Agnes sends a signed notice to a system of yours."
+            >
+              A URL
+            </RadioGroup.Item>
+          </RadioGroup>
+        </div>
+      )}
 
       {draft.kind === 'agent' && (
         <div className="tw:flex tw:flex-col tw:gap-4">
-          {draft.hasAgents && (
+          {picking && draft.hasAgents && (
             <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-2">
               <FormGroup className="tw:min-w-0 tw:flex-1">
                 <Label htmlFor={ids.agent}>Agent</Label>
@@ -91,7 +99,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
               {refreshButton}
             </div>
           )}
-          {draft.created && (
+          {picking && draft.created && (
             <p className={NOTE}>
               Created {draft.created.name} and selected it.{' '}
               <AppLink href={`/agents?open=${encodeURIComponent(draft.created.id)}`}>
@@ -100,7 +108,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
             </p>
           )}
           {draft.createError && <Alert variant="error">{draft.createError}</Alert>}
-          {!draft.hasAgents && draft.agents !== undefined && !draft.agentsFailed && (
+          {picking && !draft.hasAgents && draft.agents !== undefined && !draft.agentsFailed && (
             <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
               <p className={SECTION_TITLE}>Create a watcher agent</p>
               <p className={NOTE}>
@@ -129,7 +137,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
               </div>
             </div>
           )}
-          {draft.agentsFailed && (
+          {picking && draft.agentsFailed && (
             <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
               <p className={SECTION_TITLE}>Agents are turned off here</p>
               <p className={NOTE}>
@@ -204,29 +212,56 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
               onValueChange={draft.setUrl}
             />
           </FormGroup>
-          <FormGroup>
-            <Label htmlFor={ids.headerName}>Auth header name (optional)</Label>
-            <FormGroup.TextInput
-              id={ids.headerName}
-              placeholder="Authorization"
-              autoComplete="off"
-              maxLength={64}
-              value={draft.headerName}
-              onValueChange={draft.setHeaderName}
-            />
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor={ids.headerValue}>Auth header value (optional)</Label>
-            <FormGroup.TextInput
-              id={ids.headerValue}
-              type="password"
-              placeholder="Bearer …"
-              autoComplete="new-password"
-              value={draft.headerValue}
-              onValueChange={draft.setHeaderValue}
-            />
-            <FormGroup.Help>{AUTH_HEADER_HELP}</FormGroup.Help>
-          </FormGroup>
+          {storedHeader && (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <p id={ids.headerMode} className={SECTION_TITLE}>
+                Auth header
+              </p>
+              <RadioGroup<HeaderMode>
+                aria-labelledby={ids.headerMode}
+                value={draft.headerMode}
+                onValueChange={draft.setHeaderMode}
+              >
+                <RadioGroup.Item value="keep">Keep {storedHeader}</RadioGroup.Item>
+                <RadioGroup.Item value="replace">Replace it</RadioGroup.Item>
+                <RadioGroup.Item value="remove">Remove it</RadioGroup.Item>
+              </RadioGroup>
+              {draft.urlChanged && draft.headerMode === 'keep' && (
+                <p className={NOTE}>{HEADER_BOUND_TO_URL}</p>
+              )}
+            </div>
+          )}
+          {(!storedHeader || draft.headerMode === 'replace') && (
+            <>
+              <FormGroup>
+                <Label htmlFor={ids.headerName}>
+                  {storedHeader ? 'New auth header name' : 'Auth header name (optional)'}
+                </Label>
+                <FormGroup.TextInput
+                  id={ids.headerName}
+                  placeholder="Authorization"
+                  autoComplete="off"
+                  maxLength={64}
+                  value={draft.headerName}
+                  onValueChange={draft.setHeaderName}
+                />
+              </FormGroup>
+              <FormGroup>
+                <Label htmlFor={ids.headerValue}>
+                  {storedHeader ? 'New auth header value' : 'Auth header value (optional)'}
+                </Label>
+                <FormGroup.TextInput
+                  id={ids.headerValue}
+                  type="password"
+                  placeholder="Bearer …"
+                  autoComplete="new-password"
+                  value={draft.headerValue}
+                  onValueChange={draft.setHeaderValue}
+                />
+                <FormGroup.Help>{AUTH_HEADER_HELP}</FormGroup.Help>
+              </FormGroup>
+            </>
+          )}
         </>
       )}
 

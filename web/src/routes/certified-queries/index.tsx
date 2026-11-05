@@ -37,7 +37,8 @@ function viewHref(search: QuerySearch, state: string): string {
 function CertifiedQueriesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const ownerSelection: FacetSelection = search.owner ? { owner: [OWNER_FACET_VALUE] } : {}
   const [term, setTerm] = useState(search.q ?? '')

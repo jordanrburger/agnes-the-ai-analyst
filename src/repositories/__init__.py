@@ -271,6 +271,8 @@ __all__ = [
     "past_conversations_repo",
     "agent_conversation_repo",
     "chat_channel_repo",
+    "chat_channel_contributions_repo",
+    "collaborative_sessions_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -1375,6 +1377,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_action_policy": {
         PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
+    },
+    "chat_channel_contributions": {
+        PG: ("src.repositories.chat_channel_contributions_pg", "ChatChannelContributionsPgRepository"),
+    },
+    "collaborative_sessions": {
+        PG: ("src.repositories.collaborative_sessions_pg", "CollaborativeSessionsPgRepository"),
     },
     "agent_exchanges": {
         PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
@@ -2552,6 +2560,14 @@ def agent_connection_sign_ins_repo() -> Any:
 
 def agent_action_policy_repo() -> Any:
     return _build("agent_action_policy")
+
+
+def chat_channel_contributions_repo() -> Any:
+    return _build("chat_channel_contributions")
+
+
+def collaborative_sessions_repo() -> Any:
+    return _build("collaborative_sessions")
 
 
 def agent_credentials_repo() -> Any:

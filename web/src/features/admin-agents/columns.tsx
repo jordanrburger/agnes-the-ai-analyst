@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, ButtonInline } from '@keboola/design'
 import {
   OverflowMenu,
@@ -225,7 +226,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   }
   return (
     <>
-      <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
+      <AppLink href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>
+        {row.owner_name}
+      </AppLink>{' '}
       {row.owner_state === 'deactivated' && (
         <span title="Deactivated account — its agents, tokens and shares stay until an admin acts">
           <StatusMark tone="stopped" label="Deactivated" />
@@ -342,12 +345,12 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
   const n = row.pending_shares.length
   return (
     <div className="tw:mt-1">
-      <a
+      <AppLink
         href={`/admin/agents/requests#request-${first.request_id}`}
         title={`${pluralize(n, 'request')} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${pluralWord(n, 'is', 'are')} waiting on the Requests tab`}
       >
         <StatusMark tone="needs-you" label={SHARING_PENDING} />
-      </a>
+      </AppLink>
     </div>
   )
 }
@@ -373,13 +376,13 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
   const names = row.shares.map((s) => s.group ?? '')
   return (
     <>
-      <a href="/admin/access" title={names.join(', ')}>
+      <AppLink href="/admin/access" title={names.join(', ')}>
         {level === 'everyone'
           ? SHARING_LABEL.everyone
           : row.shares.length === 1
             ? names[0]
             : `${row.shares.length} groups`}
-      </a>{' '}
+      </AppLink>{' '}
       {row.owner_state === 'deactivated' && (
         <small title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
           {' · paused while the owner is deactivated'}
@@ -397,12 +400,12 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
   if (row.live_tokens > 0) {
     const query = row.owner_email ? `?user=${encodeURIComponent(row.owner_email)}` : ''
     return (
-      <a
+      <AppLink
         href={`/admin/tokens${query}`}
         title="Live agent tokens — open the owner's tokens on the Tokens tab"
       >
         {row.live_tokens}
-      </a>
+      </AppLink>
     )
   }
   return <small>0</small>

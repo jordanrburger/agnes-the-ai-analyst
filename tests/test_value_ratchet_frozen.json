@@ -534,6 +534,7 @@
     "tests/test_markdown_safe_shared.py": 1,
     "tests/test_marketplace.py": 2,
     "tests/test_marketplace_server_git.py": 3,
+    "tests/test_mcp_parent_watchdog.py": 1,
     "tests/test_mcp_server.py": 2,
     "tests/test_mcp_stdio_startup.py": 2,
     "tests/test_min_python_syntax.py": 1,
@@ -567,6 +568,6 @@
     "tests/test_uv_lock_authoritative.py": 1,
     "tests/test_watchdog_module_files.py": 2,
     "tests/test_watchdog_role_containers.py": 1,
-    "tests/test_win_deferred_update_windows.py": 1
+    "tests/test_win_deferred_update_windows.py": 2
   }
 }

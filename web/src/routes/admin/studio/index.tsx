@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -37,7 +38,7 @@ function StudioIndexRoute() {
         bootstrap.user.is_admin ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             Admin: review pending suggestions in the{' '}
-            <a href="/admin/studio/suggestions">moderation queue</a>.
+            <AppLink href="/admin/studio/suggestions">moderation queue</AppLink>.
           </p>
         ) : undefined
       }

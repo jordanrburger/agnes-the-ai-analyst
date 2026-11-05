@@ -367,7 +367,7 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       }
       footer={
         <ButtonInline asChild variant="link">
-          <a href="/admin/access">Change who can use it on Access</a>
+          <AppLink href="/admin/access">Change who can use it on Access</AppLink>
         </ButtonInline>
       }
     >

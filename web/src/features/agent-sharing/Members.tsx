@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, ButtonInline, TextInput } from '@keboola/design'
 import { Search } from '@keboola/design/icons'
 import { useState } from 'react'
@@ -84,12 +85,12 @@ export function Members({
           ) : (
             <span />
           )}
-          <a
+          <AppLink
             className="rv-link"
             href={`/admin/access?group=${encodeURIComponent(item.request.group_id ?? '')}`}
           >
             Open group in Access ›
-          </a>
+          </AppLink>
         </div>
       )}
     </div>

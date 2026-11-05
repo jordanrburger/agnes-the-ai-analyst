@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { useRouter } from '@tanstack/react-router'
 import type { MouseEvent, ReactNode } from 'react'
 
@@ -17,8 +18,8 @@ export function SpaLink({ href, title, className, children }: SpaLinkProps) {
     void router.navigate({ href })
   }
   return (
-    <a href={href} title={title} className={className} onClick={onClick}>
+    <AppLink href={href} title={title} className={className} onClick={onClick}>
       {children}
-    </a>
+    </AppLink>
   )
 }

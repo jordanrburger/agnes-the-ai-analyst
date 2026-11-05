@@ -38,14 +38,15 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
 const SUBTITLE =
   'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations that used an item went beside comparable ones that did not.'
 
+function validateSearch(raw: Record<string, unknown>) {
+  return { ...windowSearch(raw), ...termSearch(raw), ...groupSearch(raw) }
+}
+
 export const Route = createFileRoute('/admin/improvement/impact')({
-  validateSearch: (raw: Record<string, unknown>) => ({
-    ...windowSearch(raw),
-    ...termSearch(raw),
-    ...groupSearch(raw),
-  }),
-  beforeLoad: ({ context, search }) => {
+  validateSearch,
+  beforeLoad: ({ context, search: routed }) => {
     if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
     throw redirect({
       to: '/admin/improvement/health',
       search: {
@@ -63,7 +64,8 @@ function ImpactRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const days = search.days ?? DEFAULT_DAYS
   const term = search.q ?? ''
   const impact = useQuery({

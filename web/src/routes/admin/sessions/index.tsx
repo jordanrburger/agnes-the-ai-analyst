@@ -97,7 +97,8 @@ function SessionsRoute() {
   const client = useMemo(() => sessionsApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const filters: SessionsFilters = { ...DEFAULT_FILTERS, ...search }
   const page = search.page ?? 1
   const searching = isSearching(filters)

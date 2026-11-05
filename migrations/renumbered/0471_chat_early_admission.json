@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0471_ops_turn_outcomes_daily"
+    "0471_ops_turn_outcomes_daily",
+    "0472_channel_shared_context",
+    "0473_home_pin_metric_kind"
   ],
-  "stamp": "0472_chat_early_admission"
+  "stamp": "0474_chat_early_admission"
 }

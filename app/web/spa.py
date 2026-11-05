@@ -59,6 +59,7 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -82,6 +83,7 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
+    get_watch_channel_edit_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -2013,6 +2015,8 @@ def build_bootstrap(
         "mutation_success_toast": get_mutation_success_toast_enabled(),
         "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "watch_channel_edit": get_watch_channel_edit_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2055,7 +2059,17 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:

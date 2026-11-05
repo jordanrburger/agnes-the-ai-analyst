@@ -39,7 +39,7 @@ import pytest
 
 from app.chat import runner
 from app.chat.config import ChatConfig
-from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider
+from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider, _budget_refusal
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
@@ -47,6 +47,11 @@ from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from src.agent_runs import COMPLETION_NOT_SUBMITTED
 from tests._system_db import migrated_system_db
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _system_db_opened_before_any_turn_clock():
+    _budget_refusal(str(uuid.uuid4()), 1)
 
 
 @pytest.fixture(autouse=True)

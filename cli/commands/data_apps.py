@@ -170,6 +170,7 @@ _ERROR_MESSAGES = {
     "data_apps_disabled": "Data apps are not enabled on this server. Ask an admin to enable them in instance.yaml.",
     "forbidden": "You don't have access to this data app.",
     "data_app_not_found": "Data app not found.",
+    "data_app_labels_disabled": "My labels on apps are not enabled on this instance.",
     "owner_not_found": "The app's owner account no longer exists on the server.",
     # Wave 3B draft-iteration model (Task 8).
     "parent_is_draft": "This app is itself a draft — drafts can't have their own drafts. Create the draft from the prod app instead.",
@@ -353,6 +354,8 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         if isinstance(info.get("message"), str):
             return plain_sentence(info["message"])
         return f"Use 1 to {info.get('max_length', 100)} characters for the name."
+    if code == "invalid_label" and isinstance(info.get("message"), str):
+        return plain_sentence(info["message"])
     if code == "invalid_description":
         return f"Keep the description to {info.get('max_length', 500)} characters or fewer."
     if code == "env_unset_conflict" and info.get("names"):

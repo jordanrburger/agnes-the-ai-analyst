@@ -795,7 +795,9 @@ ai:
   and a route or cascade whose key names one of them carries the
   `route_not_followed` warning. The same goes for the turns the chat engine
   runs, whose model the agent or `chat.llm` sets: `chat/completion`,
-  `agent_api/completion` and `corporate_memory/memory_check_run`. The routes
+  `agent_api/completion` and `corporate_memory/memory_check_run`, and the
+  calls of a route comparison (`session_analysis/shadow_compare`, see
+  *Comparing before routing*), which run on the model being compared. The routes
   view resolves them as with the switch off, and `observed_models` shows the
   models they ran on. `UNROUTED_CALL_SITES` in `connectors/llm/routing.py`
   lists them.
@@ -1019,3 +1021,61 @@ routes view warns `route_not_followed` for (`route_not_followed`), the
 standing-instruction capture (`owner_only_purpose`: every aggregate counts its
 calls under `chat/completion`, so they are never shown on their own, and a
 `chat` preview leaves them out), or a blank target (`empty_target`).
+
+### Comparing before routing
+
+The cost preview says what a route would cost, not whether a cheaper model gives
+the same answers. `agnes admin telemetry route-compare` replays stored answers on
+another model and compares them, on the instance itself, with no host or
+database access. It is behind the same `llm_model_routing` switch
+(`404 llm_model_routing_disabled` while it is off), needs a super admin and a
+Postgres-backed instance, and spends money only with `--yes`.
+
+```text
+agnes admin telemetry route-compare --purpose session_facets --model claude-haiku-5-5 --sample 50 --dry-run
+agnes admin telemetry route-compare --purpose session_facets --model claude-haiku-5-5 --sample 50 --yes
+agnes admin telemetry route-compare --job <id>
+```
+
+Only `session_facets` can be compared, by replaying its stored conversation
+facets as described below; any other purpose answers `422 unknown_purpose`.
+
+**Estimate.** `--dry-run`, or a request without `confirm`, makes no model call.
+It takes the stored answers of the sample (the most recent first, at most 500),
+leaves out the ones that cannot be replayed (probe conversations, which have no
+model call, and rows from a prompt version the instance no longer runs), and
+prices the last 30 days' average tokens per completed call at the candidate's
+rates for the rest, beside what the purpose recorded in those 30 days. It
+assumes the candidate writes the same tokens, so a model that answers at more or
+less length moves the real cost, which the run measures; conversations that
+changed or can no longer be read are skipped when the run starts, which lowers
+it.
+
+**Run.** `--yes` (`POST /api/admin/telemetry/route-compare` with
+`confirm: true`) queues the `route-compare` job, waits for it and prints the
+result; `--job <id>` prints a run's result later. For `session_facets` the job
+re-extracts each conversation on the candidate model, pinned whatever the routes
+say and with the prompt version that produced the stored row, and discards what
+it extracts: nothing stored is changed. It makes at most four calls at a time,
+fewer when `session_analysis.max_concurrent` is lower, never retries, and a
+worker lost mid-run fails the job instead of paying twice. Every call is
+recorded in `llm_calls` under workload `session_analysis` and purpose
+`shadow_compare`, with the job id, so it shows in the cost views and stays out of
+`session_facets`' own numbers. If the provider refuses the model (not served, no
+permission, out of quota) the run stops at once and fails with that reason.
+
+**Result.** Agreement per compared field (task category, outcome, the model's own
+task-completed verdict and the reconciled success verdict, which rules such as
+explicit feedback or a recorded error can force to the same answer on both
+models, so it reads higher than the model's own verdicts); the conversations
+compared and skipped, by reason (a conversation that changed or is gone since it
+was analysed, a call that failed on the candidate); the models that gave the
+stored answers; the disagreements, as a count and the id of each record with the
+fields that differed, never conversation text; and the cost: the run's measured
+cost on the candidate, what the purpose recorded per call over the last 30 days
+on its own models, and the 30-day cost projected from the run's cost per
+conversation. Agreement says how often the candidate gives the stored model's
+answer, not which of the two is right, and a model does not always repeat
+itself: run the comparison once with the model that gave the stored answers to
+see that ceiling, then read a few of the disagreeing conversations in the
+session analysis audit before routing.

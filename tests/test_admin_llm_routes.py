@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -483,3 +484,253 @@ def test_routes_count_escalations_when_the_provider_reports_a_dated_model(seeded
     assert row["escalation_rate"] == pytest.approx(2 / 12, abs=1e-6)
     assert row["cascade_only_cost_per_call_usd"] is not None
     assert sorted(row["observed_models"]) == ["claude-haiku-5-5-20260101", "claude-sonnet-5-5-20260101"]
+
+
+COMPARE = "/api/admin/telemetry/route-compare"
+CANDIDATE = "claude-haiku-5-5"
+CHANGED = "conversation changed after it was analysed"
+
+
+def _compare(app, body=None, token="admin_token"):
+    return app["client"].post(
+        COMPARE,
+        json={"purpose": "session_facets", "model": CANDIDATE, "sample": 10, **(body or {})},
+        headers={"Authorization": f"Bearer {app[token]}"},
+    )
+
+
+def _facets_answer(category="data-analysis"):
+    return {
+        "task_summary": "Quarterly churn review for the board",
+        "task_label": "Quarterly churn review",
+        "task_category": category,
+        "outcome_type": "query-result",
+        "task_succeeded": True,
+        "failure_type": "",
+        "failure_detail": "",
+        "improvement_suggestion": "",
+        "conversation_completed": True,
+        "user_acknowledgment": False,
+        "follow_up_question": False,
+        "task_completed": True,
+        "user_sentiment": "no_reaction",
+        "task_success_confidence": 0.9,
+        "explicit_feedback": "",
+    }
+
+
+def _analysed_conversations(count):
+    from app.chat.types import Surface
+    from app.worker.kinds_session_facets import _chat_records, record_from_conversation
+    from src.repositories import chat_message_repo, chat_session_repo, session_facets_repo
+    from src.session_analysis.extract import extract_facets
+    from tests._stub_llm import stub_extractor
+
+    earlier_model = stub_extractor(lambda prompt: _facets_answer())
+    ids = []
+    for index in range(count):
+        session = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface("web"))
+        for role, text in (("user", f"question {index} about quarterly churn"), ("assistant", f"answer {index}")):
+            chat_message_repo().append_message(session_id=session.id, role=role, content=text, turn_id=f"t{index}")
+        record = record_from_conversation(_chat_records([session.id])[0])
+        row = extract_facets(record, earlier_model, model="claude-sonnet-5").to_row()
+        session_facets_repo().upsert({**row, "model": "claude-sonnet-5"})
+        ids.append(session.id)
+    return ids
+
+
+def _candidate_answers(monkeypatch, disagree_on=None):
+    from tests._stub_llm import stub_extractor
+
+    def answer(prompt):
+        return _facets_answer("troubleshooting" if disagree_on and disagree_on in prompt else "data-analysis")
+
+    candidate = stub_extractor(answer)
+    monkeypatch.setattr("connectors.llm.factory.create_extractor_from_env_or_config", lambda *a, **k: candidate)
+
+
+def _no_model_calls(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a model client was built")
+
+    monkeypatch.setattr("connectors.llm.factory.create_extractor_from_env_or_config", refuse)
+
+
+def _queued_comparisons():
+    from src.repositories import jobs_repo
+
+    return jobs_repo().list(kind="route-compare", limit=50)
+
+
+def _work_one_queued_comparison():
+    from app.worker.kinds_route_compare import run_route_compare
+    from src.observability.llm_context import bind_llm_context, unbind_llm_context
+    from src.repositories import jobs_repo
+
+    jobs = jobs_repo()
+    job = jobs.claim_next(kinds=["route-compare"], worker_id="test-worker")
+    if job is None:
+        return
+    token = bind_llm_context(job_id=job["id"])
+    try:
+        result = run_route_compare(job["payload_json"])
+    finally:
+        unbind_llm_context(token)
+    assert jobs.complete(job["id"], "test-worker", job["lease_token"], result=result)
+
+
+def _compare_cli(app, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from starlette.testclient import TestClient
+
+    import cli.commands.admin_usage as cli_module
+    from tests._cli import CliRunner
+
+    headers = {"Authorization": f"Bearer {app['admin_token']}"}
+    monkeypatch.setattr(
+        cli_module,
+        "get_client",
+        lambda timeout=60: TestClient(app=app["client"].app, base_url="http://testserver", headers=headers),
+    )
+    worker_waits = SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: _work_one_queued_comparison())
+    monkeypatch.setattr(cli_module, "time", worker_waits)
+    runner = CliRunner()
+    return lambda *args: runner.invoke(cli_module.app, ["route-compare", *args])
+
+
+@pytest.mark.parametrize(
+    ("switch", "super_admins", "token", "status", "marker"),
+    [
+        pytest.param(False, None, "admin_token", 404, "llm_model_routing_disabled", id="routing-off"),
+        pytest.param(True, None, "analyst_token", 403, "", id="not-an-admin"),
+        pytest.param(True, ["boss@test.com"], "admin_token", 403, "super_admin_required", id="not-a-super-admin"),
+    ],
+)
+def test_route_compare_is_refused(seeded_app_both, super_admin_on, switch, super_admins, token, status, marker):
+    _pg_only(seeded_app_both)
+    if switch:
+        _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    if super_admins:
+        super_admin_on(super_admins)
+    resp = _compare(seeded_app_both, {"confirm": True}, token=token)
+    assert resp.status_code == status, resp.text
+    assert marker in resp.text
+    assert _queued_comparisons() == []
+
+
+def test_route_compare_refuses_a_purpose_it_cannot_compare(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    resp = _compare(seeded_app_both, {"purpose": "auto_title", "confirm": True})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "unknown_purpose"
+    assert _queued_comparisons() == []
+
+
+def test_route_compare_prices_a_run_without_making_it_until_confirmed(seeded_app_both, monkeypatch):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    _analysed_conversations(4)
+    _no_model_calls(monkeypatch)
+
+    body = _compare(seeded_app_both, {"sample": 3}).json()
+    estimate = body["estimate"]
+    assert (body["started"], body["job_id"]) == (False, None)
+    assert (estimate["requested"], estimate["stored"], estimate["comparable"]) == (3, 3, 3)
+    assert (estimate["billed_models"], estimate["recorded_calls_30d"]) == ([CANDIDATE], 4)
+    assert 0 < estimate["estimated_per_call_usd"] < estimate["recorded_per_call_usd"]
+    assert estimate["estimated_cost_usd"] == pytest.approx(estimate["estimated_per_call_usd"] * 3, abs=1e-5)
+    assert _queued_comparisons() == []
+
+    assert _compare(seeded_app_both, {"sample": 500}).json()["estimate"]["stored"] == 4
+    for sample in (501, 0):
+        assert _compare(seeded_app_both, {"sample": sample, "confirm": True}).status_code == 422
+    assert _queued_comparisons() == []
+
+
+def test_route_compare_starts_nothing_when_no_stored_answer_can_be_compared(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    resp = _compare(seeded_app_both, {"confirm": True})
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "nothing_to_compare"
+    assert _queued_comparisons() == []
+
+
+def test_route_compare_replays_the_stored_facets_on_the_candidate_model(seeded_app_both, monkeypatch):
+    from src.repositories import chat_message_repo, llm_calls_repo
+
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    ids = _analysed_conversations(4)
+    chat_message_repo().append_message(session_id=ids[3], role="user", content="one more thing", turn_id="late")
+    _candidate_answers(monkeypatch, disagree_on="question 2")
+
+    started = _compare(seeded_app_both, {"confirm": True})
+    assert started.status_code == 202, started.text
+    job_id = started.json()["job_id"]
+    again = _compare(seeded_app_both, {"confirm": True}).json()
+    assert (again["job_id"], again["deduped"]) == (job_id, True)
+    admin = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    assert seeded_app_both["client"].get(f"{COMPARE}/{job_id}", headers=admin).json()["status"] == "queued"
+
+    _work_one_queued_comparison()
+
+    run = seeded_app_both["client"].get(f"{COMPARE}/{job_id}", headers=admin).json()
+    result = run["result"]
+    assert (run["status"], result["compared"], result["skipped"]) == ("done", 3, {CHANGED: 1})
+    assert {f["field"]: (f["agreed"], f["compared"]) for f in result["fields"]} == {
+        "task_category": (2, 3),
+        "outcome_type": (3, 3),
+        "task_completed": (3, 3),
+        "task_succeeded": (3, 3),
+    }
+    assert result["disagreements"] == {"count": 1, "records": [{"id": ids[2], "fields": ["task_category"]}]}
+    assert result["stored_models"] == {"claude-sonnet-5": 3}
+    assert "quarterly churn" not in json.dumps(run).lower()
+
+    from src.repositories import audit_repo
+
+    started_rows, _ = audit_repo().query(action="usage.route_compare", limit=10)
+    assert sorted((row["params"]["confirmed"], row["params"]["deduped"]) for row in started_rows) == [
+        (True, False),
+        (True, True),
+    ]
+    read_rows, _ = audit_repo().query(action="usage.route_compare_result", limit=10)
+    assert [row["resource"] for row in read_rows] == [f"job:{job_id}"]
+
+    spend = llm_calls_repo().cost_summary(since=None, by="purpose", workload="session_analysis")
+    ledger = {row["key"]: row for row in spend}
+    assert (ledger["shadow_compare"]["calls"], ledger["session_facets"]["calls"]) == (3, 4)
+    candidate = result["cost"]["candidate"]
+    assert candidate["calls"] == 3
+    assert candidate["cost_usd"] == pytest.approx(ledger["shadow_compare"]["cost_usd"], abs=1e-5)
+    assert result["cost"]["recorded"]["calls_30d"] == 4
+
+    shown = _compare_cli(seeded_app_both, monkeypatch)("--job", job_id)
+    assert shown.exit_code == 0, shown.output
+    assert ids[2] in shown.output and "task_category" in shown.output and "source: server" in shown.output
+    assert "quarterly churn" not in shown.output.lower()
+    as_json = json.loads(_compare_cli(seeded_app_both, monkeypatch)("--job", job_id, "--json").output)
+    assert as_json["result"] == result
+
+
+def test_the_route_compare_command_stops_without_yes_and_waits_with_it(seeded_app_both, monkeypatch):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True})
+    _analysed_conversations(2)
+    _candidate_answers(monkeypatch)
+    cli = _compare_cli(seeded_app_both, monkeypatch)
+    arguments = ("--purpose", "session_facets", "--model", CANDIDATE)
+
+    assert cli(*arguments, "--dry-run").exit_code == 0
+    assert cli(*arguments).exit_code == 2
+    assert cli(*arguments, "--dry-run", "--yes").exit_code != 0
+    assert _queued_comparisons() == []
+
+    done = cli(*arguments, "--yes", "--json")
+    assert done.exit_code == 0, done.output
+    result = json.loads(done.output[done.output.index("{") :])["result"]
+    assert (result["compared"], result["disagreements"]["count"]) == (2, 0)

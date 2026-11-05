@@ -2355,6 +2355,12 @@ def _run_skill_draft(payload: dict) -> dict:
     return run()
 
 
+def _run_route_compare(payload: dict) -> dict:
+    from app.worker.kinds_route_compare import run_route_compare
+
+    return run_route_compare(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -3779,6 +3785,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="route-compare",
+            handler=_run_route_compare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

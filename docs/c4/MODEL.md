@@ -1324,6 +1324,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Watches, grants and mention fan-out [in-process]
   - ← `apiStackApi` Stack and library API — Sharing a Library item also grants artifact access [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Grants and removes members' editor access to the session artifact [in-process]
   - ← `wkDeliveries` Outbound deliveries — Watch merge rules and share_notify email and chat sends [in-process]
 
 ##### Artifacts live data — `apiArtifactsLiveData`
@@ -1637,7 +1638,7 @@ Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usa
 - Uses:
   - → `apiSessionTelemetry` Session telemetry and search — OTLP ingest and session search [in-process]
   - → `wkLlmClient` LLM extraction client — Telemetry ask and facet-model resolution [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — Queues session-facets and session-topics-fit [job queue]
+  - → `wkSessionAnalysis` Session facet analysis — Queues session-facets, session-topics-fit and route-compare [job queue]
   - → `gwChatManager` ChatManager — Chat debug, tail and kill on the local ChatManager [in-process]
   - → `otlpCollector` OTLP collector — Connection test span [HTTPS]
   - → `appState` App state — audit_log, usage, llm_calls, sessions and client telemetry [SQL]
@@ -2071,7 +2072,31 @@ Team conversations with one shared agent, behind the chat_channels switch: chann
   - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
 - Used by:
   - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
+
+##### Contributed channels and Collaborative Sessions — `gwContributedChannels`
+
+*Component · FastAPI, Python*
+
+Behind the channel_shared_context switch, Postgres only: members bring their own items to a channel, each running as its contributor; a conversation is promoted into a session whose invited members lend a read-only part of their harness and get a private member session. src/chat_channels/contributions.py, collaborative.py, member_sessions.py, app/api/chat_channel_contributions.py, collaborative_sessions.py, collaborative_seat.py, collaborative_artifact.py.
+
+- Uses:
+  - → `gwChatChannels` Chat Channels — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
+  - → `appState` App state — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
+  - → `gwGuardRailGate` Guard-rail decision function — Every use of a lent harness and every gated data read [in-process]
+  - → `apiArtifactsSharing` Artifacts sharing — Grants and removes members' editor access to the session artifact [in-process]
+
+##### Guard-rail decision function — `gwGuardRailGate`
+
+*Component · Python*
+
+Decides each use of a lent harness against the lender's guard rails before it runs: fixed rules first, then earlier answers, then the instance's own model; refuses when the model cannot answer. src/chat_channels/guard_rail_gate.py, guard_rail_classifier.py, guard_rail_drafts.py.
+
+- Uses:
+  - → `wkLlmClient` LLM extraction client — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
+- Used by:
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Every use of a lent harness and every gated data read [in-process]
 
 ##### Agent exchanges and handoffs — `gwAgentExchanges`
 
@@ -2370,7 +2395,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
@@ -2829,11 +2854,12 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `apiUsage` Usage and sessions admin API — Telemetry ask and facet-model resolution [in-process]
   - ← `apiSessionPipeline` Session pipeline — Verification and facet extraction [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Purchase-intent consistency check [in-process]
+  - ← `gwGuardRailGate` Guard-rail decision function — Judges a use and drafts invitation guard rails on the instance's own model [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call summary [in-process]
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming and skill drafting [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
@@ -2882,21 +2908,21 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming and skill drafting [in-process]
+  - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
   - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
   - → `apiNotify` Notifications and operator mirrors — Mirrors the issue reports it files for recurring tool failures [in-process]
 - Used by:
-  - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
+  - ← `apiUsage` Usage and sessions admin API — Queues session-facets, session-topics-fit and route-compare [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -3339,6 +3365,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
+  - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
@@ -3626,6 +3653,8 @@ agnes init, onboard, update, update-workspace, self-upgrade and desktop download
   - → `cliClients` User scope and agent-client adapters — Runs the user-scope, telemetry and Codex workspace steps [in-process]
   - → `cliPush` Session and content upload — Records the content-export policy and retracts sessions marked private [in-process]
   - → `packageIndex` Python package index — uv resolves dependencies when it installs or self-upgrades the CLI [HTTPS]
+- Used by:
+  - ← `cliMcp` Stdio MCP server — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 
 ##### Session and content upload — `cliPush`
 
@@ -3674,6 +3703,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
   - → `cliQuery` Query, catalog and snapshots — Snapshot tools and local knowledge search [in-process]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_search tool [HTTPS]
   - → `gwChatApi` Chat API — chat_upload_file tool [HTTPS]
+  - → `cliConverge` Init, update and hooks — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 - Used by:
   - ← `sandbox` Chat sandbox — Runs the agnes stdio MCP server per session [stdio]
 

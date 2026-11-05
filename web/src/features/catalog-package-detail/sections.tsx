@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
 import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
@@ -69,12 +70,12 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <a
+        <AppLink
           className="tw:min-w-0 tw:font-semibold tw:break-words tw:text-foreground tw:no-underline tw:hover:underline"
           href={`/catalog/t/${encodeURIComponent(table.id)}`}
         >
           {tableLabel(table)}
-        </a>
+        </AppLink>
         {modeBadge(table)}
         {gotchaBadge(table)}
       </span>
@@ -203,10 +204,10 @@ function PackageTables({
         footer={
           open && (
             <Button asChild variant="secondary">
-              <a href={`/catalog/t/${encodeURIComponent(open.id)}`}>
+              <AppLink href={`/catalog/t/${encodeURIComponent(open.id)}`}>
                 Open table page
                 <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
-              </a>
+              </AppLink>
             </Button>
           )
         }
@@ -230,7 +231,10 @@ export function WatchOut({ pkg }: { pkg: DataPackageDetail }) {
           id: String(i),
           summary: (
             <>
-              <a href={`/catalog/t/${encodeURIComponent(table.id)}`}>{tableLabel(table)}</a>: {body}
+              <AppLink href={`/catalog/t/${encodeURIComponent(table.id)}`}>
+                {tableLabel(table)}
+              </AppLink>
+              : {body}
             </>
           ),
         }))}

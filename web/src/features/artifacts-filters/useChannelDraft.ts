@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { components } from '../../api/schema'
 import { useCopy } from '../../patterns/useCopy'
 import {
   authHeaderFrom,
@@ -14,6 +15,8 @@ import {
   type WatcherAgent,
 } from './watchChannelApi'
 
+type WatchChannelUpdate = components['schemas']['WatchChannelUpdate']
+
 export interface ChannelDraftOptions {
   api: ReturnType<typeof watchChannelApi>
   channels: WatchChannel[]
@@ -21,7 +24,16 @@ export interface ChannelDraftOptions {
   agents: WatcherAgent[] | undefined
   agentsFailed: boolean
   refreshAgents: () => Promise<WatcherAgent[]>
+  editing?: WatchChannel
 }
+
+export type HeaderMode = 'keep' | 'replace' | 'remove'
+
+export const HEADER_BOUND_TO_URL =
+  'The auth header only goes to the URL it was set for. Enter it again or remove it.'
+const NAME_REQUIRED = 'Give it a name, so you can pick it again.'
+const URL_REQUIRED = "Enter the receiver's URL."
+const INSTRUCTION_REQUIRED = 'Tell your agent what to do with each change.'
 
 export type ChannelDraftBusy = 'create' | 'refresh' | null
 
@@ -32,16 +44,20 @@ export function useChannelDraft({
   agents,
   agentsFailed,
   refreshAgents,
+  editing,
 }: ChannelDraftOptions) {
-  const [kind, setKind] = useState<ChannelKind>('agent')
+  const [kind, setKind] = useState<ChannelKind>(editing?.target_kind === 'url' ? 'url' : 'agent')
   const [agentId, setAgentId] = useState('')
-  const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION)
-  const [deliverTo, setDeliverTo] = useState<Surface>('agnes')
-  const [url, setUrl] = useState('')
+  const [instruction, setInstruction] = useState(editing?.instruction ?? DEFAULT_INSTRUCTION)
+  const [deliverTo, setDeliverTo] = useState<Surface>(
+    (editing?.deliver_to as Surface | null | undefined) ?? 'agnes',
+  )
+  const [url, setUrl] = useState(editing?.url ?? '')
   const [headerName, setHeaderName] = useState('')
   const [headerValue, setHeaderValue] = useState('')
-  const [digest, setDigest] = useState('15')
-  const [name, setName] = useState<string | null>(null)
+  const [headerMode, setHeaderMode] = useState<HeaderMode>('keep')
+  const [digest, setDigest] = useState(String(editing?.digest_minutes ?? 15))
+  const [name, setName] = useState<string | null>(editing?.name ?? null)
   const [created, setCreated] = useState<WatcherAgent | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState<ChannelDraftBusy>(null)
@@ -52,8 +68,8 @@ export function useChannelDraft({
   const shownName = name ?? suggestName(kind, channels)
 
   useEffect(() => {
-    if (agentsFailed) setKind('url')
-  }, [agentsFailed])
+    if (agentsFailed && !editing) setKind('url')
+  }, [agentsFailed, editing])
 
   useEffect(() => {
     const first = agentRows[0]
@@ -61,9 +77,10 @@ export function useChannelDraft({
   }, [agentRows, agentId])
 
   useEffect(() => {
+    if (editing) return
     if (deliverTo !== 'agnes' && surfaceState(surfaces, deliverTo) !== 'ready')
       setDeliverTo('agnes')
-  }, [surfaces, deliverTo])
+  }, [surfaces, deliverTo, editing])
 
   const refresh = async () => {
     setBusy('refresh')
@@ -100,10 +117,10 @@ export function useChannelDraft({
       deliver_to: 'agnes',
       is_default: false,
     }
-    if (!body.name) throw new Error('Give it a name, so you can pick it again.')
+    if (!body.name) throw new Error(NAME_REQUIRED)
     if (kind === 'url') {
       body.url = url.trim()
-      if (!body.url) throw new Error("Enter the receiver's URL.")
+      if (!body.url) throw new Error(URL_REQUIRED)
       const authHeader = authHeaderFrom(headerName, headerValue)
       if (authHeader) body.auth_header = authHeader
       return body
@@ -113,8 +130,39 @@ export function useChannelDraft({
     body.deliver_to = deliverTo
     if (!body.agent || !hasAgents)
       throw new Error('Create a watcher agent first, then refresh the list.')
-    if (!body.instruction) throw new Error('Tell your agent what to do with each change.')
+    if (!body.instruction) throw new Error(INSTRUCTION_REQUIRED)
     return body
+  }
+
+  const urlChanged = !!editing && url.trim() !== (editing.url ?? '')
+
+  const changes = (): WatchChannelUpdate => {
+    if (!editing) throw new Error('Nothing to update.')
+    const patch: WatchChannelUpdate = {}
+    const nextName = shownName.trim()
+    if (!nextName) throw new Error(NAME_REQUIRED)
+    if (nextName !== editing.name) patch.name = nextName
+    const nextDigest = parseInt(digest, 10) || 0
+    if (nextDigest !== (editing.digest_minutes ?? 0)) patch.digest_minutes = nextDigest
+    if (kind === 'url') {
+      if (!url.trim()) throw new Error(URL_REQUIRED)
+      if (urlChanged) patch.url = url.trim()
+      if (!editing.auth_header_set) {
+        const authHeader = authHeaderFrom(headerName, headerValue)
+        if (authHeader) patch.auth_header = authHeader
+      } else if (headerMode === 'remove') patch.auth_header = null
+      else if (headerMode === 'replace') {
+        const authHeader = authHeaderFrom(headerName, headerValue)
+        if (!authHeader)
+          throw new Error('Enter the new auth header name and value, or keep the current one.')
+        patch.auth_header = authHeader
+      } else if (urlChanged) throw new Error(HEADER_BOUND_TO_URL)
+      return patch
+    }
+    if (!instruction.trim()) throw new Error(INSTRUCTION_REQUIRED)
+    if (instruction.trim() !== editing.instruction) patch.instruction = instruction.trim()
+    if (deliverTo !== editing.deliver_to) patch.deliver_to = deliverTo
+    return patch
   }
 
   const create = async (): Promise<WatchChannel> => {
@@ -137,10 +185,15 @@ export function useChannelDraft({
     setDeliverTo,
     url,
     setUrl,
+    urlChanged,
     headerName,
     setHeaderName,
     headerValue,
     setHeaderValue,
+    headerMode,
+    setHeaderMode,
+    editing,
+    changes,
     digest,
     setDigest,
     shownName,

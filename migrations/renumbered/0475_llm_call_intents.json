@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0472_channel_shared_context",
+    "0473_home_pin_metric_kind"
+  ],
+  "stamp": "0477_llm_call_intents"
+}
