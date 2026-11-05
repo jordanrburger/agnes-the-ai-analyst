@@ -541,13 +541,16 @@ def facts_aggregate(
     body.update({key: value for key, value in optional.items() if value})
     if period:
         body["period"] = _parse_period(period)
-    if filter:
-        filters = [_parse_aggregate_filter(raw) for raw in filter]
-        periods = _parse_filter_periods(filter_period)
-        unknown = sorted(set(periods) - {item["attribute"] for item in filters})
-        if unknown:
-            raise typer.BadParameter(f"--filter-period names no --filter attribute: {', '.join(unknown)}")
-        body["filters"] = [{**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item for item in filters]
+    filters = [_parse_aggregate_filter(raw) for raw in filter]
+    periods = _parse_filter_periods(filter_period)
+    unknown = sorted(set(periods) - {item["attribute"] for item in filters})
+    if unknown:
+        raise typer.BadParameter(f"--filter-period names no --filter attribute: {', '.join(unknown)}")
+    if filters:
+        body["filters"] = [
+            {**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item
+            for item in filters
+        ]
     if group_by:
         body["group_by"] = _parse_group_by(group_by)
 

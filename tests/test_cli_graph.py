@@ -652,3 +652,13 @@ def test_aggregate_keeps_an_at_sign_in_a_filter_value_and_takes_a_filter_period(
         },
     ]
 
+
+def test_aggregate_refuses_a_filter_period_that_names_no_filter():
+    with patch("cli.commands.graph.api_post") as post:
+        result = runner.invoke(
+            app, ["graph", "aggregate", "count", "--type", "person", "--filter-period", "revenue:fiscal_year=2023"]
+        )
+
+    assert result.exit_code != 0
+    post.assert_not_called()
+
