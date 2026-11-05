@@ -118,6 +118,14 @@ class AnyEvidenceSql:
     join: str = ""
 
 
+@dataclass(frozen=True)
+class EvidenceSplit:
+    checked: str
+    cte: str = ""
+    open_arm: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadScope:
     principal: Any
@@ -278,6 +286,93 @@ class ReadScope:
     @property
     def unrestricted(self) -> bool:
         return self.reads_all_collections and self._anchor_reads.every_kind_all
+
+    @property
+    def partly_open(self) -> bool:
+        return self.document_evidence_open and not self.unrestricted
+
+    def rollups_answer_for(self, corpus_id: str) -> bool:
+        if self.unrestricted:
+            return True
+        if not self.document_evidence_open:
+            return False
+        return not is_anchor_collection(corpus_id) or corpus_id in self._anchor_reads.all_collections
+
+    def _open_evidence(self, column: str) -> Sql:
+        open_kinds = self._anchor_reads.all_collections
+        if not open_kinds:
+            return Sql(not_anchor_sql(column))
+        return Sql(
+            f"({not_anchor_sql(column)} OR {column} = ANY(:rs_anchor_all))",
+            {"rs_anchor_all": sorted(open_kinds)},
+        )
+
+    def _evidence_split(
+        self,
+        *,
+        prefix: str,
+        membership: str,
+        id_col: str,
+        subject_kind: str,
+        membership_where: str,
+        claim_where: str,
+        arm_columns: str,
+    ) -> EvidenceSplit:
+        opened = self._open_evidence("corpus_id")
+        opened_claim = self._open_evidence("c.corpus_id")
+
+        def ids(rule: str, claim_rule: str) -> str:
+            return (
+                f"SELECT {id_col} AS subject_id FROM {membership} WHERE {membership_where} AND {rule}"
+                " AND EXISTS (SELECT 1 FROM graph_collection_stats)"
+                f" UNION SELECT DISTINCT c.{id_col} AS subject_id FROM claims c WHERE {claim_where} AND {claim_rule}"
+                " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)"
+            )
+
+        kept = (
+            "NOT EXISTS (SELECT 1 FROM corrections co"
+            f" WHERE co.subject_kind = '{subject_kind}' AND co.subject_id = i.subject_id"
+            " AND co.verdict IN ('wrong', 'restricted'))"
+        )
+        cte = (
+            f", {prefix}open_ids AS ({ids(opened.text, opened_claim.text)})"
+            f", {prefix}open_candidates AS (SELECT i.subject_id FROM {prefix}open_ids i WHERE {kept})"
+            f", {prefix}checked_candidates AS (SELECT i.subject_id FROM"
+            f" ({ids(f'NOT {opened.text}', f'NOT {opened_claim.text}')}) i"
+            f" WHERE {kept} AND NOT EXISTS (SELECT 1 FROM {prefix}open_ids o WHERE o.subject_id = i.subject_id))"
+        )
+        return EvidenceSplit(
+            checked=f"{prefix}checked_candidates",
+            cte=cte,
+            open_arm=f"SELECT {arm_columns} FROM {prefix}open_candidates o UNION ALL",
+            params=opened.params,
+        )
+
+    def node_evidence_split(self, membership_where: str, claim_where: str, *, file_scoped: bool) -> EvidenceSplit:
+        if file_scoped or not self.partly_open:
+            return EvidenceSplit(checked="candidates")
+        return self._evidence_split(
+            prefix="",
+            membership="node_collection_membership",
+            id_col="fact_id",
+            subject_kind="fact",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            arm_columns="o.subject_id, (o.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed",
+        )
+
+    def edge_evidence_split(self, membership_where: str, claim_where: str) -> EvidenceSplit:
+        if not self.partly_open:
+            return EvidenceSplit(checked="edge_candidates")
+        return self._evidence_split(
+            prefix="edge_",
+            membership="edge_collection_membership",
+            id_col="edge_id",
+            subject_kind="edge",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            arm_columns="o.subject_id",
+        )
 
     def admin_fast_path(self, caller_is_admin: bool) -> bool:
         return caller_is_admin and self.unrestricted
