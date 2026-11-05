@@ -1515,7 +1515,7 @@
     },
     "features/artifacts-filters/columns.tsx": {
       "kind": "debt",
-      "count": 2,
+      "count": 1,
       "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
     },
     "features/artifacts-filters/DesignSystems.tsx": {
