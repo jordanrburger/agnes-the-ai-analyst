@@ -192,3 +192,20 @@ def test_the_version_bound_is_the_version_columns():
     from app.web.artifact_page_state import ARTIFACT_VERSION_MAX
 
     assert ARTIFACT_VERSION_MAX == 2**31 - 1
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_the_ask_redirect_keeps_the_page_context_in_the_chat_prompt(
+    web_client, owner_headers, fake_service, chat_on, monkeypatch, bound
+):
+    from urllib.parse import parse_qs, urlsplit
+
+    monkeypatch.setattr("app.web.route_helpers.bound_artifact_chat_supported", lambda: bound)
+    pub = _ask_pub(fake_service)
+    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?page=ap_notes&page_title=Field%20notes", owner_headers)
+    assert r.status_code == 302
+    query = parse_qs(urlsplit(r.headers["location"]).query)
+    assert query["artifact"] == [pub["share_id"]] and query["page"] == ["ap_notes"]
+    assert "Field notes" in query["q"][0] and "ap_notes" in query["q"][0]
+    plain = _get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers)
+    assert "page" not in parse_qs(urlsplit(plain.headers["location"]).query)

@@ -828,6 +828,7 @@ class LibraryQuery:
     #: is set by that one internal caller, which is why it takes a row key
     #: rather than a user-facing vocabulary.
     only_key: str | None = None
+    with_graph_detail: bool = False
 
 
 #: The Library cursor's parts: the query fingerprint, then the position —
@@ -1592,7 +1593,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from src.sharepoint_access.scope import read_scope_for_request
 
     _facts_scope = read_scope_for_request(auth.user)
-    if facts_repo_ is not None:
+    if facts_repo_ is not None and query.with_graph_detail:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
         # count, never a silent 0 from a set the card-visibility filter below
@@ -1653,7 +1654,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     _entity_facets = _entity_facet_spec()
     _entity_values: dict = {}
     _entity_top: dict = {}
-    if facts_repo_ is not None and _entity_facets:
+    if facts_repo_ is not None and _entity_facets and query.with_graph_detail:
         try:
             _entity_top = facts_repo_.facet_top_values_for_collections(
                 _facts_scope,

@@ -103,6 +103,13 @@ hooks. Until then `agnes global status` and `agnes doctor` show
 `awaiting_review`. Agnes never writes the trust state itself. Fleet operators
 can pre-trust through Codex's managed configuration (`requirements.toml`).
 
+While the server advertises `telemetry-honours-content-export`, the session-start
+hook also marks the session private when its workspace's export policy is off
+(see [the export policy and live telemetry](session-analysis.md#workspace-export-policy-and-live-telemetry)).
+It reads the session id from the hook payload; Codex does not set `CODEX_THREAD_ID`
+in a hook. Until the person trusts the hook, nothing is marked. The hook definition
+is unchanged, so an earlier review still holds.
+
 The session-end hook is best effort (a 1–3 second budget, not fired when Codex
 is killed); the next session-end push uploads whatever was missed. Claude
 Code does not receive this plugin, so no hook runs twice.

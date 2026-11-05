@@ -13,6 +13,9 @@ QUERY_TIMEOUT_SECONDS = 60
 NOT_ONE_NUMBER = "It gives several numbers at once, so it can’t be one number on Home."
 TOO_MANY_ROWS = f"It returns more than {MAX_ROWS} rows, so it can’t be one number on Home."
 LATEST_MISSING = "Its latest period has no value yet, so there’s no current number to show."
+NO_ACCESS = "It reads data you don’t have access to, so it can’t be a number for you."
+TOO_SLOW = "It takes too long to compute, so it can’t be a number on Home."
+CANNOT_RUN = "Its definition can’t run as a query here, so it can’t be a number on Home."
 
 
 def enabled() -> bool:
@@ -146,15 +149,12 @@ def _result(metric: dict, columns: list[str], rows: list[list[Any]], error: str 
     }
 
 
-def _refusal(exc: Exception) -> str:
-    detail = getattr(exc, "detail", None)
-    if isinstance(detail, dict):
-        text = detail.get("message") or detail.get("detail") or detail.get("error")
-        if text:
-            return str(text)
-    if isinstance(detail, str) and detail:
-        return detail
-    return "The metric’s query failed."
+def _refusal(exc: Any) -> str:
+    if exc.status_code == 403:
+        return NO_ACCESS
+    if "timed out" in str(exc.detail):
+        return TOO_SLOW
+    return CANNOT_RUN
 
 
 def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[str, Any]:
@@ -171,6 +171,8 @@ def value(user: Any, user_id: str, metric: dict, request: Any = None) -> dict[st
             http_request=request,
         )
     except HTTPException as exc:
+        if exc.status_code >= 429:
+            raise
         return _result(metric, [], [], _refusal(exc))
     if result.truncated:
         return _result(metric, [], [], TOO_MANY_ROWS)

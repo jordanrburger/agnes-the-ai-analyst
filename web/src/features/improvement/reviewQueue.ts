@@ -1,7 +1,7 @@
 import { defaultStringifySearch } from '@tanstack/react-router'
 import { applyFacets, type Facet } from '../../patterns/facets'
 import type { ImprovementApi } from './api'
-import type { ListSearch } from './listState'
+import type { ListSearch } from '../../patterns/listState'
 import { IMPROVEMENT_PATH, proposalPath, type ReviewRoles } from './paths'
 import { PROPOSAL_VIEWS, type ProposalView } from './proposal-columns'
 import { fetchKind, type Kind, queueOrder, type QueuePosition, reviewKinds } from './proposalList'
