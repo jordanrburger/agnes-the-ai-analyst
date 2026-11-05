@@ -1364,7 +1364,7 @@
     },
     "features/admin-session-analysis/taxonomy.tsx": {
       "kind": "debt",
-      "count": 3,
+      "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/admin-tables/CacheWarmup.tsx": {

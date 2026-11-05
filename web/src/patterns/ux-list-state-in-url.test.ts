@@ -8,7 +8,7 @@ const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-state-in-url'
 const NOT_DEBT = new Set(['not-a-page', 'url-backed'])
-const DEBT_CEILING = 82
+const DEBT_CEILING = 80
 
 interface Exemption {
   kind: string
@@ -35,7 +35,12 @@ const SEARCH_SETTER = /^set\w*(Term|Search|Query)$/
 
 export function searchInComponentState(source: string): Finding[] {
   const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const setters = new Set<string>()
+  const declared = new Map<ts.Node, Set<string>>()
+  const scope = (node: ts.Node): ts.Node => {
+    for (let up: ts.Node | undefined = node.parent; up; up = up.parent)
+      if (ts.isFunctionLike(up)) return up
+    return sf
+  }
   const collect = (node: ts.Node): void => {
     if (
       ts.isVariableDeclaration(node) &&
@@ -45,25 +50,30 @@ export function searchInComponentState(source: string): Finding[] {
       node.initializer.expression.getText(sf) === 'useState'
     ) {
       const setter = node.name.elements[1]
-      if (setter && ts.isBindingElement(setter)) setters.add(setter.name.getText(sf))
+      if (setter && ts.isBindingElement(setter)) {
+        const owner = scope(node)
+        declared.set(owner, (declared.get(owner) ?? new Set()).add(setter.name.getText(sf)))
+      }
     }
     ts.forEachChild(node, collect)
   }
   collect(sf)
+  const ownerOf = (name: string, at: ts.Node): ts.Node | undefined => {
+    for (let up: ts.Node | undefined = at; up; up = up.parent)
+      if ((ts.isFunctionLike(up) || up === sf) && declared.get(up)?.has(name)) return up
+    return undefined
+  }
   const fed = (node: ts.Node | undefined): string | undefined => {
     if (!node) return undefined
-    if (ts.isIdentifier(node) && setters.has(node.text)) return node.text
+    if (ts.isIdentifier(node) && ownerOf(node.text, node)) return node.text
     return ts.forEachChild(node, fed)
   }
   const reported = new Map<string, number>()
-  const scopeOf = (node: ts.Node): number => {
-    for (let up: ts.Node | undefined = node.parent; up; up = up.parent)
-      if (ts.isFunctionLike(up) && !ts.isArrowFunction(up)) return up.getStart(sf)
-    return 0
-  }
   const report = (setter: string | undefined, node: ts.Node) => {
     if (!setter) return
-    const key = `${setter}@${scopeOf(node)}`
+    const owner = ownerOf(setter, node)
+    if (!owner) return
+    const key = `${setter}@${owner.getStart(sf)}`
     if (reported.has(key)) return
     reported.set(key, sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
   }
@@ -107,7 +117,7 @@ export function searchInComponentState(source: string): Finding[] {
         : ts.isPropertyAssignment(node)
           ? node.initializer.getText(sf)
           : (node as ts.JsxAttribute).initializer!.getText(sf).replace(/[{}]/g, '')
-      if (setters.has(name) && SEARCH_SETTER.test(name)) report(name, node)
+      if (SEARCH_SETTER.test(name)) report(name, node)
     }
     ts.forEachChild(node, visit)
   }
@@ -150,7 +160,7 @@ describe('list-state-in-url: detector', () => {
 }
 const body = { search: { value: term, onChange: (v) => setQ(v) } }
 function Other() { const [q, setQ] = useState('') }`
-    expect(searchInComponentState(source).map((f) => f.line)).toEqual([3, 5])
+    expect(searchInComponentState(source).map((f) => f.line)).toEqual([3])
   })
 
   it('counts the same setter name in two components as two searches', () => {
@@ -163,6 +173,17 @@ function B() {
   return <ListSearch count={1} noun={n} value={term} onChange={setTerm} />
 }`
     expect(searchInComponentState(source).map((f) => f.line)).toEqual([3, 7])
+  })
+
+  it('ignores a parameter that only shares the name of a state setter', () => {
+    const source = `function Page() {
+  const [term, setTerm] = useState('')
+  return <ListSearch count={1} noun={n} value={term} onChange={setTerm} />
+}
+function Section({ setTerm }: { setTerm: (v: string) => void }) {
+  return <ListSearch count={1} noun={n} value={q} onChange={setTerm} />
+}`
+    expect(searchInComponentState(source).map((f) => f.line)).toEqual([3])
   })
 
   it('flags a search control or a search setter handed to another component', () => {
