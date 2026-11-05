@@ -138,7 +138,7 @@ describe('WatchChannelDialog', () => {
     })
     const picker = await screen.findByRole('combobox', { name: 'Where changes go' })
     await waitFor(() => expect(picker).toHaveTextContent('Ops hook'))
-    expect(picker.textContent).not.toContain(url)
+    expect(picker).not.toHaveTextContent(url)
     expect(picker).toHaveAccessibleDescription(expect.stringContaining(url))
   })
 

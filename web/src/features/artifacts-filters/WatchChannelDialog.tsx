@@ -154,6 +154,9 @@ function WatchForm({
   const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
   const isNew = picked === NEW_CHANNEL
   const pickedChannel = known.find((c) => c.id === picked)
+  const target =
+    pickedChannel &&
+    describeChannel(pickedChannel, Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])))
 
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
@@ -203,16 +206,11 @@ function WatchForm({
               value={picked ?? ''}
               disabled={!channels}
               onValueChange={setChannel}
-              aria-describedby={pickedChannel ? ids.target : undefined}
+              aria-describedby={target ? ids.target : undefined}
             />
-            {pickedChannel && (
+            {target && (
               <FormGroup.Help id={ids.target}>
-                <span className="tw:wrap-anywhere">
-                  {describeChannel(
-                    pickedChannel,
-                    Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])),
-                  )}
-                </span>
+                <span className="tw:wrap-anywhere">{target}</span>
               </FormGroup.Help>
             )}
           </FormGroup>
