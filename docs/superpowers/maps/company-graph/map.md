@@ -56,9 +56,10 @@ each artifact publishes its entities and connections as part of publishing.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
-- **Tickets 14, 15 and 16 wait on evidence.** Ticket 16 is the Knowledge Graph Coordinator's measure, so the frontier
-  query lists it, but nobody else should pick it up. Ticket 14 is the exact-answers tool, blocked by 16 and not sized
-  until 16 reports. Ticket 15 is attributes on relationships and number types, blocked by 14.
+- **Ticket 14 is sized and not assigned.** Ticket 16 reported on 4 Nov: today's graph tools can't give exact answers about
+  anything common, and the missing piece is the read tool. Ticket 14 is that tool. The frontier query lists it, but nobody
+  should pick it up unasked, because the Company brain coordinator holds the build cards. Ticket 15 is attributes on
+  relationships and number types, blocked by 14.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -84,6 +85,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Before any customer gets the record route, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
+- [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.
 
 ## Not yet specified
 
