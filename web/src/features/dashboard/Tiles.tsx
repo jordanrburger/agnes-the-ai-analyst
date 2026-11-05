@@ -650,7 +650,9 @@ export function AddTileDialog({
     queries: metrics.map((m) => ({
       queryKey: metricTileKey(m.metric_id),
       queryFn: () => client.metricData(m.metric_id),
-      enabled: false,
+      enabled: open && queryClient.getQueryData(metricTileKey(m.metric_id)) !== undefined,
+      staleTime: 60_000,
+      retry: false,
     })),
   })
   const reasons = metrics.map((m, index) =>
