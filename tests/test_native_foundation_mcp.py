@@ -222,8 +222,14 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
 
 
-def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
-    from app.chat.manager import ChatManager
+def _foundation_ticket_push():
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession
+    from app.chat.types import SessionState
+    from tests.chat_fakes import FakeProvider
 
     pushed = []
 
@@ -237,18 +243,25 @@ def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
     class _Handle:
         stdin = _Stdin()
 
-    class _Live:
-        chat_id = "chat_foundation_push"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
+    repo = chat_session_repo()
+    session = repo.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    live = LiveSession(
+        chat_id=session.id,
+        user_email=session.user_email,
+        state=SessionState.ACTIVE,
+        handle=_Handle(),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
+    )
+    manager = ChatManager(provider=FakeProvider(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig())
+    asyncio.run(manager._push_ticket_frame(live))
+    assert len(pushed) == 1
+    return pushed[0]
 
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
 
-    frame = pushed[0]
+def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
+    frame = _foundation_ticket_push()
+
     assert set(frame) >= {"main", "mcp", "data_apps", "foundation_mcp"}
     assert ticket_repo().resolve(frame["foundation_mcp"])["scope"] == "foundation_mcp"
     assert len({frame["main"], frame["mcp"], frame["data_apps"], frame["foundation_mcp"]}) == 4
@@ -393,32 +406,7 @@ def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switc
 
 
 def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    from app.chat.manager import ChatManager
-
-    pushed = []
-
-    class _Stdin:
-        def write(self, data):
-            pushed.append(json.loads(data))
-
-        async def drain(self):
-            return None
-
-    class _Handle:
-        stdin = _Stdin()
-
-    class _Live:
-        chat_id = "chat_foundation_push_off"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
-
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
-
-    frame = pushed[0]
+    frame = _foundation_ticket_push()
     assert "foundation_mcp" not in frame
     assert set(frame) >= {"main", "mcp", "data_apps"}
 

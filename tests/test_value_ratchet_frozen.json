@@ -417,7 +417,6 @@
     "tests/test_chat_ui_brand_sweep_teag215.py": 1,
     "tests/test_cli_admin_semantic_layer.py": 1,
     "tests/test_cli_chat_jsonl_unit.py": 1,
-    "tests/test_corporate_memory_chat_delivery.py": 1,
     "tests/test_data_app_runtime_image_prepull.py": 2,
     "tests/test_data_apps_container_git_token.py": 9,
     "tests/test_data_apps_scaffold.py": 8,
