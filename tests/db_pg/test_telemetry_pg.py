@@ -253,6 +253,7 @@ def test_summary_query_telemetry_empty_window_pg(tel_engine):
     assert out["snapshot_creates"] == 0
 
 
+@pytest.mark.timeout(30)
 def test_usage_export_gives_up_at_its_timeout_while_the_table_is_locked(tel_engine):
     import time
 
