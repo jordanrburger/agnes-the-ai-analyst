@@ -421,11 +421,17 @@ Known native or broker token usage is retained as a floor when ledger
 coverage is incomplete; that floor is not assigned an invented price.
 Exports and the user and admin CLI preserve these distinctions.
 
-Each routed physical attempt has a committed `copilot.model_selected`
-audit intent linked to its distinct call ID before dispatch. Its bounded
-metadata names the session, turn, tier, reason, actual model and effort;
-it contains no prompt, answer, tool arguments or private reasoning. The
-ledger supplies the actual observed cost and latency, including retries.
+Each automatic or fixed-policy physical attempt has a durable model-call
+intent linked to its distinct call ID before dispatch, alongside the
+`copilot.model_selected` audit event. Audit retention preserves legacy intents
+before deleting events. Intents live with their conversation, independently of
+audit retention; deleting the conversation deletes its intents. Completeness
+includes intents for turns that produced no assistant message. The intent keeps
+the call, conversation and turn identifiers, policy source and creation time.
+The accompanying selection audit names the tier, reason, actual model and
+effort. Neither record contains prompts, answers, tool arguments or private
+reasoning. The ledger supplies the actual observed cost and latency. SDK-internal network
+retries may be aggregated into one recorded call rather than recorded separately.
 Per-attempt latency excludes earlier attempts and retry backoff; turn
 wall time remains a separate measurement.
 
@@ -444,6 +450,13 @@ cut captures leave the attribution unproved. The post-response audit is
 best-effort because the response may already have been forwarded; its
 failure neither changes metering nor undoes work. The selection intent
 before paid dispatch remains fail-closed.
+
+Combined foreground and background budget checks use the greater of recorded
+spend plus this replica's buffered usage and the shared counter. This is a
+best-effort limit, not a distributed spending reservation. After a shared-counter
+reset, another replica's unflushed usage is temporarily missing. Normal flushing
+reduces that gap; database or counter failures can prolong it. Missing usage is
+never represented as confirmed zero spend.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
 become USD. A model resolves by exact id, then by longest known prefix; a
@@ -1748,7 +1761,7 @@ One record per session:
 | `llm_run_count` | the session's completed (`ok`) `llm_calls` rows; failed and interrupted calls are not counted |
 | `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
 | `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
-| `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
+| `cost_status` | `ledger` (complete recorded accounting), `transcript` (legacy message-token pricing), `partial` (only a recorded subtotal is known), or `unavailable` (no priced subtotal is available). For incomplete routed accounting, `total_cost` is nullable and never becomes an assumed zero. Known token counts remain available. |
 | `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |

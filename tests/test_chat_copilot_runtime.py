@@ -913,8 +913,8 @@ async def test_copilot_question_unattended_sets_stop(tmp_path):
     assert signal.stop_requested.is_set()
 
 
-def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path):
-    from app.chat.copilot_runtime import _session_instructions
+def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _read_context, _session_instructions
 
     session = tmp_path / "session"
     session.mkdir()
@@ -932,6 +932,17 @@ def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path):
     assert "Delivered workspace instructions" in content
     assert "Scoped agent memory" in content
     assert "Unrelated material must stay out" not in content
+    from io import StringIO
+    from pathlib import Path
+
+    class BoundedFile(StringIO):
+        def read(self, size=-1):
+            assert size == 17
+            return super().read(size)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", lambda *args, **kwargs: BoundedFile("x" * 100))
+        assert _read_context(session / "CLAUDE.md", workspace, 17) == "x" * 17
 
 
 @pytest.mark.anyio
@@ -1562,8 +1573,8 @@ async def test_copilot_executor_starts_while_waiting_and_closes_without_a_sessio
                     "type": "user_msg",
                     "turn_id": "canceled",
                     "text": "Do not run",
-                    "model": "invalid",
-                    "reasoning_effort": "invalid",
+                    "model": "claude-sonnet-5-5" if exit_kind == "canceled_turn" else "invalid",
+                    "reasoning_effort": "low" if exit_kind == "canceled_turn" else "invalid",
                 }
             )
         await queue.put({"type": "_eof"})
@@ -1590,8 +1601,26 @@ async def test_copilot_executor_starts_while_waiting_and_closes_without_a_sessio
         }
     ]
     if exit_kind == "canceled_turn":
-        expected.append({"type": "done"})
-    assert frames == expected
+        assert frames[0] == expected[0]
+        assert [frame["type"] for frame in frames] == ["steer_result", "assistant_message", "run_end", "done"]
+        assert frames[1] == {
+            "type": "assistant_message",
+            "content": "",
+            "model": "claude-sonnet-5-5",
+            "reasoning_effort": "low",
+            "interrupted_reason": "stopped_by_user",
+        }
+        assert (frames[2]["turn_id"], frames[2]["engine"], frames[2]["final"]) == ("canceled", "copilot", True)
+        facts = frames[2]["facts"]
+        assert (facts["local_cause"], facts["terminal_observed"], facts["num_turns"], facts["is_error"]) == (
+            "cancel_requested",
+            False,
+            0,
+            False,
+        )
+        assert frames[3] == {"type": "done"}
+    else:
+        assert frames == expected
 
 
 @pytest.mark.anyio
@@ -1600,6 +1629,7 @@ async def test_copilot_executor_starts_while_waiting_and_closes_without_a_sessio
     [
         "idle_eof",
         "cancel",
+        "cancel_later",
         "eof_blocked",
         "eof_late",
         "pin_change",
@@ -1625,9 +1655,20 @@ async def test_copilot_executor_starts_while_waiting_and_closes_without_a_sessio
 )
 async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch(tmp_path, monkeypatch, capsys, case):
 
+    import threading
+
     import copilot
 
     from app.chat import copilot_runtime
+
+    loop_thread = threading.get_ident()
+    read_context = copilot_runtime._read_context
+
+    def threaded_context(*args, **kwargs):
+        assert threading.get_ident() != loop_thread
+        return read_context(*args, **kwargs)
+
+    monkeypatch.setattr(copilot_runtime, "_read_context", threaded_context)
 
     created = asyncio.Event()
     release = asyncio.Event()
@@ -1641,6 +1682,17 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
     reopen_entered = asyncio.Event()
     control_read = asyncio.Event()
     metadata_calls = []
+    emitted = []
+
+    if case == "cancel_later":
+        from app.chat import runner
+
+        def capture(frame):
+            emitted.append(frame)
+            if frame.get("type") == "run_end" and frame.get("turn_id") == "question-2":
+                queue.put_nowait({"type": "_eof"})
+
+        monkeypatch.setattr(runner, "_emit", capture)
 
     class Queue(asyncio.Queue):
         async def get(self):
@@ -1707,7 +1759,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             self.options["on_event"]({"type": "assistant.message_delta", "data": {"deltaContent": "Authorized answer"}})
             self.options["on_event"]({"type": "assistant.message", "data": {"content": "Authorized answer"}})
             self.options["on_event"]({"type": "session.idle", "data": {}})
-            await queue.put({"type": "_eof"})
+            if case != "cancel_later":
+                await queue.put({"type": "_eof"})
 
     class Client:
         def __init__(self, **options):
@@ -1834,6 +1887,13 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             if case == "cancel":
                 await queue.put(question)
                 await queue.put({"type": "cancel", "turn_id": "question-1"})
+            elif case == "cancel_later":
+                await queue.put(question)
+                await queue.put({**question, "turn_id": "question-2", "text": "Never send the cancelled follow-up"})
+                await queue.put({"type": "cancel", "turn_id": "question-2"})
+                async with asyncio.timeout(2):
+                    await control_read.wait()
+                assert not any(frame["type"] in {"assistant_message", "run_end", "done"} for frame in emitted)
             elif case == "pin_change":
                 await queue.put({**question, "model": "claude-haiku-5-5"})
             elif case == "fraction_reset":
@@ -1945,7 +2005,15 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             assert "Initial authorized instructions" not in sent[0][2]
         if case != "eof_blocked":
             assert closed
-        if case == "cancel":
+        if case == "cancel_later":
+            ended = [frame for frame in emitted if frame["type"] == "run_end"]
+            assert [frame["turn_id"] for frame in ended] == ["question-1", "question-2"]
+            assert [frame["facts"]["local_cause"] for frame in ended] == [None, "cancel_requested"]
+            assert [frame["content"] for frame in emitted if frame["type"] == "assistant_message"] == [
+                "Authorized answer",
+                "",
+            ]
+        elif case == "cancel":
             import json
 
             frames = [json.loads(line) for line in capsys.readouterr().out.splitlines()]

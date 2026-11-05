@@ -686,7 +686,10 @@ def test_pending_admission_is_atomic_idempotent_and_never_claims_another_actor_r
             {"turn": first.turn_id},
         )
     repo.purge_ended(30)
-    assert _admit(repo, chat_id, "same-submit") == deleted
+    assert repo.get_turn(chat_id, first.turn_id) is None
+    assert repo.get_admission_by_client_id(chat_id, "same-submit", "u@x") is None
+    retained = _admit(repo, chat_id, "legacy-submit", content="legacy")
+    assert (retained.status, retained.message_id, retained.turn_id) == ("duplicate", legacy.id, None)
     assert repo.list_pending_turns(chat_id) == []
 
 

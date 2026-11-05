@@ -392,7 +392,7 @@ Allowlists for every credential-bearing egress (DuckDB extensions, token names, 
 
 *Component · Python*
 
-log_safe (a never-raising audit write), the closed action CATALOG every audit string must appear in, the declared audit posture of every mutating, read and WebSocket route, request-scoped audit context and retention pruning. New audit writes go through log_safe.
+log_safe (a never-raising audit write), the closed action CATALOG every audit string must appear in, the declared audit posture of every mutating, read and WebSocket route, request-scoped audit context and retention pruning that preserves legacy model-call intents before deleting their audit events. New audit writes go through log_safe.
 
 - Uses:
   - → `apiRepositories` App-state repositories — audit_log rows [in-process]
@@ -1695,12 +1695,12 @@ A per-processor runner over Claude Code and Codex session transcripts in /data/u
 
 *Component · Python*
 
-One record per model call fanned out to a structured log line, the Postgres llm_calls ledger and an opt-in OTLP span export, plus the scrubber for relayed sandbox OTLP. Routed-turn costs join all actual calls by session and turn, deduplicate call IDs and preserve partial or unavailable accounting rather than pricing mixed usage at the last model. Prompt and completion text leave the instance only under the recorded content-export policy. llm_pricing is the price table for chat, broker and ledger costs; voice calls and graph-ingest runs still price tokens with their own tables.
+One record per model call fanned out to a structured log line, the Postgres llm_calls ledger and an opt-in OTLP span export; durable model-call intents are committed before routed paid dispatch and retained with their conversation independently of audit retention, plus the scrubber for relayed sandbox OTLP. Routed-turn costs join all actual calls by session and turn, deduplicate call IDs and preserve partial or unavailable accounting rather than pricing mixed usage at the last model. Prompt and completion text leave the instance only under the recorded content-export policy. llm_pricing is the price table for chat, broker and ledger costs; voice calls and graph-ingest runs still price tokens with their own tables.
 
 - Uses:
   - → `wkAnonymize` Anonymization — Anonymizes exported content [in-process]
   - → `otlpCollector` OTLP collector — Trace export [HTTPS]
-  - → `appState` App state — llm_calls ledger [SQL]
+  - → `appState` App state — llm_calls ledger and conversation-owned llm_call_intents [SQL]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Configures OTLP trace export [in-process]
   - ← `apiTelemetry` Metrics, logging and debug panels — OTLP export setup per entry point [in-process]
@@ -3313,7 +3313,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiUsage` Usage and sessions admin API — audit_log, usage, llm_calls, sessions and client telemetry [SQL]
   - ← `apiSessionTelemetry` Session telemetry and search — client_sessions and usage rows [SQL]
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
-  - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
+  - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger and conversation-owned llm_call_intents [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric [SQL]

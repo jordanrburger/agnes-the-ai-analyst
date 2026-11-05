@@ -34,10 +34,9 @@ def job_channel(job_id: str) -> str:
 
 def durable_runs_enabled(config: Any = None) -> bool:
     try:
-        from app.chat.copilot_policy import selected_copilot
         from app.switches import switch_value
 
-        if not switch_value(DURABLE_RUNS_SWITCH) and not selected_copilot(config):
+        if not switch_value(DURABLE_RUNS_SWITCH):
             return False
         from src.repositories import use_pg
 

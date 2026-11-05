@@ -252,8 +252,8 @@ def test_each_turn_id_has_a_length_bound(durable, signals):
     assert _cancel(client, session.id, ["x" * 128]).status_code in (200, 202)
 
 
-@pytest.mark.parametrize("state", ["running", "completed", "stale"])
-def test_socket_stop_records_only_the_current_live_turn_before_signalling(
+@pytest.mark.parametrize("state", ["running", "same_sequence", "completed", "stale"])
+def test_socket_stop_records_only_current_live_turns_before_signalling(
     socket_client, durable, signals, monkeypatch, state
 ):
     from src.repositories import users_repo
@@ -268,7 +268,9 @@ def test_socket_stop_records_only_the_current_live_turn_before_signalling(
         _receive_until(ws, "ready")
         _seed(durable, chat_id, "current", "queued")
         durable.turn(chat_id, "queued")["exec_state"] = "reserved"
-        if state == "completed":
+        if state == "same_sequence":
+            durable.turn(chat_id, "queued").update(exec_state="delivered", seq=durable.turn(chat_id, "current")["seq"])
+        elif state == "completed":
             durable.turn(chat_id, "current").update(exec_state="ended", outcome="completed", evidence="verified")
             durable.turn(chat_id, "queued").update(exec_state="ended", outcome="completed", evidence="verified")
         elif state == "stale":
@@ -276,9 +278,13 @@ def test_socket_stop_records_only_the_current_live_turn_before_signalling(
         monkeypatch.setattr(durable_turns, "enabled", lambda: True)
         ws.send_json({"type": "cancel"})
         result = _receive_until(ws, "cancel_result")[-1]
-        assert result["outcome"] == ("delivered" if state == "running" else "not_running")
-        assert durable.turn(chat_id, "current")["stop_requested_at"] is (True if state == "running" else None)
-        assert durable.turn(chat_id, "queued")["stop_requested_at"] is None
-        assert signals == ([(chat_id, "current", "")] if state == "running" else [])
+        active = state in {"running", "same_sequence"}
+        assert result["outcome"] == ("delivered" if active else "not_running")
+        assert durable.turn(chat_id, "current")["stop_requested_at"] is (True if active else None)
+        assert durable.turn(chat_id, "queued")["stop_requested_at"] is (True if state == "same_sequence" else None)
+        expected = [(chat_id, "current", "")] if active else []
+        if state == "same_sequence":
+            expected.append((chat_id, "queued", ""))
+        assert signals == expected
         if state == "completed":
             assert durable.turn(chat_id, "current")["outcome"] == "completed"

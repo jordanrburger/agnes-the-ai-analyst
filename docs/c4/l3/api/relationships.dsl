@@ -478,7 +478,7 @@ apiSessionPipeline -> apiProductEvents "Records product events" "in-process"
 
 apiLlmObservability -> wkAnonymize "Anonymizes exported content" "in-process"
 apiLlmObservability -> otlpCollector "Trace export" "HTTPS"
-apiLlmObservability -> appState "llm_calls ledger" "SQL"
+apiLlmObservability -> appState "llm_calls ledger and conversation-owned llm_call_intents" "SQL"
 
 apiProductEvents -> appState "Product events outbox, delivery state and MCP client names" "SQL"
 apiProductEvents -> usageReceiver "Test send" "HTTPS"

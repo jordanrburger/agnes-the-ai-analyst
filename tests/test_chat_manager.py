@@ -5624,7 +5624,8 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
     asyncio.run(_run())
 
 
-def test_shutdown_with_spent_budget_drains_nothing(tmp_path):
+@pytest.mark.parametrize("blocked_preparation", [False, True])
+def test_shutdown_with_spent_budget_drains_nothing(tmp_path, blocked_preparation):
     """A budget already exhausted by the drains ahead of this one (the shared
     shutdown budget is first-come) must skip the drain outright, not start a
     remote pause the lifespan has no time left for."""
@@ -5644,7 +5645,31 @@ def test_shutdown_with_spent_budget_drains_nothing(tmp_path):
 
         mgr._pause_live = _record
 
-        await mgr.shutdown(budget_s=0.0)
+        preparation = None
+        release = None
+        if blocked_preparation:
+            import threading
+
+            entered = asyncio.Event()
+            release = threading.Event()
+            loop = asyncio.get_running_loop()
+
+            def prepare():
+                loop.call_soon_threadsafe(entered.set)
+                release.wait()
+
+            preparation = asyncio.create_task(mgr._workspace_preparations.run("u@x", prepare, offload=True))
+            await entered.wait()
+        try:
+            done, _ = await asyncio.wait({asyncio.create_task(mgr.shutdown(budget_s=0.0))}, timeout=1)
+            assert done
+            await next(iter(done))
+        finally:
+            if release is not None:
+                release.set()
+            if preparation is not None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await preparation
 
         assert drained == [], "a spent budget must not start a session drain"
 

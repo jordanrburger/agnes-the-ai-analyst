@@ -1527,7 +1527,6 @@ class ChatTurnsPgRepository:
             result = conn.execute(
                 sa.text(
                     "DELETE FROM chat_turns WHERE exec_state IN ('ended', 'quiesced') AND outcome IS NOT NULL "
-                    "AND admission_payload IS NULL "
                     "AND COALESCE(exec_at, created_at) < now() - (CAST(:days AS double precision) * interval '1 day')"
                 ),
                 {"days": older_than_days},

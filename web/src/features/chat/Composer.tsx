@@ -128,9 +128,11 @@ export const Composer = ({
       }}
     >
       <AiBeam
-        active={quietPreparation ? preparationPending && !locked : streaming}
-        ready={!quietPreparation && !streaming && (focused || value.length > 0)}
-        quiet={quietPreparation}
+        active={streaming || (quietPreparation && preparationPending && !locked)}
+        ready={
+          !(quietPreparation && preparationPending) && !streaming && (focused || value.length > 0)
+        }
+        quiet={quietPreparation && preparationPending && !streaming}
         radius={26}
       >
         <PromptInput

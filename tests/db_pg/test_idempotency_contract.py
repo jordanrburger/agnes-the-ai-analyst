@@ -220,3 +220,25 @@ def test_fulfill_is_equivalent_to_put(repo):
     assert row["request_hash"] == "hash-2"
     assert row["response_body"] == "body-2"
     assert row["status_code"] == 201
+
+
+def test_operation_receipt_keeps_the_first_hash_and_progress_until_fulfilled(repo):
+    progress = '{"agent_id":"stable-agent","phase":"creating"}'
+    first = repo.reserve_operation("create", "owner", "source", "first-hash", progress)
+    competing = repo.reserve_operation("create", "owner", "source", "changed-hash", '{"agent_id":"other"}')
+    assert first == competing
+    assert first["response_body"] == progress and first["request_hash"] == "first-hash"
+    assert first["expires_at"] is None
+    assert repo.purge_expired() == 0
+    repo.fulfill("create", "owner", "source", "first-hash", '{"agent_id":"stable-agent"}', 201, 60)
+    completed = repo.reserve_operation("create", "owner", "source", "first-hash", progress)
+    assert completed["status_code"] == 201 and completed["expires_at"] is not None
+
+
+def test_operation_receipt_recovers_only_a_matching_unfulfilled_reservation(repo):
+    assert repo.reserve("interrupted", "owner", "source", "original-hash")
+    refused = repo.reserve_operation("interrupted", "owner", "source", "changed-hash", "new", "recovering")
+    assert refused["request_hash"] == "original-hash" and refused["response_body"] is None
+    recovered = repo.reserve_operation("interrupted", "owner", "source", "original-hash", "new", "recovering")
+    assert recovered["request_hash"] == "original-hash" and recovered["response_body"] == "recovering"
+    assert recovered["expires_at"] is None

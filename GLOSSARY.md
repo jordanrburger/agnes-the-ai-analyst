@@ -1643,8 +1643,12 @@ _Avoid_: client identity (that is a coding-agent client's account id in session 
 The model behind each server-side AI call, and how an admin chooses it.
 
 **Model Call**:
-One attempt to run an AI model, recorded separately for each network retry. A conversation turn may contain several Model Calls.
+One request to run an AI model. A conversation turn may contain several Model Calls. Providers and SDKs can retry a request internally; where those retries are not separately observable, its record represents the request and does not claim a count of network attempts.
 _Avoid_: model turn (one turn can contain several calls)
+
+**Model Call Intent**:
+A durable record that a conversation authorized a Model Call before sending it. It remains evidence that accounting is expected even if the request fails or usage arrives late; it is not proof that the provider ran the call or charged for it.
+_Avoid_: estimated spend (an intent has no observed cost), completed call (execution may not have started)
 
 **Model Tier**:
 One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.

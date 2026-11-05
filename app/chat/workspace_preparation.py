@@ -36,14 +36,15 @@ class WorkspacePreparation:
                 await settle_owned(task)
             raise
 
-    async def close(self) -> None:
+    async def close(self, timeout: float | None = None) -> bool:
         self._closed = True
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
         if tasks:
-
-            async def settle() -> None:
-                await asyncio.gather(*tasks, return_exceptions=True)
-
-            await settle_owned(asyncio.create_task(settle()))
+            done, pending = await asyncio.wait(tasks, timeout=None if timeout is None else max(0, timeout))
+            for task in done:
+                with contextlib.suppress(BaseException):
+                    task.result()
+            return not pending
+        return True

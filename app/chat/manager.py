@@ -3796,7 +3796,7 @@ class ChatManager:
         def _remaining() -> float | None:
             return None if deadline is None else deadline - time.monotonic()
 
-        await self._workspace_preparations.close()
+        await self._workspace_preparations.close(timeout=0)
 
         # Pre-warms go first, before any session is drained. They are
         # speculative work nobody is waiting on, so a drain must neither wait on
@@ -3849,6 +3849,8 @@ class ChatManager:
         try:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
+            if not await self._workspace_preparations.close(_remaining()):
+                logger.warning("chat shutdown: workspace preparation remains owned until cleanup settles")
             while self._runner_installs:
                 _done, pending = await asyncio.wait(
                     self._runner_installs, timeout=None if _remaining() is None else max(_remaining() or 0.0, 0.0)
@@ -6460,6 +6462,26 @@ class ChatManager:
         live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
         return live
 
+    async def _recover_runner_before_respawn(self, live: LiveSession) -> ChatSession | None:
+        handle = live.handle
+        expected_ref = (getattr(handle, "sandbox_id", None), getattr(handle, "pid", None))
+        await self._durable.recover_before_respawn(live)
+        session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        if _requires_verified_retirement(session):
+            if (
+                session is None
+                or live.handle is not handle
+                or (session.sandbox_id, session.runner_pid) != expected_ref
+                or live.owner_generation is None
+            ):
+                raise ChatTurnQuiescing(live.chat_id)
+            if not await self._retire_fixed_refs(
+                session, expected_owner=(routing.this_gateway_id(), live.owner_generation)
+            ):
+                raise ChatTurnQuiescing(live.chat_id)
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        return session
+
     async def _respawn_fresh(self, live: LiveSession) -> None:
         """Spawn a new sandbox for an existing LiveSession and replay history.
 
@@ -6474,8 +6496,9 @@ class ChatManager:
         # A companion is re-validated and its CURRENT persona re-materialized
         # before the runner is replaced (B6/B7); a refusal propagates and no
         # runner is spawned.
-        await self._durable.recover_before_respawn(live)
-        session = self._repo.get_session(live.chat_id) or session
+        session = await self._recover_runner_before_respawn(live)
+        if session is None:
+            return
         cancelled_run = await self._refuse_cancelled_respawn(
             live.chat_id, sandbox_id=getattr(session, "sandbox_id", None), live=live
         )
@@ -6490,7 +6513,12 @@ class ChatManager:
                     session, lambda: self._prepare_user_session_dir(prepared_session)
                 )
         tool_fingerprint = _current_tool_fingerprint()
-        new_handle = await self._spawn_runner(session, session_dir)
+        try:
+            new_handle = await self._spawn_runner(session, session_dir)
+        except Exception:
+            live.state = SessionState.DEAD
+            self._publish_status(live, outcome="error", state="idle")
+            raise
         # Defense in depth (wave-2F final review F2): a kill() — or a
         # lost-ownership teardown — can race this spawn window from a call
         # path that does NOT hold the per-chat_id session lock
@@ -9199,7 +9227,10 @@ class ChatManager:
         """
         while True:
             assert live.handle is not None
-            rc = await live.handle.wait()
+            waited_handle = live.handle
+            rc = await waited_handle.wait()
+            if live.handle is not waited_handle:
+                return
             # Return for intentional terminations: clean exit, kill(), or pause.
             if rc == 0 or live.state in (SessionState.DEAD, SessionState.PAUSED):
                 return
@@ -9306,13 +9337,17 @@ class ChatManager:
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
             try:
-                await self._durable.recover_before_respawn(live)
+                session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
                 live.state = SessionState.DEAD
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
-            session = self._repo.get_session(live.chat_id) or session
+            if session is None:
+                live.state = SessionState.DEAD
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
+                return
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             if self._shutting_down:
@@ -9336,7 +9371,9 @@ class ChatManager:
                 # the same `LiveSession` keeps serving the turn, so its run
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
+                live.state = SessionState.DEAD
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
                 if runner_outage:
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
                 raise
@@ -13346,6 +13383,23 @@ class ChatManager:
         sandbox_destroyed: bool = False,
         refs_cleared: bool = False,
     ) -> None:
+        if chat_id not in self._live:
+            owner = await asyncio.to_thread(routing.owner_of, chat_id)
+            if owner is not None and owner != routing.this_gateway_id():
+                try:
+                    await inbound.publish_control(chat_id, "kill", reason=reason)
+                except inbound.InboundPublishFailed:
+                    logger.warning(
+                        "cross-gateway kill for %s could not be published (owner %s); "
+                        "the owner's sandbox keeps running until its own reaper acts",
+                        chat_id,
+                        owner,
+                    )
+                try:
+                    await asyncio.to_thread(self._repo.archive_session, chat_id)
+                except Exception:
+                    logger.exception("archive on cross-gateway kill failed for %s", chat_id)
+                return
         session_to_retire = await asyncio.to_thread(self._repo.get_session, chat_id)
         fixed_retired = refs_cleared or _requires_verified_retirement(session_to_retire)
         if fixed_retired and not refs_cleared and not await self._retire_fixed_refs(session_to_retire):
@@ -13392,42 +13446,6 @@ class ChatManager:
         # session for the process's lifetime.
         self._harvest_closed.discard(chat_id)
         if live is None:
-            # Multi-replica gate lift: kill() used to be process-local — a
-            # DELETE /api/chat/sessions/{id}, /agnes-new, or New-session
-            # button landing on a NON-owning replica would early-return
-            # here while the caller archived the row and the tickets above
-            # were revoked, leaving the foreign owner's sandbox running
-            # (and billable) untouched. If a DIFFERENT live gateway holds
-            # the routing lease, forward a control:kill over the
-            # chat-in:{chat_id} stream — the owner's inbound consumer runs
-            # its own local kill (sandbox destroy, lease release, audit) —
-            # and archive the row locally (idempotent; every caller does
-            # it too, but the row must reflect the kill even if the caller
-            # doesn't). A publish failure is logged loudly, not raised:
-            # kill is teardown, and every other failure inside it is
-            # best-effort too — the owner's idle reaper remains the
-            # backstop.
-            #
-            # No owner (lease absent — orphan) keeps the prior behavior:
-            # nothing further to tear down locally. (Verified: today's
-            # code does NOT best-effort destroy a DB-ref'd sandbox here —
-            # the paused-TTL sweep in _reap_once owns that cleanup.)
-            this_gw = routing.this_gateway_id()
-            owner = await asyncio.to_thread(routing.owner_of, chat_id)
-            if owner is not None and owner != this_gw:
-                try:
-                    await inbound.publish_control(chat_id, "kill", reason=reason)
-                except inbound.InboundPublishFailed:
-                    logger.warning(
-                        "cross-gateway kill for %s could not be published (owner %s); "
-                        "the owner's sandbox keeps running until its own reaper acts",
-                        chat_id,
-                        owner,
-                    )
-                try:
-                    self._repo.archive_session(chat_id)
-                except Exception:
-                    logger.exception("archive on cross-gateway kill failed for %s", chat_id)
             return
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD

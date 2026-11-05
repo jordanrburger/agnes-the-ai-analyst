@@ -17,10 +17,15 @@ logger = logging.getLogger(__name__)
 
 
 def enabled(config: Any = None) -> bool:
-    from app.chat import agent_jobs, durable_turns
-    from app.chat.copilot_policy import selected_copilot
+    from app.chat import agent_jobs, agent_run_cancel, durable_turns
+    from app.chat.copilot_policy import copilot_enabled
 
-    return bool(selected_copilot(config) and durable_turns.enabled(config) and agent_jobs.durable_runs_enabled(config))
+    return bool(
+        copilot_enabled(config)
+        and durable_turns.enabled(config)
+        and agent_jobs.durable_runs_enabled(config)
+        and agent_run_cancel.enabled(config)
+    )
 
 
 def repository() -> Any:
@@ -215,12 +220,14 @@ def start(
         "origin": getattr(parent, "origin", None),
     }
 
+    fresh_ticket = authorize_ticket() if authorize_ticket is not None else ticket
+    fresh, _current_parent = resolve_parent(fresh_ticket, expected_turn_id)
+    if fresh != authority:
+        raise BackgroundRunRefused("background_parent_changed")
+    limits = _limits(parent.agent_id, parent.id)
+
     def bind(conn: Any, created: dict[str, Any]) -> None:
-        fresh_ticket = authorize_ticket() if authorize_ticket is not None else ticket
-        fresh, _current_parent = resolve_parent(fresh_ticket, expected_turn_id)
-        if fresh != authority:
-            raise BackgroundRunRefused("background_parent_changed")
-        repo.bind_on(conn, created, authority, invocation_id, digest, _limits(parent.agent_id, parent.id))
+        repo.bind_on(conn, created, authority, invocation_id, digest, limits)
 
     try:
         job = agent_jobs.create_job(
@@ -390,24 +397,26 @@ def update_receipt(job_id: str, update_id: str) -> dict[str, Any]:
                 and update.get("attempted_at")
                 and datetime.now(UTC) - datetime.fromisoformat(update["attempted_at"]) > timedelta(seconds=30)
             ):
-                chat_message_repo().update_steering_outcome(
+                from app.chat.steering_state import SteeringOutcome
+
+                canonical = chat_message_repo().update_steering_outcome(
                     update["session_id"], message.id, outcome.turn_id, update_id, "unconfirmed", "delivery_unconfirmed"
                 )
-                result.update(state="unconfirmed", reason="delivery_unconfirmed", child_turn_id=outcome.turn_id)
-            else:
-                reasons = {
-                    "too_late",
-                    "owner_changed",
-                    "delivery_unconfirmed",
-                    "unavailable",
-                    "outcome_not_recorded",
-                    "update_stopped",
-                }
-                result.update(
-                    state=outcome.status,
-                    reason=outcome.reason if outcome.reason in reasons else "unavailable" if outcome.reason else None,
-                    child_turn_id=outcome.turn_id,
-                )
+                if canonical is not None:
+                    outcome = SteeringOutcome.model_validate(canonical)
+            reasons = {
+                "too_late",
+                "owner_changed",
+                "delivery_unconfirmed",
+                "unavailable",
+                "outcome_not_recorded",
+                "update_stopped",
+            }
+            result.update(
+                state=outcome.status,
+                reason=outcome.reason if outcome.reason in reasons else "unavailable" if outcome.reason else None,
+                child_turn_id=outcome.turn_id,
+            )
     return result
 
 
@@ -506,23 +515,29 @@ def deliver_result(delivery: dict[str, Any]) -> str:
 
 
 def owned_parent(session_id: str, agent: dict, user: dict) -> Any:
-    from app.chat.copilot_policy import fast_conversation_allowed
-    from src.repositories import chat_session_repo
+    from src.repositories import chat_session_repo, use_pg
+    from src.source_access.session_audience import may_read_repository
 
+    if not use_pg():
+        return None
     parent = chat_session_repo().get_session(session_id)
     if (
-        not enabled()
-        or parent is None
+        parent is None
         or parent.agent_id != agent["id"]
         or agent.get("owner_user_id") != user["id"]
-        or not fast_conversation_allowed(parent, agent, user["id"])
+        or agent.get("deleted_at") is not None
+        or not user.get("active")
+        or parent.user_email.lower() != str(user.get("email") or "").lower()
+        or not may_read_repository(parent.id, user["id"])
     ):
         return None
     return parent
 
 
 def owned_binding(run_id: str, agent: dict, user: dict) -> dict[str, Any] | None:
-    if not enabled():
+    from src.repositories import use_pg
+
+    if not use_pg():
         return None
     binding = repository().get_for_run(run_id)
     if (

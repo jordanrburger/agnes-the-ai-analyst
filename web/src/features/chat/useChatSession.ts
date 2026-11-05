@@ -37,6 +37,7 @@ import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
   emptyTranscript,
+  type HistoryMessage,
   type ChatNotice,
   type CreatedSession,
   type NoticeTone,
@@ -64,6 +65,7 @@ import {
   frameLine,
 } from './turnStatus'
 import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
+import type { SteeringOutcome } from './steering'
 
 export interface StatusLine {
   text: string
@@ -383,9 +385,59 @@ export const useChatSession = ({
     [],
   )
 
+  const receiveSteering = useCallback(
+    (
+      id: string,
+      outcome: Pick<SteeringOutcome, 'client_msg_id' | 'status' | 'reason'>,
+      persisted: boolean,
+    ) => {
+      const pending = steering.current
+      if (!pending || pending.chatId !== id || pending.id !== outcome.client_msg_id) return
+      if (persisted) pending.persisted = true
+      if (outcome.status === 'requested') {
+        setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
+        return
+      }
+      setSteeringPending(false)
+      if (outcome.status === 'delivered') {
+        setLine({ text: 'Update delivered to the current answer', tone: 'info' })
+      } else {
+        if (!pending.persisted && outcome.status === 'rejected') {
+          live.current.onRestoreDraft(pending.text)
+        }
+        setLine({
+          text:
+            outcome.reason === 'too_late'
+              ? 'The answer already finished. Send your change as a follow-up.'
+              : outcome.status === 'unconfirmed'
+                ? 'Update not confirmed. Check the answer before sending it again.'
+                : 'Could not update this answer. Send your change as a follow-up.',
+          tone: 'warn',
+        })
+      }
+      if (outcome.status !== 'unconfirmed') steering.current = null
+    },
+    [],
+  )
+
+  const reconcileSteering = useCallback(
+    (id: string, messages: readonly HistoryMessage[]) => {
+      const pending = steering.current
+      if (!pending || pending.chatId !== id) return
+      for (const row of messages) {
+        if (row.role !== 'user' || row.client_msg_id !== `steer:${pending.id}`) continue
+        for (const part of row.parts ?? []) {
+          if (part.type === 'text' && part.steering) receiveSteering(id, part.steering, true)
+        }
+      }
+    },
+    [receiveSteering],
+  )
+
   const applyHistory = useCallback(
     (id: string, page: HistoryPage) => {
       if (live.current.chatId !== id) return
+      reconcileSteering(id, page.messages)
       stopCandidates.current = { chatId: id, ids: stopProofCandidates(page.messages) }
       const admitted = new Set(
         readPending(id)
@@ -422,7 +474,7 @@ export const useChatSession = ({
       }
       if (!olderLoaded.current) setCursor(page.nextCursor)
     },
-    [queryClient],
+    [queryClient, reconcileSteering],
   )
 
   const reconcile = useCallback(
@@ -430,6 +482,7 @@ export const useChatSession = ({
       try {
         const page = await live.current.client.messages(id, live.current.newestFirst === true)
         if (live.current.chatId !== id) return true
+        reconcileSteering(id, page.messages)
         if (historyFingerprint(page.messages) === fingerprint.current) return true
         if (live.current.state.turnInFlight || hasSending(live.current.state)) {
           if (live.current.backgroundRuns)
@@ -443,7 +496,7 @@ export const useChatSession = ({
         return false
       }
     },
-    [applyHistory, handleAccess],
+    [applyHistory, handleAccess, reconcileSteering],
   )
 
   const restorePending = useCallback(
@@ -727,31 +780,7 @@ export const useChatSession = ({
         }
         break
       case 'steer_result': {
-        const pending = steering.current
-        if (!pending || pending.chatId !== id || pending.id !== frame.client_msg_id) break
-        if (frame.message_id) pending.persisted = true
-        if (frame.status === 'requested') {
-          setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
-          break
-        }
-        setSteeringPending(false)
-        if (frame.status === 'delivered') {
-          setLine({ text: 'Update delivered to the current answer', tone: 'info' })
-        } else {
-          if (!pending.persisted && frame.status === 'rejected') {
-            live.current.onRestoreDraft(pending.text)
-          }
-          setLine({
-            text:
-              frame.reason === 'too_late'
-                ? 'The answer already finished. Send your change as a follow-up.'
-                : frame.status === 'unconfirmed'
-                  ? 'Update not confirmed. Check the answer before sending it again.'
-                  : 'Could not update this answer. Send your change as a follow-up.',
-            tone: 'warn',
-          })
-        }
-        if (frame.status !== 'unconfirmed') steering.current = null
+        if (id) receiveSteering(id, frame, !!frame.message_id)
         break
       }
       case 'token':

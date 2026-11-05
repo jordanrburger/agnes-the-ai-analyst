@@ -2107,7 +2107,7 @@ async def _anthropic_forward(
     is_messages_post = request.method == "POST" and normalized_upstream_path == "/v1/messages"
     is_count_tokens_post = request.method == "POST" and normalized_upstream_path == "/v1/messages/count_tokens"
 
-    from app.chat.copilot_policy import current_routing_policy
+    from app.chat.copilot_policy import copilot_enabled, current_routing_policy
     from app.chat.copilot_routing import (
         REASON_HEADER,
         TIER_HEADER,
@@ -2118,6 +2118,7 @@ async def _anthropic_forward(
         select_body,
         select_fast_body,
     )
+    from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
     if gateway_actor is not None:
         from app.chat.copilot_gateway_authority import prepare_gateway_attempt_async
@@ -2179,6 +2180,16 @@ async def _anthropic_forward(
 
     # A completion spends tokens; count_tokens (either spelling) does not.
     is_completion = is_messages_post or (vertex_target is not None and vertex_target.model != COUNT_TOKENS_MODEL)
+
+    native_copilot = (
+        model_session is not None and model_session.relay_protocol_version == COPILOT_ROUTING_PROTOCOL_VERSION
+    )
+
+    async def require_native_copilot_rollout() -> None:
+        if is_completion and native_copilot and not await asyncio.to_thread(copilot_enabled):
+            raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
+
+    await require_native_copilot_rollout()
 
     # Agent-as-API policy: per-agent model allowlist + monthly token budget
     # (Task 8, agent-profiles V1a). Sits BEFORE the credential fork below so
@@ -2496,6 +2507,7 @@ async def _anthropic_forward(
     attempt_recorded = False
     routing_started = False
     while True:
+        await require_native_copilot_rollout()
         attempt_recorded = False
         active_call_id = None
         outbound_path, outbound_body = initial_outbound_path, initial_outbound_body
@@ -2584,6 +2596,7 @@ async def _anthropic_forward(
             planned = routed_attempt
 
             async def authorize_body(planned=planned):
+                await require_native_copilot_rollout()
                 mark_broker("physical_authority_begin")
                 current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
                 authorized = await prepare_routed_attempt(
@@ -2618,6 +2631,12 @@ async def _anthropic_forward(
                 return authorized
 
             routed_body = RoutedRequestBody(outbound_body, authorize_body)
+
+        async def native_body(body: bytes = outbound_body):
+            await require_native_copilot_rollout()
+            yield body
+
+        guarded_native_body = native_copilot and is_completion and routed_body is None
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -2627,8 +2646,14 @@ async def _anthropic_forward(
                 # the guard and the real destination can never disagree
                 # (dot-segments already refused, slashes already collapsed).
                 f"{upstream_base}{outbound_path}",
-                content=routed_body if routed_body is not None else outbound_body,
-                headers={**headers, "Content-Length": str(len(outbound_body))} if routed_body is not None else headers,
+                content=routed_body
+                if routed_body is not None
+                else native_body()
+                if guarded_native_body
+                else outbound_body,
+                headers={**headers, "Content-Length": str(len(outbound_body))}
+                if routed_body is not None or guarded_native_body
+                else headers,
                 params=request.query_params,
             )
             if routed_body is not None:

@@ -570,10 +570,11 @@ class ChatMessagePgRepository:
                         "GROUP BY session_id, model ORDER BY last_message_at DESC"
                         + ("" if limit is None else " LIMIT :limit")
                         + "), marked AS (SELECT m.*, CASE WHEN m.turn_id IS NOT NULL AND EXISTS ("
-                        "SELECT 1 FROM audit_log a WHERE a.action = 'copilot.model_selected' "
+                        "SELECT 1 FROM llm_call_intents i WHERE i.session_id = m.session_id AND i.turn_id = m.turn_id "
+                        "UNION ALL SELECT 1 FROM audit_log a WHERE a.action = 'copilot.model_selected' "
                         "AND a.resource = 'chat:' || m.session_id AND a.params->>'schema_version' = '1' "
                         "AND a.params->>'session_id' = m.session_id AND a.params->>'turn_id' = m.turn_id "
-                        "AND a.params->>'policy_source' = 'auto' AND COALESCE(a.params->>'call_id', '') <> ''"
+                        "AND a.params->>'policy_source' IN ('auto', 'fixed') AND COALESCE(a.params->>'call_id', '') <> ''"
                         ") THEN m.turn_id END AS routed_turn_id FROM scoped m JOIN selected g "
                         "ON g.session_id = m.session_id AND g.model IS NOT DISTINCT FROM m.model) "
                         "SELECT m.session_id, m.user_email, m.model, m.routed_turn_id, "

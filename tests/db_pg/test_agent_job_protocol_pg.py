@@ -123,7 +123,7 @@ def test_create_inserts_the_job_its_binding_and_its_run_together(env):
     assert run["status"] == "queued"
 
 
-def _background_admitted(env, thread="topic"):
+def _background_parent(env, thread="topic"):
     from src.repositories.copilot_background_runs_pg import CopilotBackgroundRunsPgRepository
 
     root = _chat(env, "chat_background_root")
@@ -168,11 +168,16 @@ def _background_admitted(env, thread="topic"):
         "model": "claude-opus-5-5",
         "reasoning_effort": "high",
     }
+    return repo, authority, limits
+
+
+def _background_admitted(env, thread="topic"):
+    repo, authority, limits = _background_parent(env, thread)
     first = env.repo.create(
         KIND,
         {"agent_id": "ag_1"},
         run=_run_spec("run_background"),
-        lock_key=repo.root_key(root),
+        lock_key=repo.root_key(authority["parent_session_id"]),
         in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
     )
     return repo, authority, first
@@ -274,31 +279,40 @@ def test_background_parent_stop_waits_for_original_child_and_does_not_touch_succ
 
 
 def test_background_admission_rolls_back_job_when_parent_stopped_and_keeps_decoy(env):
-    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused, CopilotBackgroundRunsPgRepository
+    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
-    root = _chat(env, "chat_background_stopped")
-    repo = CopilotBackgroundRunsPgRepository(env.engine)
+    repo, authority, limits = _background_parent(env)
+    root = authority["parent_session_id"]
     _created(env, run_id="run_decoy")
-    authority = {
-        "parent_session_id": root,
-        "parent_turn_id": "missing_turn",
-        "actor_user_id": "foreign",
-        "agent_id": "ag_1",
-        "owner_gateway": "gw1",
-        "owner_generation": 1,
-        "sandbox_id": "sb1",
-        "runner_pid": 11,
-    }
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at=now() WHERE chat_id=:c AND turn_id='parent_turn'"),
+            {"c": root},
+        )
     with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
         env.repo.create(
             KIND,
             {},
             run=_run_spec("run_refused"),
             lock_key=repo.root_key(root),
-            in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, {}),
+            in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
         )
     assert (_count(env, "jobs"), _count(env, "agent_runs"), _count(env, "copilot_background_runs")) == (1, 1, 0)
     assert env.runs.get("run_decoy")["status"] == "queued"
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at=NULL WHERE chat_id=:c AND turn_id='parent_turn'"),
+            {"c": root},
+        )
+    accepted = env.repo.create(
+        KIND,
+        {},
+        run=_run_spec("run_accepted"),
+        lock_key=repo.root_key(root),
+        in_txn=lambda conn, job: repo.bind_on(conn, job, authority, "invoke1", "a" * 64, limits),
+    )
+    assert repo.get_for_job(accepted["id"])["parent_turn_id"] == "parent_turn"
+    assert (_count(env, "jobs"), _count(env, "agent_runs"), _count(env, "copilot_background_runs")) == (2, 2, 1)
 
 
 def test_create_dedup_returns_the_existing_job_unchanged_without_a_second_binding_or_run(env):

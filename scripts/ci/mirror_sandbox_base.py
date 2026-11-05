@@ -88,7 +88,7 @@ def mirror(dockerfile: Path, registry: str) -> dict:
     assert matched is not None
     digest = matched.group(1)
     target = defaults[0].split("@", 1)[0]
-    upstream = "docker.io/library/python@" + digest
+    upstream = "europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python@" + digest
     index = read_document("manifest", target, digest, missing_ok=True)
     copied = index is None
     if copied:

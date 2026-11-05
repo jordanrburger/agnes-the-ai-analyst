@@ -145,7 +145,7 @@ from src.models.knowledge import (
     MemoryDomainSuggestion,
 )
 from src.models.knowledge_digests import KnowledgeDigest
-from src.models.llm_observability import ChatMessageFeedback, LlmCall
+from src.models.llm_observability import ChatMessageFeedback, LlmCall, LlmCallIntent
 from src.models.lookup import (
     BqMetadataCache,
     ColumnMetadata,
@@ -510,6 +510,7 @@ __all__ = [
     "Job",
     "KnowledgeDigest",
     "LlmCall",
+    "LlmCallIntent",
     "LlmUsage",
     "MCPOAuthFlow",
     "MCPSecret",

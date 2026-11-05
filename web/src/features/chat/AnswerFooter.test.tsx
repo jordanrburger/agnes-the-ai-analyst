@@ -8,6 +8,7 @@ import { Transcript, type TranscriptProps } from './Transcript'
 import { emptyTranscript } from './model'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
+import { openAgentRunDetails } from './useAgentPage'
 
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -148,15 +149,25 @@ describe('Copy message', () => {
 
 describe('scheduled result actions', () => {
   it.each([
-    { scheduled: true, question: 'How many invoices are overdue?' },
-    { scheduled: false, question: 'How many invoices are overdue?' },
-    { scheduled: false, question: '' },
+    { scheduled: true, standalone: false, question: 'How many invoices are overdue?' },
+    { scheduled: true, standalone: true, question: 'How many invoices are overdue?' },
+    { scheduled: false, standalone: false, question: 'How many invoices are overdue?' },
+    { scheduled: false, standalone: false, question: '' },
   ])(
-    'keeps toolbar actions bound to their answer ($scheduled, $question)',
-    async ({ scheduled, question }) => {
+    'keeps toolbar actions bound to their answer ($scheduled, $standalone, $question)',
+    async ({ scheduled, standalone, question }) => {
       const user = userEvent.setup()
       const onAskAgain = vi.fn()
-      const onRunDetails = vi.fn()
+      const assign = vi.fn()
+      if (standalone) {
+        vi.stubGlobal('location', { ...window.location, assign })
+        onTestFinished(() => {
+          vi.unstubAllGlobals()
+        })
+      }
+      const onRunDetails = vi.fn((runId: string) => {
+        if (standalone) openAgentRunDetails('agent-1', runId, true)
+      })
       const answer = 'The scheduled revenue total is 400 USD.'
       const client = {} as TranscriptProps['notes']['client']
       const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
@@ -227,6 +238,7 @@ describe('scheduled result actions', () => {
         expect(screen.queryByRole('button', { name: 'Make it an agent' })).toBeNull()
         await user.click(screen.getByRole('button', { name: 'Run details' }))
         expect(onRunDetails).toHaveBeenCalledWith('run_1')
+        if (standalone) expect(assign).toHaveBeenCalledWith('/agents?open=agent-1&run=run_1')
       } else {
         expect(screen.queryByRole('button', { name: 'Run details' })).toBeNull()
         await user.click(screen.getByRole('button', { name: 'Ask the same question again' }))

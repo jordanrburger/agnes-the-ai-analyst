@@ -27,6 +27,7 @@ const preparationSetup = ({
   deferCreation = false,
   prepareFails = false,
   backgroundRuns = false,
+  initialChatId = null as string | null,
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
   const archived: string[] = []
@@ -97,10 +98,10 @@ const preparationSetup = ({
   const api = createApiClient('csrf', 'http://localhost')
   const choice = { memoryOff: false, agent: null as string | null }
   const hook = renderHook(
-    () =>
+    ({ chatId }) =>
       useChatSession({
         api,
-        chatId: null,
+        chatId,
         brand: 'Agnes',
         viewerEmail: undefined,
         newestFirst: false,
@@ -122,7 +123,7 @@ const preparationSetup = ({
         onFrame,
         openSocket,
       }),
-    { wrapper },
+    { wrapper, initialProps: { chatId: initialChatId } },
   )
   const frame = (index: number, value: unknown) =>
     act(() => sockets[index]!.handlers.onMessage(JSON.stringify(value)))
@@ -152,6 +153,51 @@ const preparationSetup = ({
     cleanup,
   }
 }
+
+it.each(['delivered', 'rejected', 'unconfirmed', 'requested'] as const)(
+  'reconciles a steering receipt from history while the answer continues: %s',
+  async (status) => {
+    const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+    try {
+      await waitFor(() => expect(t.sockets).toHaveLength(1))
+      act(() => t.sockets[0]!.handlers.onOpen())
+      t.frame(0, { type: 'ready', steering_supported: true, turn_in_flight: true })
+      t.frame(0, { type: 'token', text: 'Working', turn_id: 'current-turn' })
+      expect(t.result.current.canSteer).toBe(true)
+      act(() => expect(t.result.current.steer('Use the latest month')).toBe(true))
+      const sent = t.sockets[0]!.sent.find((frame) => frame.type === 'steer')!
+      expect(t.result.current.steeringPending).toBe(true)
+      t.messages.push({
+        id: 'saved-update',
+        role: 'user',
+        client_msg_id: `steer:${String(sent.client_msg_id)}`,
+        turn_id: 'current-turn',
+        parts: [
+          {
+            type: 'text',
+            text: 'Use the latest month',
+            steering: {
+              client_msg_id: String(sent.client_msg_id),
+              turn_id: 'current-turn',
+              status,
+            },
+          },
+        ],
+      })
+      t.frame(0, { type: 'full_refresh' })
+      await waitFor(() => expect(t.historyReads.length).toBeGreaterThan(1))
+      await act(async () => undefined)
+      expect(t.result.current.steeringPending).toBe(status === 'requested')
+      t.frame(0, { type: 'token', text: ' continues', turn_id: 'current-turn' })
+      expect(t.result.current.canSteer).toBe(true)
+      act(() =>
+        expect(t.result.current.steer('Also include last year')).toBe(status !== 'requested'),
+      )
+    } finally {
+      t.cleanup()
+    }
+  },
+)
 
 it.each([
   'send',
@@ -497,7 +543,7 @@ it.each<{
     restored: false,
   },
   {
-    name: 'running turn with a queued follow-up',
+    name: 'running turn with queued and newly admitted follow-ups',
     status: {
       state: 'running',
       turns: [
@@ -659,10 +705,27 @@ it.each<{
         expect(result.current.state.turnInFlight).toBe(false)
         expect(result.current.state.queuedTurnIds).toEqual([])
       } else if (inFlight) {
+        act(() => result.current.send('Another follow-up'))
+        await waitFor(() =>
+          expect(socket.sent.some((value) => value.type === 'user_msg')).toBe(true),
+        )
+        const submitted = socket.sent.find((value) => value.type === 'user_msg')!
+        frame({
+          type: 'user_message_ack',
+          client_msg_id: submitted.client_msg_id,
+          message_id: 'new-follow-up',
+          turn_id: 'new-follow-up-turn',
+          state: 'queued',
+        })
         act(() => result.current.stop())
-        frame({ type: 'cancel_result', outcome: 'delivered' })
-        expect(socket.sent.filter((value) => value.type === 'cancel')).toEqual([{ type: 'cancel' }])
-        expect(cancelled).toEqual([])
+        await waitFor(() =>
+          expect(cancelled).toEqual([
+            {
+              turn_ids: ['running-turn', 'pending-turn', 'new-follow-up-turn'],
+            },
+          ]),
+        )
+        expect(socket.sent.filter((value) => value.type === 'cancel')).toEqual([])
       } else {
         expect(result.current.state.turnInFlight).toBe(false)
         expect(cancelled).toEqual([])

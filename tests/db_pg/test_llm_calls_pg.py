@@ -67,15 +67,13 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
 ):
     from app.chat.types import Surface
     from src import db_pg
-    from src.repositories import agent_runs_repo
-    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+    from src.repositories import agent_runs_repo, chat_session_repo
     from src.routed_usage import routed_run_usage, routed_turn_usage
+    from tests.db_pg._schema_replay import url_string
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine_at_head))
     db_pg.dispose()
-    session = ChatSessionPgRepository(pg_engine_at_head).create_session(
-        user_email="routing@test.com", surface=Surface.WEB
-    )
+    session = chat_session_repo().create_session(user_email="routing@test.com", surface=Surface.WEB)
     first = _row(session_id=session.id, turn_id="routed", agent_id="ag_routed", model="claude-haiku-5-5")
     first.update(cost_usd=0.17, model_response="claude-sonnet-5-5")
     second = _row(session_id=session.id, turn_id="routed", agent_id="ag_routed", model="claude-opus-5-5")
@@ -124,7 +122,7 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
     try:
         result = routed_run_usage([run])[run["id"]]
         if boundary not in {"lagged", "native-floor"}:
-            assert routed_turn_usage(session.id, "routed") == (result if policy_source == "auto" else None)
+            assert routed_turn_usage(session.id, "routed") == result
         assert result["expected_call_ids"] == sorted([first["id"], second["id"]])
         assert result["cost_complete"] is (boundary == "complete")
         assert result["model"] == ("mixed" if boundary == "complete" else "routed")
@@ -149,7 +147,7 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
             conn.execute(sa.text("DELETE FROM llm_calls WHERE session_id = :sid"), {"sid": session.id})
         missing = routed_run_usage([run])[run["id"]]
         if boundary not in {"complete", "lagged", "native-floor"}:
-            assert routed_turn_usage(session.id, "routed") == (missing if policy_source == "auto" else None)
+            assert routed_turn_usage(session.id, "routed") == missing
         assert missing["cost_usd"] is None
         assert missing["cost_complete"] is False
         assert missing["models"] == []
@@ -161,6 +159,54 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
         assert routed_run_usage([run]) == {}
     finally:
         db_pg.dispose()
+
+
+@pytest.mark.parametrize("provenance", ["durable", "legacy"])
+def test_routed_intents_survive_audit_retention_and_export_turns_without_assistant(repo, pg_engine_at_head, provenance):
+    from app.chat.types import Surface
+    from src.conversation_export import _routed_export_calls
+    from src.repositories import audit_repo, chat_message_repo, chat_session_repo
+
+    session = chat_session_repo().create_session(user_email="intent@test.com", surface=Surface.WEB)
+    call = _row(session_id=session.id, turn_id="failed-before-assistant")
+    if provenance == "durable":
+        repo.record_intent(call["id"], session.id, "failed-before-assistant", "fixed")
+        repo.record_intent(call["id"], session.id, "failed-before-assistant", "fixed")
+        with pytest.raises(ValueError, match="Conflicting"):
+            repo.record_intent(call["id"], session.id, "another-turn", "fixed")
+    else:
+        _routing_intent(pg_engine_at_head, session.id, "failed-before-assistant", call["id"], "fixed")
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE audit_log SET timestamp=now() - interval '31 days' WHERE resource=:resource"),
+                {"resource": "chat:" + session.id},
+            )
+    chat_message_repo().append_message(
+        session_id=session.id,
+        role="assistant",
+        content="Earlier fixed reply",
+        model="claude-haiku-5-5",
+        turn_id="earlier-reply",
+        tokens_in=10,
+        tokens_out=2,
+    )
+    repo.record_intent("pending-earlier-reply", session.id, "earlier-reply", "fixed")
+    before = chat_message_repo().cost_breakdown(session_id=session.id, limit=None)
+    assert before[0]["cost_source"] == "call_ledger" and before[0]["cost_complete"] is False
+    audit_repo().prune_older_than(30)
+    assert repo.routed_turn_ids(session.id) == ["earlier-reply", "failed-before-assistant"]
+    after = chat_message_repo().cost_breakdown(session_id=session.id, limit=None)
+    assert after == before
+    exported = _routed_export_calls(repo, session.id, [], None)
+    assert exported["total_cost"] is None and exported["routed_cost_complete"] is False
+    repo.insert_batch([call])
+    exported = _routed_export_calls(repo, session.id, [], None)
+    assert exported["total_cost"] == float(call["cost_usd"])
+    assert exported["routed_cost_complete"] is False
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id=:session"), {"session": session.id})
+        assert conn.execute(sa.text("SELECT count(*) FROM llm_call_intents")).scalar_one() == 0
+    assert repo.routed_turn_ids(session.id) == []
 
 
 def _row(**kw):
@@ -180,10 +226,17 @@ def _row(**kw):
 
 
 @pytest.fixture
-def repo(pg_engine_at_head):
-    from src.repositories.llm_calls_pg import LlmCallsPgRepository
+def repo(pg_engine_at_head, monkeypatch):
+    from src import db_pg
+    from src.repositories import llm_calls_repo
+    from tests.db_pg._schema_replay import url_string
 
-    return LlmCallsPgRepository(pg_engine_at_head)
+    monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine_at_head))
+    db_pg.dispose()
+    try:
+        yield llm_calls_repo()
+    finally:
+        db_pg.dispose()
 
 
 def test_insert_batch_is_idempotent_on_id(repo):

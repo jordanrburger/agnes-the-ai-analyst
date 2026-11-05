@@ -36,10 +36,9 @@ _WORKER_STATUS = {"done": "completed", "failed": "failed"}
 
 
 def enabled(config: Any = None) -> bool:
-    from app.chat.copilot_policy import selected_copilot
     from app.switches import switch_value
 
-    return bool(switch_value("agent_run_cancel") or selected_copilot(config))
+    return bool(switch_value("agent_run_cancel"))
 
 
 def teardown_deadline_seconds() -> float:

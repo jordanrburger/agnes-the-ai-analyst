@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-
 import { act, render, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import type { chatApi } from './api'
 import type { TranscriptItem } from './model'
 import { RUN_PENDING_GIVE_UP_MS, RUN_POLL_MS, type RunRow } from './runCards'
@@ -41,6 +43,7 @@ const setup = (
     admin: false,
     transcript: [] as TranscriptItem[],
     turnInFlight: true,
+    detailRun: null as RunRow | null,
     reconcile: vi.fn(async (_id: string) => true),
     onAsk: vi.fn(),
     onDetails: vi.fn(),
@@ -70,6 +73,100 @@ afterEach(() => {
 })
 
 describe('useRunCards', () => {
+  it('shares Stop and its pending state between a run detail and the conversation card', async () => {
+    const item = { ...run('run_1'), status: 'running', live: true, can_cancel: true }
+    const { hook, props, queryClient } = setup(vi.fn(async () => ({ items: [item], live: true })))
+    let finish!: () => void
+    const cancelRun = vi.fn<ReturnType<typeof chatApi>['cancelRun']>(async (runId) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return {
+        state: 'requested',
+        run: {
+          id: runId,
+          status: 'running',
+          confirmed: false,
+          dispatched: true,
+          completion_verified: false,
+        },
+        payments: {
+          amounts_visible: false,
+          paid: { count: 0 },
+          refused: 0,
+          remaining_exposure: { count: 0 },
+          reserved: { count: 0 },
+        },
+      }
+    })
+    hook.rerender({ ...props, client: { ...props.client, cancelRun }, detailRun: item })
+    await flush()
+    expect(hook.result.current.detail).not.toBeNull()
+    act(() => hook.result.current.detail!.handlers.onStop(item))
+    expect(cancelRun).toHaveBeenCalledWith('run_1')
+    expect(hook.result.current.detail!.card.stopping).toBe(true)
+    expect(hook.result.current.views[0]!.card.stopping).toBe(true)
+    act(() => hook.result.current.views[0]!.handlers.onStop(item))
+    expect(cancelRun).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+    await flush()
+    expect(hook.result.current.detail!.card.stopping).toBe(true)
+    act(() =>
+      queryClient.setQueryData(['chat', 'agent-runs', 'agent-1', 'chat-1'], {
+        items: [],
+        live: true,
+      }),
+    )
+    await flush()
+    expect(hook.result.current.views).toEqual([])
+    expect(hook.result.current.detail!.card.stopping).toBe(true)
+    hook.rerender({
+      ...props,
+      client: { ...props.client, cancelRun },
+      detailRun: { ...item, live: false },
+    })
+    await flush()
+    expect(hook.result.current.detail!.card.stopping).toBe(false)
+    hook.unmount()
+    queryClient.clear()
+  })
+
+  it.each([
+    { code: 'run_already_finished', status: 409, kind: 'info', text: 'It already finished.' },
+    {
+      code: 'feature_disabled',
+      status: 403,
+      kind: 'error',
+      text: 'Stopping runs is turned off on this instance. Ask an admin to stop it.',
+    },
+    {
+      code: 'not_found',
+      status: 404,
+      kind: 'error',
+      text: "Could not stop the run. It is gone, or it isn't yours to stop.",
+    },
+  ] as const)(
+    'explains a detail-only Stop refusal: $code',
+    async ({ code, status, kind, text }) => {
+      const item = { ...run('hidden-run'), status: 'running', live: true, can_cancel: true }
+      const { hook, props, queryClient } = setup(vi.fn(async () => ({ items: [], live: true })))
+      const cancelRun = vi.fn(async () => {
+        throw new ApiError(code, status, [], { detail: { code } })
+      })
+      const notice = vi.spyOn(toast, kind)
+      hook.rerender({ ...props, client: { ...props.client, cancelRun }, detailRun: item })
+      await flush()
+      expect(hook.result.current.views).toEqual([])
+      act(() => hook.result.current.detail!.handlers.onStop(item))
+      await flush()
+      expect(cancelRun).toHaveBeenCalledWith('hidden-run')
+      expect(hook.result.current.detail!.card.stopping).toBe(false)
+      expect(notice).toHaveBeenCalledWith(text)
+      hook.unmount()
+      queryClient.clear()
+    },
+  )
+
   it('reconciles foreground idle polling and replaces a projected result only when its canonical message is loaded', async () => {
     const { hook, props, agentRuns, queryClient } = setup()
     await flush()

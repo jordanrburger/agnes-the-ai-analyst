@@ -926,9 +926,9 @@ def _owned_agent_runs(agent: dict, user: dict) -> bool:
 
 
 def _default_background_agent(agent_ref: str, user: dict) -> dict | None:
-    from app.chat.copilot_background_runs import enabled
+    from src.repositories import use_pg
 
-    if not enabled():
+    if not use_pg():
         return None
     _reject_restricted_principal(user, "read background runs")
     agent = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
@@ -1092,9 +1092,8 @@ async def list_agent_conversation_runs(
                 runs = await asyncio.to_thread(
                     repository().list_for_parent, session_id, user["id"], default_agent["id"]
                 )
-                if runs:
-                    items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
-                    return {"items": items, "live": not parent.archived}
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                return {"items": items, "live": not parent.archived}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     background_rows = []
     bound_parent = None
@@ -3225,7 +3224,7 @@ def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: 
     if session_audience.hidden_under_view_as(session, user):
         return []
     turn_ids = [row["turn_id"] for row in snapshot.records if row["state"] == "running"]
-    if len(turn_ids) != 1:
+    if not turn_ids:
         return []
     decisions = agent_run_cancel.request_turn_cancel(chat_id, turn_ids, str(user["id"]))
     log_safe(

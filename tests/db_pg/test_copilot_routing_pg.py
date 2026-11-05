@@ -39,7 +39,9 @@ def _select_harness(settings, harness, *, update_manager=True):
     from app.secrets import _state_dir
 
     settings["chat"]["harness"] = harness
-    (_state_dir() / "instance.yaml").write_text(yaml.safe_dump({"chat": settings["chat"]}))
+    (_state_dir() / "instance.yaml").write_text(
+        yaml.safe_dump({"chat": settings["chat"], "features": settings["features"]})
+    )
     manager = get_current_chat_manager() if update_manager else None
     config = getattr(manager, "config", None)
     if config is not None:
@@ -55,7 +57,16 @@ def routing_app(pg_engine_with_schema, e2e_env, shared_app, monkeypatch, request
     monkeypatch.setenv("DATABASE_URL", url_string(pg_engine_with_schema))
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    settings = {"features": {}, "chat": {"enabled": True, "provider": "docker", "harness": "copilot"}}
+    settings = {
+        "features": {
+            "copilot_conversations": True,
+            "chat_durable_turns": True,
+            "chat_early_admission": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        },
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+    }
     monkeypatch.delenv("AGNES_CHAT_PROVIDER", raising=False)
     monkeypatch.setenv("STATE_DIR", str(e2e_env["data_dir"] / "state"))
     _select_harness(settings, "copilot", update_manager=False)
@@ -457,16 +468,53 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 assert retained is not None and retained["parent_session_id"] == parent.id
                 assert retained["run_id"] == admitted["run_id"]
 
-            receipt = await client.post(
-                background_path,
-                json={
-                    "operation": "start",
-                    "goal": "Analyze completed sales by region and explain uncertainty.",
-                    "invocation_id": "native-background-1",
-                    "expected_turn_id": "route-turn",
-                },
-                headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
-            )
+            if boundary == "default":
+                empty_token = jwt.create_access_token("route-owner", parent.user_email)
+                empty = await client.get(
+                    "/api/chat/agents/route-agent/runs",
+                    params={"session_id": parent.id},
+                    headers={"authorization": "Bearer " + empty_token},
+                )
+                assert empty.status_code == 200, empty.text
+                assert empty.json() == {"items": [], "live": True}
+
+            from app.chat import copilot_background_runs
+
+            original_resolve = copilot_background_runs.resolve_parent
+            original_limits = copilot_background_runs._limits
+
+            def unlocked_external_call(callback, *args, **kwargs):
+                with engine.begin() as conn:
+                    assert (
+                        conn.execute(
+                            sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
+                            {"key": copilot_background_runs_repo().root_key(parent.id)},
+                        ).scalar_one()
+                        is True
+                    )
+                return callback(*args, **kwargs)
+
+            with monkeypatch.context() as admission:
+                admission.setattr(
+                    copilot_background_runs,
+                    "resolve_parent",
+                    lambda *args, **kwargs: unlocked_external_call(original_resolve, *args, **kwargs),
+                )
+                admission.setattr(
+                    copilot_background_runs,
+                    "_limits",
+                    lambda *args, **kwargs: unlocked_external_call(original_limits, *args, **kwargs),
+                )
+                receipt = await client.post(
+                    background_path,
+                    json={
+                        "operation": "start",
+                        "goal": "Analyze completed sales by region and explain uncertainty.",
+                        "invocation_id": "native-background-1",
+                        "expected_turn_id": "route-turn",
+                    },
+                    headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
+                )
             if boundary in ("disabled", "pinned"):
                 assert receipt.status_code == 409
                 assert receipt.json()["detail"]["code"] in {"background_unavailable", "background_parent_inactive"}
@@ -586,12 +634,24 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 ]
                 for index, scope in enumerate(stale_scopes):
                     stale_ticket = ticket_repo().mint(parent.id, scope)
+
+                    def unlocked_authorization(token=stale_ticket):
+                        with engine.begin() as conn:
+                            assert (
+                                conn.execute(
+                                    sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
+                                    {"key": copilot_background_runs_repo().root_key(parent.id)},
+                                ).scalar_one()
+                                is True
+                            )
+                        return ticket_repo().resolve(token)
+
                     with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
                         copilot_background_runs_repo().add_update(
                             authority,
                             "refused-update-" + str(index),
                             "This must not change the running task.",
-                            authorize_ticket=lambda token=stale_ticket: ticket_repo().resolve(token),
+                            authorize_ticket=unlocked_authorization,
                         )
                     assert copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"] == retained
                 return
@@ -810,16 +870,52 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         "text": "Change the task: use only completed US sales; exclude CZ.",
                         "client_msg_id": updated["update_id"],
                     }
-                    persist_steering_result(
-                        manager._repo,
-                        child.id,
-                        {
-                            "turn_id": "worker-turn",
-                            "client_msg_id": updated["update_id"],
-                            "status": "delivered",
-                            "reason": None,
-                        },
-                    )
+                    delivery = {
+                        "turn_id": "worker-turn",
+                        "client_msg_id": updated["update_id"],
+                        "status": "delivered",
+                        "reason": None,
+                    }
+                    if boundary == "default":
+                        from datetime import timedelta
+
+                        from app.chat import copilot_background_runs
+                        from src.repositories import chat_message_repo
+
+                        receipts = copilot_background_runs.repository()
+                        original_get = receipts.get_for_job
+                        original_update = type(chat_message_repo()).update_steering_outcome
+
+                        def delayed_receipt(job_id):
+                            binding = original_get(job_id)
+                            for item in binding["updates"]:
+                                if item["update_id"] == updated["update_id"]:
+                                    item["attempted_at"] = (datetime.now(UTC) - timedelta(seconds=31)).isoformat()
+                            return binding
+
+                        def delivered_before_timeout(repo, *args, **kwargs):
+                            original_update(
+                                repo,
+                                child.id,
+                                frame["message_id"]
+                                if "message_id" in frame
+                                else manager._repo.get_message_by_client_msg_id(
+                                    child.id, "steer:" + updated["update_id"]
+                                ).id,
+                                "worker-turn",
+                                updated["update_id"],
+                                "delivered",
+                                None,
+                            )
+                            return original_update(repo, *args, **kwargs)
+
+                        with monkeypatch.context() as race:
+                            race.setattr(type(receipts), "get_for_job", lambda self, job_id: delayed_receipt(job_id))
+                            race.setattr(type(chat_message_repo()), "update_steering_outcome", delivered_before_timeout)
+                            canonical = copilot_background_runs.update_receipt(admitted["job_id"], updated["update_id"])
+                        assert canonical["state"] == "delivered" and canonical["reason"] is None
+                    else:
+                        persist_steering_result(manager._repo, child.id, delivery)
                     token = create_access_token("route-owner", parent.user_email)
                     card = await client.get(
                         "/api/chat/agents/route-agent/runs/" + admitted["run_id"],
@@ -885,7 +981,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         )
                         for path in (
                             "/api/chat/agents/route-agent/runs",
-                            "/api/chat/agents/route-agent/runs?session_id=" + unbound.id,
                             "/api/chat/agents/route-agent/runs/missing-run",
                             "/api/chat/agents/route-agent/runs/missing-run/conversation",
                             "/api/chat/agents/route-agent/conversation",
@@ -895,13 +990,30 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                                 refused.status_code == 400
                                 and refused.json()["detail"]["error"] == "default_agent_has_chats"
                             )
-                        _select_harness(settings, "claude-code")
-                        for path in paths:
-                            refused = await client.get(path, headers={"authorization": "Bearer " + token})
-                            assert (
-                                refused.status_code == 400
-                                and refused.json()["detail"]["error"] == "default_agent_has_chats"
+                        empty = await client.get(
+                            "/api/chat/agents/route-agent/runs?session_id=" + unbound.id,
+                            headers={"authorization": "Bearer " + token},
+                        )
+                        assert empty.status_code == 200 and empty.json()["items"] == []
+                        for change in ("harness", "pin", "archive"):
+                            if change == "harness":
+                                _select_harness(settings, "claude-code")
+                            elif change == "pin":
+                                agents_repo().update("route-agent", model="claude-sonnet-5-5")
+                            else:
+                                with engine.begin() as conn:
+                                    conn.execute(
+                                        sa.text("UPDATE chat_sessions SET archived=TRUE WHERE id=:id"),
+                                        {"id": parent.id},
+                                    )
+                            for path in paths:
+                                history = await client.get(path, headers={"authorization": "Bearer " + token})
+                                assert history.status_code == 200, history.text
+                        with engine.begin() as conn:
+                            conn.execute(
+                                sa.text("UPDATE chat_sessions SET archived=FALSE WHERE id=:id"), {"id": parent.id}
                             )
+                        agents_repo().update("route-agent", model=None)
                         _select_harness(settings, "copilot")
                 finally:
                     set_current_chat_manager(None)
@@ -1233,7 +1345,23 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
 
 
 @pytest.mark.parametrize(
-    "boundary", ["off", "pinned", "old", "claude", "stopped", "owner", "audit", "ready_audit", "ready_audit_old", "llm"]
+    "boundary",
+    [
+        "off",
+        "pinned",
+        "old",
+        "claude",
+        "stopped",
+        "owner",
+        "audit",
+        "ready_audit",
+        "ready_audit_old",
+        "llm",
+        "rollout_off",
+        "rollout_off_pinned",
+        "pinned_on",
+        "claude_control",
+    ],
 )
 def test_untrusted_hint_never_grants_routing_authority(routing_app, monkeypatch, boundary):
     app, session, settings, engine = routing_app
@@ -1260,9 +1388,17 @@ def test_untrusted_hint_never_grants_routing_authority(routing_app, monkeypatch,
 
             monkeypatch.setattr(AuditPgRepository, "log", failed_readiness)
         await _ready(
-            session, harness="claude-code" if boundary == "claude" else "copilot", version=2 if boundary == "old" else 3
+            session,
+            harness="claude-code" if boundary in {"claude", "claude_control"} else "copilot",
+            version=2 if boundary in {"old", "claude_control"} else 3,
         )
         ticket = ticket_repo().mint(session.id, "llm" if boundary == "llm" else "main")
+        if boundary in {"rollout_off", "rollout_off_pinned", "claude_control"}:
+            settings["features"]["copilot_conversations"] = False
+        if boundary == "claude_control":
+            _select_harness(settings, "claude-code")
+        if boundary in {"rollout_off_pinned", "pinned_on"}:
+            agents_repo().update("route-agent", model="claude-opus-5-5")
         if boundary == "off":
             _select_harness(settings, "claude-code")
         elif boundary == "pinned":
@@ -1301,20 +1437,28 @@ def test_untrusted_hint_never_grants_routing_authority(routing_app, monkeypatch,
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
             monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-                response = await client.post(
-                    "/api/broker/anthropic/v1/messages",
-                    json=_body(),
-                    headers={
-                        "authorization": "Bearer " + ticket,
+                hints = (
+                    {}
+                    if boundary in {"rollout_off", "rollout_off_pinned", "pinned_on", "claude_control"}
+                    else {
                         "X-Agnes-Copilot-Tier": "heavy",
                         "X-Agnes-Copilot-Reason": "reasoning",
-                    },
+                    }
                 )
-        expected = 200 if boundary == "off" else 503 if boundary == "audit" else 403
+                body = _body()
+                if boundary in {"rollout_off_pinned", "pinned_on"}:
+                    body["model"] = "claude-opus-5-5"
+                response = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=body,
+                    headers={"authorization": "Bearer " + ticket, **hints},
+                )
+        allowed = boundary in {"pinned_on", "claude_control"}
+        expected = 200 if allowed else 503 if boundary == "audit" else 403
         assert response.status_code == expected, response.text
-        assert len(seen) == (1 if boundary == "off" else 0)
+        assert len(seen) == int(allowed)
         if seen:
-            assert seen[0]["model"] == "claude-haiku-5-5"
+            assert seen[0]["model"] == ("claude-opus-5-5" if boundary == "pinned_on" else "claude-haiku-5-5")
         intents, _ = audit_repo().query(action="copilot.model_selected", resource="chat:" + session.id)
         assert intents == []
         responses, _ = audit_repo().query(action="copilot.model_response", resource="chat:" + session.id)
@@ -1323,7 +1467,7 @@ def test_untrusted_hint_never_grants_routing_authority(routing_app, monkeypatch,
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("boundary", ["retry", "monthly", "flag", "flag_monthly"])
+@pytest.mark.parametrize("boundary", ["retry", "monthly", "flag", "flag_monthly", "rollout_off", "rollout_off_pinned"])
 def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_app, monkeypatch, boundary):
     app, session, settings, _ = routing_app
     seen = []
@@ -1331,6 +1475,8 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
     async def run():
         await _ready(session)
         ticket = ticket_repo().mint(session.id, "main")
+        if boundary == "rollout_off_pinned":
+            agents_repo().update("route-agent", model="claude-opus-5-5")
 
         async def provider(request):
             seen.append(json.loads(request.content))
@@ -1339,6 +1485,8 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
                     agents_repo().update("route-agent", token_budget_monthly=0)
                 if boundary in {"flag", "flag_monthly"}:
                     _select_harness(settings, "claude-code")
+                if boundary in {"rollout_off", "rollout_off_pinned"}:
+                    settings["features"]["copilot_conversations"] = False
                 return httpx.Response(429, json={"error": {"type": "rate_limit_error"}}, headers={"retry-after": "0"})
             return httpx.Response(
                 200,
@@ -1351,19 +1499,22 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
                 response = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
-                    headers={
+                    json={**_body(), "model": "claude-opus-5-5"} if boundary == "rollout_off_pinned" else _body(),
+                    headers={"authorization": "Bearer " + ticket}
+                    if boundary == "rollout_off_pinned"
+                    else {
                         "authorization": "Bearer " + ticket,
                         "X-Agnes-Copilot-Tier": "heavy",
                         "X-Agnes-Copilot-Reason": "reasoning",
                     },
                 )
         exhausted = boundary in {"monthly", "flag_monthly"}
-        assert response.status_code == (429 if exhausted else 200), response.text
+        refused = boundary in {"flag", "flag_monthly", "rollout_off", "rollout_off_pinned"}
+        assert response.status_code == (403 if refused else 429 if exhausted else 200), response.text
         usage_accumulator.flush()
         intents, _ = audit_repo().query(action="copilot.model_selected", resource="chat:" + session.id)
-        assert len(seen) == (1 if exhausted else 2)
-        assert len(intents) == (1 if boundary != "retry" else 2)
+        assert len(seen) == (2 if boundary == "retry" else 1)
+        assert len(intents) == (0 if boundary == "rollout_off_pinned" else 2 if boundary == "retry" else 1)
         assert seen[0]["model"] == "claude-opus-5-5"
         if len(seen) == 2:
             assert seen[1]["model"] == ("claude-haiku-5-5" if boundary == "flag" else "claude-opus-5-5")
@@ -1373,7 +1524,7 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
                 conn.execute(sa.text("SELECT id FROM llm_calls WHERE session_id = :id"), {"id": session.id}).scalars()
             )
         assert expected <= observed
-        assert len(observed) == len(seen)
+        assert len(observed) == (0 if boundary == "rollout_off_pinned" else len(seen))
         responses, _ = audit_repo().query(action="copilot.model_response", resource="chat:" + session.id)
         assert {row["correlation_id"] for row in responses} == expected
         assert all(row["params"]["provenance_complete"] is False for row in responses)
@@ -1936,13 +2087,17 @@ def test_real_job_binding_routes_background_work_and_refuses_revoked_authority(r
     )
 
 
-def test_connected_transport_rechecks_budget_before_first_provider_body(routing_app, monkeypatch):
-    app, session, _, _ = routing_app
+@pytest.mark.parametrize("boundary", ["budget", "rollout_off", "rollout_off_pinned"])
+def test_connected_transport_rechecks_budget_before_first_provider_body(routing_app, monkeypatch, boundary):
+    app, session, settings, _ = routing_app
     accepted_bodies = []
 
     class ConnectedTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
-            agents_repo().update("route-agent", token_budget_monthly=0)
+            if boundary == "budget":
+                agents_repo().update("route-agent", token_budget_monthly=0)
+            else:
+                settings["features"]["copilot_conversations"] = False
             accepted_bodies.append(await request.aread())
             return httpx.Response(
                 200, json={"model": "claude-opus-5-5", "usage": {"input_tokens": 8, "output_tokens": 2}}
@@ -1951,22 +2106,29 @@ def test_connected_transport_rechecks_budget_before_first_provider_body(routing_
     async def run():
         await _ready(session)
         ticket = ticket_repo().mint(session.id, "main")
+        if boundary == "rollout_off_pinned":
+            agents_repo().update("route-agent", model="claude-opus-5-5")
         async with httpx.AsyncClient(transport=ConnectedTransport()) as upstream:
             monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
                 response = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
-                    headers={
+                    json={**_body(), "model": "claude-opus-5-5"} if boundary == "rollout_off_pinned" else _body(),
+                    headers={"authorization": "Bearer " + ticket}
+                    if boundary == "rollout_off_pinned"
+                    else {
                         "authorization": "Bearer " + ticket,
                         "X-Agnes-Copilot-Tier": "heavy",
                         "X-Agnes-Copilot-Reason": "verification",
                     },
                 )
-        assert response.status_code == 429, response.text
-        assert response.json()["detail"] == {"code": "budget_exhausted"}
-        assert response.headers["x-should-retry"] == "false"
-        assert response.headers["x-agnes-budget-refusal"] == "budget_exhausted"
+        assert response.status_code == (429 if boundary == "budget" else 403), response.text
+        assert response.json()["detail"] == {
+            "code": "budget_exhausted" if boundary == "budget" else "copilot_routing_unavailable"
+        }
+        if boundary == "budget":
+            assert response.headers["x-should-retry"] == "false"
+            assert response.headers["x-agnes-budget-refusal"] == "budget_exhausted"
         assert accepted_bodies == []
 
     asyncio.run(run())
@@ -2662,6 +2824,143 @@ def test_pending_fast_contract_publication_is_atomic_owned_and_not_a_downgrade(r
     assert repo.get_session(session.id).relay_protocol_version == 4
 
 
+@pytest.mark.parametrize("case", ["idle_crash", "unconfirmed_crash", "replaced_crash", "spawn_failed", "foreign_kill"])
+def test_fixed_executor_crash_recovery_and_remote_stop_preserve_ownership(fixed_app, monkeypatch, tmp_path, case):
+    from app.chat import inbound, routing
+    from app.chat.persistence import ChatRepository
+    from tests.chat_fakes import FakeHandle, FakeProvider
+    from tests.test_chat_durable_turns import _manager
+
+    _, session, _, engine = fixed_app
+    reference = "agnes-chatsbx-route"
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway" if case != "foreign_kill" else "observer")
+    monkeypatch.setattr(routing, "owner_of", lambda chat_id: "route-gateway")
+
+    async def run():
+        await _ready(session, version=4, expected=4)
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET sandbox_id=:ref, agent_thread=NULL WHERE id=:id"),
+                {"ref": reference, "id": session.id},
+            )
+        assert chat_turns_repo().record_done(
+            session.id,
+            "route-turn",
+            "route-gateway",
+            1,
+            evidence="verified",
+            evidence_source="done",
+            failure_reason="no_answer",
+        )
+        assert chat_turns_repo().open_turn_sandboxes(session.id, 1) == []
+        manager = _manager(tmp_path, FakeProvider(), ChatRepository(None))
+        manager._config = dataclasses.replace(manager.config, harness="copilot")
+        calls = []
+        old_ticket = ticket_repo().mint(session.id, "main")
+
+        async def release_old(row, *, verify):
+            calls.append(("retire", row.sandbox_id))
+            return case != "unconfirmed_crash"
+
+        monkeypatch.setattr(manager, "_release_foreign_docker_sandbox", release_old)
+        if case == "foreign_kill":
+
+            async def forward(chat_id, kind, **kwargs):
+                calls.append((kind, chat_id))
+
+            monkeypatch.setattr(inbound, "publish_control", forward)
+            await manager.kill(session.id, reason="admin")
+            assert calls == [("kill", session.id)]
+            assert chat_session_repo().get_session(session.id).sandbox_id == reference
+            assert chat_session_repo().get_session(session.id).archived
+            assert ticket_repo().resolve(old_ticket) is not None
+            return
+
+        old = FakeHandle()
+        old.sandbox_id, old.pid, old.killed = reference, 42, True
+        if case == "replaced_crash":
+
+            async def replaced_wait():
+                with engine.begin() as conn:
+                    conn.execute(
+                        sa.text("UPDATE chat_sessions SET sandbox_id='replacement' WHERE id=:id"), {"id": session.id}
+                    )
+                return 137
+
+            old.wait = replaced_wait
+        replacement = FakeHandle()
+        replacement.sandbox_id = "replacement"
+
+        async def clean_wait():
+            return 0
+
+        replacement.wait = clean_wait
+        live = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, old, datetime.now(UTC), datetime.now(UTC)
+        )
+        live.owner_generation = 1
+        manager._live[session.id] = live
+
+        async def spawn(row, directory):
+            assert (row.sandbox_id, row.runner_pid, row.relay_protocol_version) == (None, None, None)
+            calls.append(("spawn", row.id))
+            if case == "spawn_failed":
+                raise RuntimeError("Replacement startup failed")
+            return replacement
+
+        async def install(current, handle, **kwargs):
+            current.handle = handle
+            assert chat_session_repo().compare_and_set_runner_ref(
+                session.id,
+                sandbox_id=handle.sandbox_id,
+                runner_pid=handle.pid,
+                expected_sandbox_id=None,
+                expected_runner_pid=None,
+                owner_gateway="route-gateway",
+                owner_generation=1,
+                new_protocol_version=0,
+            )
+
+        async def no_op(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(manager, "_spawn_runner", spawn)
+        monkeypatch.setattr(manager, "_install_runner", install)
+        monkeypatch.setattr(manager, "_push_ticket_frame", no_op)
+        monkeypatch.setattr(manager, "_redeliver_pending_question", no_op)
+        try:
+            if case == "spawn_failed":
+                with pytest.raises(RuntimeError, match="Replacement startup failed"):
+                    await manager._wait_for_exit_and_respawn(live, tmp_path)
+            else:
+                await manager._wait_for_exit_and_respawn(live, tmp_path)
+            row = chat_session_repo().get_session(session.id)
+            if case == "idle_crash":
+                assert calls == [("retire", reference), ("spawn", session.id)]
+                assert live.state == SessionState.ACTIVE
+                assert row.sandbox_id == "replacement"
+            elif case == "unconfirmed_crash":
+                assert calls == [("retire", reference)]
+                assert live.state == SessionState.DEAD
+                assert row.sandbox_id == reference
+            elif case == "spawn_failed":
+                assert calls == [("retire", reference), ("spawn", session.id)]
+                assert live.state == SessionState.DEAD
+                assert row.sandbox_id is None
+            else:
+                assert calls == []
+                assert row.sandbox_id == "replacement"
+                assert ticket_repo().resolve(old_ticket) is not None
+                return
+            assert ticket_repo().resolve(old_ticket) is None
+        finally:
+            for task in live.tasks:
+                task.cancel()
+            await asyncio.gather(*live.tasks, return_exceptions=True)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("own_credentials", [False, True])
 def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing_app, own_credentials):
     _, session, _, _ = routing_app
@@ -3172,18 +3471,20 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
     asyncio.run(run())
 
 
-def test_selected_copilot_enables_the_complete_prerequisites_without_rollout_flags(fixed_app, monkeypatch):
+def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_app, monkeypatch):
     from app.chat import agent_jobs, agent_run_cancel, copilot_background_runs, durable_turns, early_admission
     from app.chat.config import ChatConfig
-    from app.chat.copilot_policy import selected_copilot
+    from app.chat.copilot_policy import copilot_enabled, selected_copilot
     from app.main import _chat_harness_ok
     from app.web import spa
 
     app, session, settings, _ = fixed_app
     settings["features"].clear()
     assert settings["features"] == {}
-    assert _chat_harness_ok(ChatConfig(enabled=True, provider="docker", harness="copilot"))
-    assert all(
+    config = ChatConfig(enabled=True, provider="docker", harness="copilot")
+    assert not _chat_harness_ok(config)
+    assert not copilot_enabled(config)
+    assert not any(
         (
             durable_turns.enabled(),
             early_admission.enabled(),
@@ -3191,7 +3492,33 @@ def test_selected_copilot_enables_the_complete_prerequisites_without_rollout_fla
             agent_run_cancel.enabled(),
         )
     )
+    assert not copilot_background_runs.enabled()
+    settings["features"]["copilot_conversations"] = True
+    assert copilot_enabled(config)
+    assert not _chat_harness_ok(config)
+    assert not any(
+        (
+            durable_turns.enabled(),
+            early_admission.enabled(),
+            agent_jobs.durable_runs_enabled(),
+            agent_run_cancel.enabled(),
+        )
+    )
+    assert not copilot_background_runs.enabled()
+    prerequisites = {
+        "chat_durable_turns": durable_turns.enabled,
+        "chat_early_admission": early_admission.enabled,
+        "agent_job_durable_runs": agent_jobs.durable_runs_enabled,
+        "agent_run_cancel": agent_run_cancel.enabled,
+    }
+    settings["features"].update({flag: True for flag in prerequisites})
+    assert _chat_harness_ok(config)
     assert copilot_background_runs.enabled()
+    for flag, enabled in prerequisites.items():
+        settings["features"][flag] = False
+        assert not enabled()
+        assert not _chat_harness_ok(config)
+        settings["features"][flag] = True
     route = spa.SpaRoute(path="/chat", title="Chat", spa=True, admin=False)
     monkeypatch.setattr("app.chat.config.foundation_mcp_enabled", lambda: True)
     from starlette.requests import Request
@@ -3252,6 +3579,7 @@ def test_selected_copilot_enables_the_complete_prerequisites_without_rollout_fla
             assert cancelled.json()["state"] == "stopped" and cancelled.json()["run"]["confirmed"] is True
 
     asyncio.run(stop_selected_run())
+    settings["features"].clear()
     _select_harness(settings, "claude-code")
     assert not selected_copilot()
     assert "agent_run_cancel" in feature_hidden_tool_names()
@@ -3382,6 +3710,24 @@ def test_gateway_scope_keeps_original_executor_turn_and_generation(fixed_app, mo
                 )
                 assert refused.status_code == 403
                 assert refused.json()["detail"]["code"] == "copilot_gateway_turn_mismatch"
+                from app.chat.copilot_background_runs import BackgroundRunRefused
+
+                def exhausted(*args, **kwargs):
+                    raise BackgroundRunRefused("run_budget_exhausted")
+
+                with monkeypatch.context() as budget:
+                    budget.setattr("app.chat.copilot_background_runs.hold_parent_root", exhausted)
+                    refused = await client.post(
+                        "/api/broker/copilot-gateway/anthropic/v1/messages", content=body, headers=headers
+                    )
+                assert refused.status_code == 429, refused.text
+                assert refused.json()["detail"]["code"] == "run_budget_exhausted"
+                assert refused.headers["x-should-retry"] == "false"
+                assert refused.headers["x-agnes-budget-refusal"] == "run_budget_exhausted"
+                assert "retry-after" not in refused.headers
+                from app.api.broker_agent_policy import consume_budget_refusal
+
+                assert consume_budget_refusal(session.id) == "run_budget_exhausted"
         assert not hasattr(get_current_chat_manager(), "_gateway_provider")
 
     asyncio.run(forward())
@@ -3461,7 +3807,8 @@ def test_gateway_capacity_retains_preparation_until_verified_cleanup(routing_app
     assert repo.get_session(retained.id).sandbox_id == refs[admitted]
 
 
-def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixed_app, monkeypatch):
+@pytest.mark.parametrize("startup_failure", [False, True])
+def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixed_app, monkeypatch, startup_failure):
     import shutil
     import subprocess
     import sys
@@ -3512,6 +3859,8 @@ def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixe
             recorded.append(self)
 
         async def __aenter__(self):
+            if startup_failure:
+                raise RuntimeError("SDK startup failed")
             self._cli_process = await asyncio.to_thread(
                 subprocess.Popen,
                 [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
@@ -3527,7 +3876,7 @@ def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixe
 
         async def force_stop(self):
             self.force_stop_calls += 1
-            if self.force_stop_calls == 2:
+            if self.force_stop_calls == 2 and not startup_failure:
                 self.cleanup_entered.set()
                 await self.cleanup_release.wait()
             if self._cli_process is not None and self._cli_process.poll() is None:
@@ -3548,7 +3897,7 @@ def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixe
 
     async def run():
         provider = CopilotGatewayProvider()
-        handle = await provider.spawn_session(
+        spawn = provider.spawn_session(
             session,
             workspace,
             owner_gateway="route-gateway",
@@ -3563,6 +3912,13 @@ def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixe
                 "idle_seconds": 1,
             },
         )
+        if startup_failure:
+            with pytest.raises(RuntimeError, match="Copilot foreground startup failed"):
+                await spawn
+            assert repo.get_session(session.id).sandbox_id is None
+            assert provider.handles == {}
+            return
+        handle = await spawn
         try:
             assert not provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=1)
             row = repo.get_session(session.id)

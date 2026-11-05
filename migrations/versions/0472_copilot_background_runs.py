@@ -11,6 +11,8 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("SET LOCAL statement_timeout = '120s'")
     op.create_table(
         "copilot_background_runs",
         sa.Column("job_id", sa.String(), primary_key=True),

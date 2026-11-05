@@ -4712,8 +4712,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-code",
             "hint": (
-                "Chat engine inside Docker sandboxes: claude-code or copilot. Selecting Copilot enables its "
-                "conversation and background-work capabilities on Postgres. Needs a restart."
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
+                "the copilot_conversations rollout switch and its durable-turn, early-admission, agent-job "
+                "and cancellation prerequisites. Changing the engine needs a restart."
             ),
         },
         "copilot": {
@@ -11448,23 +11449,28 @@ async def get_server_config_history(
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "copilot_harness"): (
-        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
         "Send null to remove a leftover value."
     ),
     ("features", "copilot_model_routing"): (
-        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
         "Send null to remove a leftover value."
     ),
     ("features", "copilot_fast_conversation"): (
-        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
         "Send null to remove a leftover value."
     ),
     ("features", "copilot_conversation_prewarm"): (
-        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
         "Send null to remove a leftover value."
     ),
     ("features", "copilot_conversation_background_runs"): (
-        "it is ignored; select chat.provider=docker and chat.harness=copilot instead. "
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
         "Send null to remove a leftover value."
     ),
     ("data_source", "keboola", "skip_unchanged"): (

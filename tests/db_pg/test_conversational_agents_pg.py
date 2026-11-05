@@ -78,6 +78,105 @@ def test_human_chat_creates_scoped_persistent_agent_and_retry_returns_same_conve
     )
 
 
+@pytest.mark.parametrize("interruption", ["validation", "scope", "conversation", "receipt"])
+def test_interrupted_creation_resumes_same_agent_and_conversation(creation_world, monkeypatch, interruption):
+    from fastapi import HTTPException
+
+    from app.api import agents_builder_shared, conversational_agents
+    from src.repositories import agent_conversation_repo, agents_repo, idempotency_repo
+
+    world = creation_world
+    session = _live_turn(world)
+    before = {agent["id"] for agent in agents_repo().list_for_user("owner1")}
+    if interruption == "validation":
+        target = conversational_agents
+        name = "create_agent_profile"
+    elif interruption == "scope":
+        target = agents_builder_shared
+        name = "_sync_builder_scope"
+    elif interruption == "conversation":
+        target = type(agent_conversation_repo())
+        name = "ensure_main"
+    else:
+        target = type(idempotency_repo())
+        name = "fulfill"
+    original = getattr(target, name)
+    attempts = 0
+
+    def interrupted(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if interruption == "conversation":
+                original(*args, **kwargs)
+            raise HTTPException(status_code=422 if interruption == "validation" else 503, detail="interrupted")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, interrupted)
+    failed = _create(world, session)
+    assert failed.status_code == (422 if interruption == "validation" else 503), failed.text
+    partial = [agent for agent in agents_repo().list_for_user("owner1") if agent["id"] not in before]
+    assert len(partial) == (0 if interruption == "validation" else 1)
+    if partial:
+        assert partial[0]["status"] == ("ready" if interruption == "receipt" else "draft")
+    conflict = _create(world, session, instructions="Changed responsibility")
+    assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "idempotency_conflict"
+    completed = _create(world, session)
+    assert completed.status_code in (200, 201), completed.text
+    result = completed.json()
+    created = [agent for agent in agents_repo().list_for_user("owner1") if agent["id"] not in before]
+    assert len(created) == 1 and created[0]["id"] == result["agent_id"] and created[0]["status"] == "ready"
+    if partial:
+        assert created[0]["id"] == partial[0]["id"]
+    conversation = agent_conversation_repo().get_main(OWNER, result["agent_id"])
+    assert result["conversation_id"] == conversation.id
+    replayed = _create(world, session)
+    assert replayed.status_code == 200 and replayed.json() == {**result, "created": False}
+
+
+def test_legacy_interrupted_creation_exposes_owned_conflict_without_overwriting_profile(creation_world):
+    import hashlib
+    import json
+    from uuid import uuid4
+
+    from app.api.conversational_agents import ConversationalAgentRequest, _human_owner
+    from src.repositories import agent_conversation_repo, agents_repo, idempotency_repo
+
+    world = creation_world
+    session = _live_turn(world)
+    _, witness = _human_owner((session.id, "owner1", OWNER))
+    operation = hashlib.sha256(
+        json.dumps([session.id, witness["source_message_id"], BODY["key"]], separators=(",", ":")).encode()
+    ).hexdigest()
+    request_hash = hashlib.sha256(
+        ConversationalAgentRequest(**BODY).model_dump_json(exclude_unset=True).encode()
+    ).hexdigest()
+    assert idempotency_repo().reserve("conversational-agent:" + operation, "owner1", world.agent_id, request_hash)
+    existing = str(uuid4())
+    agents_repo().create(
+        id=existing,
+        owner_user_id="owner1",
+        slug="chat-" + operation[:20],
+        name="Edited agent",
+        system_prompt="Keep this later edit",
+        status="ready",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+        graph_mode="none",
+    )
+    conversation, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=existing)
+    replayed = _create(world, session)
+    assert replayed.status_code == 409, replayed.text
+    assert replayed.json()["detail"] == {"code": "creation_requires_recovery", "agent_id": existing}
+    agent = agents_repo().get_by_id(existing)
+    assert (agent["name"], agent["system_prompt"], agent["status"]) == ("Edited agent", "Keep this later edit", "ready")
+    assert agent_conversation_repo().get_main(OWNER, existing).id == conversation.id
+    repeated = _create(world, session)
+    assert repeated.status_code == 409 and repeated.json() == replayed.json()
+
+
 @pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo

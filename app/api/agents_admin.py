@@ -1089,6 +1089,7 @@ def create_agent_profile(
     *,
     validate_scope: Callable[[list[str], list[str], list[str]], None] | None = None,
     apply_template_presets: bool = True,
+    operation_agent_id: str | None = None,
 ):
     prefill: dict[str, Any] = {}
     presets: dict[str, Any] = {}
@@ -1136,7 +1137,16 @@ def create_agent_profile(
         slug = _unique_slug(_auto_slug(name), user["id"])
 
     repo = agents_repo()
-    if not slug_derived and repo.get_by_slug(user["id"], slug) is not None:
+    existing = repo.get_by_id(operation_agent_id) if operation_agent_id else None
+    if existing is not None and (
+        existing.get("owner_user_id") != user["id"]
+        or existing.get("slug") != slug
+        or existing.get("deleted_at") is not None
+        or existing.get("status") != "draft"
+    ):
+        raise _err(409, "creation_conflict", "Agent creation changed")
+    occupied = repo.get_by_slug(user["id"], slug) if not slug_derived else None
+    if occupied is not None and occupied.get("id") != operation_agent_id:
         raise _err(409, "slug_taken", f"slug '{slug}' is already in use")
 
     # status: 'ready' unless the caller explicitly asks for 'draft' (the
@@ -1172,11 +1182,11 @@ def create_agent_profile(
     from app.agent_avatar import new_agent_id
 
     named = [a for a in repo.list_for_admin() if not a.get("is_default")]
-    agent_id = new_agent_id(
+    agent_id = operation_agent_id or new_agent_id(
         (a["id"] for a in named if a["owner_user_id"] == user["id"]),
         (a["id"] for a in named if a["owner_user_id"] != user["id"]),
     )
-    while True:
+    while existing is None:
         try:
             repo.create(
                 id=agent_id,
@@ -1205,6 +1215,15 @@ def create_agent_profile(
             )
             break
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            if operation_agent_id:
+                existing = repo.get_by_id(operation_agent_id)
+                if existing is not None and (
+                    existing.get("owner_user_id") == user["id"]
+                    and existing.get("slug") == slug
+                    and existing.get("deleted_at") is None
+                    and existing.get("status") == "draft"
+                ):
+                    break
             retry_slug = _unique_slug(_auto_slug(name), user["id"]) if slug_derived else slug
             if retry_slug == slug:
                 raise _err(409, "slug_taken", f"slug '{slug}' is already in use") from None

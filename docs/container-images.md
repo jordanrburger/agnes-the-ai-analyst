@@ -56,11 +56,15 @@ registry it is pulled from, in this order of preference:
 
 The native chat sandbox uses the private Python index pinned in its Dockerfile.
 With the five Artifact Registry variables configured, the application release
-mirrors that entire immutable upstream index and verifies its platform images
-before publishing the application that references it. An
+verifies the immutable index and its platform images before publishing the
+application that references it. The source publisher is the private
+`europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python`
+repository; another configured private registry receives an automatic copy by
+digest. A new base must already be published there before its reference merges.
+Missing source content fails closed, with no public-registry fallback. An
 existing private image must pass the same identity checks; an authentication or
-ambiguous registry error cannot be treated as absence. This is automatic release
-delivery, not a manual copy. Without that configuration, the workflow reports
+ambiguous registry error cannot be treated as absence. This is automatic private
+release delivery. Without that configuration, the workflow reports
 that private-base delivery is unavailable. An on-prem build can set
 `AGNES_SANDBOX_BASE_IMAGE` to its own available private image as a Docker build
 argument; this does not add a runtime setting. The operator supplies that image.

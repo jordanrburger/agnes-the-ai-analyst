@@ -349,7 +349,7 @@ def sandbox_base_registry(tmp_path, monkeypatch, request):
     ).encode()
     digest = "sha256:" + hashlib.sha256(index).hexdigest()
     target = registry + "/python:3.13-slim-" + digest[7:19]
-    source = "docker.io/library/python@" + digest
+    source = "europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python@" + digest
     documents["manifest", source] = index
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text(

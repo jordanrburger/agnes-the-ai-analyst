@@ -1,3 +1,5 @@
+import pytest
+
 from app.chat.config import ChatConfig
 from app.chat.harness import APPROVED_HARNESSES, DEFAULT_HARNESS
 from app.chat.runner import _real_agent_loop, _select_harness
@@ -49,12 +51,13 @@ def test_config_parses_harness_key(tmp_path):
 
 def test_copilot_selection_uses_the_running_manager_until_restart(tmp_path, monkeypatch):
     from app import instance_config
-    from app.chat.copilot_policy import current_model_policy, current_routing_policy, selected_copilot
+    from app.chat.copilot_policy import copilot_enabled, current_model_policy, current_routing_policy, selected_copilot
     from app.chat.manager import ChatManager, get_current_chat_manager, set_current_chat_manager
 
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
     monkeypatch.delenv("AGNES_CHAT_PROVIDER", raising=False)
-    monkeypatch.setattr(instance_config, "_instance_config", {"features": {"copilot_harness": False}})
+    settings = {"features": {"copilot_harness": False, "copilot_conversations": True}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
     target = tmp_path / "instance.yaml"
     target.write_text("chat:\n  enabled: true\n  provider: docker\n  harness: copilot\n")
     prior = get_current_chat_manager()
@@ -67,8 +70,16 @@ def test_copilot_selection_uses_the_running_manager_until_restart(tmp_path, monk
         manager._config = ChatConfig(enabled=True, provider="docker", harness="copilot")
         target.write_text("chat:\n  enabled: true\n  provider: kai-agent\n  harness: claude-code\n")
         assert selected_copilot()
+        assert copilot_enabled()
         assert current_model_policy(purpose="work").model == "claude-opus-5-5"
         assert current_routing_policy().tiers["light"].model == "claude-haiku-5-5"
+        settings["features"]["copilot_conversations"] = False
+        assert selected_copilot()
+        assert not copilot_enabled()
+        assert current_routing_policy() is None
+        with pytest.raises(ValueError, match="requires its rollout"):
+            current_model_policy(purpose="work")
+        settings["features"]["copilot_conversations"] = True
         assert not selected_copilot(ChatConfig(enabled=True, provider="docker", harness="claude-code"))
         set_current_chat_manager(None)
         assert not selected_copilot()

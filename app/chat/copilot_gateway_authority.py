@@ -22,11 +22,11 @@ def gateway_reference(value: Any) -> bool:
 
 
 def enabled(config: Any = None) -> bool:
-    from app.chat.copilot_policy import selected_copilot
+    from app.chat.copilot_policy import copilot_enabled
     from app.switches import switch_value
     from src.repositories import use_pg
 
-    return bool(use_pg() and switch_value("copilot_gateway_foreground") and selected_copilot(config))
+    return bool(use_pg() and switch_value("copilot_gateway_foreground") and copilot_enabled(config))
 
 
 def capacity_limit() -> int:
@@ -143,12 +143,15 @@ def authorize_gateway(ticket: Mapping[str, Any], *, expected_turn_id: str) -> Ga
 
 
 def claim_gateway_authority(ticket: Mapping[str, Any]) -> tuple[GatewayForegroundAuthority, Any]:
-    from app.chat.copilot_background_runs import hold_parent_root
-    from app.chat.copilot_routing import RoutingClaims
+    from app.chat.copilot_background_runs import BackgroundRunRefused, hold_parent_root
+    from app.chat.copilot_routing import RoutingClaims, background_refusal
     from src.repositories import chat_session_repo
 
     actor = authority_from_ticket(ticket)
-    root = hold_parent_root(actor.session_id)
+    try:
+        root = hold_parent_root(actor.session_id)
+    except BackgroundRunRefused as exc:
+        raise background_refusal(actor.session_id, exc) from exc
     try:
         claim = chat_session_repo().hold_runner_owner(
             actor.session_id,
@@ -181,7 +184,7 @@ def prepare_gateway_attempt(
     timing: Any = None,
 ) -> Any:
     from app.chat.copilot_policy import FAST_CONVERSATION_MODEL_POLICY
-    from app.chat.copilot_routing import RoutedAttempt, select_fast_body
+    from app.chat.copilot_routing import RoutedAttempt, record_model_intent, select_fast_body
     from src.audit_helpers import log_safe
 
     if tier or reason:
@@ -237,6 +240,7 @@ def prepare_gateway_attempt(
                 },
             ):
                 raise HTTPException(status_code=503, detail={"code": "copilot_routing_audit_unavailable"})
+            record_model_intent(call_id, actor.session_id, actor.turn_id, "fixed")
         return RoutedAttempt(call_id, actor.turn_id, FAST_CONVERSATION_MODEL_POLICY, claims, authority)
     except BaseException:
         claims.release()

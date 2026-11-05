@@ -2803,14 +2803,9 @@ def test_gateway_and_native_tickets_cannot_cross_broker_paths(broker_app, broker
     from src.repositories import audit_repo
 
     if gateway_session:
-        connection = get_system_db()
-        try:
-            connection.execute(
-                "UPDATE chat_sessions SET sandbox_id=?, runner_pid=?, relay_protocol_version=? WHERE id=?",
-                ["copilot-gateway:" + "a" * 32, 42, 5, broker_session["session_id"]],
-            )
-        finally:
-            connection.close()
+        chat_session_repo().set_sandbox_ref(
+            broker_session["session_id"], sandbox_id="copilot-gateway:" + "a" * 32, runner_pid=42
+        )
     token = ticket_repo().mint(broker_session["session_id"], scope)
 
     async def run():

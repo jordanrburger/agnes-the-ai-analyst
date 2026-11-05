@@ -45,6 +45,12 @@ def selected_copilot(config: Any = None) -> bool:
     return getattr(config, "provider", None) == "docker" and getattr(config, "harness", None) == "copilot"
 
 
+def copilot_enabled(config: Any = None) -> bool:
+    from app.switches import switch_value
+
+    return bool(selected_copilot(config) and switch_value("copilot_conversations"))
+
+
 def fast_conversation_allowed(
     session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
 ) -> bool:
@@ -58,7 +64,7 @@ def fast_conversation_allowed(
     if (
         session is None
         or not use_pg()
-        or not selected_copilot(config)
+        or not copilot_enabled(config)
         or not early_admission.enabled(config)
         or getattr(session.surface, "value", session.surface) != "web"
         or session.archived
@@ -136,8 +142,8 @@ def select_model_policy(
 def current_model_policy(*, purpose: str, pinned_model: str | None = None, config: Any = None) -> CopilotModelPolicy:
     from app.instance_config import get_value
 
-    if not selected_copilot(config):
-        raise ValueError("Copilot chat engine requires chat.provider=docker and chat.harness=copilot")
+    if not copilot_enabled(config):
+        raise ValueError("Copilot chat engine requires its rollout and the Docker Copilot configuration")
     settings = get_value("chat", "copilot", default={})
     if not isinstance(settings, Mapping):
         raise TypeError("Copilot configuration must be an object")
@@ -182,7 +188,7 @@ def select_routing_policy(settings: Mapping[str, Any]) -> CopilotRoutingPolicy:
 def current_routing_policy(config: Any = None) -> CopilotRoutingPolicy | None:
     from app.instance_config import get_value
 
-    if not selected_copilot(config):
+    if not copilot_enabled(config):
         return None
     settings = get_value("chat", "copilot", default={})
     if not isinstance(settings, Mapping):

@@ -91,11 +91,13 @@ def _routed_turn_calls(conn: Connection, session_id: str, turn_id: str) -> list[
     rows = (
         conn.execute(
             sa.text(
-                "WITH intents AS (SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
+                "WITH intents AS (SELECT call_id FROM llm_call_intents "
+                "WHERE session_id = :session_id AND turn_id = :turn_id "
+                "UNION SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
                 "JOIN chat_sessions s ON s.id = :session_id "
                 "WHERE a.action = 'copilot.model_selected' AND a.resource = :resource "
                 "AND a.params->>'schema_version' = '1' AND a.params->>'session_id' = :session_id "
-                "AND a.params->>'turn_id' = :turn_id AND a.params->>'policy_source' = 'auto' "
+                "AND a.params->>'turn_id' = :turn_id AND a.params->>'policy_source' IN ('auto', 'fixed') "
                 "AND COALESCE(a.params->>'call_id', '') <> '') "
                 "SELECT intents.call_id, c.id, c.model_requested, c.model_response, "
                 "c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, "
@@ -221,6 +223,45 @@ class LlmCallsPgRepository:
 
     # ------------------------------------------------------------------- read
 
+    def record_intent(self, call_id: str, session_id: str, turn_id: str, policy_source: str) -> None:
+        if policy_source not in {"auto", "fixed"} or any(
+            not isinstance(value, str) or not 1 <= len(value) <= 128 for value in (call_id, session_id, turn_id)
+        ):
+            raise ValueError("Invalid LLM call intent")
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+                    "VALUES (:call, :session, :turn, :policy) ON CONFLICT (call_id) DO UPDATE "
+                    "SET call_id = EXCLUDED.call_id WHERE llm_call_intents.session_id = EXCLUDED.session_id "
+                    "AND llm_call_intents.turn_id = EXCLUDED.turn_id "
+                    "AND llm_call_intents.policy_source = EXCLUDED.policy_source RETURNING call_id"
+                ),
+                {"call": call_id, "session": session_id, "turn": turn_id, "policy": policy_source},
+            ).first()
+            if row is None:
+                raise ValueError("Conflicting LLM call intent")
+
+    def routed_turn_ids(self, session_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT turn_id FROM llm_call_intents WHERE session_id = :session "
+                        "UNION SELECT a.params->>'turn_id' FROM audit_log a "
+                        "JOIN chat_sessions s ON s.id = :session WHERE a.action = 'copilot.model_selected' "
+                        "AND a.resource = 'chat:' || :session AND a.params->>'schema_version' = '1' "
+                        "AND a.params->>'session_id' = :session AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                        "AND COALESCE(a.params->>'call_id', '') <> '' AND COALESCE(a.params->>'turn_id', '') <> '' "
+                        "ORDER BY turn_id"
+                    ),
+                    {"session": session_id},
+                )
+                .scalars()
+                .all()
+            )
+        return list(rows)
+
     def routed_turn_calls(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             return _routed_turn_calls(conn, session_id, turn_id)
@@ -237,7 +278,8 @@ class LlmCallsPgRepository:
                         "SELECT r.id AS run_id, scoped.* FROM agent_runs r "
                         "JOIN chat_sessions s ON s.id = r.session_id "
                         "CROSS JOIN LATERAL (WITH intents AS ("
-                        "SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
+                        "SELECT call_id FROM llm_call_intents WHERE session_id = r.session_id AND turn_id = r.turn_id "
+                        "UNION SELECT DISTINCT a.params->>'call_id' AS call_id FROM audit_log a "
                         "WHERE a.action = 'copilot.model_selected' AND a.resource = 'chat:' || r.session_id "
                         "AND a.params->>'schema_version' = '1' AND a.params->>'session_id' = r.session_id "
                         "AND a.params->>'turn_id' = r.turn_id "

@@ -11,6 +11,8 @@ depends_on: None = None
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("SET LOCAL statement_timeout = '120s'")
     op.add_column("chat_turns", sa.Column("user_message_id", sa.String(), nullable=True))
     op.add_column("chat_turns", sa.Column("admission_payload", JSONB(), nullable=True))
     op.create_foreign_key(

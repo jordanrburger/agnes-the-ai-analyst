@@ -357,12 +357,13 @@ compose recreate stops the app first.
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
 drains). The deadline starts before owned workspace preparation is settled.
-Shutdown first refuses new preparation, cancels its waiters and waits for
-started preparation workers to finish, so they cannot keep writing files or
-using repositories after teardown. A synchronous worker cannot be forcibly
-cancelled; a blocked filesystem or database operation can therefore extend
-this settlement beyond the nominal budget. Session draining then uses only
-the time remaining. Pausing N sandboxes is N round-trips, and overrunning the
+Shutdown first refuses new preparation and cancels its waiters. It waits
+for started preparation workers only within the remaining budget. A synchronous
+worker cannot be forcibly cancelled: an unfinished worker retains its task and
+workspace lock until it exits, and shutdown reports that it could not settle
+within the deadline. This does not promise that a blocked thread has stopped
+writing or using repositories. Session draining then uses only the time
+remaining. Pausing N sandboxes is N round-trips, and overrunning the
 container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
 Sessions the budget does not reach are left exactly as a hard stop would
 leave them — a pause-mode row still carries its sandbox refs, so the next
@@ -391,10 +392,11 @@ version-skewed sandbox — degrades to the default with a stderr warning
 instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
 `copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
 with model requests still passing through the Agnes broker. Select
-`chat.provider: docker` and `chat.harness: copilot` to enable its conversation
-capabilities together. Copilot requires Postgres with its durable-turn and
-agent-job schema, plus sandbox contract `10` or newer; startup refuses an
-unsupported selection. See
+`chat.provider: docker` and `chat.harness: copilot`, enable the default-off
+`copilot_conversations` rollout and its independent durable-turn,
+early-admission, durable-agent-job and run-cancellation switches. Copilot
+requires Postgres with its durable-turn and agent-job schema, plus sandbox
+contract `10` or newer; startup refuses an unsupported or incomplete selection. See
 [the sandbox image contract](#keep-the-sandbox-image-fresh-docker-provider).
 The seam governs the native sandbox runner on the `docker` provider; the
 kai-agent engine owns its own agent loop.
@@ -408,11 +410,9 @@ protocol readiness and budgets remain current at their existing boundaries.
 The former `copilot_harness`, `copilot_model_routing`,
 `copilot_fast_conversation`, `copilot_conversation_prewarm` and
 `copilot_conversation_background_runs` rollout settings are retired and
-ignored. Selected Copilot supplies the required effective durable turns,
-early admission, durable agent jobs and run Stop behavior. Their general
+ignored. The new `copilot_conversations` rollout requires the general
 `chat_durable_turns`, `chat_early_admission`, `agent_job_durable_runs` and
-`agent_run_cancel` switches retain their independent behavior for other
-harnesses. The foundation tool-delivery setting remains independent and is
+`agent_run_cancel` switches without overriding any of them. The foundation tool-delivery setting remains independent and is
 never enabled by selecting Copilot.
 
 ### Experimental Copilot foreground executor
@@ -456,6 +456,13 @@ is disabled; switching to another runtime requires verified retirement first.
 Background run receipts retain their original executor kind and independent
 lifecycle. The runtime is baked into the private application image; it performs
 no runtime package download and uses no new model-provider credentials.
+
+This pilot has no operating-system sandbox. Its tool restrictions are
+application gates, so it must remain disabled where Docker isolation is
+required. After a gateway restart, references whose process termination cannot
+be proved remain quiescing and continue to consume pilot capacity; automatic
+recovery of these references is not supported. Keep the pilot off for general
+Copilot deployment. Native Docker conversations do not use this executor.
 
 ### Marketplace plugins in a chat session
 
@@ -2955,3 +2962,16 @@ content or credentials. These records distinguish work inside confirmation
 from time spent waiting to receive the readiness frame. They preserve the
 existing startup and authority ordering; a preparation block finishing does
 not by itself prove that an executor was prepared.
+
+### Applying the Copilot schema
+
+The early-admission and background-delivery revisions validate existing rows and
+build required indexes while holding write-blocking table locks. Their upgrade
+statements use a five-second lock timeout and a 120-second statement timeout;
+these bounds do not make the migration zero-downtime. Before adopting this engine,
+drain active chat work, back up Postgres and apply the exact candidate migrations
+to a restored copy of the instance database. Record its elapsed time and final
+revision. Schedule a maintenance window for larger instances; a timeout requires
+investigation and a planned retry, rather than disabling the required constraints
+or indexes. The new model-call-intent revision creates an empty table without a
+historical data backfill.

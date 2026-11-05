@@ -2178,7 +2178,7 @@ flowchart LR
   e_apiSessionPipeline -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiLlmObservability -->|"Anonymizes exported content [in-process]"| e_wkAnonymize
   e_apiLlmObservability -->|"Trace export [HTTPS]"| e_otlpCollector
-  e_apiLlmObservability -->|"llm_calls ledger [SQL]"| e_appState
+  e_apiLlmObservability -->|"llm_calls ledger and conversation-owned llm_call_intents [SQL]"| e_appState
   e_apiProductEvents -->|"Product events outbox, delivery state and MCP client names [SQL]"| e_appState
   e_apiProductEvents -->|"Test send [HTTPS]"| e_usageReceiver
   e_apiProductEvents -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig

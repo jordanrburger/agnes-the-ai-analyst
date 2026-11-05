@@ -115,7 +115,8 @@ def _provider() -> dict:
 def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
     try:
         path.resolve().relative_to(base.resolve())
-        return path.read_text(encoding="utf-8", errors="replace")[:limit]
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            return stream.read(max(0, limit))
     except (OSError, ValueError):
         return ""
 
@@ -660,7 +661,6 @@ class CopilotBridge:
     async def ask(self, data: dict, context: dict) -> dict:
         if self.gateway_services is not None:
             self.gateway_services.track_current()
-        from app.chat import runner
 
         if (
             not self.active
@@ -728,8 +728,6 @@ class CopilotBridge:
         if self.gateway_services is not None:
             raise RuntimeError("Shell execution requires the isolated sandbox")
         from copilot import ToolResult
-
-        from app.chat import runner
 
         if self.action_mode():
             return ToolResult(result_type="denied", text_result_for_llm="Shell commands are unavailable in action mode")
@@ -1214,6 +1212,7 @@ def _session_options(
     routing: dict | None = None,
     background_fraction: float = _DEFAULT_BACKGROUND_FRACTION,
     background_runs: bool = False,
+    context_files: tuple[str, str, list[str]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
@@ -1230,6 +1229,9 @@ def _session_options(
             fast_conversation=True,
         )
     action_mode = bridge.action_mode()
+    instructions, restored, skill_directories = context_files or _session_context_files(
+        bridge, workdir, include_restore=include_restore
+    )
     configured_servers = bridge.configured_servers()
     if action_mode:
         configured_servers = runner._action_mode_options(configured_servers)["mcp_servers"]
@@ -1319,13 +1321,7 @@ def _session_options(
         "hook_directories": [],
         "enable_skills": not action_mode,
         "included_builtin_skills": [],
-        "skill_directories": []
-        if action_mode
-        else [
-            str(path)
-            for path in (workdir / ".claude" / "skills", workdir / ".agents" / "skills")
-            if path.is_dir() and any(path.resolve().is_relative_to(root) for root in _context_roots(workdir))
-        ],
+        "skill_directories": [] if action_mode else skill_directories,
         "tool_search": {"enabled": not action_mode, "defer_threshold": 20},
         "infinite_sessions": {"enabled": True, "background_compaction_threshold": background_fraction},
     }
@@ -1398,16 +1394,10 @@ def _session_options(
         prompt.append(
             "Use agnes_tools_search for a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs and external services. It only discovers metadata; call the returned canonical tool separately with its required approval."
         )
-    if content := _session_instructions(workdir):
-        prompt.append(content)
-    restore_path = (
-        bridge.gateway_services.restore_path
-        if bridge.gateway_services is not None
-        else Path(runner._CONTEXT_RESTORE_PATH)
-    )
-    restore_root = workdir if bridge.gateway_services is not None else Path("/tmp")
-    if include_restore and (content := _read_context(restore_path, restore_root)):
-        prompt.append(content)
+    if instructions:
+        prompt.append(instructions)
+    if restored:
+        prompt.append(restored)
     if routing is not None:
         prompt.append(_ROUTING_PROMPT)
     if bridge.background_runs:
@@ -1430,6 +1420,38 @@ def _session_options(
         ).encode()
     ).hexdigest()
     return options, fingerprint
+
+
+def _session_context_files(
+    bridge: CopilotBridge, workdir: Path, *, include_restore: bool
+) -> tuple[str, str, list[str]]:
+    from app.chat import runner
+
+    restore_path = (
+        bridge.gateway_services.restore_path
+        if bridge.gateway_services is not None
+        else Path(runner._CONTEXT_RESTORE_PATH)
+    )
+    restore_root = workdir if bridge.gateway_services is not None else Path("/tmp")
+    roots = _context_roots(workdir)
+    return (
+        _session_instructions(workdir),
+        _read_context(restore_path, restore_root) if include_restore else "",
+        [
+            str(path)
+            for path in (workdir / ".claude" / "skills", workdir / ".agents" / "skills")
+            if path.is_dir() and any(path.resolve().is_relative_to(root) for root in roots)
+        ],
+    )
+
+
+async def _async_session_options(
+    bridge: CopilotBridge, workdir: Path, policy: tuple[str, str], **options: Any
+) -> tuple[dict[str, Any], str]:
+    context_files = await asyncio.to_thread(
+        _session_context_files, bridge, workdir, include_restore=options["include_restore"]
+    )
+    return _session_options(bridge, workdir, policy, context_files=context_files, **options)
 
 
 async def copilot_agent_loop(
@@ -1457,10 +1479,9 @@ async def copilot_agent_loop(
         fast_conversation=fast_conversation,
     )
     bridge.gateway_services = gateway_services
-    emit = bridge.emit
     bridge.diagnostics = dict(diagnostics or {})
     bridge.mark_phase("native_loop_started_ms")
-    dropped: set[str] = set()
+    dropped: set[str | None] = set()
 
     def control(frame: dict) -> bool:
         kind = frame.get("type")
@@ -1586,7 +1607,7 @@ async def copilot_agent_loop(
             if include_restore is None:
                 include_restore = not exists
             options_ns = time.monotonic_ns()
-            options, fingerprint = _session_options(
+            options, fingerprint = await _async_session_options(
                 bridge,
                 workdir,
                 policy,
@@ -1624,7 +1645,7 @@ async def copilot_agent_loop(
                     async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
                         await opened.disconnect()
                     opened = None
-                    options, fingerprint = _session_options(
+                    options, fingerprint = await _async_session_options(
                         bridge,
                         workdir,
                         policy,
@@ -1674,7 +1695,7 @@ async def copilot_agent_loop(
                 bridge.mark_turn_phase("context_metadata_begin")
                 desired = _background_fraction(policy[0], await _context_info(owned, policy[0]))
                 bridge.mark_turn_phase("context_metadata_complete")
-                _, fingerprint = _session_options(
+                _, fingerprint = await _async_session_options(
                     bridge,
                     workdir,
                     policy,
@@ -1725,6 +1746,16 @@ async def copilot_agent_loop(
                     "counters": {"inference_handlers": 0, "count_token_handlers": 0},
                 }
 
+        def finish_cancelled(frame: dict) -> None:
+            target = frame.get("turn_id")
+            dropped.discard(target)
+            bridge.turn_timing = turn_timings.pop(target or "", None)
+            bridge.begin(target, *_policy(frame, fast_conversation=fast_conversation))
+            bridge.cancelled = True
+            bridge.cause = "cancel_requested"
+            bridge.finished.set()
+            bridge.finish()
+
         async def accept(frame: dict) -> bool:
             nonlocal preparing
             kind = frame.get("type")
@@ -1738,30 +1769,25 @@ async def copilot_agent_loop(
                 target = frame.get("turn_id")
                 cancelled = [item for item in pending if not target or item.get("turn_id") == target]
                 for item in cancelled:
-                    pending.remove(item)
-                    bridge.turn_timing = turn_timings.pop(item.get("turn_id") or "", None)
-                    bridge.begin(item.get("turn_id"), *_policy(item, fast_conversation=fast_conversation))
-                    bridge.cancelled = True
-                    bridge.cause = "cancel_requested"
-                    bridge.finished.set()
-                    bridge.finish()
+                    dropped.add(item.get("turn_id"))
                 if not cancelled and isinstance(target, str) and target:
                     dropped.add(target)
+                while pending and pending[0].get("turn_id") in dropped:
+                    finish_cancelled(pending.pop(0))
             elif kind == "copilot_prepare":
                 if session is None and preparing is None:
                     _policy(frame, fast_conversation=fast_conversation)
                     preparing = asyncio.create_task(open_session(frame))
             elif kind == "user_msg":
                 note_user_frame(frame)
+                _policy(frame, fast_conversation=fast_conversation)
+                pending.append(frame)
                 if frame.get("turn_id") in dropped:
-                    dropped.discard(frame["turn_id"])
-                    emit({"type": "done"})
-                else:
-                    _policy(frame, fast_conversation=fast_conversation)
-                    pending.append(frame)
-                    if session is None and preparing is None:
-                        bridge.turn_timing = turn_timings.get(frame.get("turn_id") or "")
-                        preparing = asyncio.create_task(open_session(frame))
+                    while pending and pending[0].get("turn_id") in dropped:
+                        finish_cancelled(pending.pop(0))
+                elif session is None and preparing is None:
+                    bridge.turn_timing = turn_timings.get(frame.get("turn_id") or "")
+                    preparing = asyncio.create_task(open_session(frame))
             return True
 
         try:
@@ -1797,13 +1823,12 @@ async def copilot_agent_loop(
                         return
                     continue
                 if frame.get("turn_id") in dropped:
-                    dropped.discard(frame["turn_id"])
-                    emit({"type": "done"})
+                    finish_cancelled(frame)
                     continue
                 policy = _policy(frame, fast_conversation=fast_conversation)
                 bridge.turn_timing = turn_timings.get(frame.get("turn_id") or "")
                 bridge.mark_turn_phase("options_begin")
-                _, fingerprint = _session_options(
+                _, fingerprint = await _async_session_options(
                     bridge,
                     workdir,
                     policy,
@@ -1879,7 +1904,7 @@ async def copilot_agent_loop(
                                 target = mid.get("turn_id")
                                 if not target or target == bridge.turn_id:
                                     await bridge.stop(session, "cancel_requested")
-                                elif any(f.get("turn_id") == target for f in pending):
+                                elif isinstance(target, str) and target:
                                     dropped.add(target)
                             elif mid.get("type") == "steer":
                                 await bridge.steer(session, mid)

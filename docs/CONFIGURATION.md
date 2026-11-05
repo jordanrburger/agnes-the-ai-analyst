@@ -632,10 +632,13 @@ resolution order, the cascade, the fallback and the refusals.
 
 ### Copilot model routing
 
-Select `chat.provider: docker` and `chat.harness: copilot` to enable the
-Copilot experience: model routing, eligible lightweight private conversations,
-preparation before the first question, and bounded background work with task
-updates and Stop. This requires Postgres and sandbox contract 10 or newer.
+Select `chat.provider: docker` and `chat.harness: copilot`, enable the
+default-off `features.copilot_conversations` rollout, and enable its independent
+`chat_durable_turns`, `chat_early_admission`, `agent_job_durable_runs` and
+`agent_run_cancel` prerequisites. This makes model routing, eligible lightweight
+private conversations, preparation and bounded background work available
+without user model settings. Startup refuses missing prerequisites. Postgres
+and sandbox contract 10 or newer are required.
 An explicit agent model, current access, approvals and budgets still take
 precedence. The foundation tool-delivery setting remains independent.
 

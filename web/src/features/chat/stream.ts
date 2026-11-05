@@ -946,6 +946,7 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const stopTargets = (id: string) => {
     const ids = new Set(deps.trackedTurnIds(id))
+    for (const turnId of admittedTurns) ids.add(turnId)
     if (lastTurnId) ids.add(lastTurnId)
     return [...ids].slice(0, 8)
   }
@@ -1005,7 +1006,8 @@ export const createChatStream = (deps: StreamDeps) => {
     const current = live
     if (admittedTurns.size > 0 || (current?.admissionReady && pending.size > 0)) {
       for (const submit of pending.keys()) stopPendingSubmits.add(submit)
-      if (admittedTurns.size > 0) cancelOverHttp(id, [...admittedTurns].slice(0, 8))
+      const targets = stopTargets(id)
+      if (targets.length > 0) cancelOverHttp(id, targets)
       return
     }
     if (current && current.socket.isOpen()) {

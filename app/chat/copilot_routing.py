@@ -31,6 +31,7 @@ from src.repositories import (
     audit_repo,
     chat_session_repo,
     chat_turns_repo,
+    llm_calls_repo,
     use_pg,
 )
 
@@ -119,6 +120,27 @@ async def release_attempt(attempt: RoutedAttempt) -> None:
     from app.chat.critical_threads import critical_thread
 
     await critical_thread(attempt.release)
+
+
+def background_refusal(session_id: str, error: Any) -> HTTPException:
+    if error.code == "run_budget_exhausted":
+        from app.api.broker_agent_policy import mark_budget_refused
+
+        mark_budget_refused(session_id, error.code)
+        return HTTPException(
+            status_code=429,
+            detail={"code": error.code},
+            headers={"x-should-retry": "false", "x-agnes-budget-refusal": error.code},
+        )
+    return HTTPException(status_code=403, detail={"code": error.code})
+
+
+def record_model_intent(call_id: str, session_id: str, turn_id: str, policy_source: str) -> None:
+    try:
+        llm_calls_repo().record_intent(call_id, session_id, turn_id, policy_source)
+    except Exception as exc:
+        logger.warning("Copilot call intent could not be persisted", exc_info=True)
+        raise HTTPException(status_code=503, detail={"code": "copilot_routing_intent_unavailable"}) from exc
 
 
 async def prepare_attempt_async(*args: Any, **kwargs: Any) -> RoutedAttempt:
@@ -288,16 +310,7 @@ def prepare_attempt(
         elif background is not None:
             root_claim = copilot_background_runs.hold_worker_root(background)
     except BackgroundRunRefused as exc:
-        if exc.code == "run_budget_exhausted":
-            from app.api.broker_agent_policy import mark_budget_refused
-
-            mark_budget_refused(session_id, exc.code)
-            raise HTTPException(
-                status_code=429,
-                detail={"code": exc.code},
-                headers={"x-should-retry": "false", "x-agnes-budget-refusal": exc.code},
-            ) from exc
-        raise HTTPException(status_code=403, detail={"code": exc.code}) from exc
+        raise background_refusal(session_id, exc) from exc
     mark("root_claim_complete")
     try:
         claim = chat_session_repo().hold_runner_owner(
@@ -429,6 +442,7 @@ def prepare_attempt(
         )
         if not committed:
             raise HTTPException(status_code=503, detail={"code": "copilot_routing_audit_unavailable"})
+        record_model_intent(call_id, session_id, turn.turn_id, "fixed" if fast or background is not None else "auto")
         mark("selection_audit_complete")
         return RoutedAttempt(call_id, turn.turn_id, selected, claim, authority)
     except BaseException:

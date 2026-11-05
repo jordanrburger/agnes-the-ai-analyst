@@ -111,6 +111,24 @@ afterEach(() => {
 })
 
 describe('chat stream: connect and send', () => {
+  it('stops the reopened running turn together with its newly admitted follow-up', async () => {
+    const t = await connected({ trackedTurnIds: () => ['running-a'] })
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    expect(await t.stream.send('follow-up', 'Continue with this too')).toBe(true)
+    t.serve({
+      type: 'user_message_ack',
+      client_msg_id: 'follow-up',
+      message_id: 'saved-b',
+      turn_id: 'queued-b',
+      state: 'queued',
+    })
+    t.stream.stop()
+    await flush()
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', ['running-a', 'queued-b'])
+    expect(t.last().sent).not.toContainEqual({ type: 'cancel' })
+    t.stream.close()
+  })
+
   it.each([true, false])(
     'adopts the hidden first socket with readiness already received: %s',
     async (ready) => {

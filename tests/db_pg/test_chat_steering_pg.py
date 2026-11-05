@@ -234,6 +234,7 @@ def test_steering_outcomes_survive_history_and_restore_without_redelivering_reje
     manager._live[session.id] = live
     assert routing.claim_session(session.id, routing.this_gateway_id())
     feedback = []
+    persisted_feedback = []
 
     class FeedbackSocket:
         async def send_json(self, frame):
@@ -241,7 +242,7 @@ def test_steering_outcomes_survive_history_and_restore_without_redelivering_reje
                 return
             feedback.append(dict(frame))
             row = repo.get_message_by_client_msg_id(session.id, f"steer:{frame['client_msg_id']}")
-            assert steering_of(row).status == frame["status"]
+            persisted_feedback.append((frame["status"], steering_of(row).status))
             if frame["client_msg_id"] == "rejected" and frame["status"] == "requested":
                 live.turns_undone.clear()
 
@@ -304,5 +305,7 @@ def test_steering_outcomes_survive_history_and_restore_without_redelivering_reje
         excerpt, archive = fresh._build_restore_bundle(session)
         assert "Accepted currency change" in excerpt and "Accepted currency change" in archive
         assert "User update (delivered)" in excerpt
+        assert persisted_feedback
+        assert persisted_feedback == [(frame["status"], frame["status"]) for frame in feedback]
 
     asyncio.run(run())

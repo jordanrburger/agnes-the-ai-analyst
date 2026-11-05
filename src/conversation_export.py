@@ -694,7 +694,7 @@ def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls
         return calls
     from src.routed_usage import summarize_routed_usage
 
-    turns = dict.fromkeys(m["turn_id"] for m in messages if m.get("role") == "assistant" and m.get("turn_id"))
+    turns = repo.routed_turn_ids(session_id)
     routed = [usage for turn_id in turns if (usage := summarize_routed_usage(read(session_id, turn_id))) is not None]
     if not routed:
         return calls

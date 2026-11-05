@@ -80,11 +80,10 @@ class TurnAlreadySettled(Exception):
 
 
 def enabled(config: Any = None) -> bool:
-    from app.chat.copilot_policy import selected_copilot
     from app.switches import switch_value
 
     try:
-        return bool(switch_value("chat_durable_turns") or selected_copilot(config)) and bool(use_pg())
+        return bool(switch_value("chat_durable_turns")) and bool(use_pg())
     except Exception:
         logger.warning("chat_durable_turns could not be resolved; treating it as off", exc_info=True)
         return False

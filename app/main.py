@@ -330,6 +330,8 @@ def _chat_harness_ok(chat_config) -> bool:
     if harness == "copilot":
         from sqlalchemy.exc import SQLAlchemyError
 
+        from app.chat import agent_jobs, agent_run_cancel, durable_turns, early_admission
+        from app.chat.copilot_policy import copilot_enabled
         from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
 
         if getattr(chat_config, "provider", "") != "docker":
@@ -337,6 +339,17 @@ def _chat_harness_ok(chat_config) -> bool:
             return False
         if not use_pg():
             logging.getLogger("app.main").error("Copilot chat engine requires Postgres app-state")
+            return False
+        if not all(
+            (
+                copilot_enabled(chat_config),
+                durable_turns.enabled(chat_config),
+                early_admission.enabled(chat_config),
+                agent_jobs.durable_runs_enabled(chat_config),
+                agent_run_cancel.enabled(chat_config),
+            )
+        ):
+            logging.getLogger("app.main").error("Copilot chat engine requires its rollout and durable-run prerequisites")
             return False
         try:
             chat_turns_repo().get_owner("copilot-startup-readiness")

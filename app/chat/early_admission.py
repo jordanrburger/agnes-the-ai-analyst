@@ -163,9 +163,7 @@ class WebSubmitActor:
 
 
 def enabled(config: Any = None) -> bool:
-    from app.chat.copilot_policy import selected_copilot
-
-    return bool(switch_value("chat_early_admission") or selected_copilot(config)) and durable_turns.enabled(config)
+    return bool(switch_value("chat_early_admission")) and durable_turns.enabled(config)
 
 
 def request_digest(text: str, dispatch_options: Mapping[str, JsonValue]) -> str:

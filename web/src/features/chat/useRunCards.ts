@@ -11,6 +11,7 @@ import {
   RUN_WORKING_GIVE_UP_MS,
   RUN_WORKING_POLL_MS,
   entryHolding,
+  entryType,
   groupRuns,
   isStuck,
   momentMs,
@@ -29,6 +30,7 @@ export interface RunCardView {
 
 export interface RunCards {
   views: RunCardView[]
+  detail: Pick<RunCardView, 'card' | 'handlers'> | null
   showRun: (runId: string) => void
 }
 
@@ -68,6 +70,7 @@ export const useRunCards = ({
   transcript,
   turnInFlight,
   backgroundRuns = false,
+  detailRun = null,
   reconcile,
   onAsk,
   onDetails,
@@ -82,6 +85,7 @@ export const useRunCards = ({
   transcript: readonly TranscriptItem[]
   turnInFlight: boolean
   backgroundRuns?: boolean
+  detailRun?: RunRow | null
   reconcile: (sessionId: string) => Promise<boolean>
   onAsk: (item: RunCardItem) => void
   onDetails: (runId: string) => void
@@ -173,11 +177,14 @@ export const useRunCards = ({
     })
     setStopping((current) => {
       const next = new Set(
-        [...current].filter((id) => items.some((i) => i.run_id === id && i.live)),
+        [...current].filter((id) => {
+          const item = detailRun?.run_id === id ? detailRun : items.find((i) => i.run_id === id)
+          return item === undefined || item.live
+        }),
       )
       return next.size === current.size ? current : next
     })
-  }, [items])
+  }, [items, detailRun])
 
   const toggle = useCallback((key: string) => {
     setExpanded((current) => {
@@ -336,6 +343,17 @@ export const useRunCards = ({
     refetch,
   ])
 
+  const handlers = useMemo<RunCardHandlers>(
+    () => ({
+      onAsk: (item) => onAsk({ ...item, headline: replyHeadline(item) }),
+      onDetails,
+      onRunAgain: (item) => void runAgain(item),
+      onStop: (item) => void stop(item),
+      onToggle: () => {},
+    }),
+    [onAsk, onDetails, runAgain, stop],
+  )
+
   const views = useMemo<RunCardView[]>(
     () =>
       entries.flatMap((entry) => {
@@ -359,32 +377,30 @@ export const useRunCards = ({
               now,
             },
             handlers: {
-              onAsk: (item) => onAsk({ ...item, headline: replyHeadline(item) }),
-              onDetails,
-              onRunAgain: (item) => void runAgain(item),
-              onStop: (item) => void stop(item),
+              ...handlers,
               onToggle: () => toggle(entry.key),
             },
           },
         ]
       }),
-    [
-      entries,
-      items,
-      expanded,
-      working,
-      stopping,
-      pulse,
-      live,
-      admin,
-      now,
-      onAsk,
-      onDetails,
-      runAgain,
-      stop,
-      toggle,
-    ],
+    [entries, items, expanded, working, stopping, pulse, live, admin, now, handlers, toggle],
   )
 
-  return { views, showRun }
+  const detail = detailRun
+    ? {
+        card: {
+          type: entryType(detailRun),
+          items: [detailRun],
+          expanded: true,
+          working: !!(detailRun.schedule_id && working.has(detailRun.schedule_id)),
+          stopping: stopping.has(detailRun.run_id),
+          live,
+          admin,
+          now,
+        },
+        handlers,
+      }
+    : null
+
+  return { views, detail, showRun }
 }

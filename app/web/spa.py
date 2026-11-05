@@ -1999,11 +1999,11 @@ def build_bootstrap(
     }
     from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
-    from app.chat.copilot_policy import selected_copilot
+    from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
-    copilot = selected_copilot(chat_config)
+    copilot = copilot_enabled(chat_config)
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),

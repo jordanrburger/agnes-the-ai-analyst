@@ -35,7 +35,7 @@ import {
   type FileRef,
   type PreviewTarget,
 } from './sessionFiles'
-import { entryType, replyHeadline } from './runCards'
+import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
@@ -48,7 +48,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { useAgentPage } from './useAgentPage'
+import { openAgentRunDetails, useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
@@ -141,7 +141,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -607,15 +607,7 @@ export const ChatPage = ({
         openSidePane('run')
         return
       }
-      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          { type: RUN_DETAILS_MESSAGE, runId, inChat },
-          window.location.origin,
-        )
-      } else if (panelAgent) {
-        window.location.assign(`/agents?open=${encodeURIComponent(panelAgent)}`)
-      }
+      openAgentRunDetails(panelAgent, runId, inChat)
     },
     [panelAgent, backgroundRuns, openSidePane],
   )
@@ -629,6 +621,7 @@ export const ChatPage = ({
     transcript: session.state.items,
     turnInFlight: session.state.turnInFlight,
     backgroundRuns,
+    detailRun: runDetail.data,
     reconcile: session.reconcile,
     onAsk: (item) => {
       composerContext.setRun({ runId: item.run_id, headline: replyHeadline(item) })
@@ -1357,45 +1350,11 @@ export const ChatPage = ({
                         </Button>
                       }
                     />
-                  ) : runDetail.data ? (
+                  ) : runCards.detail ? (
                     <RunCard
                       api={api}
-                      card={{
-                        type: entryType(runDetail.data),
-                        items: [runDetail.data],
-                        expanded: true,
-                        working: false,
-                        live: !earlier,
-                        now: Date.now(),
-                        admin,
-                      }}
-                      on={
-                        runCards.views.find((view) => view.entry.runIds.includes(detailRunId))
-                          ?.handlers ?? {
-                          onAsk: (item) => {
-                            composerContext.setRun({
-                              runId: item.run_id,
-                              headline: replyHeadline(item),
-                            })
-                            textareaRef.current?.focus()
-                          },
-                          onDetails: () => {},
-                          onRunAgain: (item) => {
-                            if (runsAgent && item.schedule_id)
-                              void client
-                                .runNow(runsAgent, item.schedule_id)
-                                .then(() => runDetail.refetch())
-                                .catch(() => toast.error('Could not start the run. Try again.'))
-                          },
-                          onStop: (item) => {
-                            void client
-                              .cancelRun(item.run_id)
-                              .then(() => runDetail.refetch())
-                              .catch(() => toast.error('Could not stop the run. Try again.'))
-                          },
-                          onToggle: () => {},
-                        }
-                      }
+                      card={runCards.detail.card}
+                      on={runCards.detail.handlers}
                       reveal
                     />
                   ) : null}
@@ -1671,7 +1630,7 @@ export const ChatPage = ({
               citations={{ onOpen: citationPane.open }}
               paneErrored={appPreview.paneErrored}
               runCards={runCards.views}
-              onRunDetails={backgroundRuns ? openRunFacts : undefined}
+              onRunDetails={openRunFacts}
               pinToHome={pinToHome ? pinHome : undefined}
               artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
               scheduleProposals={scheduleProposalsClient}

@@ -4,6 +4,7 @@ import hashlib
 import json
 from typing import Any
 from urllib.parse import quote
+from uuid import NAMESPACE_URL, uuid5
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -189,42 +190,71 @@ def create_from_conversation(
     owner, current_witness = _human_owner(principal)
     if current_witness != witness:
         raise _err("human_turn_required", 403)
-    saved = replay.get(key, owner_id, witness["agent_id"])
-    if saved is not None:
-        if saved["request_hash"] != request_hash:
-            raise _err("idempotency_conflict")
-        if not saved.get("response_body"):
-            raise _err("creation_incomplete")
-        result = json.loads(saved["response_body"])
-        agent = agents_repo().get_by_id(result["agent_id"])
-        if agent is None or agent.get("deleted_at") is not None:
-            raise _err("agent_no_longer_available")
-        response.status_code = 200
-        return {**result, "created": False}
     slug = f"chat-{operation[:20]}"
-    if agents_repo().get_by_slug(owner_id, slug, include_deleted=True) is not None:
-        raise _err("creation_incomplete")
     try:
         conversation_id = new_thread_session_id()
     except RuntimeError as exc:
         raise _err("chat_disabled") from exc
-    if not replay.reserve(key, owner_id, witness["agent_id"], request_hash):
+    operation_agent_id = str(uuid5(NAMESPACE_URL, json.dumps([key, owner_id, witness["agent_id"]])))
+    progress = {"phase": "creating", "agent_id": operation_agent_id, "conversation_id": conversation_id}
+    legacy_agent = agents_repo().get_by_slug(owner_id, slug, include_deleted=True)
+    recovery = {
+        **progress,
+        "phase": "legacy_conflict" if legacy_agent is not None else "creating",
+        "agent_id": legacy_agent["id"] if legacy_agent is not None else operation_agent_id,
+    }
+    saved = replay.reserve_operation(
+        key, owner_id, witness["agent_id"], request_hash, json.dumps(progress), json.dumps(recovery)
+    )
+    if saved["request_hash"] != request_hash:
+        raise _err("idempotency_conflict")
+    if not saved.get("response_body"):
         raise _err("creation_incomplete")
-    payload = CreateAgentRequest(
-        **body.model_dump(exclude={"key"}, exclude_unset=True), slug=slug, status="ready", graph_mode="none"
-    )
-    created = create_agent_profile(
-        payload,
-        owner,
-        conn,
-        apply_template_presets=False,
-        validate_scope=lambda knowledge, plugins, connections: _validate_scope(
-            owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
-        ),
-    )
+    result = json.loads(saved["response_body"])
+    if saved.get("status_code") in (200, 201):
+        agent = agents_repo().get_by_id(result["agent_id"])
+        if agent is None or agent.get("deleted_at") is not None or agent.get("owner_user_id") != owner_id:
+            raise _err("agent_no_longer_available")
+        response.status_code = 200
+        return {**result, "created": False}
+    operation_agent_id = result["agent_id"]
+    conversation_id = result["conversation_id"]
+    prior = agents_repo().get_by_id(operation_agent_id)
+    if prior is not None and (
+        prior.get("owner_user_id") != owner_id or prior.get("slug") != slug or prior.get("deleted_at") is not None
+    ):
+        raise _err("agent_no_longer_available")
+    if result.get("phase") == "legacy_conflict":
+        if prior is None:
+            raise _err("agent_no_longer_available")
+        raise HTTPException(status_code=409, detail={"code": "creation_requires_recovery", "agent_id": prior["id"]})
+    if legacy_agent is not None and legacy_agent["id"] != operation_agent_id:
+        if legacy_agent.get("deleted_at") is not None:
+            raise _err("agent_no_longer_available")
+        raise HTTPException(
+            status_code=409, detail={"code": "creation_requires_recovery", "agent_id": legacy_agent["id"]}
+        )
+    if prior is not None and prior.get("status") == "ready":
+        created = prior
+    else:
+        payload = CreateAgentRequest(
+            **body.model_dump(exclude={"key"}, exclude_unset=True), slug=slug, status="draft", graph_mode="none"
+        )
+        created = create_agent_profile(
+            payload,
+            owner,
+            conn,
+            apply_template_presets=False,
+            operation_agent_id=operation_agent_id,
+            validate_scope=lambda knowledge, plugins, connections: _validate_scope(
+                owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
+            ),
+        )
     conversation, _ = agent_conversation_repo().ensure_main(
         user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
     )
+    if prior is None or prior.get("status") != "ready":
+        agents_repo().update(created["id"], status="ready")
     result = {
         "agent_id": created["id"],
         "slug": created["slug"],
@@ -234,4 +264,7 @@ def create_from_conversation(
         "created": True,
     }
     replay.fulfill(key, owner_id, witness["agent_id"], request_hash, json.dumps(result), 201, REPLAY_TTL)
+    if prior is not None:
+        response.status_code = 200
+        result["created"] = False
     return result

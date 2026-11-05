@@ -384,8 +384,9 @@ class CopilotGatewayProvider:
             if handle is not None:
                 await settle_owned(asyncio.create_task(handle.kill()))
                 row = await critical_thread(repo.get_session, session.id)
+                cleared = row is None or row.sandbox_id != ref
                 if row is not None and row.sandbox_id == ref and row.runner_pid in (None, handle.pid):
-                    await critical_thread(
+                    cleared = await critical_thread(
                         repo.compare_and_set_runner_ref,
                         session.id,
                         sandbox_id=None,
@@ -396,6 +397,8 @@ class CopilotGatewayProvider:
                         owner_gateway=owner_gateway,
                         owner_generation=owner_generation,
                     )
+                if cleared:
+                    self.forget_terminated(ref)
             else:
                 await critical_thread(release_empty, "reserved")
             raise
