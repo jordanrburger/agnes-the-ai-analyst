@@ -891,7 +891,10 @@ html.agnes-presenting .pubspace-return { display: none; }
   root.appendChild(panel);
   var menuSlot = document.querySelector("[data-reader-menu-slot]");
   (menuSlot || root).appendChild(btn);
-  if (menuSlot) panel.classList.add("pubmenu-in-header");
+  if (menuSlot) {
+    panel.classList.add("pubmenu-in-header");
+    btn.style.position = "relative";
+  }
 
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');

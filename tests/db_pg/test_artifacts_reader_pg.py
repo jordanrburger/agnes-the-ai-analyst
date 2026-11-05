@@ -853,6 +853,7 @@ def test_space_root_navigation_and_document_menu_are_independent(
 def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     client, published, reader_space, pg_engine_at_head, monkeypatch
 ):
+    _flow_switch(monkeypatch, True)
     from bs4 import BeautifulSoup
 
     from src.artifacts.pages import ArtifactPagesService
@@ -896,6 +897,7 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     assert menu["data-copy-path"] == base + "/v/1"
     assert not any(menu.has_attr(name) for name in ("data-ask", "data-discuss", "data-numbers", "data-edit"))
     assert menu["data-may-comment"] == "0"
+    assert not menu.has_attr("data-open-comments")
     assert not document.select(
         'script[src="/_static/agnes-artifact.js"],script[data-token],script[data-public-snapshot],script[data-form-responses]'
     )
@@ -1035,3 +1037,16 @@ def test_menu_count_absent_when_switch_off(client, published, monkeypatch):
     _flow_switch(monkeypatch, False)
     _passage(client, published, "one")
     assert "data-open-comments" not in _menu_tag(client, published)
+
+
+def test_menu_count_absent_when_comment_row_is_hidden(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    _passage(client, published, "one")
+    published["service"].update_settings(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        reader_menu_hidden=["comment"],
+    )
+    tag = _menu_tag(client, published)
+    assert 'data-hide="comment"' in tag
+    assert "data-open-comments" not in tag
