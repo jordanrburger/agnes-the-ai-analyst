@@ -5,6 +5,7 @@ import argparse
 import http.client
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 HOP_BY_HOP = frozenset(
     {
@@ -22,6 +23,16 @@ REQUEST_SKIPPED = HOP_BY_HOP | {"content-length", "host"}
 SIGN_IN_URL = "https://team.cloudflareaccess.example/cdn-cgi/access/login"
 
 
+def forwarded(headers, skipped: frozenset[str]) -> list[tuple[str, str]]:
+    nominated = {token.strip().lower() for value in headers.get_all("Connection", []) for token in value.split(",")}
+    return [(k, v) for k, v in headers.items() if k.lower() not in skipped | nominated]
+
+
+def logged_path(target: str) -> str:
+    parts = urlsplit(target)
+    return f"{parts.path}?..." if parts.query else parts.path
+
+
 def make_handler(upstream: tuple[str, int], host: str, allow: list[str], required: list[str]):
     class EdgeHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -30,7 +41,7 @@ def make_handler(upstream: tuple[str, int], host: str, allow: list[str], require
             return None
 
         def start(self, status: int, headers: list[tuple[str, str]]) -> None:
-            print(f"{self.command} {self.path} -> {status}", file=sys.stderr, flush=True)
+            print(f"{self.command} {logged_path(self.path)} -> {status}", file=sys.stderr, flush=True)
             self.send_response(status)
             for name, value in headers:
                 self.send_header(name, value)
@@ -48,20 +59,40 @@ def make_handler(upstream: tuple[str, int], host: str, allow: list[str], require
                 return self.refuse(302, [("Location", SIGN_IN_URL)], b"")
             if allow and not any(self.path.startswith(prefix) for prefix in allow):
                 return self.refuse(403, [("Content-Type", "text/plain")], b"blocked by the edge path allowlist")
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in REQUEST_SKIPPED}
+            headers = dict(forwarded(self.headers, REQUEST_SKIPPED))
             headers["Host"] = host
             headers["X-Forwarded-Proto"] = "https"
+            chunked = "chunked" in (self.headers.get("Transfer-Encoding") or "").lower()
+            if chunked:
+                headers["Transfer-Encoding"] = "chunked"
+                body = self.request_chunks()
+            else:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else None
             connection = http.client.HTTPConnection(*upstream, timeout=120)
-            connection.request(self.command, self.path, body=body, headers=headers)
-            response = connection.getresponse()
-            self.start(response.status, [(k, v) for k, v in response.getheaders() if k.lower() not in HOP_BY_HOP])
-            if self.command == "HEAD":
-                return
-            while chunk := response.read1(65536):
-                self.wfile.write(chunk)
-                self.wfile.flush()
+            try:
+                try:
+                    connection.request(self.command, self.path, body=body, headers=headers, encode_chunked=chunked)
+                    response = connection.getresponse()
+                except (OSError, http.client.HTTPException) as error:
+                    return self.refuse(502, [("Content-Type", "text/plain")], f"upstream unavailable: {error}".encode())
+                self.start(response.status, forwarded(response.msg, HOP_BY_HOP))
+                if self.command == "HEAD":
+                    return
+                while chunk := response.read1(65536):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (OSError, http.client.HTTPException) as error:
+                print(f"{self.command} {logged_path(self.path)} !! {error}", file=sys.stderr, flush=True)
+            finally:
+                connection.close()
+
+        def request_chunks(self):
+            while size := int(self.rfile.readline().split(b";")[0], 16):
+                yield self.rfile.read(size)
+                self.rfile.readline()
+            while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                pass
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = forward
 
