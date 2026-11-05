@@ -200,7 +200,7 @@ def admin_data_apps_usage(
     _admin: dict = Depends(require_admin),
 ) -> AdminUsageResponse:
     _feature_gate()
-    if not switch_value("app_opens_telemetry"):
+    if not switch_value("open_counts"):
         days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps()
