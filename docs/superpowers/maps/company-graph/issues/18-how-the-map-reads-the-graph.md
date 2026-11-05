@@ -28,8 +28,9 @@ random draw.
 
 Three things follow:
 
-- **The sampling alone makes "little molecules".** On a fully connected synthetic graph, the draw shows 645 pieces, the largest with
-  13 nodes. Real one-hop data and duplicates may add to that on a real instance.
+- **The sampling can make "little molecules" by itself.** On a fully connected synthetic graph, the draw shows 645 pieces, the largest
+  with 13 nodes. How much of a real instance's clusters this explains hasn't been compared, and one-hop data and duplicates may be
+  part of it too.
 - **Browser memory isn't explained by graph size.** At most 800 edges load whatever the instance holds. The cost may be in
   rendering (`react-force-graph-2d`, `-3d`, `three`), and nobody has profiled it.
 - **The type map is the slow part of opening it.** Each viewer's open computes both type counts, taking 17 to 31 s in total, while the
@@ -93,8 +94,9 @@ collections and no LLM. It wasn't rerun here.
 - It's one fixed draw, since edge ids don't change. The last connectivity row was a shape check in memory, not timed as reads.
 - It doesn't cover HTTP, anchors, corrections, document mode or the browser.
 
-**Still to measure:** where browser memory goes, by profiling the Map in a real browser on a large instance, in 2D and in 3D. A customer
-instance needs its operator or Jordan to do this.
+**Still to measure, and a customer instance needs its operator or Jordan for both:**
+- **How much sampling explains on a real instance:** compare the Map's drawn pieces with the same nodes' real connections there.
+- **Where browser memory goes:** profile the Map in a real browser on a large instance, in 2D and in 3D.
 
 ## What this doesn't settle
 

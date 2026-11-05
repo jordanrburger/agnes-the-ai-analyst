@@ -79,7 +79,8 @@ each artifact publishes its entities and connections as part of publishing.
   - **Tables and metrics in the graph.** Jordan sees this as what joins structured and unstructured data, which fits the record
     route. His motivating question is lookalike clients and what they pay.
   - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
-    graph reads as small unconnected clusters. The Map's sampling causes that by itself (ticket 18), and duplicates may add to it.
+    graph reads as small unconnected clusters. The Map's sampling can do that to a connected graph (ticket 18), but how much of it
+    explains that instance hasn't been compared. One-hop data and duplicates may be part of it too.
 - **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
   query lists them, but nobody should pick them up unasked.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
