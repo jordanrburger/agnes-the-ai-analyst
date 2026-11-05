@@ -18,6 +18,7 @@ import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
   channelItems,
+  describeChannel,
   initialChannel,
   NEW_CHANNEL,
   WATCH_CHANNEL_KEYS,
@@ -132,7 +133,7 @@ function WatchForm({
   onSecret,
   onDone,
 }: WatchFormProps) {
-  const ids = { channel: useId(), events: useId() }
+  const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
@@ -152,6 +153,10 @@ function WatchForm({
 
   const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
   const isNew = picked === NEW_CHANNEL
+  const pickedChannel = known.find((c) => c.id === picked)
+  const target =
+    pickedChannel &&
+    describeChannel(pickedChannel, Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])))
 
   useEffect(() => {
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
@@ -191,17 +196,26 @@ function WatchForm({
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FormGroup>
             <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select
-              id={ids.channel}
-              items={
-                channels
-                  ? channelItems(known, channels.default_channel_id)
-                  : [{ value: '', label: 'Loading your channels…' }]
-              }
-              value={picked ?? ''}
-              disabled={!channels}
-              onValueChange={setChannel}
-            />
+            <Select.Root value={picked ?? ''} disabled={!channels} onValueChange={setChannel}>
+              <Select.Trigger
+                id={ids.channel}
+                placeholder="Loading your channels…"
+                aria-describedby={target ? ids.target : undefined}
+              />
+              <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                {channels &&
+                  channelItems(known, channels.default_channel_id).map((item) => (
+                    <Select.Item key={item.value} value={item.value} title={item.label}>
+                      {item.label}
+                    </Select.Item>
+                  ))}
+              </Select.Content>
+            </Select.Root>
+            {target && (
+              <FormGroup.Help id={ids.target}>
+                <span className="tw:wrap-anywhere">{target}</span>
+              </FormGroup.Help>
+            )}
           </FormGroup>
 
           {isNew && <ChannelFields draft={draft} />}
