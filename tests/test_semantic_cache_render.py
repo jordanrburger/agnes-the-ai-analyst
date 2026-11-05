@@ -181,7 +181,9 @@ def test_names_that_are_not_a_single_path_segment_get_an_encoded_file_name():
 
 
 def test_row_whose_slug_is_not_a_single_path_segment_is_skipped():
-    assert render_semantic_cache([_row(slug="..")], generated_at=GENERATED_AT) == {}
+    rows = [_row(slug=".."), _row(slug="a/b"), _row(slug="Revenue%2026")]
+    files = render_semantic_cache(rows, generated_at=GENERATED_AT)
+    assert {path.split("/")[0] for path in files} == {"Revenue%2026"}
 
 
 def test_row_with_no_document_json_still_renders_an_empty_brief_not_raised():

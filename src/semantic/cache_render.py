@@ -152,8 +152,12 @@ def _glossary_body(entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _is_directory_name(name: str) -> bool:
+    return name not in (".", "..") and "/" not in name and "\\" not in name
+
+
 def _is_path_segment(name: str) -> bool:
-    return name not in (".", "..") and not any(char in name for char in "/\\%")
+    return _is_directory_name(name) and "%" not in name
 
 
 def _file_segment(name: str) -> str:
@@ -184,7 +188,7 @@ def render_semantic_cache(
         slug = (row.get("slug") or "").strip()
         if not slug:
             continue
-        if not _is_path_segment(slug):
+        if not _is_directory_name(slug):
             logger.warning("semantic cache: skipping model %r, its slug is not a safe directory name", slug)
             continue
 
