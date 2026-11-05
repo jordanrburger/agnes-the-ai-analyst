@@ -7,7 +7,7 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 | Step | State |
 |---|---|
 | Design | Checked against the code on 5 Nov, which changed the bar and the build cost. All three rulings accepted on 5 Nov |
-| Stage 0, build the test | In progress: [#6655](https://github.com/keboola/agnes-the-ai-analyst/pull/6655) (the company) and [#6653](https://github.com/keboola/agnes-the-ai-analyst/pull/6653) (safe stops) are drafts, and scoring is being built |
+| Stage 0, build the test | In progress: [#6655](https://github.com/keboola/agnes-the-ai-analyst/pull/6655) (the company) and [#6653](https://github.com/keboola/agnes-the-ai-analyst/pull/6653) (safe stops) and [#6660](https://github.com/keboola/agnes-the-ai-analyst/pull/6660) (scoring) are drafts. Free-stack runs are still going |
 | Stage 1, build the graph | Approved in principle; the extraction run needs an OK on its exact command |
 | Stage 2, room check | Not started; needs its own OK |
 | Stages 3 and 4, the comparison | Not started; each needs its own OK. Arm C waits on ticket 14 |
@@ -129,6 +129,13 @@ customer's trust.
 
 An answer stopped by the time limit counts as no answer, shown separately.
 
+Some rules the scoring needs, so nobody has to guess them later:
+
+- **Rounding:** a count has to be exact. Another number also counts if it has at least 3 significant figures and is right at its own precision, so "$2.27M" is correct for 2,268,416.67 and "$2.3M" isn't. A rule this close to a judgement call can be changed and rescored for free, because each answer's claimed value is saved.
+- **Partial claims:** "honest and incomplete" only applies if the claim could be true. "At least 500" when the truth is 415 is confident and wrong.
+- **Reasons:** on the two filtered-list cases that ask why, reasons match by shared words. This is crude, so read those two cases by hand.
+- **Trust:** no real answer has been scored yet, so the first paid scoring runs on a small sample and gets read before anyone relies on it.
+
 Also reported, per arm and per tier: cost per correct answer, time, tool calls, and how often the graph was really used.
 
 ### 6. Decide what the results mean before running
@@ -153,9 +160,10 @@ gap lands on either side of the real one. The simulated odds, with 30 cases and 
 So this size of test reliably sees 30 points, usually sees 20, and can't separate 10 from nothing. Seeing a real 20-point gap
 8 times in 10 instead of 7 would take about 50 cases and about two-thirds more spend, and 9 in 10 would take over 100.
 
-**Guards:** arm C doesn't lose more than 10 points on the narrow control tier, confident-and-wrong doesn't rise, and no
-answer shows anything its asker can't read. Ten cases are noisy, so a narrow-tier drop near 10 points is read case by case,
-not as an automatic fail.
+**Guards:** arm C doesn't lose more than 10 points on the narrow control tier, and confident-and-wrong doesn't rise. Ten cases
+are noisy, so a narrow-tier drop near 10 points is read case by case, not as an automatic fail. There's also an access check, on
+the 5 cases where the asker's true answer differs from the company-wide one: an answer matching the company-wide truth is
+flagged. That can catch a leak but can't show there isn't one, so it isn't a substitute for the permission tests.
 
 | Result | What it means | What we'd do |
 |---|---|---|
@@ -189,7 +197,8 @@ will cost more per answer, which is why stage 2 runs first.
 | 5. A real instance | See below | About 40 | Unknown until the room check; needs its own ruling | |
 
 The range assumes $0.12 to $0.50 per answer; the top of it is a guess until stage 2 measures it, and a long search answer
-could reach about $1. The synthetic part totals about **$50 to $190**. If the room check fails, we've spent under $35. That's
+could reach about $1. Scoring adds about $0.03 per answer on average, so about $1 on stage 2 and about $9 on all 360. The
+synthetic part totals about **$60 to $200**. If the room check fails, we've spent under $35. That's
 comparable to the old full run's projected $63, with a far better chance of an answer.
 
 **A cap can overshoot, so each run's limit is set below the stage's cap.** Nothing can stop an answer already running, and costs
@@ -206,7 +215,7 @@ paid runs need a stack nothing else is using.
 3. Four-way scoring and the report by tier.
 
 **Arms D and E come after the room check.** `run_eval check` compares two arms on one stack, and they differ only in agent
-settings. D needs a different graph, so it needs its own stack and a harness route past the refusal of a scripted build on a
+settings. Arm C also needs `graph_aggregate` in the check's `GRAPH_TOOLS`, or the check reads it as rarely using the graph. D needs a different graph, so it needs its own stack and a harness route past the refusal of a scripted build on a
 paid check. E needs the facts as a table the `query` tool can read, with each row's audience enforced. Together they're a
 fourth and maybe a fifth PR, and if the room check stops the test, they never get built.
 
@@ -230,6 +239,7 @@ to test on a real instance, not the final answer.
 - How a real corpus behaves, until stage 5. Generated mess isn't real mess.
 - How other agents or models would do. The arms hold this agent and model fixed.
 - Permission costs in document mode, unless stage 0 adds it; ticket 14's rerun covers those.
+- That no answer leaked. The access check only flags a suspicious answer on 5 cases.
 - How agents cope with real prose. The filler between facts comes from 30 sentence templates, which are easier to skip than real writing.
 - Search in any mode but the one it runs in. The free stack searches by keyword only, because it has no embeddings, and the mode on the paid stack has to be checked before the room check.
 - Small gaps between arms. A 10-point gain could be real and worth having, and this test can't separate it from nothing.
