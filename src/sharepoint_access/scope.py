@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import Any, ClassVar
 
 import sqlalchemy as sa
 
@@ -57,6 +57,13 @@ def merge_params(*parts: Sql) -> dict[str, Any]:
     for part in parts:
         merged.update(part.params)
     return merged
+
+
+_WITHHELD_FACT_IDS = (
+    "SELECT co.subject_id FROM corrections co WHERE co.subject_kind = 'fact'"
+    " AND co.verdict IN ('wrong', 'restricted') AND NOT EXISTS (SELECT 1 FROM corrections cr"
+    " WHERE cr.subject_kind = 'fact' AND cr.subject_id = co.subject_id AND cr.verdict = 'revealed')"
+)
 
 
 def edges_at_nodes(
@@ -1087,6 +1094,88 @@ class ReadScope:
             " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"
             f" GROUP BY ends.subject_id) AS {alias}",
             dict(rule.params),
+        )
+
+    edge_endpoints_kept: ClassVar[str] = f"e.src NOT IN ({_WITHHELD_FACT_IDS}) AND e.dst NOT IN ({_WITHHELD_FACT_IDS})"
+
+    @property
+    def counts_set_based(self) -> bool:
+        return self.sp_active and not self.unrestricted and not self.all_evidence
+
+    def _readable_edges(self) -> Sql:
+        rule = self.claim_visible("c")
+        return Sql(
+            "withheld_edges AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " readable_edges AS MATERIALIZED (SELECT DISTINCT c.edge_id FROM claims c"
+            f" WHERE c.edge_id IS NOT NULL AND {rule.text}"
+            " AND c.edge_id NOT IN (SELECT subject_id FROM withheld_edges))",
+            dict(rule.params),
+        )
+
+    def visible_edges_cte(self) -> Sql:
+        readable = self._readable_edges()
+        revealed = self.revealed_with_evidence("TRUE", "rv.edge_id = r.subject_id")
+        return Sql(
+            f"{readable.text},"
+            " edge_revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'),"
+            " edge_visible AS MATERIALIZED (SELECT edge_id AS subject_id FROM readable_edges"
+            " UNION SELECT r.subject_id FROM edge_revealed_ids r"
+            " WHERE r.subject_id NOT IN (SELECT subject_id FROM withheld_edges)"
+            f" AND EXISTS (SELECT 1 FROM claims rc WHERE rc.edge_id = r.subject_id) AND {revealed})",
+            dict(readable.params),
+        )
+
+    def visible_nodes_cte(self, types_bind: str | None = None) -> Sql:
+        readable = self._readable_edges()
+        membership = self.acl_membership_visible("m")
+        audience = self.audience_claims_visible("ac")
+        revealed = self.revealed_with_evidence("TRUE", "rv.fact_id = r.subject_id")
+        typed = "" if types_bind is None else " AND {} IN (SELECT id FROM typed_nodes)"
+        typed_cte = (
+            ""
+            if types_bind is None
+            else f" typed_nodes AS MATERIALIZED (SELECT id FROM nodes WHERE type = ANY({types_bind})),"
+        )
+        return Sql(
+            f"{readable.text},{typed_cte}"
+            " withheld_nodes AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'),"
+            " evidenced AS ("
+            "SELECT x.subject_id FROM readable_edges r JOIN edges e ON e.id = r.edge_id"
+            f" CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS x(subject_id) WHERE TRUE{typed.format('x.subject_id')}"
+            f" UNION SELECT m.fact_id FROM node_collection_acl_membership m WHERE {membership.text}{typed.format('m.fact_id')}"
+            f" UNION SELECT ac.fact_id FROM claims ac WHERE ac.fact_id IS NOT NULL AND {audience.text}{typed.format('ac.fact_id')}"
+            f" UNION SELECT r.subject_id FROM revealed_ids r WHERE {revealed}{typed.format('r.subject_id')}),"
+            " visible AS MATERIALIZED (SELECT ev.subject_id,"
+            " (ev.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed FROM evidenced ev"
+            " WHERE ev.subject_id NOT IN (SELECT subject_id FROM withheld_nodes) AND ("
+            "(EXISTS (SELECT 1 FROM node_collection_membership n WHERE n.fact_id = ev.subject_id)"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats))"
+            " OR (EXISTS (SELECT 1 FROM claims nc WHERE nc.fact_id = ev.subject_id)"
+            " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))))",
+            merge_params(readable, membership, audience),
+        )
+
+    def ranked_facets(self, visible: Sql) -> Sql:
+        claims = self.claim_visible("c")
+        alias = self.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        return Sql(
+            f"WITH {visible},"
+            " readable_claims AS (SELECT c.fact_id, c.corpus_file_id FROM claims c"
+            f" JOIN visible v ON v.subject_id = c.fact_id WHERE {claims.text}),"
+            " counted AS (SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n"
+            " FROM visible v JOIN nodes f ON f.id = v.subject_id LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id"
+            " WHERE f.type = ANY(:types) GROUP BY f.type, v.subject_id),"
+            " top AS MATERIALIZED (SELECT type, subject_id, n FROM (SELECT counted.*,"
+            " row_number() OVER (PARTITION BY type ORDER BY n DESC, subject_id) AS rk FROM counted) ranked"
+            " WHERE rk <= :limit_per_type),"
+            " labels AS (SELECT fa.fact_id, MIN(fa.natural_key) AS label FROM node_aliases fa"
+            f" WHERE fa.fact_id IN (SELECT subject_id FROM top) AND {alias.text} GROUP BY fa.fact_id)"
+            " SELECT t.type, t.subject_id, l.label, t.n FROM top t LEFT JOIN labels l ON l.fact_id = t.subject_id"
+            " ORDER BY t.type, t.n DESC, t.subject_id",
+            merge_params(visible, claims, alias),
         )
 
     def audience_claims_visible(self, alias: str) -> Sql:

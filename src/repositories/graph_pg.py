@@ -3394,7 +3394,11 @@ class GraphPgRepository:
         "none you can see", which is the same non-disclosure
         ``search()`` makes.
         """
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True, materialized=True)
+        cte = (
+            scope.visible_nodes_cte()
+            if scope.counts_set_based
+            else self._visible_nodes_for_corpus_cte(scope, all_collections=True, materialized=True)
+        )
         sql = sa.text(
             f"WITH {cte} "
             "SELECT f.type, COUNT(*) AS n FROM visible v JOIN nodes f ON f.id = v.subject_id "
@@ -3420,35 +3424,15 @@ class GraphPgRepository:
         ``all_collections=True`` — never a naive
         ``SELECT type, COUNT(*) FROM edges GROUP BY type``, which would be
         the S2 existence oracle for edges."""
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True)
-        # An edge's own evidence is not the whole of what makes it reachable:
-        # `neighbors` resolves the OTHER endpoint per hop and skips the edge
-        # when that fact is withheld, so an edge into a `wrong`/`restricted`
-        # fact was counted here while no traversal could ever produce it — and
-        # for a type that is empty once those are removed, a nonzero count is
-        # exactly the existence oracle the docstring above says this must not
-        # be (Devin Review on #2079).
-        #
-        # Deliberately narrowed to the endpoint CORRECTIONS rather than
-        # composed with `_visible_nodes_for_corpus_cte`: that CTE requires a
-        # fact to carry evidence in its own right, which is STRICTER than the
-        # endpoint test `neighbors` applies — a fact evidenced only through
-        # the incident edge passes there and would vanish here, making the map
-        # under-count edges the caller really can traverse. Matching the
-        # over-count with an under-count is not a fix.
-        endpoint_gate = (
-            " WHERE NOT EXISTS ("
-            "SELECT 1 FROM corrections co WHERE co.subject_kind = 'fact' "
-            "AND co.subject_id IN (e.src, e.dst) "
-            "AND co.verdict IN ('wrong', 'restricted') "
-            "AND NOT EXISTS ("
-            "SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            "AND cr.subject_id = co.subject_id AND cr.verdict = 'revealed'))"
+        cte = (
+            scope.visible_edges_cte()
+            if scope.counts_set_based
+            else self._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True)
         )
         sql = sa.text(
             f"WITH {cte} "
             "SELECT e.type, COUNT(*) AS n FROM edge_visible v JOIN edges e ON e.id = v.subject_id"
-            f"{endpoint_gate} "
+            f" WHERE {scope.edge_endpoints_kept} "
             "GROUP BY e.type ORDER BY e.type"
         )
         with library_read_bound("type map"), self._engine.connect() as conn:
@@ -3488,45 +3472,18 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
-        vis_claims = scope.claim_visible("c")
-        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
-        params: Dict[str, Any] = {"types": list(types), **merge_params(cte, vis_claims, alias_readable)}
-        sql = sa.text(
-            f"""
-            WITH {cte},
-            readable_claims AS (
-                SELECT c.fact_id, c.corpus_file_id
-                FROM claims c
-                JOIN visible v ON v.subject_id = c.fact_id
-                WHERE {vis_claims}
-            ),
-            labels AS (
-                SELECT fa.fact_id, MIN(fa.natural_key) AS label
-                FROM node_aliases fa
-                WHERE fa.fact_id IN (SELECT subject_id FROM visible)
-                  AND {alias_readable}
-                GROUP BY fa.fact_id
-            )
-            SELECT f.type AS type, v.subject_id AS subject_id,
-                   l.label AS label,
-                   COUNT(DISTINCT rc.corpus_file_id) AS n
-            FROM visible v
-            JOIN nodes f ON f.id = v.subject_id
-            LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id
-            LEFT JOIN labels l ON l.fact_id = v.subject_id
-            WHERE f.type = ANY(:types)
-            GROUP BY f.type, v.subject_id, l.label
-            ORDER BY f.type, COUNT(DISTINCT rc.corpus_file_id) DESC, v.subject_id
-            """
+        cte = (
+            scope.visible_nodes_cte(":types")
+            if scope.counts_set_based
+            else self._visible_nodes_for_corpus_cte(scope, all_collections=True)
         )
+        ranked = scope.ranked_facets(cte)
+        sql = sa.text(ranked.text)
+        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type, **ranked.params}
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
         with library_read_bound("facets"), self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
-                bucket = out.setdefault(r["type"], [])
-                if len(bucket) >= limit_per_type:
-                    continue
-                bucket.append(
+                out.setdefault(r["type"], []).append(
                     {
                         "subject_id": r["subject_id"],
                         "label": r["label"] or r["subject_id"],

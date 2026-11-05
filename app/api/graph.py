@@ -64,7 +64,7 @@ from app.auth.access import require_admin, require_graph_enabled, require_graph_
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
-from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
+from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, type_map_counts
 from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
     SubjectNotFound,
@@ -305,8 +305,7 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]
     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
     try:
-        counts = graph_repo().count_visible_nodes_by_type(scope)
-        edge_counts = graph_repo().count_visible_edges_by_type(scope)
+        counts, edge_counts = type_map_counts(graph_repo(), scope)
     except GraphQueryTimeout as exc:
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
