@@ -640,6 +640,47 @@ only to admins. If sending transcripts to your LLM provider is not
 acceptable for a given deployment, leave this feature off — there is no
 pseudonymized mode for it.
 
+## Workspace export policy and live telemetry
+
+`session_content_export: false` in a workspace's
+`.claude/agnes/content-export.json` always governed `agnes push`. With
+`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+server pipeline of its own: the workspace's session-start hook runs the existing
+`agnes mark-private`, and the session is then treated as any private session.
+
+- **Content:** erased and kept out. **Usage:** kept. When a group requires telemetry
+  but the folder says `false`, the folder wins on content and the requirement wins
+  on usage: people still count and their words stay out.
+- **Analysis:** `analysis_candidates` skips a session its owner marked private, so
+  it costs no call, not even for a slash command, and leaves no facet row or memory
+  signal.
+- **How the CLI learns it:** the switch is advertised as the
+  `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
+  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  hook is written, the Codex hook does nothing, and `agnes telemetry status` says
+  nothing about it. The hook itself reads only the cache and never calls the server
+  in the foreground.
+- **Which session:** the id comes from the hook's stdin payload, which both clients
+  send (`session_id`, the same id OTLP carries as `session.id`). Codex does not set
+  `CODEX_THREAD_ID` in a hook, so the environment is only a fallback.
+- **Which folder:** Claude Code runs a workspace's project hooks only for a session
+  started in that folder itself, so a session started in a subfolder is not marked.
+  The Codex hook runs in every folder and looks for the workspace at the session's
+  folder and upward. Codex runs it only once the person has trusted it; the hook's
+  definition did not change, so a trust given earlier still holds.
+- **An unreadable policy file counts as off**, as it does for `agnes push`. A folder
+  with no policy is not a workspace and is never marked.
+
+**Limits, stated plainly.** Content sent before the mark lands is erased by it, not
+prevented: with Claude Code on a local server the first batch arrived about a second
+before the mark. If the mark cannot reach the server, the session stays on the private
+list and `agnes push` and `agnes update` retry it, and until then any content the server
+received stays and can be analysed once the session goes quiet. The mark applies to
+telemetry attributed to the account that made it, so it does not cover a session sent
+through a shared token under a claim that resolves to nobody. A session in a git worktree
+outside the workspace counts as another folder unless that worktree carries the policy
+file.
+
 ## Memory signals
 
 The legacy corporate memory this switch used to retire — the `CLAUDE.local.md`
