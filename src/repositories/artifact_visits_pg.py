@@ -13,9 +13,8 @@ on a close.
 
 from __future__ import annotations
 
-from typing import Any
-
 import json
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine

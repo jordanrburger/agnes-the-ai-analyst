@@ -2401,6 +2401,7 @@ def _engagement_tail(
             if (
                 not user_id
                 or not isinstance(ctx.binding, dict)
+                or ctx.binding.get("sb") != "cookie"
                 or not engagement.measuring_open(ctx.artifact)
                 or not _under_limit(
                     engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token-named", user_id, ctx.share_id
@@ -2422,7 +2423,9 @@ def _engagement_tail(
                 engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
             ):
                 return b""
-            token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
+            token, config = engagement.mint_visit(
+                ctx.artifact, version_number=version_number, page_id=page_id, utm=utm
+            )
         tag = pages.engagement_script_tag(
             ctx.share_id,
             token=token,

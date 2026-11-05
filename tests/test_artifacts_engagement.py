@@ -425,7 +425,7 @@ def named(measured, artifacts_on, monkeypatch):
     return fake, state
 
 
-def _named_tail(measured, *, read_only: bool = False) -> bytes:
+def _named_tail(measured, *, read_only: bool = False, binding: dict | None = None) -> bytes:
     from types import SimpleNamespace
 
     from app.api.artifacts_reader import _engagement_tail
@@ -435,7 +435,7 @@ def _named_tail(measured, *, read_only: bool = False) -> bytes:
         actor={"id": "u1", "level": "read"},
         level="read",
         read_only=read_only,
-        binding=dict(BINDING),
+        binding=dict(binding or BINDING),
     )
     return _engagement_tail(ctx, SimpleNamespace(query_params=QueryParams("")), 1)
 
@@ -493,6 +493,10 @@ def test_a_view_as_open_is_not_measured_even_with_a_binding(measured, named):
 
     assert _named_tail(measured, read_only=True) == b""
     assert visits.admitted == []
+
+
+def test_a_personal_access_token_open_is_not_measured(measured, named):
+    assert b"engagement" not in _named_tail(measured, binding={"sb": "pat", "pjti": "j1"})
 
 
 def test_a_named_report_is_taken_while_the_reader_still_holds_the_page(measured, named):
