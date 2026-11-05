@@ -1144,7 +1144,9 @@ export const ChatPage = ({
         />
       )}
       {session.loading || lookingForMain ? (
-        <StateView state="loading" message="Loading conversation…" />
+        <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
+          <StateView state="loading" message="Loading conversation…" />
+        </div>
       ) : (
         <ChatLayout
           sideKind={
