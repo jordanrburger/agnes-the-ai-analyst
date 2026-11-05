@@ -38,7 +38,7 @@ export interface WatchChannelDialogProps {
   artifact: { id: string; title: string }
   onWatched: (
     channelId: string,
-    madeDefault: boolean,
+    isDefault: boolean,
     events: WatchEvent[],
     kind: ChannelKind,
   ) => void
@@ -83,14 +83,7 @@ export function WatchChannelDialog({
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
         <Modal.Content size="medium" data-agnes-spa-portal="">
-          <Modal.Header
-            description={
-              <>
-                {artifact.title} — where should its changes go? Your choice is reused for the next
-                artifact you watch.
-              </>
-            }
-          >
+          <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
             Watch this artifact
           </Modal.Header>
           {open && (
@@ -107,13 +100,13 @@ export function WatchChannelDialog({
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
-              onDone={(channelId, madeDefault, events, kind) => {
+              onDone={(channelId, isDefault, events, kind) => {
                 void queryClient.invalidateQueries({
                   queryKey: DETAIL_KEYS.watches(artifact.id),
                   refetchType: 'none',
                 })
                 onOpenChange(false)
-                onWatched(channelId, madeDefault, events, kind)
+                onWatched(channelId, isDefault, events, kind)
               }}
             />
           )}
@@ -141,7 +134,7 @@ interface WatchFormProps {
   refreshChannels: () => Promise<unknown>
   onCancel: () => void
   onSecret: (secret: string) => void
-  onDone: (channelId: string, madeDefault: boolean, events: WatchEvent[], kind: ChannelKind) => void
+  onDone: (channelId: string, isDefault: boolean, events: WatchEvent[], kind: ChannelKind) => void
 }
 
 const TAKEN_HINT = 'Already on this artifact'
@@ -198,12 +191,12 @@ function WatchForm({
       )
   }, [takenError])
 
-  const createChannel = async (): Promise<string> => {
+  const createChannel = async (): Promise<{ id: string; isDefault: boolean }> => {
     const made = await draft.create()
     if (made.secret) onSecret(made.secret)
     setChannel(made.id)
     void refreshChannels()
-    return made.id
+    return { id: made.id, isDefault: made.is_default === true }
   }
 
   const submit = async () => {
@@ -212,13 +205,12 @@ function WatchForm({
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
-      const channelId = picked && !isNew ? picked : await createChannel()
-      const watch = await api.watch(artifactId, channelId, chosen)
-      const madeDefault = await api.makeDefault(channelId).then(
-        () => true,
-        () => false,
-      )
-      onDone(channelId, madeDefault, chosen, watch.target_kind === 'url' ? 'url' : 'agent')
+      const target =
+        picked && !isNew
+          ? { id: picked, isDefault: picked === channels?.default_channel_id }
+          : await createChannel()
+      const watch = await api.watch(artifactId, target.id, chosen)
+      onDone(target.id, target.isDefault, chosen, watch.target_kind === 'url' ? 'url' : 'agent')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {

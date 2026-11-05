@@ -2304,7 +2304,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
-            onWatched={(channelId, madeDefault, events) => {
+            onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
               setPendingWatches([])
@@ -2323,9 +2323,9 @@ export function ArtifactsFiltersPage({
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
-                    {madeDefault
+                    {isDefault
                       ? 'Later watches go to the same place.'
-                      : 'It could not be made your default, so the next watch asks again.'}{' '}
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
                     <a
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}

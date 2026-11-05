@@ -183,7 +183,6 @@ function isSlugTaken(error: unknown): boolean {
   return d?.error === 'slug_taken' || d?.code === 'slug_taken'
 }
 
-const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
 
 export function watchChannelApi(api: ApiClient) {
@@ -235,14 +234,6 @@ export function watchChannelApi(api: ApiClient) {
           cause: error,
         })
       }
-    },
-    makeDefault: async (channelId: string): Promise<void> => {
-      await unwrap(
-        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
-          ...channelPath(channelId),
-          body: { is_default: true },
-        }),
-      )
     },
   }
 }

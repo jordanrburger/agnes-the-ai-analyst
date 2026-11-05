@@ -1173,8 +1173,10 @@ The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
 you choose on your [watches page](/me/artifact-watches). The first time you
 watch something without a channel, a dialog asks where changes should go: one
-of your channels, or a new one (your agent, or a URL of yours). That choice
-becomes your default, so the next watch is one click. On everything you
+of your channels, or a new one (your agent, or a URL of yours). Your first
+channel becomes your default, so the next watch is one click; watching through
+another channel leaves the default as it is, and **Make default** on your
+watches page changes it. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
 A channel that posts to a URL of yours can send one extra request header with
@@ -1197,7 +1199,7 @@ header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
 
 To reuse a channel you already set up on your watches page, your agent or a URL,
-select **Use a saved channel** in the same section instead of pasting the URL
+select **Use a saved watch channel** in the same section instead of pasting the URL
 again. The dialog starts on a channel this artifact doesn't use yet; channels
 already on it are marked and can't be picked twice.
 

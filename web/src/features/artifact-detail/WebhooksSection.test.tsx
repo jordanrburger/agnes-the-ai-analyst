@@ -79,7 +79,7 @@ function mount(watches: unknown[] = [], channels: unknown[] = []) {
 describe('WebhooksSection', () => {
   it('offers a saved watch channel by name, not as "Send to my agent"', async () => {
     mount()
-    expect(await screen.findByRole('button', { name: 'Use a saved channel' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Use a saved watch channel' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Send to my agent' })).toBeNull()
   })
 
@@ -97,8 +97,7 @@ describe('WebhooksSection', () => {
     handlers.set('POST /api/artifacts/a1/watches', () =>
       json({ id: 'w-new', target_kind: 'url' }, 201),
     )
-    handlers.set('PATCH /api/me/artifact-watch-channels/ch-url', () => json({ id: 'ch-url' }))
-    await user.click(await screen.findByRole('button', { name: 'Use a saved channel' }))
+    await user.click(await screen.findByRole('button', { name: 'Use a saved watch channel' }))
     const submit = await screen.findByRole('button', { name: 'Watch this artifact' })
     await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled', 'true'))
     await user.click(submit)

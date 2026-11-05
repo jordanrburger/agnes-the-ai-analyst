@@ -61,7 +61,6 @@ function mount(overrides: Record<string, Handler> = {}) {
       201,
     ),
   )
-  handlers.set('PATCH /api/me/artifact-watch-channels/ch-new', () => json({ id: 'ch-new' }))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -85,6 +84,8 @@ function mount(overrides: Record<string, Handler> = {}) {
 const sent = (method: string, path: string) =>
   requests.filter((r) => r.method === method && r.path === path)
 
+const defaultChanges = () => requests.filter((r) => r.method === 'PATCH')
+
 const EXISTING = {
   id: 'ch-1',
   name: 'Ops hook',
@@ -103,11 +104,20 @@ const AGENT = {
 }
 
 describe('WatchChannelDialog', () => {
-  it('creates a URL channel, watches through it and makes it the default', async () => {
+  it('creates a first URL channel and watches through it, the server making it the default', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
       'POST /api/me/artifact-watch-channels': () =>
-        json({ id: 'ch-new', name: 'My URL', target_kind: 'url', secret: 'whsec_abc123' }, 201),
+        json(
+          {
+            id: 'ch-new',
+            name: 'My URL',
+            target_kind: 'url',
+            is_default: true,
+            secret: 'whsec_abc123',
+          },
+          201,
+        ),
     })
     await user.click(await screen.findByRole('radio', { name: /A URL/ }))
     await user.type(
@@ -126,20 +136,17 @@ describe('WatchChannelDialog', () => {
       channel: 'ch-new',
       events: ['version', 'comment'],
     })
-    expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-new')[0]?.body).toEqual({
-      is_default: true,
-    })
+    expect(defaultChanges()).toHaveLength(0)
   })
 
   it('reuses an existing channel without creating one', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
       'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
-      'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ id: 'ch-1' }),
     })
     await user.click(await screen.findByRole('checkbox', { name: /New comment/ }))
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version'], 'url'))
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version'], 'url'))
     expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
       channel: 'ch-1',
@@ -163,7 +170,7 @@ describe('WatchChannelDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() => expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(1))
     expect(onWatched).not.toHaveBeenCalled()
-    expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-1')).toHaveLength(0)
+    expect(defaultChanges()).toHaveLength(0)
   })
 
   it('starts on a channel this artifact does not use yet', async () => {
@@ -173,7 +180,6 @@ describe('WatchChannelDialog', () => {
       'GET /api/artifacts/a1/watches': () => json({ data: [{ id: 'w0', channel_id: 'ch-1' }] }),
       'POST /api/artifacts/a1/watches': () =>
         json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
-      'PATCH /api/me/artifact-watch-channels/ch-2': () => json({ id: 'ch-2' }),
     })
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
@@ -189,7 +195,7 @@ describe('WatchChannelDialog', () => {
     await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
-      expect(onWatched).toHaveBeenCalledWith('ch-2', true, ['version', 'comment'], 'agent'),
+      expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
     )
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
       channel: 'ch-2',
@@ -205,11 +211,12 @@ describe('WatchChannelDialog', () => {
     expect(await screen.findByRole('radio', { name: /A URL/ })).toBeVisible()
   })
 
-  it('says so when the channel could not be made the default', async () => {
+  it('leaves the default channel alone when watching through another one', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
-      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
-      'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ detail: 'boom' }, 500),
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING, AGENT], 'ch-1'),
+      'POST /api/artifacts/a1/watches': () =>
+        json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
     })
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
@@ -217,9 +224,16 @@ describe('WatchChannelDialog', () => {
         'true',
       ),
     )
+    await user.click(screen.getByRole('combobox', { name: 'Where changes go' }))
+    await user.click(await screen.findByRole('option', { name: /Artifact watcher/ }))
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
-      expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version', 'comment'], 'url'),
+      expect(onWatched).toHaveBeenCalledWith('ch-2', false, ['version', 'comment'], 'agent'),
     )
+    expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
+      channel: 'ch-2',
+      events: ['version', 'comment'],
+    })
+    expect(defaultChanges()).toHaveLength(0)
   })
 })

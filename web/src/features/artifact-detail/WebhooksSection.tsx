@@ -126,7 +126,7 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
         <>
           <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             <Button variant="secondary" size="small" onClick={() => setChannelOpen(true)}>
-              Use a saved channel
+              Use a saved watch channel
             </Button>
             <span className="tw:text-muted-foreground">
               Send changes to your agent or a URL you already saved, or set up a new one.
