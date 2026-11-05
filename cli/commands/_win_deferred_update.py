@@ -41,6 +41,7 @@ Invocation (all args positional; rollback_wheel optional / may be empty):
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -174,6 +175,7 @@ _TH32CS_SNAPPROCESS = 0x2
 _PROCESS_COMMAND_LINE_INFORMATION = 60
 
 
+@functools.cache
 def _win_api() -> tuple[Any, Any]:
     if sys.platform != "win32":
         raise OSError("not Windows")
@@ -265,13 +267,25 @@ def _snapshot(k32: Any) -> list[tuple[int, int]]:
     return pairs
 
 
-def _process_table() -> dict[int, _Proc]:
+def _ancestry(pairs: dict[int, int], pid: int) -> set[int]:
+    chain = {pid}
+    while (parent := pairs.get(pid)) is not None and parent not in chain:
+        chain.add(parent)
+        pid = parent
+    return chain
+
+
+def _process_table(ancestors_of: int | None = None) -> dict[int, _Proc]:
     if sys.platform != "win32":
         return {}
     try:
         k32, ntdll = _win_api()
+        pairs = dict(_snapshot(k32))
+        wanted = _ancestry(pairs, ancestors_of) if ancestors_of is not None else pairs.keys()
         table = {}
-        for pid, ppid in _snapshot(k32):
+        for pid, ppid in pairs.items():
+            if pid not in wanted:
+                continue
             created = exe = cmdline = None
             h = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else None
             if h:
@@ -281,7 +295,7 @@ def _process_table() -> dict[int, _Proc]:
                     k32.CloseHandle(h)
             table[pid] = _Proc(pid, ppid, created, exe, cmdline)
         return table
-    except (OSError, AttributeError, ValueError):
+    except Exception:  # noqa: BLE001
         return {}
 
 
@@ -310,7 +324,10 @@ def _terminate(proc: _Proc) -> bool:
     k32, _ = _win_api()
     h = _open_same(k32, proc, _PROCESS_TERMINATE | _SYNCHRONIZE)
     if h is None:
-        return True
+        still = _open_same(k32, proc, 0)
+        if still is not None:
+            k32.CloseHandle(still)
+        return proc.created is not None and still is None
     try:
         k32.TerminateProcess(h, 1)
         return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == 0
@@ -319,12 +336,18 @@ def _terminate(proc: _Proc) -> bool:
 
 
 def _server_launcher(proc: _Proc) -> str | None:
-    if not proc.cmdline:
-        return None
+    return _launcher_in(proc.cmdline) if proc.cmdline else None
+
+
+def _launcher_in(cmdline: str, depth: int = 0) -> str | None:
     try:
-        tokens = [t.strip('"') for t in shlex.split(proc.cmdline, posix=False)]
+        raw = shlex.split(cmdline, posix=False)
     except ValueError:
         return None
+    tokens = [t.strip('"') for t in raw]
+    if not any(ntpath.basename(t).lower() in ("agnes", "agnes.exe") for t in tokens):
+        quoted = [t for r, t in zip(raw, tokens) if r.startswith('"') and " " in t]
+        return next((x for t in quoted if depth < 2 and (x := _launcher_in(t, depth + 1))), None)
     for i, token in enumerate(tokens):
         if ntpath.basename(token).lower() not in ("agnes", "agnes.exe"):
             continue
@@ -382,25 +405,40 @@ def _plural(n: int, word: str) -> str:
 
 
 def _stop_orphaned_servers(venv: str, config_dir: str) -> int:
-    _, orphaned = _servers(_process_table(), venv, _launcher_path())
-    stopped = 0
-    for chain in orphaned:
-        results = [_terminate(p) for p in chain]
-        stopped += all(results)
-    if orphaned:
-        _log(config_dir, f"stopped {stopped} of {len(orphaned)} agnes mcp servers left running by closed sessions")
+    try:
+        table = _process_table()
+        _, orphaned = _servers(table, venv, _launcher_path()) if table else ([], [])
+        stopped = 0
+        for chain in orphaned:
+            results = [_terminate(p) for p in chain]
+            stopped += all(results)
+    except Exception as e:  # noqa: BLE001
+        _log(config_dir, f"could not stop left-over agnes mcp servers: {type(e).__name__}: {e}")
+        return 0
+    if stopped:
+        _log(config_dir, f"stopped {_plural(stopped, 'agnes mcp server')} left running by closed sessions")
     return stopped
 
 
 def _held_reason(venv: str, stopped: int) -> str:
-    live, _ = _servers(_process_table(), venv, _launcher_path())
-    held = f"held by {_plural(len(live), 'open session')}" if live else "held by another program"
+    try:
+        table = _process_table()
+        live, orphaned = _servers(table, venv, _launcher_path()) if table else ([], [])
+        sessions = {host.pid for chain in live if (host := _session_host(table, chain[-1])) is not None}
+    except Exception:  # noqa: BLE001
+        live, orphaned, sessions = [], [], set()
+    if live:
+        held = f"held by {_plural(len(sessions) or len(live), 'open session')}"
+    elif orphaned:
+        held = f"held by {_plural(len(orphaned), 'left-over agnes mcp server')} that could not be stopped"
+    else:
+        held = "held by another program"
     return held + (f"; stopped {stopped} left over" if stopped else "")
 
 
 def _move_aside(venv: str, aside: str, config_dir: str) -> tuple[bool, str]:
     deadline = time.monotonic() + max(0.0, _MOVE_BUDGET_S)
-    swept, stopped = False, 0
+    stopped = 0
     while True:
         if not _images_in_use(venv):
             try:
@@ -408,11 +446,10 @@ def _move_aside(venv: str, aside: str, config_dir: str) -> tuple[bool, str]:
                 return True, ""
             except OSError:
                 pass
-        if not swept:
-            swept = True
-            stopped = _stop_orphaned_servers(venv, config_dir)
-            if stopped:
-                continue
+        swept = _stop_orphaned_servers(venv, config_dir)
+        stopped += swept
+        if swept:
+            continue
         if time.monotonic() >= deadline:
             return False, _held_reason(venv, stopped)
         time.sleep(_INSTALL_BACKOFF_S + (time.monotonic() % 0.7))

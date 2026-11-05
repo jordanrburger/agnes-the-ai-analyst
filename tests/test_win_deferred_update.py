@@ -493,6 +493,8 @@ def _table():
         *_launch(400, 500, 40),
         *_launch(600, 100, 60, args="--profile work mcp serve"),
         h._Proc(700, 100, 70, "C:\\Windows\\System32\\cmd.exe", "cmd.exe /c agnes mcp"),
+        h._Proc(720, 100, 72, "C:\\Windows\\System32\\cmd.exe", 'cmd.exe /d /s /c "agnes --profile=work mcp"'),
+        *_launch(730, 720, 73),
         *_launch(710, 700, 71),
         *_launch(800, 999, 80, args="statusline"),
         *_launch(900, 999, 90, agnes="D:\\other\\Scripts\\agnes.exe", venv="D:\\other"),
@@ -504,7 +506,12 @@ def _table():
 def test_servers_split_by_whether_their_session_is_open():
     live, orphaned = h._servers(_table(), _VENV, _BIN)
 
-    assert sorted([p.pid for p in chain] for chain in live) == [[202, 201, 200], [602, 601, 600], [712, 711, 710, 700]]
+    assert sorted([p.pid for p in chain] for chain in live) == [
+        [202, 201, 200],
+        [602, 601, 600],
+        [712, 711, 710, 700],
+        [732, 731, 730, 720],
+    ]
     assert sorted([p.pid for p in chain] for chain in orphaned) == [[302, 301, 300], [402, 401, 400]]
 
 
@@ -519,7 +526,7 @@ def test_session_host_looks_past_the_launch_chain():
 
 @pytest.mark.parametrize(
     ("held_by_live", "expected_rc", "reason"),
-    [(True, h._DEFERRED_RC, "held by 3 open sessions; stopped 2 left over"), (False, 0, None)],
+    [(True, h._DEFERRED_RC, "held by 1 open session; stopped 2 left over"), (False, 0, None)],
 )
 def test_swap_stops_left_over_servers_and_names_what_holds_the_venv(
     monkeypatch, tmp_path, held_by_live, expected_rc, reason
@@ -553,4 +560,4 @@ def test_swap_stops_left_over_servers_and_names_what_holds_the_venv(
     assert stopped.index(302) < stopped.index(300)
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status.get("deferred_reason") == reason
-    assert "stopped 2 of 2 agnes mcp servers" in (cfg / "deferred-update.log").read_text()
+    assert "stopped 2 agnes mcp servers" in (cfg / "deferred-update.log").read_text()

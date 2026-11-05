@@ -31,7 +31,7 @@ def _posix_check(parent: int) -> Callable[[], bool] | None:
 def _windows_check() -> Callable[[], bool] | None:
     from cli.commands import _win_deferred_update as procs
 
-    table = procs._process_table()
+    table = procs._process_table(ancestors_of=os.getpid())
     me = table.get(os.getpid())
     host = procs._session_host(table, me) if me is not None else None
     return procs._exit_watch(host) if host is not None else None

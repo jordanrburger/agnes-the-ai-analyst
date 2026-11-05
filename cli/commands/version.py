@@ -77,6 +77,8 @@ def _update_line(last: dict | None) -> str:
     line = f"Last update: {last['attempted_at']}, {last['outcome']}"
     if last["outcome"] == "failure" and last["failure_reason"]:
         line += f" ({last['failure_reason']})"
+    if last["outcome"] == "deferred" and last["deferred_reason"]:
+        line += f" ({last['deferred_reason']})"
     if last["upgraded_from"] and last["upgraded_to"]:
         line += f"; last upgrade {last['upgraded_from']} -> {last['upgraded_to']}"
     return line
