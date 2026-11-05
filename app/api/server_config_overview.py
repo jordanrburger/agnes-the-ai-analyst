@@ -484,8 +484,8 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                 AttentionItem(
                     id=f"ai_provider_host_not_allowed:{name}",
                     severity="bad",
-                    text=f"Named provider {name} points at {host}, which the server does not allow, so calls routed to "
-                    "it fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
+                    "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
                     action="See named providers",
                     area="ai",
                     target="ai.providers",

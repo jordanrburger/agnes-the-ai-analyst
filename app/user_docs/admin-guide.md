@@ -754,7 +754,8 @@ ignored:
   the command line, `agnes admin ai-key set --provider NAME` and
   `agnes admin ai-key clear --provider NAME` do the same. The key is never
   shown again. A provider on Google Cloud (Vertex) needs no key and gets no
-  card. A named provider your instance does not use yet receives customer
+  card, unless a key is still saved for it; that card stays until the key is
+  removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
   until it is, the save is refused.

@@ -15,7 +15,9 @@ const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 
 const POSTGRES_ONLY =
   'The address check and where customer data goes are available on servers that use the Postgres database.'
-const UNCHECKED = "Couldn't check this provider's address."
+const UNCHECKED = "Couldn't check where customer data goes. Reload the page to try again."
+const UNCHECKED_ADDRESS =
+  "Couldn't check where customer data goes or whether the server allows its address. Reload the page to try again."
 
 const needsPostgres = (err: unknown) => err instanceof ApiError && err.status === 501
 
@@ -83,13 +85,14 @@ function NamedProviderConnection({
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const notes = [
     keyless &&
-      'Agnes signs in to Google Cloud for this provider, so a key saved here is never used.',
+      stored &&
+      'Agnes signs in to Google Cloud for this provider, so this saved key is never used.',
     !keyless && !stored && 'Calls routed to this provider fail until a key is saved.',
     refused &&
       `The server refuses ${status?.subprocessor || 'its address'}, so calls routed to this provider fail. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
   ].filter(Boolean) as string[]
   const lines: ReactNode[] = notes.map((n) => <p key={n}>{n}</p>)
-  if (!keyless && unchecked)
+  if (unchecked)
     lines.push(
       <p key="unchecked" className="settings__hint">
         {unchecked}
@@ -123,7 +126,7 @@ function NamedProviderConnection({
               label: `${name} key`,
               stored,
               hint: keyless
-                ? 'Agnes never uses it for this provider.'
+                ? undefined
                 : 'A new key applies from the next call routed to this provider.',
               onSave: async (value) => {
                 await client.setProviderKey(name, value)
@@ -158,12 +161,14 @@ function NamedProviderCards({
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
-  const unchecked = (name: string) =>
-    statuses.isPending || statuses.data?.[name]
+  const unchecked = (p: NamedProvider) =>
+    statuses.isPending || statuses.data?.[p.name]
       ? undefined
       : statuses.isError && needsPostgres(statuses.error)
         ? POSTGRES_ONLY
-        : UNCHECKED
+        : p.kind === 'openai_compat'
+          ? UNCHECKED_ADDRESS
+          : UNCHECKED
   return (
     <>
       {providers.map((p) => (
@@ -171,7 +176,7 @@ function NamedProviderCards({
           key={p.name}
           provider={p}
           status={statuses.data?.[p.name]}
-          unchecked={unchecked(p.name)}
+          unchecked={unchecked(p)}
           client={client}
         />
       ))}
