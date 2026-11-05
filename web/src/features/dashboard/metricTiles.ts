@@ -2,6 +2,8 @@ import type { MetricCandidate } from './api'
 
 export const METRICS_GROUP = 'Metrics'
 
+export const METRIC_SOURCE = 'Metric'
+
 export const metricSearchText = (m: MetricCandidate) => [
   METRICS_GROUP,
   m.label,

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { MetricTile, type MetricTileState } from '../../patterns/MetricTile'
 import type { MetricCandidate, TileData, homeDashboardApi } from './api'
 import { metricTileKey } from './livePins'
-import { METRICS_GROUP } from './metricTiles'
+import { METRIC_SOURCE } from './metricTiles'
 import { tileView } from './tileView'
 import { useSeen } from './useSeen'
 
@@ -52,7 +52,7 @@ export function MetricCard({
       <MetricTile
         label={candidate.label}
         state={state}
-        source={candidate.category ?? METRICS_GROUP}
+        source={candidate.category ?? METRIC_SOURCE}
         updated={data.data?.refreshed_at}
         select={{ pressed, onToggle, busy, disabled: (disabled || broken) && !pressed }}
       />

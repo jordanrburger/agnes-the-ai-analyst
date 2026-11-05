@@ -14,10 +14,8 @@ CACHE_TTL_SECONDS = 300
 MAX_ROWS = 1000
 SERIES_POINTS = 12
 QUERY_TIMEOUT_SECONDS = 60
-NOT_ONE_NUMBER = (
-    "This metric does not give one number or one number per period, so it can’t be shown as a number on Home."
-)
-TOO_MANY_ROWS = f"This metric returns more than {MAX_ROWS} rows, so it can’t be shown as a number on Home."
+NOT_ONE_NUMBER = "It gives several numbers at once, so it can’t be one number on Home."
+TOO_MANY_ROWS = f"It returns more than {MAX_ROWS} rows, so it can’t be one number on Home."
 
 _values = TTLCache(maxsize=4096, ttl_seconds=CACHE_TTL_SECONDS)
 
@@ -116,7 +114,7 @@ def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str
 
 def _result(metric: dict, columns: list[str], rows: list[list[Any]], error: str | None = None) -> dict[str, Any]:
     return {
-        "title": SOURCE,
+        "title": metric.get("category") or SOURCE,
         "name": metric["id"],
         "mode": "metric",
         "description": label(metric),
