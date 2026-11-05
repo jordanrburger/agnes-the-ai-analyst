@@ -326,3 +326,16 @@ def test_graph_aggregate_number_survives_the_limit(repo, mcp_call, monkeypatch):
     assert grouped["groups_truncated"] is True and grouped["next_groups_after"]
     assert grouped["groups"][0]["group"].startswith("<<<") or "UNTRUSTED" in grouped["groups"][0]["group"]
 
+
+def test_graph_aggregate_says_up_front_when_a_list_is_too_long_to_read_here():
+    from src.mcp_tooling import compact_aggregate_result
+
+    rows = [{"id": f"f_{index}", "group": "g"} for index in range(50)]
+    base = {"value": 11982, "counted": 11982, "rows_truncated": True, "next_rows_after": "x"}
+
+    long_list = compact_aggregate_result({**base, "rows": rows}, next_step="next")
+    assert "240 calls" in long_list["rows_note"]
+
+    short_list = compact_aggregate_result({**base, "counted": 120, "rows": rows}, next_step="next")
+    assert "rows_note" not in short_list
+

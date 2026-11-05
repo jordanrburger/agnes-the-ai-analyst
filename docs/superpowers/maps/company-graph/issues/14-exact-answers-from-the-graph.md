@@ -105,7 +105,10 @@ outside anything the limit can cut, and rows come in pages with a stable order.
 
 At 13 to 47 rows per MCP call, 11,982 rows is 255 calls or more. So a complete list of thousands of rows isn't a job for MCP:
 the tool gives the number and the first page, and points to REST or CLI for the rest. Whether a chat agent has a route to those
-is for slice 1 to check.
+was for slice 1 to check. The `docker` provider's sandbox has the `agnes` CLI. The docs describe `kai-agent`, the default engine,
+as reaching Agnes through MCP only, which wasn't tested, so an agent there is probably left with paging. Slice 1 measured that:
+11,982 rows took 120 pages, 140 s and about 334,000 tokens, more than a model's context. So past three pages the answer says so
+on its first page and tells the agent to report the number. A complete long list in default chat stays an open gap.
 
 ## What this should deliver
 
@@ -161,9 +164,12 @@ hidden data in principle. When one fires, the caller gets a refusal with the sam
   can pass 5 s.
 - **The longer budget makes the pool the main risk.** Scans over all claims once starved the shared Postgres pool. The default
   pool is 5 connections plus 10 overflow per process (`src/db_pg.py`), so the 16 concurrent aggregates ticket 16 ran would take
-  all of it. They ran on a private pool of 20, so ticket 16 doesn't show this is safe. The proposal is a small limit on how many
-  run at once, set in `instance.yaml` (rule 5), and a clear "busy" answer past it instead of a queue. Slice 1 sets the number
-  by timing against the shared pool.
+  all of it. They ran on a private pool of 20, so ticket 16 doesn't show this is safe. So `graph.aggregate_max_concurrent`
+  (rule 5) limits how many run at once per process, with a clear "busy" answer past it instead of a queue.
+- **Slice 1 set that limit to 4, on a 5 + 10 pool with wide readers on the slowest shapes.** At load 5 to 10, 8 at once had a p95 of
+  7.3 s, with no timeouts and no wait for a connection. With 16 CPU burners added, at load 60 to 76, 4 at once peaked at 16.8 s and
+  name lookups stayed near 1 s. 8 at once wasn't run at that load. 4 is the most measured under 20 s there, and it leaves 11 of the
+  15 connections for everything else.
 - **Document mode is unmeasured.** Ticket 12 shows it's where reads break: `edges` on an anchor-only type took about 100 s.
   Ticket 16 ran collection mode only, so it can't say whether this needs ticket 13's fix first. Until slice 3 times it, the
   rollout switch stays off on document-mode instances, as ticket 10 already has them waiting.

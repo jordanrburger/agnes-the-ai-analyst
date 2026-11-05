@@ -26,7 +26,7 @@ EDGE_SIDES = ("src", "dst", "edge")
 MAX_FILTERS = 5
 MAX_PAGE = 1000
 DEFAULT_PAGE = 50
-MAX_CONCURRENT_DEFAULT = 2
+MAX_CONCURRENT_DEFAULT = 4
 MAX_CONCURRENT_CEILING = 15
 SCOPE_NOTE = (
     "Exact over what this caller can read, not the company's true number: evidence this caller can't read isn't in "

@@ -1560,7 +1560,7 @@ graph:
   exact_answers: false
   # How many of those reads one server process runs at once; past this a caller
   # gets a busy answer at once, with no queue. Read on every call.
-  aggregate_max_concurrent: 2
+  aggregate_max_concurrent: 4
 
 
 # --- Knowledge search over Collections (src/ingest/retrieval.py) ---

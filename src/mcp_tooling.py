@@ -567,6 +567,24 @@ def protect_graph_content(payload: dict) -> dict:
     return protected
 
 
+_LONG_LIST_PAGES = 3
+
+
+def _with_long_list_note(result: dict) -> dict:
+    kept = len(result.get("rows") or [])
+    counted = result.get("counted") or 0
+    pages = -(-counted // kept) if kept else 0
+    if not result.get("rows_truncated") or pages <= _LONG_LIST_PAGES:
+        return result
+    return {
+        **result,
+        "rows_note": (
+            f"{counted} rows in all. Reading them here would take about {pages} calls and more context than you "
+            "have. Report the number and this page, and say the full list comes from `agnes graph aggregate`."
+        ),
+    }
+
+
 def compact_aggregate_result(
     payload: dict,
     *,
@@ -581,7 +599,11 @@ def compact_aggregate_result(
     from src.sharepoint_access.graph_aggregate import group_cursor, row_cursor
 
     effective = search_max_chars() if budget is None else budget
-    finish = finalize or (lambda result: result)
+    protect = finalize or (lambda result: result)
+
+    def finish(result: dict) -> dict:
+        return protect(_with_long_list_note(result))
+
     candidate = {key: value for key, value in payload.items() if key not in ("rows_after", "groups_after")}
     if effective <= 0 or wire_size(finish(candidate)) <= effective:
         return finish(candidate)
