@@ -24,7 +24,8 @@
  * embedding cannot receive selections meant for the review page. When the
  * attribute is absent the script stays silent rather than broadcasting.
  *
- * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
+ * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix, text}; `text` is the
+ * whole selection, up to MAX_COPY, for the parent's copy shortcut),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
  * actually matched this rendering), `pub-scroll` (offset, so the parent can
  * tell whether swapping in a new version would yank the reader).
@@ -38,6 +39,7 @@
   if (!ORIGIN) { return; }
 
   var MAX_EXACT = 2000;
+  var MAX_COPY = 100000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
   var RUN_TAG = "pub-run";
@@ -386,7 +388,10 @@
       prefix = flat.text.slice(Math.max(0, start - CTX), start);
       suffix = flat.text.slice(end, end + CTX);
     }
-    return { type: "pub-select", exact: exact, prefix: prefix, suffix: suffix };
+    return {
+      type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
+      text: String(selection.toString()).slice(0, MAX_COPY)
+    };
   }
 
   var reported = false;

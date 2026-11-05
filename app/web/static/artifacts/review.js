@@ -35,7 +35,9 @@
   if (!SHARE) { return; }
   var PATH = "/p/" + encodeURIComponent(SHARE);
 
+  var FLOW = script ? script.getAttribute("data-comment-flow") === "1" : false;
   var MAX_QUOTE = 2000;
+  var MAX_COPY = 100000;
   var MAX_BODY = 20000;
   var MAX_DOCUMENT_BODY = 200 * 1024;
   var LIVE_INTERVAL_MS = 10000;
@@ -84,6 +86,8 @@
   };
   var mview = "reading";
   var pendingSelection = null;
+  var copyable = "";
+  var retarget = null;
   var backThreadId = null;
   var openerNode = null;
   var viewportFrame = null;
@@ -261,6 +265,26 @@
     });
   }
 
+  function copyKeyWanted(event) {
+    if (!copyable || String(event.key).toLowerCase() !== "c") { return false; }
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) { return false; }
+    var field = document.activeElement;
+    if (field && field.selectionStart !== undefined && field.selectionStart !== field.selectionEnd) { return false; }
+    var page = window.getSelection ? window.getSelection() : null;
+    return !(page && !page.isCollapsed);
+  }
+
+  function copyPassage() {
+    var node = $("rv-copy-quote");
+    copyText(copyable).then(function () {
+      if (!node) { return; }
+      node.classList.add("is-copied");
+      window.setTimeout(function () { node.classList.remove("is-copied"); }, 1500);
+    }, function () {
+      setError($("rv-composer-error"), "Could not copy. Select the text and copy it again.");
+    });
+  }
+
   function copyButton(getLink) {
     var node = el("button", "btn btn-sm", "Copy link");
     node.type = "button";
@@ -388,6 +412,7 @@
     if (!exact.replace(/\s+/g, "")) { return null; }
     return {
       exact: exact,
+      text: typeof data.text === "string" && data.text ? data.text.slice(0, MAX_COPY) : exact,
       prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
       suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
       pending: data.pending === true
@@ -997,8 +1022,14 @@
     $("rv-post").disabled = false;
   }
 
+  function hideRetarget() {
+    retarget = null;
+    show($("rv-retarget"), false);
+  }
+
   function fillComposer(data) {
     releaseComposer();
+    hideRetarget();
     selection = data;
     $("rv-quote").textContent = data.exact;
     setError($("rv-composer-error"), "");
@@ -1028,6 +1059,7 @@
 
   function closeComposer() {
     releaseComposer();
+    hideRetarget();
     selection = null;
     passageMentions.reset();
     $("rv-comment").value = "";
@@ -1190,6 +1222,8 @@
       docLoadedAt = Date.now();
     }
     pendingSelection = null;
+    copyable = "";
+    hideRetarget();
     updateBar();
     show($("rv-live"), false);
   }
@@ -1234,11 +1268,14 @@
     if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
+      copyable = "";
+      hideRetarget();
       if (isMobile() && mview !== "composing-passage") { pendingSelection = null; updateBar(); }
       return;
     }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
+      if (picked) { copyable = picked.text; }
       if (isMobile()) {
         if (picked && canComment && mview !== "composing-passage") { pendingSelection = picked; updateBar(); }
         return;
@@ -1247,7 +1284,14 @@
       /* A reader who may not comment gets no composer at all: opening one
          and refusing only on "Comment" asked for text that could never be
          sent. The "closed" note in its place says why. */
-      if (picked && canComment) { openComposer(picked); }
+      if (picked && canComment) {
+        if (FLOW && selection && $("rv-comment").value.trim()) {
+          retarget = picked;
+          show($("rv-retarget"), true);
+          return;
+        }
+        openComposer(picked);
+      }
       return;
     }
     if (data.type === "pub-open" && typeof data.tid === "string") { focusThread(data.tid); }
@@ -1282,6 +1326,16 @@
   $("rv-backdrop").addEventListener("click", dismissView);
   window.addEventListener("keydown", function (event) {
     if (event && event.key === "Escape") { dismissView(); }
+    if (FLOW && event && copyKeyWanted(event)) {
+      event.preventDefault();
+      copyPassage();
+    }
+  });
+  if ($("rv-copy-quote")) { $("rv-copy-quote").addEventListener("click", copyPassage); }
+  $("rv-retarget-go").addEventListener("click", function () {
+    if (!retarget) { return; }
+    fillComposer(retarget);
+    $("rv-comment").focus();
   });
   if (window.visualViewport && window.visualViewport.addEventListener) {
     window.visualViewport.addEventListener("resize", scheduleViewport);

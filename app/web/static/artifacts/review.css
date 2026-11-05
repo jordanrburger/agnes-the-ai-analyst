@@ -85,6 +85,11 @@ html { background-image: none; }
   border-radius: 8px;
 }
 textarea.rv-field { min-height: 5rem; resize: vertical; }
+.rv-quoterow { display: flex; align-items: flex-start; gap: .35rem; }
+.rv-quoterow .rv-quote { flex: 1; min-width: 0; }
+.rv-iconbtn.is-copied::after { content: "Copied"; margin-left: .3rem; font-size: .72rem; }
+.rv-retarget { margin: 0 0 .5rem; }
+
 .rv-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
 
 .rv-threads { list-style: none; margin: .3rem 0 0; padding: 0; }
