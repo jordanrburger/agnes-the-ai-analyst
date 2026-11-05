@@ -1770,6 +1770,7 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_template_edit",
         "agent_template_update_from_agent",
         "agent_template_delete",
+        "agent_duplicate",
     }
 )
 
