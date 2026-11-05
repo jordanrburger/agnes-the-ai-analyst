@@ -142,6 +142,18 @@ tool obeys it, so the tool still has to pass all three. Part 3 and small groups 
 The leak matrix has no `edges` probe, so the read needs its own. #6568's check is the model: 1,728 pinned reads through the real
 `edges()`, comparing main's code with the branch field by field.
 
+### Part 3's ruling (5 Nov)
+
+Asked "Accept the hidden-row timing as a known limit and continue?", Jordan answered: "Accept, keep going". He ruled knowing the
+aggregate costs more than `edges()` on the same hidden rows. Whole-type edge reads did 7 to 9% more buffer work with 1M more hidden
+edges, where `edges()` stayed flat. The aggregate reads the whole set and `edges()` stops at 101 rows, and nothing has split out
+how much of the difference that explains.
+
+**So part 3 isn't passed outright.** What held: no answer, flag or cursor depended on hidden rows in 18 comparisons, and a type
+that doesn't exist, one with only hidden edges and an empty visible set gave identical answers. What didn't: a reader who can
+read part of a type can estimate hidden volume from timing, through the aggregate and through `edges()`. A timeout can depend on
+hidden data in principle. When one fires, the caller gets a refusal with the same wording whatever caused it, never a partial total.
+
 ## Budget
 
 - It has to fit the 20 s statement budget (`_STATEMENT_TIMEOUT_MS`) at millions of claims. The tool gets that budget, not the
