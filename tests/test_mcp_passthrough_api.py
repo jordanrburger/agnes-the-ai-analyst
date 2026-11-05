@@ -1378,9 +1378,13 @@ def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_
 def test_the_exact_answer_tool_follows_its_own_switch(monkeypatch, switched_on):
     from app import instance_config
     from app.api.mcp.foundation_tools import feature_hidden_tool_names
-    from src.sharepoint_access import graph_aggregate
+
+    real_get_value = instance_config.get_value
+
+    def configured(*keys, default=None):
+        return switched_on if keys == ("graph", "exact_answers") else real_get_value(*keys, default=default)
 
     monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(graph_aggregate, "enabled", lambda: switched_on)
+    monkeypatch.setattr(instance_config, "get_value", configured)
     assert ("graph_aggregate" in feature_hidden_tool_names()) is not switched_on
 
