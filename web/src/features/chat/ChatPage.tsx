@@ -1063,6 +1063,21 @@ export const ChatPage = ({
     (card) => card.decision === null,
   )
 
+  const subjectStarters =
+    discuss.subject && starterQuestions.length > 0 && !hasTurns ? (
+      <div className="tw:w-full tw:text-left">
+        <StarterQuestions
+          questions={starterQuestions}
+          onPick={(text) => {
+            touched.current += 1
+            seedRef.current = null
+            draft.setValue(text)
+            textareaRef.current?.focus()
+          }}
+        />
+      </div>
+    ) : null
+
   const composer = (
     <Composer
       value={draft.value}
@@ -1330,17 +1345,7 @@ export const ChatPage = ({
                   onContinue={() => start.continueLegacy(chatId)}
                 />
               )}
-              {discuss.subject && starterQuestions.length > 0 && !hasTurns && (
-                <StarterQuestions
-                  questions={starterQuestions}
-                  onPick={(text) => {
-                    touched.current += 1
-                    seedRef.current = null
-                    draft.setValue(text)
-                    textareaRef.current?.focus()
-                  }}
-                />
-              )}
+              {!showLanding && subjectStarters}
               {!lookNext && session.state.artifacts.length > 0 && (
                 <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
               )}
@@ -1447,14 +1452,18 @@ export const ChatPage = ({
                   </>
                 }
                 starters={
-                  <StarterList
-                    row={landing.view.starters}
-                    loading={landing.view.loading}
-                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
-                    disabled={readOnly || paused}
-                    onPick={pickStarter}
-                    onRetry={landing.retry}
-                  />
+                  subjectStarters ?? (
+                    <StarterList
+                      row={landing.view.starters}
+                      loading={landing.view.loading}
+                      failure={
+                        landing.view.failed ? "Couldn't load the suggested questions." : null
+                      }
+                      disabled={readOnly || paused}
+                      onPick={pickStarter}
+                      onRetry={landing.retry}
+                    />
+                  )
                 }
               />
             </div>
