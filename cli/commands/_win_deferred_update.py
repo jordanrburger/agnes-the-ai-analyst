@@ -175,6 +175,8 @@ _PROCESS_COMMAND_LINE_INFORMATION = 60
 
 
 def _win_api() -> tuple[Any, Any]:
+    if sys.platform != "win32":
+        raise OSError("not Windows")
     import ctypes
     from ctypes import wintypes
 
@@ -364,7 +366,8 @@ def _servers(table: dict[int, _Proc], venv: str, launcher: str | None) -> tuple[
             seen.add(up.pid)
             top = up
         chains.setdefault(top.pid, []).append(proc)
-    live, orphaned = [], []
+    live: list[list[_Proc]] = []
+    orphaned: list[list[_Proc]] = []
     for top_pid, chain in chains.items():
         paths = [ntpath.normcase(x) for p in chain for x in (p.exe, _server_launcher(p)) if x]
         if not any(x.startswith(root) or x in own for x in paths):
