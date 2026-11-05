@@ -34,8 +34,10 @@ filter, the sort or the search term answers `invalid_cursor` rather than
 paging a different list — as does a token that has been truncated or
 edited, which is never silently treated as "start again".
 
-- `TERM` / `--query` searches server-side over names/descriptions of the
-  caller's own rows.
+- `TERM` / `--query` searches server-side over the caller's own rows the way
+  the Library page's search box does: every word must appear, in any order, in
+  a row's name, description, type, owner, tags or match terms (a data
+  package's table names and ids), ignoring case and accents.
 - `--tab` narrows to `knowledge` or `capabilities`; omit for both.
 - `--section` narrows to one section key (e.g. `data_package`, `plugin`,
   `recipe`).
