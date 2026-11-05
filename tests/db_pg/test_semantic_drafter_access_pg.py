@@ -103,3 +103,41 @@ def test_grant_route_is_admin_only(state_backend, seeded_app_both, drafter_acces
         headers=_auth(seeded_app_both["analyst_token"]),
     )
     assert response.status_code == 403
+
+
+def test_grant_upgrades_an_available_grant_to_required(state_backend, seeded_app_both, drafter_access_on):
+    from src.repositories import resource_grants_repo, user_groups_repo
+    from src.semantic_drafter_access import DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION
+
+    _register_uncovered("orders")
+    package_id = _package_holding("orders", slug="orders-only")
+    group = user_groups_repo().ensure_system(DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION)
+    resource_grants_repo().create(group["id"], "data_package", package_id, requirement="available")
+    client, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+
+    client.post("/api/admin/semantic-coverage/drafter-access", json={"table_ids": ["orders"]}, headers=_auth(token))
+
+    grants = [
+        grant
+        for grant in resource_grants_repo().list_all(resource_type="data_package")
+        if grant["group_id"] == group["id"] and grant["resource_id"] == package_id
+    ]
+    assert [grant["requirement"] for grant in grants] == ["required"]
+
+
+def test_grant_refuses_a_drafter_group_with_other_members(state_backend, seeded_app_both, drafter_access_on):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.semantic_drafter_access import DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION
+
+    _register_uncovered("orders")
+    _package_holding("orders", slug="orders-only")
+    group = user_groups_repo().ensure_system(DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION)
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin")
+    client, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+
+    response = client.post(
+        "/api/admin/semantic-coverage/drafter-access", json={"table_ids": ["orders"]}, headers=_auth(token)
+    )
+
+    assert response.status_code == 409
+    assert resource_grants_repo().list_all(resource_type="data_package") == []

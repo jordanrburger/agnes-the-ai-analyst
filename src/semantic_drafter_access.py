@@ -64,20 +64,53 @@ def unreadable_uncovered_tables() -> list[dict[str, Any]]:
     ]
 
 
+class DrafterGroupNotExclusive(Exception):
+    pass
+
+
 def _drafter_group_id(drafter_id: str) -> str:
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    group = user_groups_repo().ensure_system(DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION)
-    user_group_members_repo().add_member(
-        drafter_id, group["id"], source="system_seed", added_by="src.semantic_drafter_access"
-    )
+    group = user_groups_repo().ensure_system_strict(DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION)
+    if group is None:
+        raise DrafterGroupNotExclusive(f"A group named {DRAFTER_GROUP!r} already exists and is not a system group.")
+    members = user_group_members_repo()
+    others = [row for row in members.list_members_for_group(group["id"]) if row.get("id") != drafter_id]
+    if others:
+        raise DrafterGroupNotExclusive(
+            f"The {DRAFTER_GROUP!r} group has members besides the semantic drafter; remove them first."
+        )
+    members.add_member(drafter_id, group["id"], source="system_seed", added_by="src.semantic_drafter_access")
     return str(group["id"])
+
+
+def _ensure_required_grant(group_id: str, package_id: str, assigned_by: str | None) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
+    grants = resource_grants_repo()
+    existing = [
+        grant
+        for grant in grants.list_all(resource_type=ResourceType.DATA_PACKAGE.value)
+        if grant["group_id"] == group_id and grant["resource_id"] == package_id
+    ]
+    if not existing:
+        grants.create(
+            group_id,
+            ResourceType.DATA_PACKAGE.value,
+            package_id,
+            assigned_by=assigned_by,
+            requirement="required",
+            source=GRANT_SOURCE,
+        )
+        return
+    for grant in existing:
+        if grant.get("requirement") != "required":
+            grants.update_requirement(grant["id"], "required")
 
 
 def grant_drafter_access(table_ids: Iterable[str], assigned_by: str | None) -> dict[str, Any]:
     from app.auth.system_users import ensure_semantic_drafter_user
-    from app.resource_types import ResourceType
-    from src.repositories import resource_grants_repo
 
     access = drafter_access(table_ids)
     grantable = {table_id: entry["package"] for table_id, entry in access.items() if entry["package"]}
@@ -85,20 +118,11 @@ def grant_drafter_access(table_ids: Iterable[str], assigned_by: str | None) -> d
     granted: dict[str, dict[str, Any]] = {}
     if grantable:
         group_id = _drafter_group_id(ensure_semantic_drafter_user()["id"])
-        grants = resource_grants_repo()
         for table_id, package in sorted(grantable.items()):
             entry = granted.setdefault(
                 package["id"], {"package_id": package["id"], "package_name": package["name"], "table_ids": []}
             )
             entry["table_ids"].append(table_id)
         for package_id in granted:
-            if not grants.has_grant([group_id], ResourceType.DATA_PACKAGE.value, package_id, include_everyone=False):
-                grants.create(
-                    group_id,
-                    ResourceType.DATA_PACKAGE.value,
-                    package_id,
-                    assigned_by=assigned_by,
-                    requirement="required",
-                    source=GRANT_SOURCE,
-                )
+            _ensure_required_grant(group_id, package_id, assigned_by)
     return {"granted": list(granted.values()), "not_in_a_data_package": unfixable}

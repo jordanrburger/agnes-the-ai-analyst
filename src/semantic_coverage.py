@@ -35,8 +35,7 @@ def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
     ``document_json`` to Python dicts — no SQL JSON querying, so no
     DuckDB/PG syntax divergence), resolving each dataset via
     :func:`resolve_dataset_table` to build the set of covered table ids.
-    Every registered table whose id is not in that set is returned, except
-    internal usage tables (``connectors.internal.access.is_internal_table``).
+    Every registered table whose id is not in that set is returned.
 
     ``conn`` is accepted for signature stability (mirrors
     ``app.auth.scheduler_token.ensure_scheduler_user`` /

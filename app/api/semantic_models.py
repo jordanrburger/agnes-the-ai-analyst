@@ -745,14 +745,17 @@ def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depen
     """
     from app.switches import switch_value
     from src.audit_helpers import log_safe
-    from src.semantic_drafter_access import grant_drafter_access
+    from src.semantic_drafter_access import DrafterGroupNotExclusive, grant_drafter_access
 
     if not switch_value("semantic_drafter_access"):
         raise HTTPException(status_code=404, detail="Not Found")
     table_ids = sorted({table_id for table_id in body.table_ids if table_id})
     if not table_ids:
         raise HTTPException(status_code=422, detail="table_ids is empty")
-    result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
+    try:
+        result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
+    except DrafterGroupNotExclusive as exc:
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
     log_safe(
         user_id=user.get("id"),
         action="semantic_drafter.access_grant",

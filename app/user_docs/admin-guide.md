@@ -228,7 +228,9 @@ compute anything, so this step pays off quickly.
   source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
-  are still missing metrics or a glossary, and whether any sync failed.
+  are still missing metrics or a glossary, and whether any sync failed. Tables
+  the auto-draft sweep cannot read are covered in [Admin guide: tables the
+  auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
 - **What analysts see.** [Definitions](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
