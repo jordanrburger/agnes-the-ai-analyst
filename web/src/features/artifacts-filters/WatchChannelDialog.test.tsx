@@ -41,11 +41,15 @@ const SURFACES = {
   max_channels: 20,
 }
 
-function channelsResponse(data: unknown[] = [], defaultId: string | null = null) {
-  return json({ data, default_channel_id: defaultId, ...SURFACES })
+function channelsResponse(
+  data: unknown[] = [],
+  defaultId: string | null = null,
+  managerEvents = false,
+) {
+  return json({ data, default_channel_id: defaultId, manager_events: managerEvents, ...SURFACES })
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, canManage = false) {
   handlers.set('GET /api/me/artifact-watch-channels', () => channelsResponse())
   handlers.set('GET /api/v1/agents', () => json({ data: [], has_more: false }))
   handlers.set('GET /api/artifacts/a1/watches', () => json({ data: [] }))
@@ -74,6 +78,7 @@ function mount(overrides: Record<string, Handler> = {}) {
         onOpenChange={onOpenChange}
         client={createApiClient('csrf-test', 'http://localhost')}
         artifact={{ id: 'a1', title: 'Quarterly review' }}
+        canManage={canManage}
         onWatched={onWatched}
       />
     </QueryClientProvider>,
@@ -291,5 +296,29 @@ describe('WatchChannelDialog', () => {
       events: ['version', 'comment'],
     })
     expect(defaultChanges()).toHaveLength(0)
+  })
+
+  it('offers Read and Expiry only to someone who manages the artifact', async () => {
+    const user = userEvent.setup()
+    const withSwitch = {
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING], null, true),
+    }
+    mount(withSwitch)
+    await screen.findByRole('checkbox', { name: /New comment/ })
+    expect(screen.queryByRole('checkbox', { name: /Read/ })).toBeNull()
+    cleanup()
+
+    const { onWatched } = mount(withSwitch, true)
+    await user.click(await screen.findByRole('checkbox', { name: /Read/ }))
+    await user.click(screen.getByRole('checkbox', { name: /Expiry/ }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith(
+        'ch-1',
+        false,
+        ['version', 'comment', 'read', 'expiry'],
+        'url',
+      ),
+    )
   })
 })

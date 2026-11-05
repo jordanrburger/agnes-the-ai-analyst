@@ -1203,6 +1203,13 @@ select **Use a saved watch channel** in the same section instead of pasting the 
 again. The dialog starts on a channel this artifact doesn't use yet; channels
 already on it are marked and can't be picked twice.
 
+When your admin has turned it on, a watch on an artifact you own or edit can
+also tell you about **Read** and **Expiry** through one of your saved channels,
+so you don't paste the same URL into every artifact's webhooks. The watch
+dialog offers the two only on artifacts you can manage. If someone removes
+your Editor role, that watch keeps telling you about new versions and comments
+and stops telling you about reads and expiry.
+
 ### An artifact's details page
 
 Select **Open settings** (or **Open details**, if you cannot edit the

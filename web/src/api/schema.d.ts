@@ -77281,6 +77281,12 @@ export interface components {
             data: components["schemas"]["WatchChannel"][];
             /** Default Channel Id */
             default_channel_id?: string | null;
+            /**
+             * Manager Events
+             * @description Read and Expiry may be added to a watch on an artifact the caller can manage.
+             * @default false
+             */
+            manager_events: boolean;
             /** Max Channels */
             max_channels: number;
             surface_status: components["schemas"]["WatchSurfaceStatus"];
@@ -77295,9 +77301,9 @@ export interface components {
             channel?: string | null;
             /**
              * Events
-             * @description Change kinds to deliver — version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.
+             * @description Change kinds to deliver — version, comment, read, expiry; default new versions. A comment change reaches you only for comments you may see. read and expiry only while you can manage the artifact (owner or Editor).
              */
-            events?: ("version" | "comment")[] | null;
+            events?: ("version" | "comment" | "read" | "expiry")[] | null;
         };
         /** WatchSurfaceStatus */
         WatchSurfaceStatus: {

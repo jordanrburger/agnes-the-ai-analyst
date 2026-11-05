@@ -149,6 +149,7 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
         onOpenChange={setChannelOpen}
         client={apiClient}
         artifact={artifact}
+        canManage
         onWatched={(_channelId, _madeDefault, _events, kind) => {
           toast.success(WATCHED_TOAST[kind])
           refresh()

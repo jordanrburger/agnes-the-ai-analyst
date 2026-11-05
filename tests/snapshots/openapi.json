@@ -120658,6 +120658,12 @@
             ],
             "title": "Default Channel Id"
           },
+          "manager_events": {
+            "default": false,
+            "description": "Read and Expiry may be added to a watch on an artifact the caller can manage.",
+            "title": "Manager Events",
+            "type": "boolean"
+          },
           "max_channels": {
             "title": "Max Channels",
             "type": "integer"
@@ -120699,7 +120705,9 @@
                 "items": {
                   "enum": [
                     "version",
-                    "comment"
+                    "comment",
+                    "read",
+                    "expiry"
                   ],
                   "type": "string"
                 },
@@ -120709,7 +120717,7 @@
                 "type": "null"
               }
             ],
-            "description": "Change kinds to deliver \u2014 version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+            "description": "Change kinds to deliver \u2014 version, comment, read, expiry; default new versions. A comment change reaches you only for comments you may see. read and expiry only while you can manage the artifact (owner or Editor).",
             "title": "Events"
           }
         },

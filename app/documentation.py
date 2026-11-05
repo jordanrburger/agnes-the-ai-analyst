@@ -40,6 +40,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import yaml
 from markdown_it import MarkdownIt
@@ -86,6 +87,24 @@ def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
     return issue_reporting_available()
+
+
+def _gate_issue_triage() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
+def _gate_issue_participants() -> bool:
+    from src.issue_participants import participants_on
+
+    return participants_on()
+
+
+def _gate_issue_responders() -> bool:
+    from src.issue_responders import active_rubric
+
+    return active_rubric() is not None
 
 
 def _gate_agent_profiles() -> bool:
@@ -320,6 +339,9 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
+    "issue_triage": _gate_issue_triage,
+    "issue_participants": _gate_issue_participants,
+    "issue_responders": _gate_issue_responders,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
@@ -467,6 +489,10 @@ GATED_PATHS: dict[str, str] = {
     "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
+    "/me/issues?scope=shared": "issue_participants",
+    "/me/issues?scope=assigned": "issue_responders",
+    "/admin/issues": "issue_reports",
+    "/admin/issues/triage": "issue_triage",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
     "/features": "agnes_features",
@@ -519,12 +545,13 @@ def live_slugs() -> set[str]:
 
 def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path, _, anchor = target.partition("#")
-    path = path.split("?", 1)[0].rstrip("/") or "/"
+    path, _, query = path.partition("?")
+    path = path.rstrip("/") or "/"
     if path.startswith("/documentation/"):
         return path.removeprefix("/documentation/") in visible_slugs
-    gate = GATED_PATHS.get(f"{path}#{anchor}") if anchor else None
-    gate = gate or GATED_PATHS.get(path)
-    return gate is None or _feature_on(gate)
+    pairs = [f"{path}?{name}={value}" for name, value in parse_qsl(query.replace("&amp;", "&"))]
+    keys = [path, *pairs, *([f"{path}#{anchor}"] if anchor else [])]
+    return all(_feature_on(GATED_PATHS[key]) for key in keys if key in GATED_PATHS)
 
 
 ANCHOR_RE = re.compile(r'<a\b[^>]*?\bhref="(?P<href>[^"]*)"[^>]*>(?P<text>.*?)</a>', re.DOTALL)

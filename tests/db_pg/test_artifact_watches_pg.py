@@ -957,27 +957,172 @@ def test_testing_an_agent_channel_dispatches_one_run(env, pg_engine):
 # ---------------------------------------------------------------------------
 
 
-def test_a_watch_takes_new_versions_and_comments_only(env):
+def test_a_watch_takes_new_versions_and_comments_only(env, monkeypatch):
     import src.artifacts.watches as w
     from src.artifacts.errors import InvalidContent
 
+    _manager_events(monkeypatch)
     pub = _artifact(env)
     w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
-    for retired in ("feedback", "proposal", "read"):
+    for refused in ("feedback", "proposal", "read", "expiry"):
         with pytest.raises(InvalidContent):
-            env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", retired])
+            env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", refused])
     made = env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", "comment"])
     assert made["events"] == ["version", "comment"]
 
 
-def test_the_owner_may_route_every_watch_event_to_their_agent(env, pg_engine):
+def test_the_owner_may_route_every_watch_event_to_their_agent(env, monkeypatch, pg_engine):
     import src.artifacts.watches as w
+    from src.artifacts.errors import InvalidContent
 
     pub = _artifact(env)
     _agent(pg_engine, owner=OWNER)
     w.create_channel(OWNER, name="bot", target_kind="agent", agent="policy-bot", instruction="Tell me.")
+    with pytest.raises(InvalidContent):
+        env.create_watch(actor={"id": OWNER}, artifact_id=pub["id"], channel="bot", events=["read"])
+    _manager_events(monkeypatch)
     made = env.create_watch(actor={"id": OWNER}, artifact_id=pub["id"], channel="bot", events=list(w.WATCH_EVENTS))
     assert made["events"] == list(w.WATCH_EVENTS)
+
+
+def _manager_events(monkeypatch, on=True):
+    import src.artifacts.watches as w
+
+    monkeypatch.setattr(w, "manager_events_enabled", lambda: on)
+
+
+def _set_level(env, pub_id, level):
+    from src.repositories import artifacts_repo
+
+    with env.repo.engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, pub_id, {READER: level}, actor_id=OWNER)
+
+
+def _shared_artifact(env):
+    pub = _artifact(env, instance_audience="shared")
+    _set_level(env, pub["id"], "manage")
+    return pub
+
+
+def test_an_editor_gets_reads_until_the_role_is_lowered(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import MANAGER_EVENTS_OFF, MANAGER_ONLY, deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    _manager_events(monkeypatch)
+    posts = _capture_posts(monkeypatch)
+    pub = _shared_artifact(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
+    watch = env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", "read"])
+
+    env.notify_changed(pub["id"], "read")
+    deliver_digest({"channel_id": ch["id"]})
+    assert [c["kinds"] for p in posts for c in p["changes"]] == [["read"]]
+
+    env.notify_changed(pub["id"], "read")
+    _manager_events(monkeypatch, on=False)
+    deliver_digest({"channel_id": ch["id"]})
+    assert len(posts) == 1
+    assert artifact_watches_repo().get_watch(watch["id"])["last_error"] == MANAGER_EVENTS_OFF
+
+    _manager_events(monkeypatch)
+    env.notify_changed(pub["id"], "read")
+    _set_level(env, pub["id"], "read")
+    deliver_digest({"channel_id": ch["id"]})
+    assert len(posts) == 1
+    assert artifact_watches_repo().get_watch(watch["id"])["last_error"] == MANAGER_ONLY
+    queued = len(_jobs(pg_engine, "artifact-watch-deliver"))
+    env.notify_changed(pub["id"], "read")
+    assert len(_jobs(pg_engine, "artifact-watch-deliver")) == queued
+
+    _new_version(env, pub["id"], "# Travel policy\n\nv2\n", 1)
+    deliver_digest({"channel_id": ch["id"]})
+    assert [c["kinds"] for c in posts[-1]["changes"]] == [["version"]]
+
+
+def test_with_the_switch_off_no_read_reaches_a_watch(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+
+    _manager_events(monkeypatch)
+    pub = _artifact(env)
+    w.create_channel(OWNER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
+    env.create_watch(actor={"id": OWNER}, artifact_id=pub["id"], channel="hook", events=["read"])
+    _manager_events(monkeypatch, on=False)
+    env.notify_changed(pub["id"], "read")
+    assert _jobs(pg_engine, "artifact-watch-deliver") == []
+
+
+def _expiring(env, pub_id):
+    from datetime import UTC, datetime, timedelta
+
+    deadline = datetime.now(UTC) + timedelta(days=3)
+    with env.repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET status = 'final', expires_at = :d, expiry_reminder_days = 14 WHERE id = :id"),
+            {"d": deadline, "id": pub_id},
+        )
+    return deadline
+
+
+def _remind(env):
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    scan(env.repo, env)
+    return deliver_pending(env.repo, env)
+
+
+def test_expiry_reaches_an_editors_url_channel_with_the_webhook_body(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.worker.kinds import _run_artifact_webhook_deliver
+
+    _manager_events(monkeypatch)
+    monkeypatch.setattr("app.artifacts.headers.main_origin", lambda: "https://agnes.example.com")
+    posts = _capture_posts(monkeypatch)
+    pub = _shared_artifact(env)
+    other = _artifact(env, title="Expenses")
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["expiry"])
+    _agent(pg_engine, owner=OWNER)
+    bot = w.create_channel(
+        OWNER, name="bot", target_kind="agent", agent="policy-bot", instruction="x", digest_minutes=0
+    )
+    env.create_watch(actor={"id": OWNER}, artifact_id=pub["id"], channel="bot", events=["expiry"])
+    env.create_watch(actor={"id": READER}, artifact_id=other["id"], channel="hook", events=["version"])
+    deadline = _expiring(env, pub["id"])
+    _expiring(env, other["id"])
+
+    _remind(env)
+
+    (job,) = [j["payload"] for j in _jobs(pg_engine, "artifact-webhook-deliver")]
+    body = job["body"]
+    assert body["event"] == "artifact.changed" and body["artifact_id"] == pub["id"]
+    assert body["kinds"] == ["expiry.expiring"] and body["expires_at"] == deadline.isoformat()
+    assert body["expiry_revision"] == 0 and body["event_id"].startswith("evt_")
+    (run,) = [j["payload"] for j in _jobs(pg_engine, "agent_response")]
+    assert run["owner_user_id"] == OWNER and run["metadata"]["channel_id"] == bot["id"]
+    assert run["metadata"]["phase"] == "expiring" and "expires on" in run["prompt"]
+
+    _run_artifact_webhook_deliver(job)
+    assert posts == [body]
+
+    _set_level(env, pub["id"], "read")
+    _run_artifact_webhook_deliver(job)
+    assert posts == [body]
+
+
+def test_an_editor_lowered_to_reader_gets_no_expiry(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+
+    _manager_events(monkeypatch)
+    pub = _shared_artifact(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook", events=["version", "expiry"])
+    _set_level(env, pub["id"], "read")
+    _expiring(env, pub["id"])
+
+    _remind(env)
+
+    assert _jobs(pg_engine, "artifact-webhook-deliver") == []
 
 
 def test_hidden_comments_reach_only_editors_and_the_author(env, pg_engine):
