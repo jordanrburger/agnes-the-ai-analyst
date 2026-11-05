@@ -1032,6 +1032,7 @@ def reader_menu_script_tag(
     *,
     readership_enabled: bool = False,
     signed_in: bool = False,
+    named: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
     selection_comment: bool = False,
@@ -1130,6 +1131,7 @@ def reader_menu_script_tag(
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
+        f' data-named="{"1" if named else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
@@ -1293,15 +1295,9 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
-def read_notice_script_tag() -> str:
-    """The readership disclosure alone, for a document with the menu off.
-
-    Reads are recorded whether or not the reader menu is shown, so when an
-    owner hides the menu this static tag -- served from the reader host's own
-    allowlisted assets, appended after the author's bytes like the menu --
-    still says "Reads are recorded". It takes no parameters on purpose.
-    """
-    return '<script src="/_static/read-notice.js"></script>'
+def read_notice_script_tag(*, named: bool = False) -> str:
+    attr = ' data-named="1"' if named else ""
+    return f'<script src="/_static/read-notice.js"{attr}></script>'
 
 
 def engagement_script_tag(

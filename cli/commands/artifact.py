@@ -2859,7 +2859,7 @@ def visits(
     offset: int = typer.Option(0, "--offset", min=0, help="Rows to skip."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show measured public-link visits with time and scroll (managers only)."""
+    """Show measured visits with the reader, time and scroll (managers only)."""
     resp = api_get(
         f"{_BASE}/{artifact_id}/visits",
         params={"include_uninteracted": include_uninteracted, "limit": limit, "offset": offset},
@@ -2876,7 +2876,8 @@ def visits(
         scroll = row.get("scroll_max_pct")
         depth = "not measurable" if scroll is None else f"{scroll}%"
         where = row.get("page_title") or "home"
-        typer.echo(f"  {row.get('started_at')} {label} {where} {row.get('active_seconds')}s {depth}")
+        reader = (row.get("reader") or {}).get("name") or "Anonymous"
+        typer.echo(f"  {row.get('started_at')} {reader} {label} {where} {row.get('active_seconds')}s {depth}")
 
 
 @artifact_app.command("utm-link", rich_help_panel=_SECTION_SHARING)

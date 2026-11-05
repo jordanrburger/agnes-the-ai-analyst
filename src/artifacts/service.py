@@ -3719,8 +3719,16 @@ class ArtifactsService:
         page = artifact_visits_repo().list(
             artifact_id, include_uninteracted=include_uninteracted, limit=limit, offset=offset
         )
+        from src.repositories import users_repo
+
+        users = users_repo()
+        people: dict[str, dict | None] = {}
+        for row in page["rows"]:
+            uid = str(row.get("user_id") or "")
+            if uid and uid not in people:
+                people[uid] = users.get_by_id(uid)
         return {
-            "visits": [public_visit(row) for row in page["rows"]],
+            "visits": [public_visit(row, people) for row in page["rows"]],
             "total": page["total"],
             "limit": limit,
             "offset": offset,

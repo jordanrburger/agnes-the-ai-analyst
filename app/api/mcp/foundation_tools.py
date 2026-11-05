@@ -13886,10 +13886,11 @@ def register_foundation_tools(
     async def artifact_visits(
         artifact_id: str, include_uninteracted: bool = False, limit: int = 50, offset: int = 0
     ) -> dict:
-        """Read an artifact's measured public-link visits — owner or manager only.
+        """Read an artifact's measured visits — owner or manager only.
 
-        One row per document load with its UTM label, Page, active time and
-        furthest scroll position. These numbers are untrusted telemetry from
+        One row per document load with its reader (a signed-in person by
+        name, or Anonymous for a public-link reader), UTM label, Page, active
+        time and furthest scroll position. These numbers are untrusted telemetry from
         the reader's browser: a signal, not proof.
 
         Args:
@@ -13901,7 +13902,8 @@ def register_foundation_tools(
 
         Returns ``{"visits": [{"id", "page_id", "page_title", "version_number",
         "utm", "active_seconds", "scroll_max_pct", "scroll_mode", "interacted",
-        "started_at", "last_report_at", "closed_at"}, ...], "total", "limit",
+        "started_at", "last_report_at", "closed_at", "reader": {"kind",
+        "name", "user_id", "email"}}, ...], "total", "limit",
         "offset"}``. Mirrors ``GET /api/artifacts/{id}/visits`` and
         ``agnes artifact visits``.
         """

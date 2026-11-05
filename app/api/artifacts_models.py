@@ -537,8 +537,17 @@ class ArtifactReadsResponse(_Out):
     readers: list[ArtifactReader]
 
 
+class ArtifactVisitReader(_Out):
+    """Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader."""
+
+    kind: Literal["user", "anonymous"]
+    name: str
+    user_id: str | None = None
+    email: str | None = None
+
+
 class ArtifactVisit(_Out):
-    """One measured document load on a public link. ``utm`` holds the short
+    """One measured document load. ``utm`` holds the short
     names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
     the link carried; ``scroll_mode`` ``none`` means scroll was not measurable."""
 
@@ -554,6 +563,7 @@ class ArtifactVisit(_Out):
     started_at: Stamp
     last_report_at: Stamp
     closed_at: Stamp | None = None
+    reader: ArtifactVisitReader
 
 
 class ArtifactVisitsResponse(_Out):

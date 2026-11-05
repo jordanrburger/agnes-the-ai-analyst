@@ -15900,7 +15900,7 @@ export interface paths {
         };
         /**
          * Get Visits
-         * @description Manage-only: measured public-link visits, newest first.
+         * @description Manage-only: measured visits, newest first.
          *
          *     Visits with no trusted input (a link scanner, an unattended tab) are left
          *     out unless ``include_uninteracted`` is true; ``total`` counts the same set.
@@ -42800,7 +42800,7 @@ export interface components {
         };
         /**
          * ArtifactVisit
-         * @description One measured document load on a public link. ``utm`` holds the short
+         * @description One measured document load. ``utm`` holds the short
          *     names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
          *     the link carried; ``scroll_mode`` ``none`` means scroll was not measurable.
          */
@@ -42819,6 +42819,7 @@ export interface components {
             page_id?: string | null;
             /** Page Title */
             page_title?: string | null;
+            reader: components["schemas"]["ArtifactVisitReader"];
             /** Scroll Max Pct */
             scroll_max_pct?: number | null;
             /**
@@ -42834,6 +42835,23 @@ export interface components {
             };
             /** Version Number */
             version_number?: number | null;
+        };
+        /**
+         * ArtifactVisitReader
+         * @description Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader.
+         */
+        ArtifactVisitReader: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "user" | "anonymous";
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id?: string | null;
         };
         /** ArtifactVisitsResponse */
         ArtifactVisitsResponse: {
