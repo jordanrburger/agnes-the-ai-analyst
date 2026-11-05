@@ -51,6 +51,12 @@ agnes update
 
 `agnes init` creates the workspace folder once; afterwards `agnes update` works from any folder.
 
+## Skills with the same name
+
+When several of your plugins carry a skill of the same name, the Bot gets one copy under that name if
+the copies are identical. Copies that differ are written side by side, each with its plugin's name
+appended.
+
 ## Limits
 
 - Only the Bot's own computer is filled. A folder on your laptop is not read by

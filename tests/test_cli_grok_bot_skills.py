@@ -57,8 +57,18 @@ def test_a_skill_folder_agnes_did_not_write_is_left_alone(tmp_path):
 
 def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):
     market, library = tmp_path / "market", tmp_path / "workflows"
-    _marketplace(market, {"alpha": {"report": "a", "report-beta": "taken"}, "beta": {"report": "b"}})
+    _marketplace(
+        market,
+        {
+            "alpha": {"report": "a", "report-beta": "taken"},
+            "beta": {"report": "b"},
+            "gamma": {"shared": "same"},
+            "delta": {"shared": "same"},
+        },
+    )
     result = sync_skills(market, library)
+    assert (library / "shared" / "SKILL.md").read_text(encoding="utf-8") == "same"
+    assert not (library / "shared-gamma").exists() and not (library / "shared-delta").exists()
     assert (library / "report-alpha" / "SKILL.md").read_text(encoding="utf-8") == "a"
     assert (library / "report-beta" / "SKILL.md").read_text(encoding="utf-8") == "taken"
     assert (library / "report-beta-2" / "SKILL.md").read_text(encoding="utf-8") == "b"

@@ -51,9 +51,13 @@ def _wanted(marketplace: Path) -> dict[str, Path]:
         in_clone = skill_file.resolve() == root.joinpath(*skill_file.relative_to(marketplace).parts)
         if in_clone and all(_SAFE_NAME.fullmatch(n) for n in names):
             owners.setdefault(folder.name, []).append(folder)
-    wanted = {name: folders[0] for name, folders in owners.items() if len(folders) == 1}
+    wanted = {
+        name: folders[0]
+        for name, folders in owners.items()
+        if len(folders) == 1 or len({_digest(folder) for folder in folders}) == 1
+    }
     for name, folders in owners.items():
-        for folder in folders if len(folders) > 1 else []:
+        for folder in folders if name not in wanted else []:
             base = f"{name}-{folder.parent.parent.name}"
             slug, count = base, 2
             while slug in wanted:
