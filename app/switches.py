@@ -1278,6 +1278,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_telemetry_sessions",
+        purpose="kill",
+        config_keys=("session_analysis", "telemetry_sessions_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis of telemetry sessions. Off: no telemetry session is analysed, so it costs no AI call "
+            "and gives no facets or memory signals. Uploaded sessions and chat conversations are still analysed; a "
+            "session with both telemetry and an uploaded file is analysed from the file alone. On by default because "
+            "this analysis was already running when the switch was added. Off stops new analysis only and deletes "
+            "nothing. Turned back on, waiting sessions are analysed. Needs `session_analysis` on."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),

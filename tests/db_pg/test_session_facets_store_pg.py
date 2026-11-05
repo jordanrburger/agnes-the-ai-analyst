@@ -211,3 +211,72 @@ def test_a_forged_upload_cannot_purge_the_facets_of_someone_elses_telemetry_sess
     purge_session_files(["u-mallory/forged.jsonl"])
 
     assert [row["thread_id"] for row in _analyst_rows()] == [thread_id]
+
+
+def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_unread(store, tmp_path):
+    from app.instance_config import reset_cache
+    from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.telemetry_merge import hand_off_to_store
+    from src.repositories import client_sessions_repo
+
+    def merged(session_id: str, text: str) -> None:
+        _store_session(store, [("logs", claude_prompt_batch(session_id, text))])
+        turn = {
+            "type": "user",
+            "sessionId": session_id,
+            "timestamp": "2026-10-04T08:00:00Z",
+            "message": {"role": "user", "content": text},
+        }
+        _write_file(tmp_path, f"{session_id}.jsonl", [turn])
+        assert hand_off_to_store(f"u-anna/{session_id}.jsonl", f"{session_id}.jsonl", "u-anna", [turn]) > 0
+
+    def switch(on: bool) -> None:
+        (tmp_path / "state").mkdir(exist_ok=True)
+        (tmp_path / "state" / "instance.yaml").write_text(
+            f"session_analysis:\n  telemetry_sessions_enabled: {str(on).lower()}\n", encoding="utf-8"
+        )
+
+    _store_session(store, [("logs", claude_prompt_batch("telemetry-only", "TELEMETRY-ONLY count the orders"))])
+    merged("merged", "MERGED list the invoices")
+    merged("marked", "PRIVATE-WORDS show the salaries")
+    assert client_sessions_repo().mark_private("marked", "u-anna") is not None
+    _write_file(
+        tmp_path,
+        "uploaded.jsonl",
+        [
+            {
+                "type": "user",
+                "sessionId": "uploaded",
+                "timestamp": "2026-10-04T08:00:00Z",
+                "message": {"role": "user", "content": "UPLOADED list the customers"},
+            }
+        ],
+    )
+    _settle(store)
+    extractor = _Extractor()
+    processor = _processor(extractor)
+
+    def tick() -> None:
+        run_facets_tick(None, processor, max_sessions_per_run=20, session_data_dir=tmp_path / "user_sessions")
+
+    reset_cache()
+    try:
+        switch(False)
+        tick()
+        tick()
+        assert len(extractor.prompts) == 2
+        assert {"MERGED", "UPLOADED"} == {
+            word for word in ("MERGED", "UPLOADED") for p in extractor.prompts if word in p
+        }
+        assert sorted(row["thread_id"] for row in _analyst_rows()) == ["merged", "uploaded"]
+
+        switch(True)
+        tick()
+        tick()
+    finally:
+        reset_cache()
+
+    assert len(extractor.prompts) == 3
+    assert "TELEMETRY-ONLY" in extractor.prompts[2]
+    assert not any("PRIVATE-WORDS" in prompt for prompt in extractor.prompts)
+    assert "telemetry-only" in {row["thread_id"] for row in _analyst_rows()}

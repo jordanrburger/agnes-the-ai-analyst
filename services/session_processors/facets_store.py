@@ -7,9 +7,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.switches import switch_value
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.lib import parse_jsonl
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from services.session_processors.telemetry_merge import uploaded_file_path
 from src.repositories import client_sessions_repo, session_processor_state_repo, use_pg, users_repo
 from src.service_accounts import is_system_identity
 from src.session_analysis.record import ConversationRecord
@@ -20,6 +23,7 @@ logger = logging.getLogger(__name__)
 LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
+_UPLOAD_ONLY_PREFIX = "upload-only:"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
 
 
@@ -35,6 +39,30 @@ def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, An
 
 def _fingerprint(session: Mapping[str, Any]) -> str:
     return f"r{session['revision']}:{session['owner_user_id']}"
+
+
+def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
+    if not session["has_file"]:
+        return None
+    if store.private_session_of(session["owner_user_id"], [session["client_session_id"]]):
+        return None
+    return uploaded_file_path(session["legacy_key"])
+
+
+def _said(record: ConversationRecord) -> set[tuple[str, str]]:
+    return {(message.role, message.content) for message in record.messages if message.content}
+
+
+def _analyse_upload(
+    processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any
+) -> tuple[ProcessorResult, str]:
+    record = record_from_turns(
+        parse_jsonl(path), thread_id=session["client_session_id"], user_id=session["owner_user_id"]
+    )
+    fingerprint = _fingerprint(session)
+    if _said(record_from_store(session, store.events(session["id"]))) - _said(record):
+        fingerprint = f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"
+    return processor.analyse(record, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)), fingerprint
 
 
 def _empty_stats() -> dict[str, Any]:
@@ -58,6 +86,12 @@ def run_store_sessions(
     users = users_repo()
     attempts = 0
     for index, session in enumerate(candidates):
+        upload = None
+        if not switch_value("session_analysis_telemetry_sessions"):
+            upload = _readable_upload(session, store)
+            if upload is None:
+                stats["skipped"] += 1
+                continue
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
@@ -66,7 +100,11 @@ def run_store_sessions(
             break
         key = session["legacy_key"]
         fingerprint = _fingerprint(session)
-        if ledger.is_processed(LEDGER_NAME, key, fingerprint, version=processor.version, accept_newer=True):
+        processed_as = [fingerprint] if upload is None else [fingerprint, f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"]
+        if any(
+            ledger.is_processed(LEDGER_NAME, key, done, version=processor.version, accept_newer=True)
+            for done in processed_as
+        ):
             stats["skipped"] += 1
             continue
         owner = users.get_by_id(session["owner_user_id"])
@@ -78,7 +116,10 @@ def run_store_sessions(
             attempts += 1
             token = TICK_DEADLINE.set(deadline)
             try:
-                result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                if upload is None:
+                    result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                else:
+                    result, fingerprint = _analyse_upload(processor, session, upload, store)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1

@@ -71743,6 +71743,8 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /** Telemetry Sessions */
+            telemetry_sessions: boolean;
         };
         /** SessionAnalysisSummary */
         SessionAnalysisSummary: {
