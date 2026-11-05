@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, unquote
 
+from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY
+
 AGNES_VENDOR = "AGNES"
 _LEAF_KINDS = {"dataset", "metric", "relationship", "glossary"}
 _MODEL = "model"
@@ -123,7 +125,38 @@ def _named(items: Any, name: str) -> dict:
     raise AddressError("address_not_found")
 
 
+def _extension_slot(model: dict, collection: str, key: str, name: str) -> tuple[dict, dict, dict]:
+    for ext in model.get("custom_extensions") or []:
+        if not _is_agnes(ext):
+            continue
+        data = _decoded(ext)
+        entries = data.get(collection) if data else None
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and str(entry.get(key) or "").casefold() == name.casefold():
+                return ext, data, entry
+    raise AddressError("address_not_found")
+
+
+def _store(ext: dict, data: dict) -> None:
+    ext["data"] = data if isinstance(ext.get("data"), dict) else json.dumps(data, ensure_ascii=False)
+
+
+def _unknown_dialect_slot(document_json: dict, address: Address) -> tuple[dict, dict, dict] | None:
+    if tuple(kind for kind, _ in address.segments) != ("metric",):
+        return None
+    model = select_model(document_json, address.model_slug)
+    name = address.segments[0][1]
+    try:
+        _named(model.get("metrics"), name)
+    except AddressError:
+        return _extension_slot(model, UNKNOWN_DIALECT_METRICS_KEY, "name", name)
+    return None
+
+
 def _object(document_json: dict, address: Address) -> dict:
+    slot = _unknown_dialect_slot(document_json, address)
+    if slot is not None:
+        return slot[2]
     current = select_model(document_json, address.model_slug)
     for kind, name in address.segments:
         if kind != _MODEL:
@@ -133,20 +166,15 @@ def _object(document_json: dict, address: Address) -> dict:
 
 def _glossary_slot(document_json: dict, address: Address) -> tuple[dict, dict, dict]:
     model = select_model(document_json, address.model_slug)
-    term = address.segments[0][1].casefold()
-    for ext in model.get("custom_extensions") or []:
-        if not _is_agnes(ext):
-            continue
-        data = _decoded(ext)
-        glossary = data.get("glossary") if data else None
-        for entry in glossary if isinstance(glossary, list) else []:
-            if isinstance(entry, dict) and str(entry.get("term") or "").casefold() == term:
-                return ext, data, entry
-    raise AddressError("address_not_found")
+    return _extension_slot(model, "glossary", "term", address.segments[0][1])
 
 
 def _is_glossary(address: Address) -> bool:
     return bool(address.segments) and address.segments[0][0] == "glossary"
+
+
+def _lives_in_extension(document_json: dict, address: Address) -> bool:
+    return _is_glossary(address) or _unknown_dialect_slot(document_json, address) is not None
 
 
 def read_text(document_json: dict, address: Address) -> str:
@@ -168,25 +196,34 @@ def write_text(document_json: dict, address: Address, op: str, text: str) -> Non
     if _is_glossary(address):
         ext, data, entry = _glossary_slot(document_json, address)
         entry["definition"] = text
-        ext["data"] = data if isinstance(ext.get("data"), dict) else json.dumps(data, ensure_ascii=False)
+        _store(ext, data)
         return
-    obj = _object(document_json, address)
-    current = obj.get(address.attribute)
+    slot = _unknown_dialect_slot(document_json, address)
+    if slot is not None:
+        ext, data, entry = slot
+        _write_attribute(entry, address.attribute, op, text)
+        _store(ext, data)
+        return
+    _write_attribute(_object(document_json, address), address.attribute, op, text)
+
+
+def _write_attribute(obj: dict, attribute: str, op: str, text: str) -> None:
+    current = obj.get(attribute)
     if op == "replace_text":
         if isinstance(current, dict):
             raise AddressError("op_not_allowed_for_attribute")
-        obj[address.attribute] = text
+        obj[attribute] = text
         return
     if isinstance(current, dict):
         current["instructions"] = _appended(str(current.get("instructions") or ""), text)
     elif current:
-        obj[address.attribute] = _appended(str(current), text)
+        obj[attribute] = _appended(str(current), text)
     else:
-        obj[address.attribute] = {"instructions": text}
+        obj[attribute] = {"instructions": text}
 
 
 def provenance_owner(document_json: dict, address: Address) -> dict:
-    if _is_glossary(address):
+    if _lives_in_extension(document_json, address):
         return select_model(document_json, address.model_slug)
     return _object(document_json, address)
 
@@ -195,6 +232,9 @@ def canonical(document_json: dict, address: Address) -> Address:
     if _is_glossary(address):
         entry = _glossary_slot(document_json, address)[2]
         return Address(address.model_id, (("glossary", str(entry["term"])),), address.attribute)
+    slot = _unknown_dialect_slot(document_json, address)
+    if slot is not None:
+        return Address(address.model_id, (("metric", str(slot[2]["name"])),), address.attribute)
     current = select_model(document_json, address.model_slug)
     segments: list[tuple[str, str]] = []
     for kind, name in address.segments:
