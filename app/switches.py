@@ -688,6 +688,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_semantic_metric_numbers",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=5313,
+        config_keys=("features", "home_semantic_metric_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
+            "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
+            "with the person's access, table access policies included. Off: the dialog shows no metrics "
+            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
+            "Postgres-backed instance."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",

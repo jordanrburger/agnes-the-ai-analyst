@@ -1,0 +1,2 @@
+### Added
+- Home's **Add a number** dialog can offer a **Metrics** group: the semantic-layer metrics the person can read. A pinned metric shows as a live number computed from the metric's own SQL with the person's access, table access policies included; a per-period metric shows its latest period with the change and a trend line. Values are kept five minutes per person. Behind the `home_semantic_metric_numbers` switch (off by default); Postgres-backed instances only.

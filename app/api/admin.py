@@ -8935,6 +8935,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admins can also pin the instance-wide ones. Needs Home on."
             ),
         },
+        "home_semantic_metric_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "hint": (
+                "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
+                "may read, and a pinned one shows as a live number computed with their access. "
+                "Needs Home and Artifacts on and a Postgres-backed instance."
+            ),
+        },
         "library_knowledge_map": {
             "kind": "bool",
             "default": _flag_default("features", "library_knowledge_map", False),

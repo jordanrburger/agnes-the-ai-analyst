@@ -23558,6 +23558,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/metrics/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Metric Number
+         * @description A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.
+         *
+         *     One row with one number is the value; a series of `(period, number)` rows becomes its latest
+         *     periods. Any other result comes back with `error` set. Computed on every read, with the caller's own credential.
+         */
+        get: operations["metric_number_api_me_home_metrics__metric_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/pins": {
         parameters: {
             query?: never;
@@ -23599,6 +23622,29 @@ export interface paths {
          *     artifact and the pin.
          */
         post: operations["create_pin_from_query_api_me_home_pins_from_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/metric": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Metric Pin
+         * @description Pin one semantic-layer metric to the caller's Home; no artifact is involved.
+         *
+         *     `422 metric_not_a_number` when the metric's current result is not one number or a series of
+         *     `(period, number)` rows, with the reason in `message`.
+         */
+        post: operations["create_metric_pin_api_me_home_pins_metric_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -56361,7 +56407,7 @@ export interface components {
              * @default artifact
              * @enum {string}
              */
-            kind: "artifact" | "usage";
+            kind: "artifact" | "usage" | "metric";
             /** @description The query's last stored result as this caller may read it, only with `with_values`; never runs the query. */
             last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             /** Position */
@@ -56371,7 +56417,7 @@ export interface components {
             /** Query Name */
             query_name: string;
             /** Unavailable Reason */
-            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off") | null;
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off" | "metrics_off" | "metric_gone") | null;
             /**
              * Usage Scope
              * @description For a usage number: whether it counts only the caller or the whole instance.
@@ -56407,6 +56453,14 @@ export interface components {
             limit: number;
             /** Pins */
             pins: components["schemas"]["HomePin"][];
+        };
+        /** HomePinMetric */
+        HomePinMetric: {
+            /**
+             * Metric Id
+             * @description A metric's id from `tile-candidates`.
+             */
+            metric_id: string;
         };
         /** HomePinOrder */
         HomePinOrder: {
@@ -62832,6 +62886,21 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** MetricCandidate */
+        MetricCandidate: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description: string;
+            /** Label */
+            label: string;
+            /** Metric Id */
+            metric_id: string;
+            /** Pinned */
+            pinned: boolean;
+            /** Unit */
+            unit?: string | null;
         };
         /** MetricCatalog */
         MetricCatalog: {
@@ -76433,6 +76502,11 @@ export interface components {
         TileCandidateList: {
             /** Candidates */
             candidates: components["schemas"]["TileCandidate"][];
+            /**
+             * Metrics
+             * @description Semantic-layer metrics the caller may read and pin; empty while the `home_semantic_metric_numbers` switch is off.
+             */
+            metrics?: components["schemas"]["MetricCandidate"][];
             /**
              * Usage
              * @description Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.
@@ -129687,6 +129761,53 @@ export interface operations {
             };
         };
     };
+    metric_number_api_me_home_metrics__metric_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pins_api_me_home_pins_get: {
         parameters: {
             query?: {
@@ -129796,6 +129917,55 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["HomePinFromQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_metric_pin_api_me_home_pins_metric_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinMetric"];
             };
         };
         responses: {

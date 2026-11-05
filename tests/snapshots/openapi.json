@@ -57733,7 +57733,8 @@
             "default": "artifact",
             "enum": [
               "artifact",
-              "usage"
+              "usage",
+              "metric"
             ],
             "title": "Kind",
             "type": "string"
@@ -57777,7 +57778,9 @@
                   "query_gone",
                   "no_live_data",
                   "held",
-                  "usage_off"
+                  "usage_off",
+                  "metrics_off",
+                  "metric_gone"
                 ],
                 "type": "string"
               },
@@ -57884,6 +57887,22 @@
           "pins"
         ],
         "title": "HomePinList",
+        "type": "object"
+      },
+      "HomePinMetric": {
+        "properties": {
+          "metric_id": {
+            "description": "A metric's id from `tile-candidates`.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Metric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric_id"
+        ],
+        "title": "HomePinMetric",
         "type": "object"
       },
       "HomePinOrder": {
@@ -75030,6 +75049,56 @@
           "messages"
         ],
         "title": "MessagesPage",
+        "type": "object"
+      },
+      "MetricCandidate": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "metric_id",
+          "label",
+          "description",
+          "pinned"
+        ],
+        "title": "MetricCandidate",
         "type": "object"
       },
       "MetricCatalog": {
@@ -115077,6 +115146,14 @@
               "$ref": "#/components/schemas/TileCandidate"
             },
             "title": "Candidates",
+            "type": "array"
+          },
+          "metrics": {
+            "description": "Semantic-layer metrics the caller may read and pin; empty while the `home_semantic_metric_numbers` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/MetricCandidate"
+            },
+            "title": "Metrics",
             "type": "array"
           },
           "usage": {
@@ -201414,6 +201491,71 @@
         ]
       }
     },
+    "/api/me/home/metrics/{metric_id}": {
+      "get": {
+        "description": "A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.\n\nOne row with one number is the value; a series of `(period, number)` rows becomes its latest\nperiods. Any other result comes back with `error` set. Computed on every read, with the caller's own credential.",
+        "operationId": "metric_number_api_me_home_metrics__metric_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metric Number",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/pins": {
       "get": {
         "operationId": "list_pins_api_me_home_pins_get",
@@ -201605,6 +201747,72 @@
           }
         },
         "summary": "Create Pin From Query",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/metric": {
+      "post": {
+        "description": "Pin one semantic-layer metric to the caller's Home; no artifact is involved.\n\n`422 metric_not_a_number` when the metric's current result is not one number or a series of\n`(period, number)` rows, with the reason in `message`.",
+        "operationId": "create_metric_pin_api_me_home_pins_metric_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePinMetric"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Metric Pin",
         "tags": [
           "me-home"
         ]

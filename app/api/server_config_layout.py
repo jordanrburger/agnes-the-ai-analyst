@@ -2262,6 +2262,15 @@ FIELDS: dict[str, _Field] = {
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
+    "features.home_semantic_metric_numbers": {
+        "label": "Metrics on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
+        "each computed with the person's own access. Needs Home and Artifacts on.",
+        "control": "toggle",
+    },
     "features.new_look": {
         "label": "New look",
         "area": "look",
