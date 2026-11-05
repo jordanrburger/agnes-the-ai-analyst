@@ -240,7 +240,11 @@ Put the marker where the file belongs:
 - Images in Markdown: `![A chart](agnes-asset:<sha256>)`. Use this form only
   for images: on a video it renders a broken image.
 - A link to any file in Markdown: `[Download the data](agnes-asset:<sha256>)`.
-- A player, on a Markdown or an HTML Page:
+  When the file is a video or audio clip stored for the same artifact, the
+  published page shows that link as a player with the link text as its
+  caption, so no `<video>` tag is needed. The editor preview still shows a
+  link until it is published.
+- A player in HTML, when you write a Page as HTML:
   `<video controls src="agnes-asset:<sha256>"></video>` or the same with
   `<audio>`.
 - Other HTML positions: `<img src>`, `<source src>`, `<video poster>` and

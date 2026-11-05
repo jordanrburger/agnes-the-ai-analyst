@@ -8,7 +8,7 @@ from src.artifacts.errors import DesignSystemInvalid
 
 def _render(ref: str | None, markdown: str = "# T\ntext\n"):
     return page_design.render_page(
-        markdown, None, design_systems=object(), store=object(), web_editor=True, fallback_design_ref=ref
+        markdown, None, design_systems=object(), store=object(), web_editor=True, fallback_design_ref=ref, media=None
     )
 
 

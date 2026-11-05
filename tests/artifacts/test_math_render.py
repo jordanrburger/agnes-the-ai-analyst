@@ -42,10 +42,10 @@ def test_formula_script_uses_the_safe_options():
 
 def test_switch_off_output_is_unchanged():
     source = "# T\n\nEuler $e^{i\\pi}$ and \\(x\\)\n\n$$\ny\n$$\n"
-    off = render_markdown(source, None, web_editor=False).html
+    off = render_markdown(source, None, web_editor=False, media=None).html
     assert off == build_from_markdown(source).html
     assert "math-inline" not in off and "math-display" not in off and KATEX_SCRIPT not in off
-    assert "math-inline" in render_markdown(source, None, web_editor=True).html
+    assert "math-inline" in render_markdown(source, None, web_editor=True, media=None).html
 
 
 def test_slides_render_formulas_and_load_katex():

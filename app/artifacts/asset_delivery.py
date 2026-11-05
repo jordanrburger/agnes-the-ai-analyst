@@ -263,14 +263,18 @@ def disposition(filename: str | None) -> str:
     return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
-def base_headers(row: dict, sha256: str) -> dict[str, str]:
+def is_navigation(request: Request) -> bool:
+    return (request.headers.get("sec-fetch-dest") or "").strip().lower() == "document"
+
+
+def base_headers(row: dict, sha256: str, *, navigation: bool = False) -> dict[str, str]:
     served = inline_type(row)
     headers = {
         "content-type": served or "application/octet-stream",
         "accept-ranges": "bytes",
         "etag": etag_of(sha256),
     }
-    if served is None:
+    if served is None or (navigation and str(row.get("media_class") or "") in ("video", "audio")):
         headers["content-disposition"] = disposition(row.get("filename"))
     return headers
 
@@ -372,7 +376,7 @@ async def serve(request: Request, share_id: str, sha256: str) -> Response:
 
 async def respond(request: Request, row: dict, sha256: str) -> Response:
     size = int(row["size"])
-    headers = base_headers(row, sha256)
+    headers = base_headers(row, sha256, navigation=is_navigation(request))
     head_request = request.method == "HEAD" or bool(request.scope.get("agnes_head"))
     kind, start, end = choose_range(
         None if head_request else request.headers.get("range"),

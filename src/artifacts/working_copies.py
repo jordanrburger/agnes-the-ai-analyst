@@ -1032,7 +1032,9 @@ class WorkingCopies:
             try:
                 self._check_size(child["markdown"])
                 built = pages.validate_page(
-                    subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE), child["markdown"]
+                    str(artifact_id or ""),
+                    subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE),
+                    child["markdown"],
                 )
                 asset_refs.prepare(str(artifact_id or ""), built[0].html)
             except ArtifactError as exc:

@@ -50,12 +50,17 @@ page uses, and sending the file again before it ends keeps it.
 ## Show a file on a page
 
 Put the marker where the file belongs. In Markdown, `![A chart](agnes-asset:<hash>)` shows an image
-and `[Download the data](agnes-asset:<hash>)` links to a file. In HTML, the marker goes in the
+and `[Download the data](agnes-asset:<hash>)` links to a file. A Markdown link to a stored video or audio
+file, such as `[Demo clip](agnes-asset:<hash>)`, is shown as a player once the page is published, with the
+link text underneath as its caption; you do not need a `<video>` tag. In HTML, the marker goes in the
 `src` of an `img`, `video`, `audio` or `source` tag, in the `poster` of a `video` tag or in the `href`
 of an `a` tag. A marker inside a code block or a code span is only text. Markers in an SVG `<image href>`, in `srcset` or in CSS are not recognized. Publishing is refused when a
 marker names a file that is not stored yet, so upload first and publish second.
 
-Readers see images, video and audio inline and can seek through video and audio. Any other file,
+Readers see images, video and audio inline and can seek through video and audio. The preview in the web
+editor still shows a video or audio link as a link; the player appears after you publish. Opening the
+address of a video or audio file directly in the browser saves the file instead of playing it; play it
+on the page. Any other file,
 including SVG, HTML and PDF, downloads instead of opening, whatever it is called. The address a page
 uses for a file works for 12 hours and only for the revision it was shown in; {{ brand }} checks again,
 on every request, that the reader may still see the document, so removing someone's access, setting a
@@ -71,7 +76,7 @@ starts.
 In the web editor, paste or drop an image into a document that is already saved as an artifact and
 {{ brand }} uploads it as an asset and writes `![name](agnes-asset:<hash>)` for you. A progress
 message shows while it uploads. You can drop MP4 and WebM video and MP3 and Ogg audio the same way;
-they are added as a link to the file. If an upload fails, you see why and the document is left as it
+they are added as a link to the file, which readers see as a player after you publish. If an upload fails, you see why and the document is left as it
 was. The editor shows the image through your own signed-in session, so it appears there before you
 publish, and only editors of the artifact can see it that way; the document keeps the marker, not the
 address. A new document that has no artifact yet keeps the image inside the text, as before, and

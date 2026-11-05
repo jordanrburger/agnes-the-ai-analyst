@@ -544,6 +544,19 @@ class ArtifactAssetsPgRepository:
             {"a": artifact_id, "l": sorted(hashes), "now": now},
         )
 
+    def ready_media_classes(self, artifact_id: str, hashes: list[str]) -> dict[str, str]:
+        if not hashes:
+            return {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT sha256, media_class FROM artifact_assets WHERE artifact_id = :a "
+                    "AND sha256 = ANY(:l) AND state = 'ready'"
+                ),
+                {"a": artifact_id, "l": list(hashes)},
+            ).all()
+        return {str(row[0]): str(row[1]) for row in rows}
+
     def not_ready(self, artifact_id: str, hashes: list[str]) -> list[str]:
         if not hashes:
             return []

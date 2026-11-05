@@ -63,6 +63,7 @@ from sqlalchemy.engine import Connection
 from src.artifacts import asset_refs, covers, ids, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
+from src.artifacts.asset_refs import MediaLookup
 from src.artifacts.builder import (
     BuildError,
     BuiltDocument,
@@ -603,6 +604,8 @@ class ArtifactsService:
         design_systems: Any = None,
         design_store: Any = None,
         fallback_design_ref: str | None = None,
+        *,
+        media: MediaLookup | None,
     ) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
@@ -628,6 +631,7 @@ class ArtifactsService:
                 store=design_store,
                 web_editor=cls._web_editor_on(),
                 fallback_design_ref=fallback_design_ref,
+                media=media,
             )
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
@@ -780,6 +784,7 @@ class ArtifactsService:
         writing_style_ref: Any = None,
         fallback_design_ref: str | None = None,
         properties: Any = None,
+        media: MediaLookup | None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -818,7 +823,7 @@ class ArtifactsService:
             "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
-            "built": cls._build(content, title, design_systems, design_store, fallback_design_ref),
+            "built": cls._build(content, title, design_systems, design_store, fallback_design_ref, media=media),
             "design_change": change,
         }
 
@@ -1547,7 +1552,7 @@ class ArtifactsService:
         if checked_properties is not None:
             refuse_when_off()
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
-        built = self._build(content, title, design_repo, self.store)
+        built = self._build(content, title, design_repo, self.store, media=None)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
@@ -1790,6 +1795,7 @@ class ArtifactsService:
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),
             properties=properties,
+            media=asset_refs.media_lookup(artifact_id),
         )
         effective = checked["design_change"]
         design_ref, design_state = self.resolve_design_system_ref(
