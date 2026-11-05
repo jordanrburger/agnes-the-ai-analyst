@@ -522,12 +522,44 @@ def test_login_entra_does_not_consult_the_discovery_document(sso_pg, monkeypatch
 
 
 def test_okta_client_is_registered_with_the_guarded_transport(sso_okta_pg):
+    import httpx2
+    from authlib.integrations.httpx_client import AsyncOAuth2Client
+
     from app.auth.providers import sso
-    from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+    from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport
 
     client = sso._oauth_client()
-    assert isinstance(client.client_kwargs["transport"], SSRFGuardAsyncTransport)
-    assert client.client_kwargs["transport"]._https_only is True
+    transport = client.client_kwargs["transport"]
+    assert isinstance(transport, SSRFGuardHttpx2AsyncTransport)
+    assert transport._https_only is True
+    assert issubclass(AsyncOAuth2Client, httpx2.AsyncClient)
+    assert isinstance(transport, httpx2.AsyncHTTPTransport)
+
+
+def test_okta_discovery_is_fetched_through_the_guarded_transport(sso_okta_pg, monkeypatch):
+    import asyncio
+
+    import httpx2
+
+    from app.auth.providers import sso
+    from src.net import ssrf_safe_client
+
+    monkeypatch.setattr(ssrf_safe_client, "resolve_safe", lambda url, **kwargs: (True, "", "93.184.216.34"))
+    seen: dict[str, str | None] = {}
+
+    async def wire(self, request):
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("Host")
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx2.Response(200, json=_okta_metadata(), request=request)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", wire)
+    client = sso._oauth_client()
+    metadata = asyncio.run(client.load_server_metadata())
+    assert metadata["issuer"] == OKTA_ISSUER
+    assert seen["url"].startswith("https://93.184.216.34/")
+    assert seen["host"] == "example.okta.com"
+    assert seen["sni"] == "example.okta.com"
 
 
 def test_login_404_when_disabled(sso_pg, monkeypatch):
