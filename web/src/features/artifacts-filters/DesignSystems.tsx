@@ -1,6 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
-import { ExternalLink, X } from '@keboola/design/icons'
+import { X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
 import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
@@ -164,14 +164,12 @@ function GuideLink({ row }: { row: DesignSystemRow }) {
   return (
     <AppLink
       href={row.guide_url}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       className="tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap tw:text-sm"
       style={{ color: T.link }}
       data-row-activate-ignore
     >
       Open style guide
-      <ExternalLink aria-hidden size={14} />
     </AppLink>
   )
 }
@@ -357,14 +355,7 @@ export function DesignSystemDetails({
             {published && row.guide_url && (
               <Tooltip tooltip="Open style guide" triggerAsChild>
                 <Button asChild variant="invisible" size="small">
-                  <AppLink
-                    href={row.guide_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Open style guide"
-                  >
-                    <ExternalLink aria-hidden size={16} />
-                  </AppLink>
+                  <AppLink href={row.guide_url} external aria-label="Open style guide"></AppLink>
                 </Button>
               </Tooltip>
             )}

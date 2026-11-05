@@ -67,7 +67,7 @@ export function Origin({ origin }: { origin: string }) {
   const href = safeOriginHref(origin)
   if (!href) return <span className="tw:break-all">{origin}</span>
   return (
-    <AppLink className="tw:break-all" href={href} target="_blank" rel="noopener noreferrer">
+    <AppLink className="tw:break-all" href={href} external>
       {origin}
       <span className="tw:sr-only"> (opens in a new tab)</span>
     </AppLink>
