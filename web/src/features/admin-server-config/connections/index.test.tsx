@@ -504,12 +504,21 @@ describe('AreaConnections', () => {
     ).toBeInTheDocument()
   })
 
-  it('says when the keys could not be loaded', async () => {
-    const c = client({ datasourceSecrets: vi.fn().mockRejectedValue(new Error('boom')) })
+  it('reads the keys again on Try again after they could not be loaded', async () => {
+    const datasourceSecrets = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(NO_SECRETS)
     renderIn(
-      <AreaConnections api={{} as never} data={settings('keboola')} area="data" client={c} />,
+      <AreaConnections
+        api={{} as never}
+        data={settings('keboola')}
+        area="data"
+        client={client({ datasourceSecrets })}
+      />,
     )
-    expect(await screen.findByText("Couldn't load the data source keys.")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Keboola (main data source)')).toBeInTheDocument()
+    expect(datasourceSecrets).toHaveBeenCalledTimes(2)
   })
 })
