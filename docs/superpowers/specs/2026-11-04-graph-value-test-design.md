@@ -6,7 +6,7 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 
 | Step | State |
 |---|---|
-| Design | Checked against the code on 5 Nov, which changed the bar and the build cost. Rulings 1 and 3 accepted on 5 Nov; ruling 2, the bar, is open |
+| Design | Checked against the code on 5 Nov, which changed the bar and the build cost. All three rulings accepted on 5 Nov |
 | Stage 0, build the test | In progress |
 | Stage 1, build the graph | Approved in principle; the extraction run needs an OK on its exact command |
 | Stage 2, room check | Not started; needs its own OK |
@@ -228,9 +228,9 @@ to test on a real instance, not the final answer.
 
 1. **Accepted, 5 Nov: reopen Test B on this design, as a measure and not a customer gate.** Jordan added that it should ultimately
    be decision-worthy, which section 6 now requires.
-2. **Open: the bar: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.**
-   Recommended: yes. It replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time. A higher
-   room-check line leaves too little room to show a gap.
+2. **Accepted, 5 Nov: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.** It
+   replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time. Jordan accepted that this size
+   of test can't separate a 10-point gain from nothing.
 3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12.** The extraction run still comes
    back for an OK on its exact command, and everything after stage 1 comes back for its own OK.
 
