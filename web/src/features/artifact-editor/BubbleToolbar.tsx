@@ -1,9 +1,26 @@
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
-import { BoldIcon, Code2Icon, ItalicIcon, LinkIcon, StrikethroughIcon } from '@keboola/design/icons'
+import { Button, Separator } from '@keboola/design'
+import {
+  BoldIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  Code2Icon,
+  ItalicIcon,
+  LinkIcon,
+  StrikethroughIcon,
+} from '@keboola/design/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconButton } from '../../patterns'
+import { BLOCK_ICON } from './blockIcons'
+import { blocks, currentBlock, type BlockId } from './blocks'
+import type { EditorMode } from './frontMatter'
+
+type Row = 'marks' | 'blocks' | 'agnes'
+
+const WRAPPERS: BlockId[] = ['bullet', 'ordered', 'task', 'quote']
 
 function Mark({
   label,
@@ -30,31 +47,43 @@ function Mark({
   )
 }
 
+export function turnInto(editor: Editor, mode: EditorMode, target: BlockId) {
+  const current = currentBlock(editor)
+  const all = blocks(mode)
+  const block = all.find((b) => b.id === (target === current ? 'text' : target))
+  if (!block?.apply) return
+  let chain = editor.chain().focus()
+  if (WRAPPERS.includes(current)) chain = all.find((b) => b.id === current)?.apply?.(chain) ?? chain
+  block.apply(chain.setParagraph()).run()
+}
+
 export function BubbleToolbar({
   editor,
+  mode,
   onLink,
   extra,
   agnesRow,
 }: {
   editor: Editor
+  mode: EditorMode
   onLink: () => void
   extra?: (openAgnes: () => void) => ReactNode
   agnesRow?: (back: () => void) => ReactNode
 }) {
-  const [agnes, setAgnes] = useState(false)
+  const [row, setRow] = useState<Row>('marks')
   const bar = useRef<HTMLDivElement>(null)
   const keyboard = useRef(false)
-  const switchTo = (next: boolean) => {
+  const switchTo = (next: Row) => {
     keyboard.current = !!bar.current?.contains(document.activeElement)
-    setAgnes(next)
+    setRow(next)
   }
   useEffect(() => {
     if (!keyboard.current) return
     keyboard.current = false
     bar.current?.querySelector<HTMLElement>('button')?.focus()
-  }, [agnes])
+  }, [row])
   useEffect(() => {
-    const reset = () => setAgnes(false)
+    const reset = () => setRow('marks')
     editor.on('selectionUpdate', reset)
     editor.on('blur', reset)
     return () => {
@@ -70,8 +99,11 @@ export function BubbleToolbar({
       strike: current.isActive('strike'),
       code: current.isActive('code'),
       link: current.isActive('link'),
+      block: currentBlock(current),
     }),
   })
+  const choices = blocks(mode).filter((block) => block.turnInto)
+  const blockLabel = choices.find((block) => block.id === on.block)?.label ?? 'Text'
   return (
     <BubbleMenu
       editor={editor}
@@ -80,7 +112,6 @@ export function BubbleToolbar({
         current.isEditable &&
         (view.hasFocus() || element.contains(document.activeElement)) &&
         !state.selection.empty &&
-        !current.isActive('codeBlock') &&
         !current.isActive('opaqueBlock')
       }
     >
@@ -90,6 +121,7 @@ export function BubbleToolbar({
         aria-label="Format selection"
         style={{
           display: 'flex',
+          alignItems: 'center',
           gap: 2,
           padding: 4,
           background: 'var(--ds-surface)',
@@ -98,42 +130,96 @@ export function BubbleToolbar({
           boxShadow: 'var(--ds-shadow-md)',
         }}
       >
-        {agnes && agnesRow ? (
-          agnesRow(() => switchTo(false))
+        {row === 'agnes' && agnesRow ? (
+          agnesRow(() => switchTo('marks'))
+        ) : row === 'blocks' ? (
+          <div
+            role="group"
+            aria-label="Turn into"
+            style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 200 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <IconButton
+                label="Back to formatting"
+                variant="invisible"
+                size="icon-sm"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => switchTo('marks')}
+              >
+                <ChevronLeftIcon aria-hidden size={16} />
+              </IconButton>
+              <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>Turn into</span>
+            </div>
+            {choices.map((block) => (
+              <Button
+                key={block.id}
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-pressed={on.block === block.id}
+                style={{ justifyContent: 'flex-start' }}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  turnInto(editor, mode, block.id)
+                  switchTo('marks')
+                }}
+              >
+                {BLOCK_ICON[block.id]}
+                <span style={{ flex: 1, textAlign: 'start' }}>{block.label}</span>
+                {on.block === block.id && <CheckIcon aria-hidden size={14} />}
+              </Button>
+            ))}
+          </div>
         ) : (
           <>
-            <Mark
-              label="Bold"
-              active={on.bold}
-              onClick={() => editor.chain().focus().toggleBold().run()}
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              aria-label={`Turn into, now ${blockLabel}`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => switchTo('blocks')}
             >
-              <BoldIcon aria-hidden size={16} />
-            </Mark>
-            <Mark
-              label="Italic"
-              active={on.italic}
-              onClick={() => editor.chain().focus().toggleItalic().run()}
-            >
-              <ItalicIcon aria-hidden size={16} />
-            </Mark>
-            <Mark
-              label="Strikethrough"
-              active={on.strike}
-              onClick={() => editor.chain().focus().toggleStrike().run()}
-            >
-              <StrikethroughIcon aria-hidden size={16} />
-            </Mark>
-            <Mark
-              label="Inline code"
-              active={on.code}
-              onClick={() => editor.chain().focus().toggleCode().run()}
-            >
-              <Code2Icon aria-hidden size={16} />
-            </Mark>
-            <Mark label="Link" active={on.link} onClick={onLink}>
-              <LinkIcon aria-hidden size={16} />
-            </Mark>
-            {extra?.(() => switchTo(true))}
+              {blockLabel}
+              <ChevronDownIcon aria-hidden size={14} />
+            </Button>
+            {on.block !== 'codeBlock' && (
+              <>
+                <Separator orientation="vertical" style={{ marginInline: 2, height: 18 }} />
+                <Mark
+                  label="Bold"
+                  active={on.bold}
+                  onClick={() => editor.chain().focus().toggleBold().run()}
+                >
+                  <BoldIcon aria-hidden size={16} />
+                </Mark>
+                <Mark
+                  label="Italic"
+                  active={on.italic}
+                  onClick={() => editor.chain().focus().toggleItalic().run()}
+                >
+                  <ItalicIcon aria-hidden size={16} />
+                </Mark>
+                <Mark
+                  label="Strikethrough"
+                  active={on.strike}
+                  onClick={() => editor.chain().focus().toggleStrike().run()}
+                >
+                  <StrikethroughIcon aria-hidden size={16} />
+                </Mark>
+                <Mark
+                  label="Inline code"
+                  active={on.code}
+                  onClick={() => editor.chain().focus().toggleCode().run()}
+                >
+                  <Code2Icon aria-hidden size={16} />
+                </Mark>
+                <Mark label="Link" active={on.link} onClick={onLink}>
+                  <LinkIcon aria-hidden size={16} />
+                </Mark>
+                {extra?.(() => switchTo('agnes'))}
+              </>
+            )}
           </>
         )}
       </div>

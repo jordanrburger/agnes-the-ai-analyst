@@ -81,10 +81,38 @@ describe('editor TopBar', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument()
   })
 
-  it('shows Discard next to Publish', async () => {
+  it('keeps Preview, the slides switch, Download and Discard in the title menu', async () => {
     const user = userEvent.setup()
     const props = bar()
-    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    const items = (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+    expect(items).toEqual([
+      'Rename',
+      'Preview',
+      'Show as slides',
+      'Download as Markdown',
+      'Discard unpublished changes…',
+    ])
+    await user.click(screen.getByRole('menuitem', { name: 'Discard unpublished changes…' }))
     expect(props.onDiscard).toHaveBeenCalled()
+  })
+
+  it('switches to slides from the title menu', async () => {
+    const user = userEvent.setup()
+    const props = bar()
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Show as slides' }))
+    expect(props.onMode).toHaveBeenCalledWith('slides')
+  })
+
+  it('offers Undo and Redo, each saying why it is off', async () => {
+    const user = userEvent.setup()
+    const onUndo = vi.fn()
+    bar({ history: { canUndo: true, canRedo: false, onUndo, onRedo: vi.fn() } })
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(onUndo).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Redo' })).toHaveAttribute('aria-disabled', 'true')
   })
 })

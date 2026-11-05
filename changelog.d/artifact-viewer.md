@@ -94,8 +94,7 @@
   Readers no longer see Draft or the instance-wide audience in the viewer's bar; Final, Live data and any
   narrower audience still show. The settings index names a section's state only when it isn't the default
   (Final, On, Recording opens, In 2 spaces, 3 versions); other sections show their name alone.
-  The web editor's header is lighter: the version and save state share one line, and Document/Slides and
-  Page settings sit at the end of the formatting row. Comments and Agnes each have an icon button in the
+  The web editor's header is lighter: the version and save state share one line. Comments and Agnes each have an icon button in the
   header and share one side panel, titled by what's open; the pressed button is the open view, and clicking
   it again closes the panel. The panel is framed like the viewer's. Agnes opens on a short explanation
   instead of a paragraph, and her info tip is three lines. Every way into Agnes (editor header, selection
@@ -118,3 +117,9 @@
   passages are marked in the text; clicking a mark opens its comment. Selecting text and clicking the
   sparkle turns the formatting bar into Rewrite, Shorten, Make formal and Ask Agnes. A typed question or
   a diagram that fails offers Try again.
+  The web editor is minimal: the writing fills the screen, the app's navigation folds to icons while you edit,
+  and the formatting row is gone. Type / on any line (or press + on an empty one) for headings, lists,
+  quotes, code, tables, images and dividers; inside a table it also adds or deletes rows and columns. An
+  empty line says so. Selected text gets a bar with Turn into, the marks, Link (also Cmd/Ctrl+K) and Agnes;
+  a table you're in gets its own bar. Undo, Redo and Page settings are quiet icons in the header, and
+  Preview, Show as slides and Discard are in the title menu (on a phone, all of them are).

@@ -19,6 +19,8 @@ import {
   refreshAssistantChat,
   useAssistantTab,
 } from './assistantSlot'
+import { useRailHold } from '../agents-list/useRailHold'
+import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { commentMarksKey, locateQuote } from './highlight'
 import { EditorComments, useEditorComments } from './CommentsPanel'
@@ -43,10 +45,11 @@ import { PreviewDialog } from './PreviewDialog'
 import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
+import { SlashCommands } from './SlashCommands'
+import { SlashMenu, type SlashStorage } from './slashMenu'
 import { captureSnapshot } from './snapshot'
 import type { EditorCommentLink, EditorReadiness, EditorSlotContext, PanelTab } from './slots'
-import { Toolbar } from './Toolbar'
-import { ModeSwitch, TopBar } from './TopBar'
+import { TopBar } from './TopBar'
 import {
   applyRange,
   candidateHolds,
@@ -136,7 +139,10 @@ export function LiveEditor({
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
 
-  const extensions = useMemo(() => editorExtensions({ getMode: () => modeRef.current }), [])
+  const extensions = useMemo(
+    () => [...editorExtensions({ getMode: () => modeRef.current }), SlashMenu],
+    [],
+  )
 
   const editor = useEditor(
     {
@@ -313,6 +319,24 @@ export function LiveEditor({
     editor,
     selector: ({ editor: current }) => current?.isEmpty ?? true,
   })
+  const history = useEditorState({
+    editor,
+    selector: ({ editor: current }) => ({
+      canUndo: current?.can().undo() ?? false,
+      canRedo: current?.can().redo() ?? false,
+    }),
+  })
+  const [pageOpen, setPageOpen] = useState(false)
+  useRailHold(true)
+  useEffect(() => {
+    const storage = (editor?.storage as unknown as { slashMenu?: SlashStorage } | undefined)
+      ?.slashMenu
+    if (!storage) return
+    storage.onLink = () => setDialog('link')
+    return () => {
+      storage.onLink = null
+    }
+  }, [editor])
 
   const addFiles = useCallback(
     async (files: File[]) => {
@@ -537,6 +561,11 @@ export function LiveEditor({
   }
 
   const conflict = status.state === 'conflict'
+  const lockedReason = !ready
+    ? 'The editor is still loading.'
+    : conflict
+      ? 'Someone else changed this page. Resolve the conflict first.'
+      : undefined
 
   useEffect(() => {
     if (!conflict) setConflictHidden(false)
@@ -830,35 +859,21 @@ export function LiveEditor({
         onDiscard={() => setDialog('discard')}
         canDiscard={(revision > 1 || status.state !== 'saved') && publishedRevision !== revision}
         localBackup={localBackup}
-      />
-      {editor && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 16px 6px 8px',
-            borderBottom: '1px solid var(--ds-border)',
-          }}
-        >
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <Toolbar
-              editor={editor}
-              mode={mode}
-              lockedReason={
-                !ready
-                  ? 'The editor is still loading.'
-                  : conflict
-                    ? 'Someone else changed this page. Resolve the conflict first.'
-                    : undefined
+        history={
+          editor
+            ? {
+                ...history,
+                lockedReason,
+                onUndo: () => editor.chain().focus().undo().run(),
+                onRedo: () => editor.chain().focus().redo().run(),
               }
-              onLink={() => setDialog('link')}
-              onImage={() => setDialog('image')}
-            />
-          </div>
-          {!phoneBar && <ModeSwitch mode={mode} onMode={changeMode} />}
-          {slotContext && <PageButton context={slotContext} />}
-        </div>
+            : undefined
+        }
+        pageSettings={slotContext && !phoneBar ? <PageButton context={slotContext} /> : undefined}
+        onPageSettings={slotContext ? () => setPageOpen(true) : undefined}
+      />
+      {slotContext && phoneBar && (
+        <PageButton context={slotContext} anchored open={pageOpen} onOpenChange={setPageOpen} />
       )}
       {behind && dialog !== 'rebase' && (
         <div style={{ padding: '8px 16px' }}>
@@ -907,7 +922,7 @@ export function LiveEditor({
                     color: 'var(--ds-text-muted)',
                   }}
                 >
-                  Start writing, or use the toolbar to add a heading, list or table.
+                  Start writing, or type / to add a heading, list or table.
                 </p>
               )}
               <div ref={coverRootRef} style={contentStyle(frontMatter)}>
@@ -935,8 +950,21 @@ export function LiveEditor({
         )}
       </div>
       {editor && (
+        <>
+          <SlashCommands
+            editor={editor}
+            mode={mode}
+            lockedReason={lockedReason}
+            onImage={() => setDialog('image')}
+          />
+          <TableToolbar editor={editor} lockedReason={lockedReason} />
+          <InsertButton editor={editor} lockedReason={lockedReason} />
+        </>
+      )}
+      {editor && (
         <BubbleToolbar
           editor={editor}
+          mode={mode}
           onLink={() => setDialog('link')}
           extra={slotContext ? (open) => <AssistantBubbleAction onOpen={open} /> : undefined}
           agnesRow={

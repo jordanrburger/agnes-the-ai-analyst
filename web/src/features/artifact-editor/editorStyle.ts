@@ -53,9 +53,9 @@ function nodeStyle(
     case 'table':
       return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'
     case 'tableHeader':
-      return `border:${BORDER};padding:.375rem .625rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
+      return `border:${BORDER};padding:.375rem .625rem;min-width:6rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
-      return `border:${BORDER};padding:.375rem .625rem;vertical-align:top`
+      return `border:${BORDER};padding:.375rem .625rem;min-width:6rem;vertical-align:top`
     case 'opaqueBlock':
       if (isDiagram(node)) return 'margin:0 0 .75rem;user-select:none'
       return `margin:0 0 .75rem;padding:.625rem .875rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);font-family:${MONO};font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ds-text-secondary);user-select:none`

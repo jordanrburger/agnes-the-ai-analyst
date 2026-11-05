@@ -1,6 +1,6 @@
-import { Button, TextInput, ToggleGroup } from '@keboola/design'
-import { useState } from 'react'
-import { EyeIcon, MessageSquareIcon } from '@keboola/design/icons'
+import { Button, TextInput } from '@keboola/design'
+import { useState, type ReactNode } from 'react'
+import { MessageSquareIcon, Redo2Icon, Undo2Icon } from '@keboola/design/icons'
 import {
   AgnesSparkle,
   IconButton,
@@ -25,6 +25,14 @@ export function statusWord(status: SaveStatus): string {
   return status.state === 'failed' && status.message
     ? `Save failed: ${status.message}`
     : STATUS_WORDS[status.state]
+}
+
+export interface TopBarHistory {
+  canUndo: boolean
+  canRedo: boolean
+  lockedReason?: string
+  onUndo: () => void
+  onRedo: () => void
 }
 
 export interface TopBarPanel {
@@ -52,6 +60,9 @@ export function TopBar({
   onDiscard,
   canDiscard = true,
   localBackup,
+  history,
+  pageSettings,
+  onPageSettings,
 }: {
   title: string
   onTitle: (title: string) => void
@@ -70,29 +81,48 @@ export function TopBar({
   onDiscard: () => void
   canDiscard?: boolean
   localBackup: boolean
+  history?: TopBarHistory
+  pageSettings?: ReactNode
+  onPageSettings?: () => void
 }) {
   const narrow = useNarrow('(max-width: 767px)')
   const [renaming, setRenaming] = useState(() => !title.trim())
   const problem =
     status.state === 'failed' || status.state === 'conflict' || status.state === 'offline'
   const other: EditorMode = mode === 'slides' ? 'document' : 'slides'
+  const undoReason = history?.lockedReason ?? (history?.canUndo ? undefined : 'Nothing to undo.')
+  const redoReason = history?.lockedReason ?? (history?.canRedo ? undefined : 'Nothing to redo.')
   const menu: OverflowMenuItem[] = [
-    { label: 'Rename', onSelect: () => setRenaming(true) },
-    ...(narrow
+    ...(narrow && history
       ? [
-          { label: 'Preview', onSelect: onPreview, disabled: busy },
           {
-            label: other === 'slides' ? 'Show as slides' : 'Show as a document',
-            onSelect: () => onMode(other),
+            label: 'Undo',
+            onSelect: history.onUndo,
+            disabled: !!undoReason,
+            disabledReason: undoReason,
+          },
+          {
+            label: 'Redo',
+            onSelect: history.onRedo,
+            disabled: !!redoReason,
+            disabledReason: redoReason,
           },
         ]
       : []),
-    { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
-    ...(narrow && canDiscard
+    { label: 'Rename', onSelect: () => setRenaming(true), separator: narrow && !!history },
+    { label: 'Preview', onSelect: onPreview, disabled: busy },
+    {
+      label: other === 'slides' ? 'Show as slides' : 'Show as a document',
+      onSelect: () => onMode(other),
+    },
+    ...(narrow && onPageSettings ? [{ label: 'Page settings…', onSelect: onPageSettings }] : []),
+    { label: 'Download as Markdown', onSelect: onDownload, separator: true },
+    ...(canDiscard
       ? [
           {
             label: 'Discard unpublished changes…',
             onSelect: onDiscard,
+            disabled: busy,
             danger: true,
             separator: true,
           },
@@ -152,41 +182,46 @@ export function TopBar({
         </>
       }
       tools={
-        <>
-          <IconButton
-            label="Preview"
-            variant="invisible"
-            size="icon-sm"
-            disabled={busy}
-            onClick={onPreview}
-          >
-            <EyeIcon aria-hidden size={16} />
-          </IconButton>
-        </>
+        history || pageSettings ? (
+          <>
+            {history && (
+              <>
+                <IconButton
+                  label="Undo"
+                  variant="invisible"
+                  size="icon-sm"
+                  disabledReason={undoReason}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={history.onUndo}
+                >
+                  <Undo2Icon aria-hidden size={16} />
+                </IconButton>
+                <IconButton
+                  label="Redo"
+                  variant="invisible"
+                  size="icon-sm"
+                  disabledReason={redoReason}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={history.onRedo}
+                >
+                  <Redo2Icon aria-hidden size={16} />
+                </IconButton>
+              </>
+            )}
+            {pageSettings}
+          </>
+        ) : undefined
       }
       primaryAction={
-        <>
-          {!narrow && canDiscard && (
-            <Button
-              type="button"
-              size="small"
-              variant="invisible"
-              disabled={busy}
-              onClick={onDiscard}
-            >
-              Discard
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="small"
-            variant={publishedAs !== null && status.state === 'saved' ? 'secondary' : 'primary'}
-            disabled={busy}
-            onClick={onPublish}
-          >
-            Publish
-          </Button>
-        </>
+        <Button
+          type="button"
+          size="small"
+          variant={publishedAs !== null && status.state === 'saved' ? 'secondary' : 'primary'}
+          disabled={busy}
+          onClick={onPublish}
+        >
+          Publish
+        </Button>
       }
       menu={menu}
       panel={panels.map((panel) =>
@@ -208,28 +243,5 @@ export function TopBar({
             },
       )}
     />
-  )
-}
-
-export function ModeSwitch({
-  mode,
-  onMode,
-}: {
-  mode: EditorMode
-  onMode: (mode: EditorMode) => void
-}) {
-  return (
-    <ToggleGroup
-      type="single"
-      size="small"
-      aria-label="Document type"
-      value={mode}
-      onValueChange={(next) => {
-        if (next === 'document' || next === 'slides') onMode(next)
-      }}
-    >
-      <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
-      <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
-    </ToggleGroup>
   )
 }

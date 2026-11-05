@@ -317,6 +317,13 @@ export {
 export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
 export { ReorderList, type ReorderItem, type ReorderListProps } from './ReorderList'
 export {
+  CommandMenu,
+  nextCommand,
+  type CommandMenuAnchor,
+  type CommandMenuItem,
+  type CommandMenuProps,
+} from './CommandMenu'
+export {
   SpaceOverview,
   type SpaceOverviewGroup,
   type SpaceOverviewItem,

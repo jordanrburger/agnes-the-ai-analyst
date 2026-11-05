@@ -43,7 +43,17 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
   )
 }
 
-export function PageButton({ context }: { context: EditorSlotContext }): ReactNode {
+export function PageButton({
+  context,
+  open,
+  onOpenChange,
+  anchored = false,
+}: {
+  context: EditorSlotContext
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  anchored?: boolean
+}): ReactNode {
   const focus = usePointerOpen()
   const settings = readPageSettings(context.frontMatter)
   const { heading, body } = settings
@@ -68,17 +78,26 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
   }
 
   return (
-    <Popover>
-      <Popover.Trigger asChild>
-        <IconButton
-          label="Page settings"
-          variant="invisible"
-          size="icon-sm"
-          {...focus.triggerProps}
-        >
-          <SlidersHorizontal aria-hidden size={16} />
-        </IconButton>
-      </Popover.Trigger>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      {anchored ? (
+        <Popover.Anchor asChild>
+          <span
+            aria-hidden
+            style={{ position: 'absolute', top: 48, right: 16, width: 1, height: 1 }}
+          />
+        </Popover.Anchor>
+      ) : (
+        <Popover.Trigger asChild>
+          <IconButton
+            label="Page settings"
+            variant="invisible"
+            size="icon-sm"
+            {...focus.triggerProps}
+          >
+            <SlidersHorizontal aria-hidden size={16} />
+          </IconButton>
+        </Popover.Trigger>
+      )}
       <Popover.Content
         align="end"
         collisionPadding={16}
