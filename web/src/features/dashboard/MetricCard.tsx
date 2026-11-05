@@ -13,7 +13,9 @@ const UNPINNABLE_TITLE = 'Can’t pin this number'
 function stateOf(value: TileData | undefined, failed: boolean): MetricTileState {
   if (value) {
     const state = tileView(value).state
-    return state.kind === 'unavailable' ? { ...state, title: UNPINNABLE_TITLE } : state
+    return state.kind === 'unavailable'
+      ? { ...state, title: UNPINNABLE_TITLE, message: value.error ?? state.message }
+      : state
   }
   if (failed)
     return { kind: 'unavailable', title: 'Couldn’t load', message: 'Try again in a moment.' }

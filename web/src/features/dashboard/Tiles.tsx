@@ -276,6 +276,7 @@ function PinnedTile({
         state={{
           ...view.state,
           title: shortTitle(view.state.title),
+          ...(pin.kind === 'metric' && value.error ? { message: value.error } : {}),
           ...(fix.action ? fix : { action: <RetryButton onRetry={retry} /> }),
         }}
       />
