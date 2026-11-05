@@ -197,6 +197,13 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     return "unassigned"
 
 
+def _lock_identities(conn: Connection, identity_ids: Sequence[str]) -> None:
+    conn.execute(
+        sa.text("select id from client_identities where id = any(:ids) order by kind, value, id for update"),
+        {"ids": list(identity_ids)},
+    ).all()
+
+
 def _email_identities(conn: Connection, email: str) -> list[str]:
     return list(
         conn.execute(
@@ -524,15 +531,23 @@ class ClientSessionsPgRepository:
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
+        at = _utc(seen_at)
         known = conn.execute(
-            sa.text("select id, user_id, last_seen_at from client_identities where kind = :kind and value = :value"),
+            sa.text(
+                "select id, user_id, last_seen_at from client_identities "
+                "where kind = :kind and value = :value for key share"
+            ),
             {"kind": identity.kind, "value": identity.value},
         ).first()
-        if (
-            known is not None
-            and known.last_seen_at is not None
-            and known.last_seen_at >= _utc(seen_at) - _IDENTITY_SEEN_REFRESH
-        ):
+        if known is not None:
+            if known.last_seen_at is None or known.last_seen_at < at - _IDENTITY_SEEN_REFRESH:
+                conn.execute(
+                    sa.text(
+                        "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
+                        "where id = (select id from client_identities where id = :id for no key update skip locked)"
+                    ),
+                    {"id": known.id, "at": at},
+                )
             return known.id, known.user_id
         row = conn.execute(
             sa.text(
@@ -1514,6 +1529,7 @@ class ClientSessionsPgRepository:
 
     def assign_identity_sessions(self, identity_id: str, user_id: str, by_user_id: str) -> list[str] | None:
         with self._engine.begin() as conn:
+            _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
                     "update client_identities set user_id = :u, assigned_by = :by, assigned_at = now() "
@@ -1543,6 +1559,7 @@ class ClientSessionsPgRepository:
 
     def unassign_identity_sessions(self, identity_id: str) -> list[str] | None:
         with self._engine.begin() as conn:
+            _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
@@ -1565,6 +1582,13 @@ class ClientSessionsPgRepository:
 
     def purge_owner(self, user_id: str, email: str | None = None) -> int:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "select id from client_identities where user_id = :u "
+                    "or (kind = 'email' and value = lower(:e)) order by kind, value, id for update"
+                ),
+                {"u": user_id, "e": (email or "").strip()},
+            )
             conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
