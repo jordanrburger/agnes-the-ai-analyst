@@ -18954,8 +18954,8 @@ def register_foundation_tools(
         Without ``bundle`` it is empty (nothing renders against it until a
         version exists — add one with ``design_system_version_add``). With
         ``bundle`` it is created and the bundle becomes version 1, like
-        ``agnes design-system register``; when the bundle is refused, the
-        design system is deleted again and the slug stays free.
+        ``agnes design-system register``; a refused bundle or failed write
+        leaves no empty design system holding the slug.
 
         Args:
             slug:        Lower-case letters, digits and hyphens (2-40 characters).
@@ -18970,21 +18970,9 @@ def register_foundation_tools(
         meta: dict[str, Any] = {"slug": slug, "name": name}
         if description is not None:
             meta["description"] = description
-        created = await _artifact_call("post", "/api/design-systems", json=meta)
-        if bundle is None:
-            return created
-        created_path = f"/api/design-systems/{_path_segment(created['id'])}"
-        try:
-            version = await _artifact_call("post", f"{created_path}/versions", json={"bundle": bundle})
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code >= 500:
-                raise
-            try:
-                await _artifact_call("delete", created_path)
-            except httpx.HTTPError:
-                logger.warning("design_system_create could not remove %s after its bundle failed", created["id"])
-            raise
-        return {**created, "version": version}
+        if bundle is not None:
+            meta["bundle"] = bundle
+        return await _artifact_call("post", "/api/design-systems", json=meta)
 
     @tool(read_only=False, title="Add Design System Version")
     async def design_system_version_add(ref: str, bundle: dict) -> dict:

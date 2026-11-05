@@ -55788,12 +55788,63 @@ export interface components {
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
+            /** Bundle */
+            bundle?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Name */
             name: string;
             /** Slug */
             slug: string;
+        };
+        /** DesignSystemCreated */
+        DesignSystemCreated: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
+             */
+            font_links?: string[] | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Guide Url
+             * @description Rendered style guide on the reader host; null when no reader host is configured.
+             */
+            guide_url?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+            version?: components["schemas"]["DesignSystemVersionCreated"] | null;
         };
         /** DesignSystemDetail */
         DesignSystemDetail: {
@@ -134002,7 +134053,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DesignSystemOut"];
+                    "application/json": components["schemas"]["DesignSystemCreated"];
                 };
             };
             /** @description Not authenticated */
