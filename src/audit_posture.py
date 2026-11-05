@@ -204,6 +204,9 @@ POSTURE: dict[str, str] = {
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
+    "POST /api/admin/graph/merges/apply": "graph.merge.apply",
+    "POST /api/admin/graph/merges/{merge_id}/undo": "graph.split",
+    "POST /api/admin/graph/nodes/{node_id}/separate": "graph.node.separate",
     "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
@@ -817,6 +820,8 @@ POSTURE: dict[str, str] = {
     "POST /api/kai/tickets": "kai.tickets_issue",
     # -- app.api.keboola_login_projects ----------------------------------------
     "POST /api/auth/keboola/projects": "keboola.projects_import",
+    "POST /api/knowledge/reports": "knowledge_report.sent",
+    "POST /api/knowledge/reports/{report_id}/resolution": "knowledge_report.resolved",
     # -- app.api.knowledge_digests ---------------------------------------------
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
@@ -1432,6 +1437,7 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/graph/merges": "graph.merge.list",
     "GET /api/agnes-features": "exempt:static",
     "GET /api/agnes-features/news": "exempt:static",
     "GET /api/agnes-features/{slug}": "exempt:static",
@@ -2061,6 +2067,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
     "GET /api/me/knowledge-repository/search": "knowledge_repository.searched",
+    "GET /api/v1/me/shared-knowledge": "knowledge_repository.shared_listed",
+    "GET /api/v1/me/shared-knowledge/search": "knowledge_repository.shared_searched",
+    "GET /api/v1/me/shared-knowledge/{owner}/files/{path:path}": "knowledge_repository.shared_read",
     "GET /api/me/knowledge-repository/files/{path:path}": "knowledge_repository.file_read",
     "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
@@ -2235,6 +2244,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
+    "GET /api/decisions/people": "exempt:ui_support",
     "GET /api/decisions": "decision.browse",
     "GET /api/decisions/{decision_id}": "decision.browse",
     "GET /api/decision-requests": "decision_request.browse",
@@ -2350,6 +2360,11 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.stack_views --
     "GET /api/data-packages/{slug}": "exempt:ui_support",
     "GET /api/data-packages/{slug}/detail": "exempt:ui_support",
+    "GET /api/knowledge/definition-usage": "exempt:ui_support",
+    "GET /api/knowledge/memory-items": "memory.items_browse",
+    "GET /api/knowledge/topics": "exempt:ui_support",
+    "GET /api/knowledge/reports/route": "exempt:ui_support",
+    "GET /api/knowledge/reports/open": "exempt:ui_support",
     "GET /api/memory/domains/{slug}": "exempt:ui_support",
     "GET /api/memory/overview": "exempt:ui_support",
     # -- app.api.store --
@@ -2571,6 +2586,17 @@ READ_POSTURE: dict[str, str] = {
     "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
+    "GET /knowledge": "exempt:ui_support",
+    "GET /knowledge/all": "exempt:ui_support",
+    "GET /knowledge/decisions": "exempt:ui_support",
+    "GET /knowledge/definitions": "exempt:ui_support",
+    "GET /knowledge/definitions/{_splat:path}": "exempt:ui_support",
+    "GET /knowledge/map": "exempt:ui_support",
+    "GET /knowledge/memory": "exempt:ui_support",
+    "GET /knowledge/review": "exempt:ui_support",
+    "GET /knowledge/subjects/{subject}": "exempt:ui_support",
+    "GET /knowledge/topics": "exempt:ui_support",
+    "GET /knowledge/topics/{topic}": "exempt:ui_support",
     "GET /plugins": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
     # incident) — reads the same entity-facet vocabulary the index's own
@@ -2929,6 +2955,9 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/me/knowledge-repository/search",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
+        "GET /api/v1/me/shared-knowledge",
+        "GET /api/v1/me/shared-knowledge/search",
+        "GET /api/v1/me/shared-knowledge/{owner}/files/{path:path}",
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/v1/channel-seat/context/{contribution_id}",
@@ -3268,6 +3297,7 @@ JOB_POSTURE: dict[str, str] = {
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
+    "knowledge-repository-relabel-sweep": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -3296,6 +3326,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "knowledge_repository_search": "knowledge_repository.searched",
     "knowledge_repository_read": "knowledge_repository.file_read",
     "knowledge_repository_links": "knowledge_repository.links_read",
+    "shared_with_me": "knowledge_repository.shared_listed",
+    "shared_knowledge_search": "knowledge_repository.shared_searched",
+    "shared_knowledge_read": "knowledge_repository.shared_read",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",

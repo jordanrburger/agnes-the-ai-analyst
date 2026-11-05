@@ -48,7 +48,7 @@ def test_missing_client_credentials_refuse_source_unavailable(monkeypatch, googl
     assert "not configured" in exc.value.hint
 
 
-def test_consent_url_carries_offline_incremental_consent(google_env):
+def test_consent_url_carries_offline_consent_for_the_requested_scopes_only(google_env):
     url = google_oauth.consent_url(
         state="st", redirect_uri="https://agnes.example.com/cb", code_challenge="chal", login_hint="u@example.com"
     )
@@ -61,7 +61,6 @@ def test_consent_url_carries_offline_incremental_consent(google_env):
         "redirect_uri": "https://agnes.example.com/cb",
         "scope": "openid email https://www.googleapis.com/auth/cloud-platform.read-only",
         "access_type": "offline",
-        "include_granted_scopes": "true",
         "prompt": "consent",
         "state": "st",
         "code_challenge": "chal",

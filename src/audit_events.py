@@ -412,6 +412,13 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.merge.apply": AuditEvent(
+        "graph.merge.apply", "mutation", "A reviewed list of node merges was applied or dry-run."
+    ),
+    "graph.merge.list": AuditEvent("graph.merge.list", "read", "An admin listed past node merges and separations."),
+    "graph.node.separate": AuditEvent(
+        "graph.node.separate", "mutation", "Claims and aliases were moved off a graph node onto a new one."
+    ),
     "graph.records.reconcile": AuditEvent(
         "graph.records.reconcile",
         "mutation",
@@ -2842,6 +2849,24 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person read the links and backlinks of one note of their own repository; params count them, never paths.",
     ),
+    "knowledge_repository.shared_listed": AuditEvent(
+        "knowledge_repository.shared_listed",
+        "read",
+        "A person listed whose Personal Knowledge Repositories share notes with them; params count the owners and "
+        "name their user ids, never a path.",
+    ),
+    "knowledge_repository.shared_searched": AuditEvent(
+        "knowledge_repository.shared_searched",
+        "read",
+        "A person searched the notes others share with them; one row per owner whose notes were shown, with the "
+        "path, admitting principal and commit of every hit, and a hash of the query, never the query text.",
+    ),
+    "knowledge_repository.shared_read": AuditEvent(
+        "knowledge_repository.shared_read",
+        "read",
+        "A person read one note another person shares with them; params name the owner, the path, the principal "
+        "that admitted them and the commit.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",
@@ -2968,6 +2993,16 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.item_reported",
         "mutation",
         "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
+    "knowledge_report.sent": AuditEvent(
+        "knowledge_report.sent",
+        "mutation",
+        "A person reported a problem with a Knowledge item, asked for a decision about it, or asked for it to be defined.",
+    ),
+    "knowledge_report.resolved": AuditEvent(
+        "knowledge_report.resolved",
+        "mutation",
+        "A person marked a Knowledge report sent to them as resolved.",
     ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",

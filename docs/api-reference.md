@@ -6885,12 +6885,14 @@ results. The CLI is `agnes certified-query`; agents read through the MCP tools
 - /api/decisions/{decision_id}/reaffirmation
 - /api/decisions/{decision_id}/confirmation
 - /api/decisions/{decision_id}/rejection
+- /api/decisions/people
 
 The company decision log: binding decisions recorded by people with decision rights (a `decision_domain` grant on a memory domain, or admin). Behind the `company_decisions` switch (404 `feature_disabled` while off). Postgres app-state only: on the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
 
 - `GET /api/decisions?status=&domain_id=&q=&limit=&offset=` returns `{items, has_more}`; `q` keeps decisions where every whitespace-separated word appears, in any order, in the title or statement (case-insensitive, at most 200 characters). Readers see active decisions in domains they receive; owners and admins see every status in their domains; the recorder and decider of a pending or rejected decision see it.
 - `GET /api/decisions/bundle` returns `{decisions, index, unlisted, budget_tokens}`: the active decisions delivered to the caller's agents, full entries (`id`, `title`, `statement`, `domain_id`, `domain`, `decided_by_name`, `decided_at`, `review_overdue`) within `company_decisions.bundle_token_budget`, then an index of `{id, title}` and the count left unlisted. `agnes pull` renders it to `.claude/rules/km_decisions.md`. Empty on the DuckDB backend. Each download records the delivered decisions against the caller.
 - `GET /api/decisions/{decision_id}` returns one decision, or 404 when you cannot see it.
+- `GET /api/decisions/people?q=&domain_id=` (admins and people with decision rights in some area) returns up to ten `{id, name, email}` matching `q`, for the "Decided by" picker. `q` is trimmed and must then be 2-64 characters (422 `invalid_query`); searches share the per-user people-search rate limit (429). With `domain_id`, only people who hold decision rights for that area are returned. Agent and connector tokens get 403.
 - `POST /api/decisions` (person credential, decision rights) records a decision. With `decided_by_user_id` naming someone else it is `pending` and binds nothing until that person confirms it.
 - `PATCH /api/decisions/{decision_id}` edits `title`, `rationale` or `review_by` only.
 - `POST /api/decisions/{decision_id}/supersession` records a replacement. It is active at once when you decided it, or pending until the named decider confirms it. When the body omits `domain_id`, the replacement keeps the predecessor's domain; an explicit `null` makes it organization-wide (admins only).
@@ -7959,6 +7961,72 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 
 - /api/admin/graph/alias-provenance/rebuild
 
+**Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
+(404 while it is off) and admin rights, and are CLI-reachable but not
+MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+from different permission groups.
+
+`POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
+transaction. Body: `{"merges": [{"canonical_id", "merged_id",
+"allow_disjoint": false, "drop_internal_edges": false,
+"keep_canonical_attr_values": false}], "dry_run": false}`.
+Response: `{"dry_run", "results": [{"canonical_id", "merged_id", "status":
+"merged" | "skipped" | "refused", "counts" | "reason", "message"}], "totals",
+"extraction_in_flight", "stopped_by", "not_attempted"}`. A merge moves aliases, claims and edges to the
+canonical Node. An edge the canonical already has collapses into it and keeps
+both sets of claims. A `possible_duplicate_of` edge between the two Nodes is
+dropped. Any other edge between them refuses the merge (`edge_between_nodes`)
+unless `drop_internal_edges` is set, because a relationship between two Nodes
+suggests they are different Entities. When both Nodes or Edges hold the same
+quote from the same document, one Claim stays and keeps the other's Attributes.
+If the two give different values for an Attribute the merge is refused
+(`claim_attrs_conflict`) unless `keep_canonical_attr_values` is set; the other
+value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
+back on undo. Other refusals: `disjoint_evidence`,
+`corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
+`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+facts-extraction pass or submitted batch is in flight; a dry run reports that
+in `extraction_in_flight` and still returns its counts. A real run checks again
+before each merge: extraction starting mid-run stops it at the next merge, the
+response gives `stopped_by` and `not_attempted`, and running the same list again
+later picks up where it stopped. Stop extraction workers and any other Graph
+Ingest producer before a real run: the check catches a pass, but a merge racing
+an ingest is not tested. Audit:
+`graph.merge.apply` per request, `graph.merge` per merge. CLI: `agnes admin
+graph merge --plan <file> [--dry-run]`. Build the plan with
+`scripts/facts_merge_plan.py`.
+
+- /api/admin/graph/merges/apply
+
+`GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
+`graph.merge.list`. CLI: `agnes admin graph merges`.
+
+- /api/admin/graph/merges
+
+`POST /api/admin/graph/merges/{merge_id}/undo` reverses one entry. A merged Node
+comes back under a new id, because Node ids are never reused. Undo the newest
+change to a Node first; an older one answers `409 later_change_first`. Evidence
+whose document was removed, replaced or re-extracted since is counted as gone,
+and new claims from a re-extraction stay on the canonical Node, so undo is
+reliable only before the next re-extraction of those documents. Apply merges
+after the last planned re-extraction: a re-extraction that no longer names an
+Entity lets the orphan sweep delete its Node, and the merge is not remembered. A
+new spelling becomes a new Node, which a fresh plan proposes again. Audit:
+`graph.split`. CLI: `agnes admin graph undo <id>`.
+
+- /api/admin/graph/merges/{merge_id}/undo
+
+`POST /api/admin/graph/nodes/{node_id}/separate` moves chosen claims and aliases
+off a Node onto a new one. Body: `{"aliases": [...], "claim_ids": [...] |
+"file_glob": "...", "dry_run": false}`. Claims on the Node's edges stay on the
+original and are reported as `edge_claims_left`. Refusals: `node_has_correction`,
+`unknown_alias`, `would_strip_aliases`, `unknown_claim`, `nothing_selected`,
+`would_empty_node`, `one_selector`, `no_alias`. Audit: `graph.node.separate`.
+Undo through the merge log. CLI: `agnes admin graph separate <node> --alias ...`.
+
+- /api/admin/graph/nodes/{node_id}/separate
+
 ### `/api/connectors` — Connector manifest
 
 - /api/connectors/manifest
@@ -8897,6 +8965,13 @@ metered server-side.
 
 ### `/api/knowledge` — Unified knowledge search
 
+- /api/knowledge/memory-items — behind the `knowledge` switch (404 while off): the memory items the caller sees in Knowledge. A member gets the items that reach them (dismissed ones marked `dismissed`); a curator also gets every item, whatever its status, in the areas they curate; an admin gets every item. Each row carries `applies_to` (who it reaches, in words: `Company`, a group's name, `Just you` or `Only <person>`), `domain_names`, `evidence_count`, `disputed`, `verification` with `checked_at`, `conflicts_with` (other items the caller can see, plus a waiting statement for reviewers who can see its proposal), `settled_by` (the company decision retiring the item, only when the caller can see that decision), and for reviewers `review_proposal_id`, `needs_action` and `can_retire`. Newest first, at most 1000 (`truncated`).
+- /api/knowledge/reports — `POST {target_type: metric|certified_query|glossary_term|semantic_model|decision|decision_request|memory_item, target_id, intent: wrong|undecided|define, note (optional, up to 2000 characters; a default text is stored when empty), area_id?}` (behind the `knowledge` switch, 404 while off; a person, never an agent; `404 target_not_found` when the caller cannot read the target): `201 {sent_to: [names], stored_as: {type, id}}`. `wrong` reaches the owner: a memory item's area curators (the item report path, five a day), a metric's owner (a semantic feedback row), a certified query's owner or the person who decided a decision (an issue report plus a `knowledge_report` notification); items nobody owns go to admins through the issue queue. `undecided` files a decision request routed to the area's deciders, using the item's own area or `area_id` (`422 needs_area`). `define` files a certification request when metric governance is on, otherwise an issue request. `422 intent_not_available` for an intent the target does not take; `429 report_rate_limited` after 20 reports an hour.
+- /api/knowledge/reports/open — `GET ?target_type=&target_id=` (same gates): the open reports about one item that were sent to the caller, `{reports: [{report_id, reporter_name, intent, note, created_at}]}`. Names only.
+- /api/knowledge/reports/{report_id}/resolution — `POST` (same gates): marks the report resolved for every recipient. Only someone it was sent to, or an admin, can (`404 report_not_found` otherwise or once resolved). The reporter gets a `knowledge_report_resolved` notice and an issue report stored for it is closed.
+- /api/knowledge/reports/route — `GET ?target_type=&target_id=&intent=&area_id=` (same gates): `{recipients: [{user_id, name, role}], no_owner, needs_area, intents}`, who a report would reach before it is sent. Names only; admins see emails as elsewhere.
+- /api/knowledge/definition-usage — behind the `knowledge` switch (404 while off): which data packages the caller can read use each definition, as `{usage: {"def:<kind>:<id>": [{slug, name}]}}`, computed in one pass over the caller's readable packages, with glossary terms filtered to the semantic models the caller can read. Records no package views.
+- /api/knowledge/topics — behind the `knowledge` switch (404 while off; people only): topics grouped once from every definition, decision and memory item. Each caller gets only what they may see: a topic lists only visible `definitions`, `answers`, `decisions` and `memory`, takes its name, id and `area` from those items alone (a topic named after something hidden is renamed from what is visible), and `related` names only topics the caller has; topics with nothing visible are left out.
 - /api/knowledge/search — one query fanned out across document Collections
   (hybrid lexical+vector), corporate memory items (lexical),
   table catalog cards, business metrics and the glossary; typed results
@@ -9410,6 +9485,43 @@ REST + web UI only: these describe how one page is drawn, so there is no CLI or 
 - /api/page-data/personal-agent
 - /api/page-data/home
 - /api/page-data/refusal
+
+### `/api/v1/me/shared-knowledge` — notes shared with you (Shared Areas)
+
+Behind the `knowledge_repository_sharing` switch, which needs
+`knowledge_repository` (Postgres only: a typed `501` on the DuckDB backend). Off,
+every route answers `404 knowledge_repository_sharing_disabled`. A note is
+visible only to a person named in its effective `federation_scope`
+(`person:<email>`, compared case-insensitively, the reader's current active
+account) or to a member of a `group:<id>` that both the reader and the owner
+belong to right now; `org`, system groups and Everyone admit nobody, and the
+admin role grants nothing. The label comes from the latest indexed commit and is
+checked again against the latest pushed commit, so a note made private or a
+share removed stops at the next sync, before the index runs. Only the caller's
+own person credential reads them, or a conversation that is theirs alone (own
+agent or none, nobody else in it, origin `session`, `user_pat` or `schedule`):
+the first answer with content claims it private and sets
+`knowledge_repository_touched_at`; anywhere else `403 session_not_private` and
+nothing is marked. View-as, an agent or service credential, an MCP connector
+token and a Chat Channel principal get nothing. Links to notes the reader cannot
+see are rewritten to their text, in the text, snippets, titles and frontmatter.
+
+- `GET /api/v1/me/shared-knowledge?owner=` — owners, their folders and note
+  counts. `404 owner_not_found` for a named owner who shares nothing with the
+  caller, exactly as for an unknown one.
+- `GET /api/v1/me/shared-knowledge/search?q=&owner=&path_prefix=&k=` — hits with
+  `path`, `title`, `section`, `snippet`, `commit`, `owner_email`, `owner_name`,
+  `shared_with` and `origin_label`, such as "Jordan Burger's repository, shared
+  with you and Michal Hruska".
+- `GET /api/v1/me/shared-knowledge/{owner}/files/{path}?offset=` — one shared
+  note, 20,000 characters per page. `404 file_not_found` for a note not shared
+  with the caller, whether or not it exists.
+
+Audited as `knowledge_repository.shared_listed`, `.shared_searched` (one row per
+owner shown: a hash of the query, and the path, admitting principal and commit of
+every hit, never the query text) and `.shared_read` (path, admitting principal,
+commit). Reads and hits name note paths, so an admin reading the audit log sees
+the paths of shared notes, never their content.
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 

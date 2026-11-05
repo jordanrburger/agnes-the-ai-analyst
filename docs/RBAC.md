@@ -406,6 +406,14 @@ grants only when the caller may delete it (its owner or an admin) and no source
 connection feeds it. For an edit grantee the empty collection stays with its
 owner.
 
+A file's derived table (`source_type='collection'`) moves with the file: it
+keeps its id and is re-filed under the target collection (`bucket`), so
+collection grants, purge and the owner-visibility rule follow the new
+collection. Grants made on the table itself, data-package memberships and an
+access policy stay with the table id; they were set on the table, not obtained
+through the collection. Its parquet and `extract.duckdb` entry stay where they
+were written; purge and delete find them by table id, not by the collection.
+
 Restricted principals: an `AgentPrincipal` may edit only when the collection
 is in its intersection and its owner (and its caller, when it has one) can
 edit without the admin short-circuit; every other principal is read-only.
