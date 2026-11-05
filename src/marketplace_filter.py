@@ -450,6 +450,16 @@ def served_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | No
     return {(row["marketplace_id"], row["name"]) for row, _raw, _dir in _served_granted(conn, user_id)}
 
 
+def readable_plugin_keys(principal: Any) -> frozenset[tuple[str, str]]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(principal, PRINCIPAL_TYPES):
+        entries = _resolve_principal_marketplace(None, principal)
+        return frozenset((e["marketplace_id"], e["original_name"]) for e in entries if e.get("source") == "marketplace")
+    user_id = principal.get("id")
+    return frozenset(served_plugin_keys(None, user_id)) if user_id else frozenset()
+
+
 def undelivered_subscriptions(
     conn: duckdb.DuckDBPyConnection | None,
     user_id: str,

@@ -1,0 +1,12 @@
+### Added
+- **The Record Route can add skills and organisational memory to the graph with no LLM call (`graph.record_skills_memory`, `graph_record_skills_memory`, off by default).**
+  People can ask which skills and memory items mention a table or a metric, through `agnes graph edges mentions`. Each read asks
+  the skill's or the item's own access rule, with no admin shortcut, so a claim from something a caller cannot read does not reach
+  them. Personal memory and chats never enter; the writer refuses them on every path. Names match exactly and need no model. It needs
+  `graph.record_route` and `graph.source_anchors` on too. `agnes admin graph records reconcile --kind` takes `skill` and `memory`, and
+  `scripts/leak_matrix.py` takes both as a `fact_subjects[].source`.
+- **A marketplace sync now runs the Record Route's sweep for skills when it finishes.**
+
+### Fixed
+- **A Source Record whose name starts with punctuation, such as `[Draft] plan`, now gets a graph entity.** It was left out by a rule meant for quotes. A name that is one character or has no letter or digit is still left out.
+- **The Store listing no longer shows a paused admin other people's hidden items,** matching the item's own page.

@@ -4278,6 +4278,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_record_skills_memory",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "record_skills_memory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add skills and organisational memory to the Record Route: the sweep writes them as claims, with which "
+            "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
+            "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
+            "Off: the sweep skips both kinds and what it wrote is hidden from everyone."
+        ),
+    ),
+    Switch(
         name="chat_user_message_echo",
         purpose="rollout",
         issue=6485,

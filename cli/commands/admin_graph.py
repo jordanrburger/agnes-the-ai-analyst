@@ -68,7 +68,7 @@ admin_graph_app.add_typer(records_app, name="records")
 
 @records_app.command("reconcile")
 def records_reconcile(
-    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric or artifact."),
+    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric, artifact, skill or memory."),
     allow_large_delete: bool = typer.Option(
         False,
         "--allow-large-delete",

@@ -7620,6 +7620,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
             ),
         },
+        "record_skills_memory": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_skills_memory", False),
+            "hint": (
+                "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
+                "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
+                "and what it wrote is hidden from everyone."
+            ),
+        },
         "library_read_timeout_s": {
             "kind": "int",
             "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
@@ -11648,6 +11657,8 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
     return warnings
 
 
