@@ -12093,8 +12093,10 @@ CLI: `agnes agent trigger list|create|delete|rotate|deliveries <slug> ...` (`cre
 Run responses include nullable `cost_complete` and `cost_accounting` fields.
 For Copilot turns with recorded model selections, `cost_usd` sums committed
 physical-call prices within the run's exact session, turn, job and agent scope,
-and `usage` contains those calls' recorded token counts. Reads include calls
-committed after the run stopped. `cost_accounting: "recorded"` with
+and each `usage` bucket retains the larger recorded or known native token
+count. Reads include calls committed after the run stopped. A higher native
+count without matching priced coverage keeps accounting incomplete; it never
+supplies a replacement USD price. `cost_accounting: "recorded"` with
 `cost_complete: true` means all selected calls have complete priced usage;
 `"partial"` means the numeric cost covers only the measured portion, and
 `"unavailable"` means no cost is measured yet (`cost_usd: null`). An active

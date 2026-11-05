@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.repositories import RequiresPostgresBackend, llm_calls_repo
+from src.session_telemetry.events import as_count
 
 TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 MAX_ROUTED_CALLS = 4096
@@ -83,7 +84,20 @@ def routed_run_usage(runs: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]
         summary = summarize_routed_usage(calls.get(str(run["id"]), []))
         if summary is None:
             continue
-        if run.get("status") in ACTIVE_STATUSES:
+        uncovered_usage = False
+        for kind, field in (
+            ("input_tokens", "tokens_input"),
+            ("output_tokens", "tokens_output"),
+            ("cache_read_tokens", "tokens_cache_read"),
+            ("cache_creation_tokens", "tokens_cache_creation"),
+        ):
+            native = as_count(run.get(field))
+            if native > summary["usage"][kind]:
+                summary["usage"][kind] = native
+                uncovered_usage = True
+        if uncovered_usage:
+            summary["model"] = "routed"
+        if uncovered_usage or run.get("status") in ACTIVE_STATUSES:
             summary["cost_complete"] = False
             summary["cost_accounting"] = "partial" if summary["cost_usd"] is not None else "unavailable"
         result[str(run["id"])] = summary

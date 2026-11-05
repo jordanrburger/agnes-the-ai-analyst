@@ -58,7 +58,9 @@ def _routing_intent(engine, session_id, turn_id, call_id, policy_source="auto"):
         )
 
 
-@pytest.mark.parametrize("boundary", ["complete", "lagged", "wrong-session", "wrong-turn", "cut", "no-usage"])
+@pytest.mark.parametrize(
+    "boundary", ["complete", "lagged", "wrong-session", "wrong-turn", "cut", "no-usage", "native-floor"]
+)
 @pytest.mark.parametrize("policy_source", ["auto", "fixed"])
 def test_routed_usage_uses_committed_call_prices_and_exact_scope(
     repo, pg_engine_at_head, monkeypatch, boundary, policy_source
@@ -104,32 +106,55 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
     active = routed_run_usage([runs.get("run_routed")])["run_routed"]
     assert active["cost_complete"] is False
     assert active["cost_accounting"] == "partial"
-    runs.close_run("run_routed", "succeeded", cost_usd=99)
+    native = {
+        "complete": (200, 20, 800, 10),
+        "lagged": (250, 5, 600, 1),
+        "native-floor": (250, 5, 600, 1),
+    }.get(boundary, (None, None, None, None))
+    runs.close_run(
+        "run_routed",
+        "succeeded",
+        cost_usd=99,
+        tokens_input=native[0],
+        tokens_output=native[1],
+        tokens_cache_read=native[2],
+        tokens_cache_creation=native[3],
+    )
     run = runs.get("run_routed")
     try:
         result = routed_run_usage([run])[run["id"]]
-        assert routed_turn_usage(session.id, "routed") == (result if policy_source == "auto" else None)
+        if boundary not in {"lagged", "native-floor"}:
+            assert routed_turn_usage(session.id, "routed") == (result if policy_source == "auto" else None)
         assert result["expected_call_ids"] == sorted([first["id"], second["id"]])
         assert result["cost_complete"] is (boundary == "complete")
         assert result["model"] == ("mixed" if boundary == "complete" else "routed")
-        assert result["cost_usd"] == (1.0 if boundary in {"complete", "cut"} else 0.17)
+        assert result["cost_usd"] == (1.0 if boundary in {"complete", "cut", "native-floor"} else 0.17)
+        assert result["cost_accounting"] == ("recorded" if boundary == "complete" else "partial")
         assert set(result["models"]) == (
             {"claude-sonnet-5-5", "claude-opus-5-5"}
-            if boundary in {"complete", "cut", "no-usage"}
+            if boundary in {"complete", "cut", "no-usage", "native-floor"}
             else {"claude-sonnet-5-5"}
         )
-        assert result["usage"]["input_tokens"] == (200 if boundary in {"complete", "cut"} else 100)
+        expected_usage = {
+            "complete": (200, 20, 800, 10),
+            "cut": (200, 20, 800, 10),
+            "lagged": (250, 10, 600, 5),
+            "native-floor": (250, 20, 800, 10),
+        }.get(boundary, (100, 10, 400, 5))
+        assert tuple(result["usage"][kind] for kind in _USAGE) == expected_usage
         assert routed_run_usage([{**run, "id": "legacy"}]) == {}
         assert routed_turn_usage(session.id, "legacy") is None
         assert routed_turn_usage("other", "routed") is None
         with pg_engine_at_head.begin() as conn:
             conn.execute(sa.text("DELETE FROM llm_calls WHERE session_id = :sid"), {"sid": session.id})
         missing = routed_run_usage([run])[run["id"]]
-        assert routed_turn_usage(session.id, "routed") == (missing if policy_source == "auto" else None)
+        if boundary not in {"complete", "lagged", "native-floor"}:
+            assert routed_turn_usage(session.id, "routed") == (missing if policy_source == "auto" else None)
         assert missing["cost_usd"] is None
         assert missing["cost_complete"] is False
         assert missing["models"] == []
         assert missing["model"] == "routed"
+        assert tuple(missing["usage"][kind] for kind in _USAGE) == tuple(value or 0 for value in native)
         with pg_engine_at_head.begin() as conn:
             conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :sid"), {"sid": session.id})
         assert routed_turn_usage(session.id, "routed") is None
