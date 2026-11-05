@@ -2851,7 +2851,7 @@ class GraphPgRepository:
         # and a `revealed` correction both outrank the audience selector by
         # design (spec §4.3's conflict table — "sees everything, both
         # layers") and must keep every variant, never collapse them.
-        if not scope.unrestricted and not is_revealed:
+        if not scope.reads_all_collections and not is_revealed:
             rows = _pick_most_privileged(rows, _class_rank_map())
 
         limit_applied = fetch_capped or len(rows) > limit
@@ -2969,14 +2969,14 @@ class GraphPgRepository:
         by_subject: Dict[str, List[Any]] = {}
         for r in rows:
             by_subject.setdefault(r["subject_id"], []).append(r)
-        class_rank = _class_rank_map() if not scope.unrestricted else {}
+        class_rank = _class_rank_map() if not scope.reads_all_collections else {}
 
         out: Dict[str, List[Dict[str, Any]]] = {}
         total = 0
         truncated = False
         for subject_id, revealed in ids_with_revealed:
             subject_rows = by_subject.get(subject_id, [])
-            if subject_rows and not scope.unrestricted and not revealed:
+            if subject_rows and not scope.reads_all_collections and not revealed:
                 subject_rows = _pick_most_privileged(subject_rows, class_rank)
             subject_rows = subject_rows[:k]
             if not subject_rows:
@@ -3297,11 +3297,6 @@ class GraphPgRepository:
         all_evidence = scope.all_evidence
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
-        endpoints = scope.edge_endpoint_evidence(
-            "endpoint_claims",
-            all_evidence=all_evidence,
-            candidates=None if all_collections and not file_scoped else "candidates",
-        )
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
@@ -3310,6 +3305,12 @@ class GraphPgRepository:
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
+        split = scope.node_evidence_split(membership_where, candidate_where, file_scoped, not all_collections)
+        endpoints = scope.edge_endpoint_evidence(
+            "endpoint_claims",
+            all_evidence=all_evidence,
+            candidates=split.checked if split.cte or file_scoped or not all_collections else None,
+        )
         if file_scoped:
             candidate_ids_sql = """
             candidate_ids AS (
@@ -3364,11 +3365,13 @@ class GraphPgRepository:
             )
         return Sql(
             candidates_sql
+            + split.cte
             + f""",
             visible AS {"MATERIALIZED " if materialized else ""}(
+                {split.open_arm}
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
-                FROM candidates cand
+                FROM {split.checked} cand
                 LEFT JOIN {endpoints} ON endpoint_claims.subject_id = cand.subject_id
                 WHERE {revealed_visible}
                    OR (NOT {all_ev_sql} AND (endpoint_claims.any_readable OR {own_vis}))
@@ -3386,7 +3389,7 @@ class GraphPgRepository:
                    )
             )
             """,
-            merge_params(own_vis, vis3, endpoints),
+            {**merge_params(own_vis, vis3, endpoints), **split.params},
         )
 
     def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
@@ -3851,23 +3854,7 @@ class GraphPgRepository:
         `edge_collection_membership` instead of scanning `claims`, falling
         back unconditionally when `graph_collection_stats` is still empty.
         The visibility gate (`vis`, via ``scope.claim_visible``) is
-        unchanged.
-
-        **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True,
-        `edge_visible` collapses to `edge_candidates` verbatim instead of
-        re-verifying every candidate against `vis` via `EXISTS` — the same
-        specialisation :meth:`_visible_nodes_for_corpus_cte` documents in
-        full, applied here without an `all_evidence` fork because edges have
-        only the one (any-evidence) rule: `_visibility_predicate` is
-        unconditional `TRUE` for an admin, so `EXISTS (SELECT 1 FROM claims
-        c2 WHERE c2.edge_id = cand.subject_id AND TRUE)` is trivially true
-        for every `edge_candidates` row by the SAME construction argument
-        (an `edge_collection_membership` row, or a fallback row read
-        straight off `claims`, is itself proof a matching claim exists) —
-        see that method's docstring for the full proof. `wrong`/`restricted`
-        edges are already excluded upstream in `edge_candidates`, and ORing
-        `edge_revealed_ids` back in adds nothing an admin could not already
-        see. The non-admin SQL text below is unchanged."""
+        unchanged."""
         vis = scope.claim_visible("c2")
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", "rv.edge_id = cand.subject_id"
@@ -3880,6 +3867,8 @@ class GraphPgRepository:
             candidate_where += f" AND c.edge_id IN ({pin})"
             membership_where += f" AND edge_id IN ({pin})"
         pin_params = pin.params if pin is not None else {}
+        paged = all_collections and not materialized
+        split = scope.edge_evidence_split(membership_where, candidate_where, paged=paged, one_collection=not all_collections)
         candidates_sql = f"""
             edge_candidate_ids AS (
                 SELECT edge_id AS subject_id FROM edge_collection_membership
@@ -3919,15 +3908,17 @@ class GraphPgRepository:
             )
         return Sql(
             candidates_sql
+            + split.cte
             + f""",
             edge_visible AS {"MATERIALIZED " if materialized else ""}(
+                {split.open_arm}
                 SELECT cand.subject_id
-                FROM edge_candidates cand
+                FROM {split.checked} cand
                 WHERE {revealed_visible}
                    OR EXISTS (SELECT 1 FROM claims c2 WHERE c2.edge_id = cand.subject_id AND {vis})
             )
             """,
-            {**vis.params, **pin_params},
+            {**vis.params, **pin_params, **split.params},
         )
 
     def count_visible_edges_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
@@ -4172,7 +4163,7 @@ class GraphPgRepository:
             # Audience variants: keep only the best-privileged variant of
             # each claim, never for an admin or a revealed subject — the same
             # split `claims()` makes.
-            if not wide.unrestricted:
+            if not wide.reads_all_collections:
                 plain = [r for r in rows if not r["is_revealed"]]
                 kept = {id(r) for r in _pick_most_privileged(plain, _class_rank_map())}
                 rows = [r for r in rows if r["is_revealed"] or id(r) in kept]
@@ -4354,7 +4345,7 @@ class GraphPgRepository:
                         {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
                     ).mappings()
                 ]
-                if not scope.unrestricted:
+                if not scope.reads_all_collections:
                     other_rows = _pick_most_privileged(other_rows, _class_rank_map())
                 record_urls = scope.source_record_urls(conn, other_rows)
                 for o in other_rows:
@@ -4569,7 +4560,9 @@ class GraphPgRepository:
             # table's own bootstrap-populated check and the combined query
             # below see a consistent snapshot.
             maintained_type_counts = (
-                self._maintained_type_counts_for_collection(conn, corpus_id) if scope.unrestricted else None
+                self._maintained_type_counts_for_collection(conn, corpus_id)
+                if scope.rollups_answer_for(corpus_id)
+                else None
             )
             if maintained_type_counts is not None:
                 # The facts JOIN is skipped entirely — `type_counts` is
@@ -4780,7 +4773,7 @@ class GraphPgRepository:
                 )
 
         total = sum(type_counts.values())
-        if scope.unrestricted and maintained_type_counts is None:
+        if scope.rollups_answer_for(corpus_id) and maintained_type_counts is None:
             # Gap #78's other half: on a corpus large enough for the exact
             # breakdown above to matter, the O(1) `graph_collection_stats`
             # lookup the Library index already trusts for "how big is this"

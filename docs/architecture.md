@@ -925,11 +925,15 @@ error, so a failing lookup can't remove its links.
 `graph_record_route` on an instance would otherwise bring new kinds with no decision. Off, the
 sweep skips both kinds, the writer refuses them, the readers answer nothing and any anchors stay
 stored but hidden. These readers never answer "all", so while either kind has an anchor an admin has no
-`unrestricted`, no fast paths and no `admin_surface_open`, on every graph read: type maps, facets and
-summaries take the checked path, and on a large graph that can pass the time limit. Library collection counts stay on
-the rollup (`document_evidence_open`): they count document collections, and a subject with a Claim in one is readable by
-an admin who reads every collection. In `all_evidence` mode a subject with a Claim the admin can't read is hidden, so
-counts take the checked path there while a kind refuses. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
+`unrestricted` and no `admin_surface_open`. An admin who reads every collection keeps the rollups for document
+evidence (`document_evidence_open`): a subject with a Claim in a document collection, or in the collection of a kind
+that answers "all", is readable by them. Library collection counts and `collection_graph_summary` read the rollups
+(`rollups_answer_for`, never for a refusing kind's collection). The type map, facets and per-collection counts split
+candidates (`node_evidence_split`, `edge_evidence_split`): those with such a membership row pass as they are, and only
+subjects whose every membership row sits in a refusing kind's collection take the checked rule, row by row. Paged
+`edges` reads keep the checked path, which stops at the page. In `all_evidence` mode a subject with a Claim the admin
+can't read is hidden, so every read takes the checked path there while a kind refuses, and on a large graph that can
+pass the time limit. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
 refuses while the switch is on, and is safe to rerun. The sweep reads
 `SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
 inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it
