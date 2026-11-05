@@ -209,7 +209,9 @@ def _out(
     fields = {k: row[k] for k in CompanyDecisionOut.model_fields if k in row}
     return CompanyDecisionOut(
         **fields,
-        supersedes=None if predecessor is None else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
+        supersedes=None
+        if predecessor is None
+        else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
         domain_name=extras.names.get(row["domain_id"]) if row["domain_id"] else None,
         settles_count=extras.settles.get(row["id"], {}).get("count", 0),
         settles=[CompanyDecisionSettled(**item) for item in extras.settles.get(row["id"], {}).get("items", [])],
@@ -304,20 +306,23 @@ class DecisionPeopleOut(BaseModel):
     people: list[DecisionPerson]
 
 
-@router.get("/people", response_model=DecisionPeopleOut)
-def search_decision_people(
-    request: Request,
-    q: str = Query(max_length=200),
-    domain_id: str | None = Query(default=None, max_length=64),
-    user: Any = Depends(get_current_user),
-) -> DecisionPeopleOut:
-    """Type-ahead behind the "Decided by" picker: active people by name or email. Only people who hold decision rights, or admins, may ask. With `domain_id`, only people who hold decision rights for that area are offered."""
-    from app.api._people_search import _check_rate
-
+def require_decision_rights(request: Request, user: Any = Depends(get_current_user)) -> Any:
     person_credential = _person_credential(request, user)
     owned = _managed(user, person_credential)
     if not person_credential or (owned is not None and not owned):
         raise HTTPException(status_code=403, detail={"code": "decision_rights_required"})
+    return user
+
+
+@router.get("/people", response_model=DecisionPeopleOut)
+def search_decision_people(
+    q: str = Query(max_length=200),
+    domain_id: str | None = Query(default=None, max_length=64),
+    user: Any = Depends(require_decision_rights),
+) -> DecisionPeopleOut:
+    """Type-ahead behind the "Decided by" picker: active people by name or email. Only people who hold decision rights, or admins, may ask. With `domain_id`, only people who hold decision rights for that area are offered."""
+    from app.api._people_search import _check_rate
+
     query = q.strip()
     if not 2 <= len(query) <= 64:
         raise HTTPException(status_code=422, detail={"code": "invalid_query", "message": "q must be 2-64 characters"})
@@ -325,7 +330,9 @@ def search_decision_people(
     found = users_repo().search_people(query, exclude_user_id="", limit=10 if domain_id is None else 50)
     if domain_id is not None:
         found = [p for p in found if user_holds_rights(p["user_id"], domain_id)][:10]
-    return DecisionPeopleOut(people=[DecisionPerson(id=p["user_id"], name=p.get("name"), email=p["email"]) for p in found])
+    return DecisionPeopleOut(
+        people=[DecisionPerson(id=p["user_id"], name=p.get("name"), email=p["email"]) for p in found]
+    )
 
 
 @router.get("/bundle", response_model=CompanyDecisionBundleOut)

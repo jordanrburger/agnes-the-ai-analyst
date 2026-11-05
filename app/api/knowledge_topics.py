@@ -143,7 +143,7 @@ def _memory(user: dict, names: dict[str, str]) -> tuple[list[Memory], set[str]]:
     items = [
         i
         for i in memory_items_repo().page_items(ItemFilter(visible_domain_ids=None), limit=MAX_ROWS, reader=reader)
-        if i.get("state", "active") == "active"
+        if i.get("status", "active") == "active"
     ]
     ids = [i["id"] for i in items]
     pairs: dict[str, set[str]] = {}

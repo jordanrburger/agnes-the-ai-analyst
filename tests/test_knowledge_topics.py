@@ -249,3 +249,15 @@ def test_related_topics_point_only_at_topics_the_viewer_has():
     shown = _viewer(definitions, [], [], defs={"def:term:Churn"})
     assert [t.name for t in shown] == ["Churn"]
     assert shown[0].related == []
+
+
+def test_related_links_stay_two_way_after_the_cap():
+    from src.knowledge_topics import TopicShape, _relate
+
+    topics = [
+        TopicShape(id=f"t{n}", name=f"Widget {name}", area=None, family=False) for n, name in enumerate("abcdefghijkl")
+    ]
+    _relate(topics, [])
+    by = {t.name: t for t in topics}
+    assert all(len(t.related) <= 8 for t in topics)
+    assert all(t.name in by[other].related for t in topics for other in t.related)

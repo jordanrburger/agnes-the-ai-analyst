@@ -460,8 +460,9 @@ def _relate(topics: list[TopicShape], definitions: Sequence[Definition]) -> None
             other = by_name.get(name)
             if other is not None and topic.name not in other.related:
                 other.related.append(topic.name)
+    capped = {t.name: set(t.related[:8]) for t in topics}
     for topic in topics:
-        topic.related = topic.related[:8]
+        topic.related = [name for name in topic.related[:8] if topic.name in capped.get(name, set())]
 
 
 def _said_in(name: str, texts: Iterable[str]) -> bool:

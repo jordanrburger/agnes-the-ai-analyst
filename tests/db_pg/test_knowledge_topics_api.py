@@ -65,3 +65,11 @@ def test_a_topic_with_nothing_visible_is_left_out(world):
 def test_answers_404_while_knowledge_is_off(world, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: False)
     assert world.client.get(URL, headers=world.admin_headers).status_code == 404
+
+
+def test_a_retired_learned_item_leaves_its_topic(world):
+    monthly = world.approve("Invoices go out on the 1st.", domains=["md_company"], title="Invoices go out monthly")
+    yearly = world.approve("Invoices go out each January.", domains=["md_company"], title="Invoices go out yearly")
+    gone = world.approve("Invoices go out on Fridays.", domains=["md_company"], title="Invoices go out weekly")
+    world.retire(gone)
+    assert set(_topics(world)["invoices-go-out"]["memory"]) == {monthly, yearly}

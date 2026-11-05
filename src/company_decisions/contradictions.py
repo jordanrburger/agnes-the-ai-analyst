@@ -90,9 +90,7 @@ def propose_retirements(decision: dict[str, Any], items: Sequence[dict[str, Any]
         return []
 
 
-def settled_items(
-    user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None
-) -> dict[str, dict[str, Any]]:
+def settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None) -> dict[str, dict[str, Any]]:
     try:
         return _settled_items(user, rows, owned)
     except Exception:
@@ -109,9 +107,7 @@ def _reaches(audience: Any, item: dict[str, Any]) -> bool:
     return audience.domain_ids is None or any(d in audience.domain_ids for d in domains)
 
 
-def _settled_items(
-    user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None
-) -> dict[str, dict[str, Any]]:
+def _settled_items(user: Any, rows: Sequence[dict[str, Any]], owned: set[str] | None) -> dict[str, dict[str, Any]]:
     from src.company_decisions.rights import owns
     from src.corporate_memory.delivery import audience_for
     from src.corporate_memory.scope import MemoryReader
@@ -123,16 +119,17 @@ def _settled_items(
         return {}
     found = memory_items_repo().current_many([i for ids in targets.values() for i in ids], reader=reader)
     audience = audience_for(user)
+    domain_of = {row["id"]: row.get("domain_id") for row in rows}
     settled: dict[str, dict[str, Any]] = {}
     for decision_id, item_ids in targets.items():
         items = [found[i] for i in item_ids if i in found]
         shown = [
             {"id": item["id"], "title": str(item.get("title") or "")}
             for item in items
-            if owned is None
-            or _reaches(audience, item)
-            or any(owns(owned, d) for d in item.get("domain_ids") or [])
+            if owned is None or _reaches(audience, item) or any(owns(owned, d) for d in item.get("domain_ids") or [])
         ]
-        if items:
-            settled[decision_id] = {"count": len(items), "items": shown}
+        manages = owned is None or owns(owned, domain_of.get(decision_id))
+        count = len(items) if manages else len(shown)
+        if count:
+            settled[decision_id] = {"count": count, "items": shown}
     return settled

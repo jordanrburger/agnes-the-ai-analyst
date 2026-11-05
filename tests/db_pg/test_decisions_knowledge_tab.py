@@ -94,9 +94,7 @@ def test_a_decision_lists_the_memory_items_it_settles(env, monkeypatch):
     item_id = _memory_item(finance)
     plain = _record(client, tokens["owner"], finance, title="Plain").json()
     assert plain["settles"] == []
-    settling = _record(
-        client, tokens["owner"], finance, title="Travel class", contradicted_item_ids=[item_id]
-    ).json()
+    settling = _record(client, tokens["owner"], finance, title="Travel class", contradicted_item_ids=[item_id]).json()
     assert settling["settles"] == [{"id": item_id, "title": "Flights"}]
     fetched = client.get(f"/api/decisions/{settling['id']}", headers=_h(tokens["reader"])).json()
     assert fetched["settles"] == [{"id": item_id, "title": "Flights"}]
@@ -191,6 +189,9 @@ def test_a_co_owner_who_cannot_reach_the_item_sees_the_count_but_no_title(env, m
     assert owner["can_manage"] is True
     assert owner["settles_count"] == 1
     assert owner["settles"] == []
+    reader = client.get(f"/api/decisions/{settling['id']}", headers=_h(tokens["reader"])).json()
+    assert reader["settles_count"] == 0
+    assert reader["settles"] == []
 
 
 def test_a_memory_failure_does_not_break_the_decision_list(env, monkeypatch):

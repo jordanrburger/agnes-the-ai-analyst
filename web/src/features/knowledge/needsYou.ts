@@ -38,7 +38,12 @@ export function useKnowledgeData() {
   const withDecisions = on && decisionsAvailable(bootstrap)
   const pending = useQuery({
     queryKey: ['decisions', 'needs', 'pending'],
-    queryFn: () => decisionsApi(api!).list({ status: 'pending' }),
+    queryFn: async () => {
+      const client = decisionsApi(api!)
+      const first = await client.list({ status: 'pending' })
+      if (!first.has_more) return first
+      return { ...first, items: await client.listAll({ status: 'pending' }), has_more: false }
+    },
     staleTime: STALE_MS,
     enabled: withDecisions,
   })
@@ -47,7 +52,7 @@ export function useKnowledgeData() {
   const requests = useQuery({
     queryKey: ['decision-requests', 'needs', scope],
     queryFn: () =>
-      listVisibleRequests(decisionRequestsApi(api!), [scope!], ['open', 'draft'], undefined, 2),
+      listVisibleRequests(decisionRequestsApi(api!), [scope!], ['open', 'draft'], undefined),
     staleTime: STALE_MS,
     enabled: withDecisions && scope !== null,
   })

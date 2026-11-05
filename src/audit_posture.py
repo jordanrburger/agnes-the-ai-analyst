@@ -817,7 +817,6 @@ POSTURE: dict[str, str] = {
     "POST /api/kai/tickets": "kai.tickets_issue",
     # -- app.api.keboola_login_projects ----------------------------------------
     "POST /api/auth/keboola/projects": "keboola.projects_import",
-    # -- app.api.knowledge_reports ---------------------------------------------
     "POST /api/knowledge/reports": "knowledge_report.sent",
     "POST /api/knowledge/reports/{report_id}/resolution": "knowledge_report.resolved",
     # -- app.api.knowledge_digests ---------------------------------------------
@@ -2355,7 +2354,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-packages/{slug}": "exempt:ui_support",
     "GET /api/data-packages/{slug}/detail": "exempt:ui_support",
     "GET /api/knowledge/definition-usage": "exempt:ui_support",
-    "GET /api/knowledge/memory-items": "exempt:ui_support",
+    "GET /api/knowledge/memory-items": "memory.items_browse",
     "GET /api/knowledge/topics": "exempt:ui_support",
     "GET /api/knowledge/reports/route": "exempt:ui_support",
     "GET /api/knowledge/reports/open": "exempt:ui_support",

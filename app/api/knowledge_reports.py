@@ -723,19 +723,27 @@ def settle_reports_for_issue(issue_id: str, resolver_id: str) -> None:
         logger.warning("knowledge reports for issue %s were not settled", issue_id, exc_info=True)
 
 
-@router.post(
-    "/{report_id}/resolution",
-    response_model=ResolvedOut,
-    description="Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
-)
-@refreshes_admin_queue
-def resolve_report(report_id: str, user: dict = Depends(require_person_credential)) -> ResolvedOut:
+def require_report_recipient(report_id: str, user: dict = Depends(require_person_credential)) -> list[dict]:
     from src.repositories import notifications_inbox_repo
 
     _require_knowledge()
     rows = notifications_inbox_repo().open_by_event_prefix(f"{EVENT_PREFIX}{report_id}|")
     if not rows or not (_is_admin(user) or any(r["user_id"] == user["id"] for r in rows)):
         raise HTTPException(status_code=404, detail={"error": "report_not_found"})
+    return rows
+
+
+@router.post(
+    "/{report_id}/resolution",
+    response_model=ResolvedOut,
+    description="Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
+)
+@refreshes_admin_queue
+def resolve_report(
+    report_id: str,
+    user: dict = Depends(require_person_credential),
+    rows: list[dict] = Depends(require_report_recipient),
+) -> ResolvedOut:
     if not settle_report(rows, user["id"], close_issue=True):
         raise HTTPException(status_code=404, detail={"error": "report_not_found"})
     return ResolvedOut(resolved=True)
