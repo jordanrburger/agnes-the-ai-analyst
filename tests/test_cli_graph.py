@@ -635,15 +635,20 @@ def test_aggregate_keeps_an_at_sign_in_a_filter_value_and_takes_a_filter_period(
                 "--filter",
                 "src.revenue>=100",
                 "--filter-period",
-                "fiscal_year=2023",
+                "revenue:fiscal_year=2023",
             ],
         )
 
     assert result.exit_code == 0, result.output
     assert sent["path"] == "/api/graph/aggregate"
-    period = {"attribute": "fiscal_year", "value": "2023"}
     assert sent["body"]["filters"] == [
-        {"attribute": "email", "op": "eq", "value": "alice@example.com", "period": period},
-        {"attribute": "revenue", "op": "gte", "value": 100, "on": "src", "period": period},
+        {"attribute": "email", "op": "eq", "value": "alice@example.com"},
+        {
+            "attribute": "revenue",
+            "op": "gte",
+            "value": 100,
+            "on": "src",
+            "period": {"attribute": "fiscal_year", "value": "2023"},
+        },
     ]
 

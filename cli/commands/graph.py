@@ -462,7 +462,17 @@ def _parse_period(raw: str) -> dict:
     return {"attribute": attribute, "value": value}
 
 
-def _parse_aggregate_filter(raw: str, period: str = "") -> dict:
+def _parse_filter_periods(raw_periods: List[str]) -> dict:
+    periods: dict = {}
+    for raw in raw_periods:
+        attribute, separator, period = raw.partition(":")
+        if not separator or not attribute:
+            raise typer.BadParameter(f"--filter-period must be attribute:period=value, got {raw!r}")
+        periods[attribute] = _parse_period(period)
+    return periods
+
+
+def _parse_aggregate_filter(raw: str) -> dict:
     match = _FILTER_RE.match(raw)
     if match is None:
         raise typer.BadParameter(f"--filter must look like src.revenue>=100 or status=active, got {raw!r}")
@@ -474,8 +484,6 @@ def _parse_aggregate_filter(raw: str, period: str = "") -> dict:
     item: dict = {"attribute": attribute, "op": _FILTER_OPS[op], "value": parsed}
     if on:
         item["on"] = on
-    if period:
-        item["period"] = _parse_period(period)
     return item
 
 
@@ -500,8 +508,8 @@ def facts_aggregate(
     divided_by: str = typer.Option("", "--divided-by", help="Second attribute, for a per-subject ratio"),
     period: str = typer.Option("", "--period", help="attribute=value, exact match, such as fiscal_year=2023"),
     filter: List[str] = typer.Option([], "--filter", help="src.revenue>=100 or status=active (repeatable)"),
-    filter_period: str = typer.Option(
-        "", "--filter-period", help="attribute=value, the period every --filter reads, such as fiscal_year=2023"
+    filter_period: List[str] = typer.Option(
+        [], "--filter-period", help="The period one --filter reads, such as revenue:fiscal_year=2023 (repeatable)"
     ),
     group_by: str = typer.Option("", "--group-by", help="An attribute (src.industry), or an endpoint: src or dst"),
     limit: int = typer.Option(50, "--limit", min=1, max=1000, help="Rows and groups per page (at most 1000)"),
@@ -534,7 +542,12 @@ def facts_aggregate(
     if period:
         body["period"] = _parse_period(period)
     if filter:
-        body["filters"] = [_parse_aggregate_filter(raw, filter_period) for raw in filter]
+        filters = [_parse_aggregate_filter(raw) for raw in filter]
+        periods = _parse_filter_periods(filter_period)
+        unknown = sorted(set(periods) - {item["attribute"] for item in filters})
+        if unknown:
+            raise typer.BadParameter(f"--filter-period names no --filter attribute: {', '.join(unknown)}")
+        body["filters"] = [{**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item for item in filters]
     if group_by:
         body["group_by"] = _parse_group_by(group_by)
 
