@@ -586,7 +586,11 @@ export function useArtifactDetailPage(
               </AppLink>
             </Button>
           ) : (
-            <Button variant="secondary" disabled={editor.isPending} onClick={() => editor.mutate(undefined)}>
+            <Button
+              variant="secondary"
+              disabled={editor.isPending}
+              onClick={() => editor.mutate(undefined)}
+            >
               {editor.isPending ? 'Opening…' : 'Edit'}
             </Button>
           )

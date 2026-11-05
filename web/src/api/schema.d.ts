@@ -41994,6 +41994,7 @@ export interface components {
             my_tags?: string[] | null;
             /** Owner Label */
             owner_label: string;
+            /** @description The edit entry of the Page named by the page query parameter; null when it cannot be edited. */
             page_edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /** Public Links */
             public_links: boolean;
