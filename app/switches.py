@@ -4332,8 +4332,9 @@ SWITCHES: tuple[Switch, ...] = (
             "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
             "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
             "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
-            "most graph reads an admin makes lose their fast path, and corrections and ingest reports narrow to what "
-            "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
+            "an admin's reads keep their fast path only for document evidence (not in all-evidence mode, where a large "
+            "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
+            "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
         ),
     ),

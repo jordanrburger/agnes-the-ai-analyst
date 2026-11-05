@@ -220,6 +220,14 @@ def _edge_rows(repo, scope, corpus_id: str | None = None) -> list[tuple]:
     return _visible_rows(repo, scope, cte, "SELECT subject_id FROM edge_visible", corpus_id=corpus_id)
 
 
+def _pinned_edge_rows(repo, scope, edge_type: str) -> list[tuple]:
+    from src.sharepoint_access.scope import Sql
+
+    pin = Sql("SELECT e.id FROM edges e WHERE e.type = :pin_type", {"pin_type": edge_type})
+    cte = repo._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True, pin=pin)
+    return _visible_rows(repo, scope, cte, "SELECT subject_id FROM edge_visible")
+
+
 def _both_ways(monkeypatch, read):
     split = read(read_scope_for_user(_admin()))
     with monkeypatch.context() as patched:
@@ -257,6 +265,11 @@ def test_the_split_sees_exactly_what_the_checked_path_sees(repo, split_graph, mo
         for read in (_node_rows, _edge_rows):
             split, checked = _both_ways(monkeypatch, lambda s, read=read, c=corpus_id: read(repo, s, c))
             assert split == checked, (read.__name__, corpus_id)
+
+    for edge_type in ("mentions", "partner", "uses"):
+        split, checked = _both_ways(monkeypatch, lambda s, t=edge_type: _pinned_edge_rows(repo, s, t))
+        assert split == checked, edge_type
+    assert {row[0] for row in _pinned_edge_rows(repo, scope, "mentions")} == {edges["revealed"], edges["granted"]}
 
     assert graph["refused"]["node"] not in {row[0] for row in _node_rows(repo, scope, "anchor_skill")}
     assert edges["refused"] not in {row[0] for row in _edge_rows(repo, scope, "anchor_skill")}
