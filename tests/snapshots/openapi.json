@@ -55374,7 +55374,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -55435,6 +55435,17 @@
             "title": "No Value",
             "type": "integer"
           },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
+          },
           "unparsed": {
             "title": "Unparsed",
             "type": "integer"
@@ -55485,7 +55496,7 @@
           "node": {
             "anyOf": [
               {
-                "pattern": "^(src|dst)$",
+                "pattern": "^(src|dst|far)$",
                 "type": "string"
               },
               {
@@ -55497,7 +55508,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -55559,6 +55570,17 @@
             ],
             "title": "Groups"
           },
+          "groups_overlap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups Overlap"
+          },
           "groups_truncated": {
             "anyOf": [
               {
@@ -55599,6 +55621,17 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
           },
           "rows": {
             "items": {
@@ -55803,6 +55836,14 @@
               }
             ]
           },
+          "row_attributes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Row Attributes",
+            "type": "array"
+          },
           "rows_after": {
             "anyOf": [
               {
@@ -55850,6 +55891,16 @@
               }
             ],
             "title": "Type"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregateVia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -55873,6 +55924,18 @@
               }
             ],
             "title": "Aliases"
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributes"
           },
           "dst": {
             "anyOf": [
@@ -55933,6 +55996,52 @@
           "id"
         ],
         "title": "GraphAggregateRow",
+        "type": "object"
+      },
+      "GraphAggregateVia": {
+        "additionalProperties": false,
+        "properties": {
+          "edge_type": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Edge Type",
+            "type": "string"
+          },
+          "far_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Id"
+          },
+          "far_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Type"
+          },
+          "from": {
+            "default": "dst",
+            "pattern": "^(src|dst)$",
+            "title": "From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge_type"
+        ],
+        "title": "GraphAggregateVia",
         "type": "object"
       },
       "GraphCorrectionRequest": {

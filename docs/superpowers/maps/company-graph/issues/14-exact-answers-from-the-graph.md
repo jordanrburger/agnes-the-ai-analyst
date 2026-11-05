@@ -46,7 +46,8 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16, and 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. |
+| 2 | One bounded second hop: `via` follows one more relationship type, with row attributes. It covers questions 10, 11, 12 and 15. Jordan chose it on 5 Nov. | Medium. Being built. |
+| 2b | Three hops, unions and negation, for questions 2, 8, 13, 14 and 16. | Not started. Not chosen. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
 **Slice 1 is done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for
@@ -62,6 +63,16 @@ cache adds about 6 s to that read. A cold read during a load spike is plausible 
 
 Asked "Does the one unexplained miss over 20 s fail the done bar?", Jordan answered "Note it, mark ready" on 5 Nov. So it stands as a
 named limit, not a failed bar and not an explained one: a read can refuse at 20 s with no number, and the cause is unproved.
+
+**Slice 2 is done when** the same harness gives the true answer for questions 10, 11, 12 and 15, on common and rare subjects,
+for a wide and a narrow reader, over REST and MCP, each inside 20 s, with slice 1's seven questions still exact.
+
+**Where slice 2 stands (5 Nov).** One extra edge type, through the same gate and pin, under the same switch. Every bar shape
+finished under 20 s for 1, 5 and 20 of 20 collections, at load 7.5 to 34. Hidden rows change no answer, flag or cursor. Hidden
+second-hop edges at a node the reader can see add time: about 0.5 s per 100k at one tool, where `edges()` with
+`extend_edge_type` adds about 0.34 s. That is a new timing signal, and Jordan rules on it. The numbers are in slice 2's PR.
+Whole-type by whole-type second hops (`worked_on` via `for_client`) time out at 20 s and are refused with no number. A second
+hop that starts from the end `src_id` or `dst_id` already pins is refused, since every subject would share that node.
 
 ### The biggest risk: nothing has timed the full gate
 

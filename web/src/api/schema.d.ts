@@ -55853,6 +55853,8 @@ export interface components {
             group?: string | null;
             /** No Value */
             no_value: number;
+            /** No Via */
+            no_via?: number | null;
             /** Unparsed */
             unparsed: number;
             /** Value */
@@ -55880,6 +55882,8 @@ export interface components {
             group_count?: number | null;
             /** Groups */
             groups?: components["schemas"]["GraphAggregateGroup"][] | null;
+            /** Groups Overlap */
+            groups_overlap?: boolean | null;
             /** Groups Truncated */
             groups_truncated?: boolean | null;
             /** Metric */
@@ -55890,6 +55894,8 @@ export interface components {
             next_rows_after?: string | null;
             /** No Value */
             no_value: number;
+            /** No Via */
+            no_via?: number | null;
             /** Rows */
             rows: components["schemas"]["GraphAggregateRow"][];
             /** Rows Truncated */
@@ -55935,6 +55941,8 @@ export interface components {
             /** Of */
             of?: string | null;
             period?: components["schemas"]["GraphAggregatePeriod"] | null;
+            /** Row Attributes */
+            row_attributes?: string[];
             /** Rows After */
             rows_after?: string | null;
             /** Src Id */
@@ -55943,11 +55951,16 @@ export interface components {
             src_type?: string | null;
             /** Type */
             type?: string | null;
+            via?: components["schemas"]["GraphAggregateVia"] | null;
         };
         /** GraphAggregateRow */
         GraphAggregateRow: {
             /** Aliases */
             aliases?: string[] | null;
+            /** Attributes */
+            attributes?: {
+                [key: string]: unknown;
+            } | null;
             /** Dst */
             dst?: string | null;
             /** Group */
@@ -55958,6 +55971,20 @@ export interface components {
             src?: string | null;
             /** Value */
             value?: number | string | null;
+        };
+        /** GraphAggregateVia */
+        GraphAggregateVia: {
+            /** Edge Type */
+            edge_type: string;
+            /** Far Id */
+            far_id?: string | null;
+            /** Far Type */
+            far_type?: string | null;
+            /**
+             * From
+             * @default dst
+             */
+            from: string;
         };
         /** GraphCorrectionRequest */
         GraphCorrectionRequest: {

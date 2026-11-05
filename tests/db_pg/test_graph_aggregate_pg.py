@@ -491,27 +491,20 @@ def test_a_unit_with_two_far_nodes_counts_once_if_either_passes(repo, seed):
 
 
 def test_a_self_loop_and_a_same_type_via_do_not_double_count(repo, seed):
-    hub = seed.node("person")
-    peers = [seed.node("person") for _ in range(2)]
-    seed.edge(peers[0], hub, "knows")
-    seed.edge(peers[1], hub, "knows")
-    seed.edge(hub, hub, "knows")
+    a, b, c = (seed.node("person") for _ in range(3))
+    seed.edge(a, b, "knows")
+    seed.edge(b, c, "knows")
+    seed.edge(c, c, "knows")
 
     answer = repo.aggregate(
         _scope(COL_A),
         AggregateSpec(
-            metric="count",
-            edge_type="knows",
-            dst_id=hub,
-            of="edge",
-            via=Via("knows", "dst"),
-            group_by=GroupBy(node="far"),
+            metric="count", edge_type="knows", of="edge", via=Via("knows", "dst"), group_by=GroupBy(node="far")
         ),
     )
 
     assert answer["value"] == 3
-    groups = {group["group"]: group["value"] for group in answer["groups"]}
-    assert groups == {peers[0]: 2, peers[1]: 2, hub: 2}
+    assert {group["group"]: group["value"] for group in answer["groups"]} == {b: 1, c: 2}
 
 
 @pytest.mark.parametrize("metric", ["sum", "avg", "median", "min", "max"])
@@ -530,6 +523,11 @@ def test_a_first_hop_value_is_not_multiplied_by_its_via_rows(repo, seed, metric)
 
 
 def test_via_is_rejected_where_it_has_no_meaning(repo, seed):
+    with pytest.raises(ValueError, match="already pins"):
+        repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(metric="count", edge_type="uses", of="edge", dst_id="f_tool", via=Via("uses", "dst")),
+        )
     with pytest.raises(ValueError, match="edge_type"):
         repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", node_type="client", via=Via("uses")))
     with pytest.raises(ValueError, match="`on`"):
@@ -542,3 +540,27 @@ def test_via_is_rejected_where_it_has_no_meaning(repo, seed):
                 filters=(RangeFilter(AttributeRef("revenue", "far"), "gt", 1),),
             ),
         )
+
+
+def test_row_attributes_show_the_value_and_leave_the_number_alone(repo, seed):
+    world = _second_hop_world(seed)
+    seed.claim(COL_B, world.engagements[0], reason="hidden")
+    plain = repo.aggregate(_scope(COL_A), _via_spec(world, metric="sum", attribute="price"))
+
+    shown = repo.aggregate(
+        _scope(COL_A), _via_spec(world, metric="sum", attribute="price", row_attributes=("outcome", "reason"))
+    )
+
+    assert {k: v for k, v in shown.items() if k != "rows"} == {k: v for k, v in plain.items() if k != "rows"}
+    assert [row["attributes"] for row in shown["rows"]] == [{"outcome": "lost"}] * 4
+
+
+def test_a_conflicted_row_attribute_says_so(repo, seed):
+    world = _second_hop_world(seed)
+    seed.claim(COL_A, world.engagements[0], outcome="won")
+
+    answer = repo.aggregate(_scope(COL_A), _via_spec(world, row_attributes=("outcome",)))
+
+    attributes = {row["id"]: row["attributes"] for row in answer["rows"]}
+    assert attributes[world.engagements[0]] == {"outcome": {"conflicted": True}}
+    assert attributes[world.engagements[1]] == {"outcome": "lost"}

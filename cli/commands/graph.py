@@ -451,7 +451,7 @@ def facts_edges(
         )
 
 
-_FILTER_RE = re.compile(r"^(?:(node|src|dst|edge)\.)?([^<>=.]+)(>=|<=|>|<|=)(.*)$")
+_FILTER_RE = re.compile(r"^(?:(node|src|dst|edge|far|via)\.)?([^<>=.]+)(>=|<=|>|<|=)(.*)$")
 _FILTER_OPS = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt", "=": "eq"}
 
 
@@ -488,7 +488,7 @@ def _parse_aggregate_filter(raw: str) -> dict:
 
 
 def _parse_group_by(raw: str) -> dict:
-    if raw in ("src", "dst"):
+    if raw in ("src", "dst", "far"):
         return {"node": raw}
     on, separator, attribute = raw.partition(".")
     return {"attribute": attribute, "on": on} if separator else {"attribute": raw}
@@ -511,7 +511,17 @@ def facts_aggregate(
     filter_period: List[str] = typer.Option(
         [], "--filter-period", help="The period one --filter reads, such as revenue:fiscal_year=2023 (repeatable)"
     ),
-    group_by: str = typer.Option("", "--group-by", help="An attribute (src.industry), or an endpoint: src or dst"),
+    group_by: str = typer.Option(
+        "", "--group-by", help="An attribute (src.industry, far.region), or an endpoint: src, dst or far"
+    ),
+    via: str = typer.Option(
+        "", "--via", help="Follow one more relationship from the first hop: EDGE_TYPE:src or EDGE_TYPE:dst"
+    ),
+    far_type: str = typer.Option("", "--far-type", help="With --via, only far ends of this node type"),
+    far_id: str = typer.Option("", "--far", help="With --via, only second hops that reach this node id"),
+    row_attribute: List[str] = typer.Option(
+        [], "--row-attribute", help="Show this attribute of each row's subject (repeatable, at most 5)"
+    ),
     limit: int = typer.Option(50, "--limit", min=1, max=1000, help="Rows and groups per page (at most 1000)"),
     rows_after: str = typer.Option("", "--rows-after", help="Next-rows cursor from the last answer"),
     groups_after: str = typer.Option("", "--groups-after", help="Next-groups cursor from the last answer"),
@@ -548,11 +558,23 @@ def facts_aggregate(
         raise typer.BadParameter(f"--filter-period names no --filter attribute: {', '.join(unknown)}")
     if filters:
         body["filters"] = [
-            {**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item
-            for item in filters
+            {**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item for item in filters
         ]
     if group_by:
         body["group_by"] = _parse_group_by(group_by)
+    if via:
+        via_type, separator, side = via.rpartition(":")
+        if not separator or not via_type or side not in ("src", "dst"):
+            raise typer.BadParameter(f"--via must be EDGE_TYPE:src or EDGE_TYPE:dst, got {via!r}")
+        body["via"] = {"edge_type": via_type, "from": side}
+        if far_type:
+            body["via"]["far_type"] = far_type
+        if far_id:
+            body["via"]["far_id"] = far_id
+    elif far_type or far_id:
+        raise typer.BadParameter("--far-type and --far need --via")
+    if row_attribute:
+        body["row_attributes"] = list(row_attribute)
 
     resp = api_post("/api/graph/aggregate", json=body)
     if resp.status_code != 200:
@@ -568,9 +590,11 @@ def facts_aggregate(
     typer.echo(f"{data['metric']}: {data['value']}")
     typer.echo(
         f"counted {data['counted']}, conflicted {data['conflicted']}, unparsed {data['unparsed']}, "
-        f"no value {data['no_value']}"
+        f"no value {data['no_value']}" + (f", no second hop {data['no_via']}" if "no_via" in data else "")
     )
     typer.echo(data["scope_note"], err=True)
+    if data.get("groups_overlap"):
+        typer.echo("One subject can sit in several groups, so the groups can add up to more than the number.", err=True)
     lines: List[str] = []
     for group in data.get("groups") or []:
         lines.append(
@@ -579,7 +603,9 @@ def facts_aggregate(
         )
     for row in data.get("rows") or []:
         name = ", ".join(row.get("aliases") or [])
-        lines.append("  ".join(str(part) for part in (row["id"], row.get("value", ""), row.get("group", ""), name)))
+        shown = ", ".join(f"{key}={value}" for key, value in (row.get("attributes") or {}).items())
+        parts = (row["id"], row.get("value", ""), row.get("group", ""), name, shown)
+        lines.append("  ".join(str(part) for part in parts).rstrip())
     if lines:
         _echo_fenced(lines)
     if data.get("next_groups_after"):

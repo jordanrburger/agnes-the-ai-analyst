@@ -164,7 +164,7 @@ class GraphAggregateFilter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attribute: str = Field(min_length=1, max_length=200)
-    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge|far|via)$")
     op: str = Field(pattern="^(eq|gt|gte|lt|lte)$")
     value: Any
     period: Optional[GraphAggregatePeriod] = None
@@ -174,9 +174,18 @@ class GraphAggregateGroupBy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge|far|via)$")
     period: Optional[GraphAggregatePeriod] = None
-    node: Optional[str] = Field(default=None, pattern="^(src|dst)$")
+    node: Optional[str] = Field(default=None, pattern="^(src|dst|far)$")
+
+
+class GraphAggregateVia(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    edge_type: str = Field(min_length=1, max_length=200)
+    from_side: str = Field(default="dst", alias="from", pattern="^(src|dst)$")
+    far_type: Optional[str] = Field(default=None, max_length=200)
+    far_id: Optional[str] = Field(default=None, max_length=200)
 
 
 class GraphAggregateRequest(BaseModel):
@@ -195,6 +204,8 @@ class GraphAggregateRequest(BaseModel):
     period: Optional[GraphAggregatePeriod] = None
     filters: List[GraphAggregateFilter] = Field(default_factory=list, max_length=graph_aggregate.MAX_FILTERS)
     group_by: Optional[GraphAggregateGroupBy] = None
+    via: Optional[GraphAggregateVia] = None
+    row_attributes: List[str] = Field(default_factory=list, max_length=graph_aggregate.MAX_ROW_ATTRIBUTES)
     limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
     rows_after: Optional[str] = Field(default=None, max_length=2000)
     groups_after: Optional[str] = Field(default=None, max_length=2000)
@@ -207,6 +218,7 @@ class GraphAggregateRow(BaseModel):
     src: Optional[str] = None
     dst: Optional[str] = None
     aliases: Optional[List[str]] = None
+    attributes: Optional[Dict[str, Any]] = None
 
 
 class GraphAggregateGroup(BaseModel):
@@ -216,6 +228,7 @@ class GraphAggregateGroup(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    no_via: Optional[int] = None
 
 
 class GraphAggregateOut(BaseModel):
@@ -225,6 +238,7 @@ class GraphAggregateOut(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    no_via: Optional[int] = None
     exact_over: str
     scope_note: str
     rows: List[GraphAggregateRow]
@@ -234,6 +248,7 @@ class GraphAggregateOut(BaseModel):
     groups: Optional[List[GraphAggregateGroup]] = None
     groups_truncated: Optional[bool] = None
     next_groups_after: Optional[str] = None
+    groups_overlap: Optional[bool] = None
 
 
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
@@ -480,7 +495,7 @@ def facts_aggregate(
     if not graph_aggregate.enabled():
         raise HTTPException(status_code=404, detail="Not found")
     try:
-        result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump()))
+        result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump(by_alias=True)))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except graph_aggregate.AggregateBusy as exc:
@@ -501,6 +516,7 @@ def facts_aggregate(
             "edge_type": body.edge_type,
             "filter_count": len(body.filters),
             "grouped": body.group_by is not None,
+            "via_edge_type": body.via.edge_type if body.via else None,
             "counted": result["counted"],
             "conflicted": result["conflicted"],
             "unparsed": result["unparsed"],

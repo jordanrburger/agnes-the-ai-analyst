@@ -138,7 +138,7 @@ _GRAPH = {
     "unparsed": 0,
     "no_value": 0,
     "scope_note": "note",
-    "rows": [{"id": "f_1", "aliases": [PLANTED], "group": PLANTED}],
+    "rows": [{"id": "f_1", "aliases": [PLANTED], "group": PLANTED, "attributes": {PLANTED: PLANTED}}],
     "groups": [{"group": PLANTED, "value": 1, "counted": 1, "conflicted": 0, "unparsed": 0, "no_value": 0}],
 }
 

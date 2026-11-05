@@ -81,11 +81,9 @@ def edges_at_nodes(
     return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
 
 
-def edges_of_type(
-    edge_type: str, src_id: str | None = None, dst_id: str | None = None, *, bind: str = "edge_type"
-) -> Sql:
-    clauses = [f"e.type = :{bind}"]
-    params: dict[str, Any] = {bind: edge_type}
+def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None = None) -> Sql:
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {"edge_type": edge_type}
     if src_id:
         clauses.append("e.src = :pin_src_id")
         params["pin_src_id"] = src_id
@@ -828,18 +826,24 @@ class ReadScope:
             )
             return Sql(f"{first} UNION SELECT r.id FROM ({reached}) r", first.params)
         first = self.edges_of_type_candidates(edge_type, src_id, dst_id)
-        second = second_hops_at(first, via_type, from_side, far_id)
-        return Sql(f"{first} UNION {second}", second.params)
+        second = second_hops_at(edges_of_type(edge_type, src_id, dst_id), via_type, from_side, far_id)
+        return Sql(f"{first} UNION {second}", merge_params(first, second))
 
     def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
         pin = edges_of_type(edge_type, src_id, dst_id)
+        narrowing = self._edge_narrowing("e.id")
+        if narrowing is None:
+            return pin
+        return Sql(f"{pin} AND {narrowing}", merge_params(pin, narrowing))
+
+    def _edge_narrowing(self, column: str) -> Sql | None:
         readable = self.accessible_collection_ids
         if readable is None:
-            return pin
+            return None
         reads = self._anchor_reads
         rule = self.claim_visible("nc")
         params: dict[str, Any] = {
-            **merge_params(pin, rule),
+            **rule.params,
             "rs_readable": sorted(readable),
             "rs_anchor_all": sorted(reads.all_collections),
         }
@@ -856,7 +860,7 @@ class ReadScope:
             parts.append(
                 "SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND nc.corpus_file_id = ANY(:rs_anchor_files)"
             )
-        return Sql(f"{pin} AND e.id IN ({' UNION '.join(parts)})", params)
+        return Sql(f"{column} IN ({' UNION '.join(parts)})", params)
 
     def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
         candidates = self.node_candidates()

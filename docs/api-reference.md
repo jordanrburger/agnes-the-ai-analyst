@@ -7779,7 +7779,8 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
-value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
+value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"|"far"},
+via?: {edge_type, from?: "src"|"dst", far_type?, far_id?}, row_attributes?: [≤5],
 limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
 can read, computed in SQL over the same gate as `search` (one type) or `edges` (one
 hop), never a total filtered afterwards. One value per subject per period: the period is
@@ -7790,7 +7791,18 @@ with no value in the period is counted as `no_value`. Response `{metric, value, 
 conflicted, unparsed, no_value, exact_over: "caller_readable", scope_note, rows,
 rows_truncated, next_rows_after}`, plus `{group_count, groups, groups_truncated,
 next_groups_after}` with `group_by`, each group carrying its own counts. Rows and groups
-page with stable cursors, and every page recomputes the number. Errors: `404` while the
+page with stable cursors, and every page recomputes the number. `via` follows one more
+relationship type from the first hop's `from` end (`dst` by default) and joins it the way
+`edges` with `extend_edge_type` does; the far end must pass the same node rule as the
+first hop's ends. Filters and group-by take `on: "far"` (the far node) or `on: "via"`
+(the second relationship). A subject counts once if any of its second hops passes;
+`no_via` (top level and per group) counts subjects with no second hop the caller can
+read, and the `scope_note` says so. `via.far_id` leaves out subjects that don't reach that
+node, as a filter does. Grouping by the far end, or by an attribute on it, adds
+`groups_overlap: true`: one subject can sit in several groups, so groups can sum to more
+than `value`. `row_attributes` adds `attributes: {name: value}` to each row, read over the
+row's own subject by the same one-value rule (`{"conflicted": true}` for two values),
+display only. Errors: `404` while the
 switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
 `document`, `429 graph_aggregate_busy` with `Retry-After` past
 `graph.aggregate_max_concurrent` (read on every call, no queue), and `504

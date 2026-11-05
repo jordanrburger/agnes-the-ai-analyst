@@ -175,6 +175,15 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+An exact answer can also follow one more relationship. For example, the median price of projects for clients in a revenue range, or how many clients in an industry use each tool:
+
+```bash
+agnes graph aggregate median --edge-type delivers --dst <offering-id> --of src --attribute price_usd --via for_client:src --filter "far.revenue_usd_estimate>=50000000"
+agnes graph aggregate count --edge-type in_industry --dst <industry-id> --of src --via uses_technology:src --group-by far
+```
+
+`--via` names the second relationship and the end of the first one it starts from, and `far.` in a filter or group-by reads the thing at the other end. A thing counts once if any of its second relationships passes. **No second hop** counts things with no second relationship you can read. When you group by the far end, one thing can sit in several groups, so the groups can add up to more than the number. `--row-attribute` shows a value on each row, such as a reason, without changing the number.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map

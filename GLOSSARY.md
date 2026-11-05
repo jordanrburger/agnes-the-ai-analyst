@@ -55,6 +55,10 @@ _Avoid_: Contradiction, conflict (unqualified)
 A count, sum, average, median, minimum or maximum computed only over what the caller can read, with the number of facts it left out and why. Exact over that caller's view, not the company's true number. Shown as `graph_aggregate` and `agnes graph aggregate`.
 _Avoid_: Aggregate query, total (unqualified), true number
 
+**Second Hop**:
+In an Exact Answer, one more relationship type followed from one end of the first relationship, such as projects for a client and then that client's industry. The node it reaches is the far end. A subject with no second hop the caller can read is counted as `no_via`, which doesn't mean it has none.
+_Avoid_: Join, path, multi-hop (an Exact Answer follows at most one)
+
 **Period**:
 The value of an Attribute on a Claim that says which time the Claim's other values are for, such as a fiscal year, named by the caller of an Exact Answer and matched exactly. It isn't the document date.
 _Avoid_: As-of date, document date

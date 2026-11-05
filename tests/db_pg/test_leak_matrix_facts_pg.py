@@ -710,9 +710,9 @@ def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_m
     second = am["http"].post(url, json={"kind": "skill"}, headers=admin)
     assert second.json()["anchors_removed"] == 0 and second.json()["collection_removed"] is False
     with get_engine().connect() as conn:
-        rows = conn.execute(
-            sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")
-        ).scalars().all()
+        rows = (
+            conn.execute(sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")).scalars().all()
+        )
     assert "error.switch_on" in rows and "error.agent_credential" in rows
     assert None in rows
 
@@ -742,6 +742,11 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
     overlay.write_text("graph:\n  enabled: true\n  exact_answers: true\n")
     reset_cache()
 
+    import sqlalchemy as sa
+
+    from src import db_pg
+
+    engine = db_pg.get_engine()
     repo = graph_repo()
     quotes = itertools.count()
     corpora, files = {}, {}
@@ -775,10 +780,20 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
             claim(where, fact=node_id, **attrs)
         return node_id
 
-    def edge(src: str, dst: str, where: str = "open", **attrs) -> str:
-        edge_id = repo.create_edge(src=src, type="uses", dst=dst)
+    def edge(src: str, dst: str, where: str = "open", edge_type: str = "uses", **attrs) -> str:
+        edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
         claim(where, edge=edge_id, **attrs)
         return edge_id
+
+    def withhold(kind: str, subject_id: str, verdict: str) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corrections (subject_kind, subject_id, natural_keys, verdict, reason, decided_by) "
+                    "VALUES (:kind, :subject, '[]'::jsonb, :verdict, 'test', 'admin1')"
+                ),
+                {"kind": kind, "subject": subject_id, "verdict": verdict},
+            )
 
     tool, other_tool = node("tool", price=10), node("tool", price=30)
     clients = [
@@ -796,6 +811,11 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         edge(clients[2], other_tool, annual_cost=90),
         edge(disputed, tool),
     ]
+    bare_tool = node("tool", price=50)
+    edge(clients[3], bare_tool, annual_cost=20)
+    vendors = [node("vendor", size=10, region="north"), node("vendor", size=20, region="south")]
+    edge(tool, vendors[0], edge_type="made_by")
+    edge(other_tool, vendors[1], edge_type="made_by")
 
     gid = user_groups_repo().ensure(name="exact-answer-readers", created_by="test")["id"]
     user_group_members_repo().add_member("analyst1", gid, source="admin")
@@ -808,13 +828,36 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         claim("closed", edge=edges[0], annual_cost=5_000)
         edge(clients[0], other_tool, where="closed", annual_cost=6_000)
         edge(lonely, tool, where="closed", annual_cost=8_000)
+        add_hidden_second_hop()
+
+    def add_hidden_second_hop() -> None:
+        edge(bare_tool, vendors[0], where="closed", edge_type="made_by")
+        claim("closed", fact=vendors[0], size=999, region="hidden-only")
+        alone = node("vendor", where="closed", size=7, region="only-hidden-here")
+        edge(other_tool, alone, where="closed", edge_type="made_by")
+
+    def add_withheld_second_hop() -> None:
+        withhold("edge", edge(bare_tool, vendors[1], edge_type="made_by"), "wrong")
+        withhold("edge", edge(tool, vendors[1], edge_type="made_by"), "restricted")
+        far = node("vendor", size=3, region="withheld")
+        edge(other_tool, far, edge_type="made_by")
+        withhold("fact", far, "restricted")
+
+    def add_edge_only_far_node() -> str:
+        far = node("vendor", where="closed", size=500, region="behind-an-edge")
+        edge(bare_tool, far, edge_type="made_by")
+        return far
 
     yield SimpleNamespace(
         http=seeded_app_both["client"],
         analyst=seeded_app_both["analyst_token"],
         admin=seeded_app_both["admin_token"],
         tool=tool,
+        vendors=vendors,
         add_hidden_rows=add_hidden_rows,
+        add_hidden_second_hop=add_hidden_second_hop,
+        add_withheld_second_hop=add_withheld_second_hop,
+        add_edge_only_far_node=add_edge_only_far_node,
     )
     if original is None:
         overlay.unlink()
@@ -862,9 +905,7 @@ def _calculate(metric, values):
 
 
 def _node_rows(world, token, node_type):
-    resp = world.http.post(
-        "/api/graph/search", json={"type": node_type, "limit": 100}, headers=_bearer(token)
-    )
+    resp = world.http.post("/api/graph/search", json={"type": node_type, "limit": 100}, headers=_bearer(token))
     assert resp.status_code == 200, resp.text
     assert not resp.json()["limit_applied"]
     return {subject["id"] for subject in resp.json()["subjects"]}
@@ -913,7 +954,9 @@ def test_exact_answer_equals_the_calculation_over_the_row_reads(exact_world, per
         through = _exact(world, token, metric="count", edge_type="uses", of="src", dst_id=world.tool)
         assert through["value"] == len(units)
     else:
-        through = _exact(world, token, metric=metric, edge_type="uses", of="src", dst_id=world.tool, attribute="revenue")
+        through = _exact(
+            world, token, metric=metric, edge_type="uses", of="src", dst_id=world.tool, attribute="revenue"
+        )
         _assert_matches(through, {unit: _one_value(world, token, unit, "revenue") for unit in units}, metric)
         on_edges = _exact(world, token, metric=metric, edge_type="uses", of="edge", attribute="annual_cost")
         all_edges = {edge["id"] for edge in _edge_rows(world, token)}
@@ -929,9 +972,7 @@ def test_exact_answer_period_ratio_filter_and_group_equal_the_row_reads(exact_wo
     spend = {s: _one_value(world, token, s, "spend", ("fiscal_year", "2023")) for s in subjects}
     revenue = {s: _one_value(world, token, s, "revenue", ("fiscal_year", "2023")) for s in subjects}
     ratios = [spend[s][1] / revenue[s][1] for s in subjects if spend[s][0] == "counted" and revenue[s][0] == "counted"]
-    ratio = _exact(
-        world, token, metric="avg", type="client", attribute="spend", divided_by="revenue", period=period
-    )
+    ratio = _exact(world, token, metric="avg", type="client", attribute="spend", divided_by="revenue", period=period)
     assert ratio["value"] == pytest.approx(sum(ratios) / len(ratios))
 
     in_range = _exact(
@@ -971,19 +1012,159 @@ EXACT_QUERIES = [
     {"metric": "count", "edge_type": "uses", "of": "src", "limit": 1},
     {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost"},
     {"metric": "count", "edge_type": "uses", "of": "src", "group_by": {"node": "dst"}},
-    {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost", "group_by": {"attribute": "price", "on": "dst"}},
+    {
+        "metric": "sum",
+        "edge_type": "uses",
+        "of": "edge",
+        "attribute": "annual_cost",
+        "group_by": {"attribute": "price", "on": "dst"},
+    },
 ]
+
+
+VIA = {"edge_type": "made_by", "from": "dst"}
+VIA_QUERIES = [
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}, "limit": 1},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "limit": 1},
+    {
+        "metric": "sum",
+        "edge_type": "uses",
+        "of": "edge",
+        "attribute": "annual_cost",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "gte", "value": 5}],
+    },
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"attribute": "region", "on": "far"}},
+    {
+        "metric": "avg",
+        "edge_type": "uses",
+        "of": "src",
+        "attribute": "revenue",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "lt", "value": 15}],
+    },
+]
+
+
+def _via_queries(world):
+    return [
+        *VIA_QUERIES,
+        {"metric": "count", "edge_type": "uses", "of": "src", "via": {**VIA, "far_id": world.vendors[0]}},
+        {"metric": "count", "edge_type": "uses", "of": "src", "via": {**VIA, "far_type": "vendor"}, "limit": 1},
+    ]
 
 
 def test_hidden_rows_change_nothing_in_an_exact_answer_including_its_limits(exact_world):
     world = exact_world
-    before = [_exact(world, world.analyst, **query) for query in EXACT_QUERIES]
-    admin_before = [_exact(world, world.admin, **query) for query in EXACT_QUERIES]
+    queries = [*EXACT_QUERIES, *_via_queries(world)]
+    before = [_exact(world, world.analyst, **query) for query in queries]
+    admin_before = [_exact(world, world.admin, **query) for query in queries]
 
     world.add_hidden_rows()
 
-    assert [_exact(world, world.analyst, **query) for query in EXACT_QUERIES] == before
-    assert [_exact(world, world.admin, **query) for query in EXACT_QUERIES] != admin_before
+    assert [_exact(world, world.analyst, **query) for query in queries] == before
+    admin_after = [_exact(world, world.admin, **query) for query in queries]
+    assert admin_after[: len(EXACT_QUERIES)] != admin_before[: len(EXACT_QUERIES)]
+    assert admin_after[len(EXACT_QUERIES) :] != admin_before[len(EXACT_QUERIES) :]
+
+
+def _second_hop_rows(world, token):
+    resp = world.http.post(
+        "/api/graph/edges",
+        json={"edge_type": "uses", "extend_edge_type": "made_by", "extend_from": "dst"},
+        headers=_bearer(token),
+    )
+    assert resp.status_code == 200, resp.text
+    assert not resp.json()["truncated"]["result"] and not resp.json()["truncated"]["extension"]
+    edges = resp.json()["edges"]
+    first = [e for e in edges if e["type"] == "uses"]
+    via = [e for e in edges if e["type"] == "made_by"]
+    reached = {}
+    for e in first:
+        near = e["dst"]
+        reached[e["id"]] = [v["dst"] if v["src"] == near else v["src"] for v in via if near in (v["src"], v["dst"])]
+    return first, reached
+
+
+@pytest.mark.parametrize("persona", ["analyst", "admin"])
+def test_second_hop_equals_the_calculation_over_the_extended_edge_read(exact_world, persona):
+    world = exact_world
+    world.add_hidden_rows()
+    token = getattr(world, persona)
+    first, reached = _second_hop_rows(world, token)
+    by_unit: dict = {}
+    for e in first:
+        by_unit.setdefault(e["src"], []).extend(reached[e["id"]])
+
+    answer = _exact(world, token, metric="count", edge_type="uses", of="src", via=VIA, group_by={"node": "far"})
+    groups = Counter(far for fars in by_unit.values() for far in set(fars))
+    assert {g["group"]: g["value"] for g in answer["groups"] if g["group"]} == dict(groups)
+    assert answer["value"] == sum(1 for fars in by_unit.values() if fars)
+    assert answer["no_via"] == sum(1 for fars in by_unit.values() if not fars)
+    assert answer["groups_overlap"] is True
+
+    sizes = {far: _one_value(world, token, far, "size") for fars in by_unit.values() for far in fars}
+    passing = {
+        unit for unit, fars in by_unit.items() if any(sizes[f][0] == "counted" and sizes[f][1] >= 15 for f in fars)
+    }
+    filtered = _exact(
+        world,
+        token,
+        metric="count",
+        edge_type="uses",
+        of="src",
+        via=VIA,
+        filters=[{"attribute": "size", "on": "far", "op": "gte", "value": 15}],
+    )
+    assert {row["id"] for row in filtered["rows"]} == passing
+
+
+def test_a_hidden_second_hop_reads_like_no_second_hop(exact_world):
+    world = exact_world
+    query = {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}}
+    absent = _exact(world, world.analyst, **query)
+    admin_absent = _exact(world, world.admin, **query)
+    assert absent["no_via"] >= 1
+
+    world.add_hidden_second_hop()
+
+    assert _exact(world, world.analyst, **query) == absent
+    hidden_for_admin = _exact(world, world.admin, **query)
+    assert hidden_for_admin["no_via"] == admin_absent["no_via"] - 1
+
+
+def test_a_withheld_second_hop_edge_or_far_node_drops_out(exact_world):
+    world = exact_world
+    queries = _via_queries(world)
+    before = {p: [_exact(world, getattr(world, p), **q) for q in queries] for p in ("analyst", "admin")}
+
+    world.add_withheld_second_hop()
+
+    for persona in ("analyst", "admin"):
+        assert [_exact(world, getattr(world, persona), **q) for q in queries] == before[persona]
+
+
+def test_a_far_node_seen_only_through_an_edge_shows_no_hidden_value(exact_world):
+    world = exact_world
+    far = world.add_edge_only_far_node()
+    query = {
+        "metric": "count",
+        "edge_type": "uses",
+        "of": "src",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "gte", "value": 100}],
+    }
+
+    analyst = _exact(world, world.analyst, **query)
+    assert analyst["value"] == analyst["counted"] == 0
+    assert analyst["no_value"] == 1
+    grouped = _exact(
+        world, world.analyst, metric="count", edge_type="uses", of="src", via=VIA, group_by={"node": "far"}
+    )
+    assert far in {g["group"] for g in grouped["groups"]}
+    assert _exact(world, world.admin, **query)["value"] == 1
 
 
 def test_an_outsider_reading_nothing_gets_zero_with_no_hint_of_hidden_rows(exact_world):
@@ -1041,7 +1222,9 @@ def test_document_mode_refuses_rather_than_runs_unmeasured():
 
 
 def _edge_subject(world, *, visible_to):
-    return [{"id": world.tool, "type": "tool", "edge_type": "uses", "visible_to": visible_to}]
+    return [
+        {"id": world.tool, "type": "tool", "edge_type": "uses", "via_edge_type": "made_by", "visible_to": visible_to}
+    ]
 
 
 def test_the_edge_and_exact_answer_probes_accept_a_correctly_scoped_reader(exact_world):
@@ -1119,9 +1302,11 @@ def test_an_exact_answer_follows_the_source_of_an_anchored_claim(anchored_matrix
     headers_for = {matrix["admin_token"]: True, matrix["analyst_token"]: False}
     for token, reaches in headers_for.items():
         answer = matrix["http"].post("/api/graph/aggregate", json=request, headers=_bearer(token)).json()
-        search = matrix["http"].post(
-            "/api/graph/search", json={"type": "artifact", "limit": 100}, headers=_bearer(token)
-        ).json()
+        search = (
+            matrix["http"]
+            .post("/api/graph/search", json={"type": "artifact", "limit": 100}, headers=_bearer(token))
+            .json()
+        )
         rows = {row["id"] for row in answer["rows"]}
         assert rows == {subject["id"] for subject in search["subjects"]}
         assert (matrix["subject_id"] in rows) is reaches

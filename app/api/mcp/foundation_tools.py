@@ -6219,6 +6219,8 @@ def register_foundation_tools(
         period: dict | None = None,
         filters: list[dict] | None = None,
         group_by: dict | None = None,
+        via: dict | None = None,
+        row_attributes: list[str] | None = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
         rows_after: str | None = None,
         groups_after: str | None = None,
@@ -6242,6 +6244,16 @@ def register_foundation_tools(
         end with `src_id`/`dst_id` when the question names a node; it's much
         faster than a whole type.
 
+        `via` follows ONE more relationship from the first hop's `src` or
+        `dst`, such as projects for a client and then that client's industry.
+        Its far end is `on: "far"` in a filter or group-by, and the second
+        relationship itself is `on: "via"`. A subject counts once if any of its
+        second hops passes. `no_via` counts subjects with no second hop YOU can
+        read. Grouping by the far end can put one subject in several groups,
+        and then `groups_overlap` is true: don't add the groups up, report
+        `value`. With `via.far_id`, subjects that don't reach that node are left
+        out, as a filter would leave them.
+
         The number and its counts always arrive. `rows` and `groups` are pages:
         `rows_truncated` or `groups_truncated` means there are more, and
         `next_rows_after` / `next_groups_after` fetch them. A list of thousands
@@ -6263,8 +6275,12 @@ def register_foundation_tools(
             period: `{"attribute": "fiscal_year", "value": "2023"}`, exact text
                 match on a claim's own attribute, not its document date.
             filters: Up to 5 of `{"attribute", "on", "op", "value", "period"?}`.
-                `on` is node, src, dst or edge; `op` is eq, gt, gte, lt or lte.
-            group_by: `{"attribute", "on", "period"?}` or `{"node": "src"|"dst"}`.
+                `on` is node, src, dst, edge, or far or via with `via`; `op` is
+                eq, gt, gte, lt or lte.
+            group_by: `{"attribute", "on", "period"?}` or `{"node": "src"|"dst"|"far"}`.
+            via: `{"edge_type", "from": "src"|"dst", "far_type"?, "far_id"?}`.
+            row_attributes: Up to 5 attributes to show on each row, display
+                only: they never change the number.
             limit: Rows and groups per page.
             rows_after: `next_rows_after` from the last answer.
             groups_after: `next_groups_after` from the last answer.
@@ -6272,7 +6288,8 @@ def register_foundation_tools(
         Returns ``{"metric", "value", "counted", "conflicted", "unparsed",
         "no_value", "exact_over", "scope_note", "rows", "rows_truncated",
         "next_rows_after", "rows_note"?}``, plus ``"group_count", "groups",
-        "groups_truncated", "next_groups_after"`` with `group_by`. `rows_note`
+        "groups_truncated", "next_groups_after", "groups_overlap"?`` with
+        `group_by`, and ``"no_via"`` with `via`. `rows_note`
         means the full list is too long to read here. Mirrors
         `POST /api/graph/aggregate` and `agnes graph aggregate`.
         """
@@ -6299,6 +6316,8 @@ def register_foundation_tools(
             "period": period,
             "filters": filters,
             "group_by": group_by,
+            "via": via,
+            "row_attributes": row_attributes,
             "limit": limit,
             "rows_after": rows_after,
             "groups_after": groups_after,

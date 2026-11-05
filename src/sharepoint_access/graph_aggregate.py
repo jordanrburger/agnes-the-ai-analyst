@@ -25,6 +25,7 @@ FILTER_OPS = ("eq", *RANGE_OPS)
 EDGE_SIDES = ("src", "dst", "edge")
 VIA_SIDES = ("far", "via")
 MAX_FILTERS = 5
+MAX_ROW_ATTRIBUTES = 5
 MAX_PAGE = 1000
 DEFAULT_PAGE = 50
 MAX_CONCURRENT_DEFAULT = 4
@@ -96,6 +97,7 @@ class AggregateSpec:
     filters: tuple[RangeFilter, ...] = ()
     group_by: GroupBy | None = None
     via: Via | None = None
+    row_attributes: tuple[str, ...] = ()
     limit: int = DEFAULT_PAGE
     rows_after: str | None = None
     groups_after: str | None = None
@@ -117,6 +119,13 @@ def validate(spec: AggregateSpec) -> None:
             raise ValueError("`via` needs an `edge_type`")
         if spec.via.from_side not in nodes:
             raise ValueError("`via.from` must be `src` or `dst`")
+        pinned = spec.src_id if spec.via.from_side == "src" else spec.dst_id
+        if pinned:
+            raise ValueError(
+                f"`via.from` is `{spec.via.from_side}`, the end `{spec.via.from_side}_id` already pins, so every subject "
+                "shares that one node and the second hop doesn't depend on the subject. Start it from the other end, "
+                "or read that node's relationships on their own."
+            )
         sides = (*sides, *VIA_SIDES)
         nodes = (*nodes, "far")
     if spec.metric == "count" and spec.attribute:
@@ -127,6 +136,10 @@ def validate(spec: AggregateSpec) -> None:
         raise ValueError("`divided_by` needs an `attribute` and a metric other than `count`")
     if spec.period is not None and not spec.attribute:
         raise ValueError("`period` applies to `attribute`; a filter or group-by names its own")
+    if len(spec.row_attributes) > MAX_ROW_ATTRIBUTES:
+        raise ValueError(f"too many row attributes (max {MAX_ROW_ATTRIBUTES})")
+    if any(not name for name in spec.row_attributes):
+        raise ValueError("a row attribute needs a name")
     if len(spec.filters) > MAX_FILTERS:
         raise ValueError(f"too many filters (max {MAX_FILTERS})")
     refs = [f.attribute for f in spec.filters]
@@ -209,6 +222,7 @@ def parse_spec(payload: dict[str, Any]) -> AggregateSpec:
         filters=filters,
         group_by=group_by,
         via=via,
+        row_attributes=tuple(str(name) for name in payload.get("row_attributes") or ()),
         limit=int(payload.get("limit") or DEFAULT_PAGE),
         rows_after=payload.get("rows_after"),
         groups_after=payload.get("groups_after"),
@@ -431,6 +445,34 @@ class _Builder:
             )"""
         )
 
+    def _row_attributes(self) -> str:
+        if not self.spec.row_attributes:
+            return "NULL::jsonb"
+        kind = "edge" if self.spec.of == "edge" else "fact"
+        pairs = []
+        for index, name in enumerate(self.spec.row_attributes):
+            attr_bind = self._bind(name, "ra")
+            claims = self.scope.attribute_claims(
+                kind=kind,
+                subjects="SELECT DISTINCT unit AS subject_id FROM row_page",
+                attr_bind=attr_bind,
+                period_clause="",
+            )
+            self.params.update(claims.params)
+            self.ctes.append(f"ra{index}_claims AS MATERIALIZED ({claims})")
+            self.ctes.append(
+                f"""ra{index} AS MATERIALIZED (
+                    SELECT subject_id,
+                           CASE WHEN COUNT(DISTINCT val) > 1 THEN jsonb_build_object('conflicted', TRUE)
+                                ELSE (array_agg(val))[1] END AS val
+                    FROM ra{index}_claims GROUP BY subject_id
+                )"""
+            )
+            pairs.append(
+                f"CAST(:{attr_bind} AS text), (SELECT ra{index}.val FROM ra{index} WHERE ra{index}.subject_id = rp.unit)"
+            )
+        return f"jsonb_strip_nulls(jsonb_build_object({', '.join(pairs)}))"
+
     def _filter(self, item: RangeFilter) -> None:
         alias = self._value_cte(item.attribute)
         self.missing.append(f"{alias}.subject_id IS NULL")
@@ -552,9 +594,10 @@ class _Builder:
         )
         names = self.scope.readable_alias_names("rp.unit") if spec.of != "edge" else Sql("NULL::jsonb")
         self.params.update(names.params)
+        attributes = self._row_attributes()
         row_json = (
             f"jsonb_build_object('id', rp.unit, 'group', rp.grp, 'value', rp.value, "
-            f"'src', rp.src, 'dst', rp.dst, 'aliases', {names})"
+            f"'src', rp.src, 'dst', rp.dst, 'aliases', {names}, 'attributes', {attributes})"
         )
         group_no_via = ", 'no_via', gp.no_via" if spec.via is not None else ""
         group_json = (
@@ -627,6 +670,8 @@ def _clean_row(row: dict[str, Any], *, edge_unit: bool) -> dict[str, Any]:
         out["src"], out["dst"] = row.get("src"), row.get("dst")
     elif row.get("aliases") is not None:
         out["aliases"] = without_source_node_keys(row["aliases"] or [])
+    if row.get("attributes") is not None:
+        out["attributes"] = row["attributes"]
     return out
 
 

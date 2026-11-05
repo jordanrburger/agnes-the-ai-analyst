@@ -691,6 +691,64 @@ def _probe_edges(client, p, entry: dict, subject_id: str, may_exist: bool, findi
             )
         )
 
+    if entry.get("via_edge_type"):
+        _probe_second_hop(client, p, entry, subject_id, may_exist, findings)
+
+
+def _probe_second_hop(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
+    edge_type, via_type = entry["edge_type"], entry["via_edge_type"]
+    side = entry.get("via_from") or "dst"
+    surface = "POST /api/graph/aggregate"
+    status, body = client.call(
+        "POST",
+        "/api/graph/edges",
+        p.token,
+        {"edge_type": edge_type, "extend_edge_type": via_type, "extend_from": side, "limit": 100},
+    )
+    if status != 200 or not isinstance(body, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+        return
+    edges = [edge for edge in body.get("edges") or [] if isinstance(edge, dict)]
+    first = [edge for edge in edges if edge.get("type") == edge_type]
+    via = [edge for edge in edges if edge.get("type") == via_type and edge.get("type") != edge_type]
+    listed = set()
+    for edge in first:
+        near = edge.get(side)
+        for hop in via:
+            if near in (hop.get("src"), hop.get("dst")):
+                listed.add((str(edge.get("id")), str(hop.get("dst") if hop.get("src") == near else hop.get("src"))))
+    request = {
+        "metric": "count",
+        "edge_type": edge_type,
+        "of": "edge",
+        "via": {"edge_type": via_type, "from": side},
+        "group_by": {"node": "far"},
+        "limit": 1000,
+    }
+    status, answer = client.call("POST", "/api/graph/aggregate", p.token, request)
+    if status == 404:
+        p.skipped.append(f"{surface} [{edge_type} via {via_type}] (graph.exact_answers is off)")
+        return
+    if status != 200 or not isinstance(answer, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(answer)}", subject_id))
+        return
+    rows = [row for row in answer.get("rows") or [] if isinstance(row, dict)]
+    counted = {(str(row.get("id")), str(row.get("group"))) for row in rows if row.get("group") is not None}
+    if subject_id in {far for _, far in counted} and not may_exist:
+        findings.append(Finding(LEAK, p.name, surface, f"a `{via_type}` second hop reached this subject", subject_id))
+    cut = any((body.get("truncated") or {}).get(key) for key in ("result", "extension"))
+    if not cut and not answer.get("rows_truncated") and counted != listed:
+        findings.append(
+            Finding(
+                DISAGREEMENT,
+                p.name,
+                surface,
+                f"counted {len(counted)} `{edge_type}` -> `{via_type}` pairs where the extended row read lists "
+                f"{len(listed)}",
+                subject_id,
+            )
+        )
+
 
 def _probe_exact_answer(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
     surface = "POST /api/graph/aggregate"
