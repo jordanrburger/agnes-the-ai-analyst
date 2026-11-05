@@ -47,6 +47,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from src.data_semantics_scaffold import _dump_yaml, humanize
 from src.semantic.addresses import glossary_entries
@@ -151,11 +152,12 @@ def _glossary_body(entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _safe_segment(name: str, *, slug: str, kind: str) -> bool:
-    if name in ("", ".", "..") or "/" in name or "\\" in name:
-        logger.warning("semantic cache: skipping %s %r in %s, not a safe file name", kind, name, slug)
-        return False
-    return True
+def _is_path_segment(name: str) -> bool:
+    return name not in (".", "..") and not any(char in name for char in "/\\%")
+
+
+def _file_segment(name: str) -> str:
+    return name if _is_path_segment(name) else quote(name, safe="").replace(".", "%2E")
 
 
 def render_semantic_cache(
@@ -181,6 +183,9 @@ def render_semantic_cache(
             continue
         slug = (row.get("slug") or "").strip()
         if not slug:
+            continue
+        if not _is_path_segment(slug):
+            logger.warning("semantic cache: skipping model %r, its slug is not a safe directory name", slug)
             continue
 
         document_json = row.get("document_json") or {}
@@ -210,15 +215,15 @@ def render_semantic_cache(
 
         for dataset in datasets:
             dname = str(dataset["name"]).strip()
-            if not _safe_segment(dname, slug=slug, kind="dataset"):
+            if not dname:
                 continue
-            files[f"{slug}/tables/{dname}.yml"] = yaml_header + _dump_yaml(dataset)
+            files[f"{slug}/tables/{_file_segment(dname)}.yml"] = yaml_header + _dump_yaml(dataset)
 
         for metric in metrics:
             mname = str(metric["name"]).strip()
-            if not _safe_segment(mname, slug=slug, kind="metric"):
+            if not mname:
                 continue
-            files[f"{slug}/metrics/{mname}.yml"] = yaml_header + _dump_yaml(metric)
+            files[f"{slug}/metrics/{_file_segment(mname)}.yml"] = yaml_header + _dump_yaml(metric)
 
         if glossary:
             files[f"{slug}/glossary.md"] = md_header + "\n" + _glossary_body(glossary)

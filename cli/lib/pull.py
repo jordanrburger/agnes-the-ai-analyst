@@ -3458,7 +3458,7 @@ def _sync_semantic_cache(workspace: Path) -> tuple[int, int]:
     # the document dropped) — the write loop above only ever adds/updates.
     for slug in live_slugs:
         slug_dir = semantic_dir / slug
-        if not slug_dir.is_dir():
+        if not slug_dir.is_dir() or slug_dir.resolve().parent != root:
             continue
         for existing in list(slug_dir.rglob("*")):
             if not existing.is_file():
