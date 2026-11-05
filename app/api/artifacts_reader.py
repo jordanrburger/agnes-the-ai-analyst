@@ -1864,6 +1864,15 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
     return user_may_start_chat(request.app, ctx.user)
 
 
+def _measured_by_name(ctx: ReaderContext) -> bool:
+    return (
+        ctx.actor is not None
+        and not ctx.read_only
+        and isinstance(ctx.binding, dict)
+        and ctx.binding.get("sb") == "cookie"
+    )
+
+
 def _menu_tail(
     ctx: ReaderContext,
     request: Request,
@@ -1898,7 +1907,7 @@ def _menu_tail(
     pub = ctx.artifact
     if not pub.get("reader_menu"):
         if pub.get("readership_enabled"):
-            tag = pages.read_notice_script_tag(signed_in=ctx.actor is not None and not ctx.read_only)
+            tag = pages.read_notice_script_tag(named=_measured_by_name(ctx))
             return ("\n" + tag).encode("utf-8")
         return None
     discuss_url = ask_url = None
@@ -1987,6 +1996,7 @@ def _menu_tail(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
         signed_in=ctx.actor is not None,
+        named=_measured_by_name(ctx),
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx) and (page is None or _page_comments_enabled()),
         selection_comment=knowledge_enabled()
@@ -2400,8 +2410,7 @@ def _engagement_tail(
             user_id = str(ctx.actor.get("id") or "")
             if (
                 not user_id
-                or not isinstance(ctx.binding, dict)
-                or ctx.binding.get("sb") != "cookie"
+                or not _measured_by_name(ctx)
                 or not engagement.measuring_open(ctx.artifact)
                 or not _under_limit(
                     engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token-named", user_id, ctx.share_id

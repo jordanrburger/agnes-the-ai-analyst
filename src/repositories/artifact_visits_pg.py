@@ -1,16 +1,3 @@
-"""Artifact visits: measured document loads. POSTGRES-ONLY (A3).
-
-PG-ONLY (A3 PG-first ratchet): no DuckDB sibling; registered ``PG``-only in
-:data:`src.repositories._REGISTRY`. Schema: migration ``0487_artifact_visits``,
-model ``src.models.artifacts.ArtifactVisit``. Rules: ``docs/artifacts.md`` ->
-*Access analytics*.
-
-Every state change here is one statement, so a report, a close and a pending
-webhook need no lock ordering between them: a report matches only a row with
-``closed_at IS NULL``, and Postgres re-evaluates that predicate after waiting
-on a close.
-"""
-
 from __future__ import annotations
 
 import json

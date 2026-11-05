@@ -51,7 +51,7 @@
   note.className = "pubnotice";
   note.setAttribute("data-agnes-chrome", "");
   var script = document.currentScript;
-  var named = !!script && script.getAttribute("data-signed-in") === "1";
+  var named = !!script && script.getAttribute("data-named") === "1";
   note.textContent = named
     ? "Reads, time and scroll depth are recorded under your name"
     : "Reads, time and scroll depth are recorded";
