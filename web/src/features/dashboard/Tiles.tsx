@@ -119,8 +119,10 @@ function whyQuestion(label: string, pin: HomePin): string {
   return `Why is “${label}” at its current value? It comes from the “${pin.artifact_title ?? 'pinned'}” artifact (query ${pin.query_name}).`
 }
 
-const UNAVAILABLE_BY_KIND: Record<HomePin['kind'], Record<string, { title: string; message: string }>> =
-  { artifact: UNAVAILABLE, usage: USAGE_UNAVAILABLE, metric: METRIC_UNAVAILABLE }
+const UNAVAILABLE_BY_KIND: Record<
+  HomePin['kind'],
+  Record<string, { title: string; message: string }>
+> = { artifact: UNAVAILABLE, usage: USAGE_UNAVAILABLE, metric: METRIC_UNAVAILABLE }
 
 const unavailableOf = (pin: HomePin) => {
   const reasons = UNAVAILABLE_BY_KIND[pin.kind ?? 'artifact']
