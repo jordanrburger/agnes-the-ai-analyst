@@ -135,17 +135,43 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
 
 
 @pytest.mark.anyio
-async def test_copilot_lazy_bootstrap_matches_the_live_foundation_registry(tmp_path):
+async def test_copilot_lazy_bootstrap_matches_the_live_foundation_registry(tmp_path, monkeypatch):
     import json
     from pathlib import Path
 
     from copilot.session import _tools_to_wire_definitions
+    from mcp.server.mcpserver import MCPServer
 
     from app.chat.copilot_lazy_tools import PREFIX, SEARCH_TOOL, LazyCanonicalTools, load_bootstrap
     from scripts.generate_copilot_core_tools import generated
 
-    registry = json.loads(await generated(Path(__file__).resolve().parents[1]))["tools"]
+    root = Path(__file__).resolve().parents[1]
+    baseline = await generated()
+    registry = json.loads(baseline)["tools"]
     assert load_bootstrap() == registry
+    source = root / "app/api/mcp/foundation_tools.py"
+    read_bytes = Path.read_bytes
+
+    def unrelated_source_change(path):
+        raw = read_bytes(path)
+        return raw + b"\n" if path.resolve() == source else raw
+
+    with monkeypatch.context() as source_change:
+        source_change.setattr(Path, "read_bytes", unrelated_source_change)
+        assert await generated() == baseline
+
+    list_tools = MCPServer.list_tools
+
+    async def changed_core_schema(server):
+        return [
+            tool.model_copy(update={"description": "Changed core query contract."}) if tool.name == "query" else tool
+            for tool in await list_tools(server)
+        ]
+
+    with monkeypatch.context() as core_change:
+        core_change.setattr(MCPServer, "list_tools", changed_core_schema)
+        assert await generated() != baseline
+
     bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
     lazy = LazyCanonicalTools(
         bridge, {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}}, [], timeout=2

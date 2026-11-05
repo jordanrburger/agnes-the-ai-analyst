@@ -2582,6 +2582,9 @@ without foundation HTTP retain their existing MCP setup.
 The packaged core definitions are checked with
 `python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs
 during development or building, without importing the server inside a chat.
+The check compares the filtered core definitions: unrelated changes to other
+foundation tools do not invalidate the catalog, while changes to a core
+definition still fail the check.
 
 This path negotiates protocol `4`. Stored value `0` means that this contract
 was selected and its exact initial sandbox references were published atomically

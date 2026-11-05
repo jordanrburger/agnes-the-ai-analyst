@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import json
 import sys
 from pathlib import Path
 
 
-async def generated(root: Path) -> bytes:
+async def generated() -> bytes:
     from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.foundation_tools import register_foundation_tools
@@ -23,13 +22,7 @@ async def generated(root: Path) -> bytes:
     }
     if set(tools) != CORE_TOOLS:
         raise RuntimeError("Core foundation registry is incomplete")
-    source = root / "app/api/mcp/foundation_tools.py"
-    return (
-        json.dumps(
-            {"source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "tools": tools}, sort_keys=True, indent=2
-        )
-        + "\n"
-    ).encode()
+    return (json.dumps({"tools": tools}, sort_keys=True, indent=2) + "\n").encode()
 
 
 def main() -> None:
@@ -39,7 +32,7 @@ def main() -> None:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, str(args.root.resolve()))
-    raw = asyncio.run(generated(args.root))
+    raw = asyncio.run(generated())
     if args.check:
         if args.output.read_bytes() != raw:
             raise SystemExit("Core schemas differ from the foundation registry")
