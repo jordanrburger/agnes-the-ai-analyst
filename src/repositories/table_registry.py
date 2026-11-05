@@ -584,6 +584,27 @@ class TableRegistryRepository:
         _invalidate_remote_attach_cache()
         return ids
 
+    def reassign_collection_tables(self, table_ids: List[str], from_corpus_id: str, to_corpus_id: str) -> List[str]:
+        if not table_ids:
+            return []
+        placeholders = ",".join("?" for _ in table_ids)
+        matching = [
+            r[0]
+            for r in self.conn.execute(
+                "SELECT id FROM table_registry "
+                f"WHERE source_type = 'collection' AND bucket = ? AND id IN ({placeholders})",
+                [from_corpus_id, *table_ids],
+            ).fetchall()
+        ]
+        if matching:
+            self.conn.execute(
+                f"UPDATE table_registry SET bucket = ? WHERE source_type = 'collection' AND bucket = ? "
+                f"AND id IN ({','.join('?' for _ in matching)})",
+                [to_corpus_id, from_corpus_id, *matching],
+            )
+        _invalidate_remote_attach_cache()
+        return matching
+
     def set_description(self, table_id: str, description: str) -> None:
         """Set only the ``description`` column, leaving every other field
         untouched (unlike ``register()``'s full upsert). Used by the LLM
