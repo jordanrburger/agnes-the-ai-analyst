@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -89,6 +89,13 @@ def _and(*clauses: str) -> str:
     return " AND ".join(kept)
 
 
+@dataclass(frozen=True)
+class AnyEvidenceSql:
+    test: str
+    cte: str = ""
+    join: str = ""
+
+
 @dataclass(frozen=True, eq=False)
 class ReadScope:
     principal: Any
@@ -115,7 +122,7 @@ class ReadScope:
 
     @property
     def admin_surface_open(self) -> bool:
-        return not self.sp_active and self._anchor_reads.every_kind_all
+        return self.unrestricted
 
     def readable_evidence_files(self, conn: Any, fact_ids: list[str]) -> set[tuple[str, str]]:
         if not fact_ids:
@@ -239,11 +246,15 @@ class ReadScope:
         return _visibility_mode() == "all_evidence"
 
     @property
+    def reads_all_collections(self) -> bool:
+        return not self.sp_active and self.accessible_collection_ids is None
+
+    @property
     def unrestricted(self) -> bool:
-        return self.accessible_collection_ids is None and not self.sp_active and self._anchor_reads.every_kind_all
+        return self.reads_all_collections and self._anchor_reads.every_kind_all
 
     def admin_fast_path(self, caller_is_admin: bool) -> bool:
-        return caller_is_admin and self._anchor_reads.every_kind_all and (not self.sp_enforced or self.unrestricted)
+        return caller_is_admin and self.unrestricted
 
     @property
     def membership_shortcuts_valid(self) -> bool:
@@ -608,6 +619,27 @@ class ReadScope:
             f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
             {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
         )
+
+    def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
+        reads = self._anchor_reads
+        if not reads.exist or reads.disabled or self.all_evidence:
+            return AnyEvidenceSql(
+                test="EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)\n"
+                f"                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})"
+            )
+        return AnyEvidenceSql(
+            cte=f"any_evidence AS (SELECT subject_id FROM counted_claims UNION "
+            f"SELECT ec.subject_id FROM endpoint_claims ec WHERE {vis_ec}),\n            ",
+            join=" LEFT JOIN any_evidence ae ON ae.subject_id = cand.subject_id",
+            test="ae.subject_id IS NOT NULL",
+        )
+
+    def source_record_urls(self, conn: Any, rows: Iterable[Any]) -> dict[str, str]:
+        anchored = [row["corpus_file_id"] for row in rows if is_anchor_collection(row["corpus_id"])]
+        if not anchored:
+            return {}
+        query = sa.text("SELECT corpus_file_id, source_url FROM corpus_file_sources WHERE corpus_file_id = ANY(:ids)")
+        return {row[0]: row[1] for row in conn.execute(query, {"ids": anchored}).all()}
 
     @cached_property
     def _audience_corpora(self) -> frozenset[str]:

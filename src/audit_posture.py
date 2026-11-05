@@ -204,6 +204,7 @@ POSTURE: dict[str, str] = {
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
+    "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -3131,6 +3132,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topic-findings": "job.run",
     "skill-draft": "job.run",
     "corpus-chunks-embed": "job.run",
+    "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "data-app-tables-rebuild": "job.run",

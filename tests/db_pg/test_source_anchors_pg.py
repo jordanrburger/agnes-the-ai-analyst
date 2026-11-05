@@ -102,6 +102,12 @@ def _unshare(artifact_id: str) -> None:
 
 
 def _evidence(repo, kind: str, source_id: str, name: str = "Q3 review", quote: str = SECRET_QUOTE) -> dict:
+    if kind == "table":
+        from src.repositories import table_registry_repo
+
+        if table_registry_repo().get(source_id) is None:
+            table_registry_repo().register(id=source_id, name=source_id)
+        name = quote = source_id
     anchor = _anchors().ensure_source_anchor(kind=kind, source_id=source_id, name=name, source_hash=f"hash-{source_id}")
     node = _anchors().ensure_source_node(kind=kind, source_id=source_id, name=name, corpus_file_id=anchor["corpus_file_id"])
     repo.add_claim(
@@ -369,7 +375,7 @@ def test_a_name_follows_the_file_not_the_collection(repo):
     )
     scope = read_scope_for_user(_user(READER))
     assert _visible(repo, scope, b["node"])
-    assert _names(repo, scope) == {"Open note", f"artifact:id:{readable}"}
+    assert _names(repo, scope) == {"Open note"}
     assert a["node"] in {subject["id"] for subject in repo.search(scope, type="artifact")["subjects"]}
     assert repo.search(scope, q="Northwind")["subjects"] == []
 
@@ -403,7 +409,7 @@ def test_admin_whose_artifact_reader_is_partial_sees_documents_and_readable_anch
     assert _visible(repo, scope, document_node)
     assert _visible(repo, scope, own["node"])
     assert not _visible(repo, scope, other["node"])
-    assert _names(repo, scope) == {"Mine", f"artifact:id:{_source_id(own)}"}
+    assert _names(repo, scope) == {"Mine"}
     assert _names(repo, scope, "client") == {"client:northwind"}
     assert repo.count_visible_nodes_by_type(scope) == {"artifact": 1, "client": 1}
 
@@ -695,7 +701,7 @@ def test_file_card_never_shows_an_anchor_key_alias(repo):
 
     _share(second_id, READER)
     named = repo.file_graph_summary(read_scope_for_user(_user(READER)), file_id, corpus_id=corpus_id)
-    assert {node["display_name"] for node in named["nodes"]} == {f"artifact:id:{second_id}"}
+    assert {node["display_name"] for node in named["nodes"]} == {f"Shared title [{second_id}]"}
 
 
 def test_file_card_keeps_a_documents_single_alias_when_anchors_exist(repo):
@@ -948,7 +954,7 @@ def test_rename_keeps_the_node_and_same_titles_stay_apart(repo):
                 sa.text("SELECT natural_key FROM node_aliases WHERE fact_id = :id"), {"id": first["node"]}
             )
         }
-    assert aliases == {f"artifact:id:{artifact}", "New title"}
+    assert aliases == {f"artifact:id:{artifact}", "New title", "artifact:new-title:~"}
 
     other = _evidence(repo, "artifact", _artifact(OWNER, title="New title"), name="New title")
     assert other["node"] != first["node"]
@@ -964,17 +970,14 @@ def test_deleting_an_anchor_leaves_no_phantom_graph_counts(repo):
     assert repo.collection_stats_consistency_check(evidence["corpus_id"])["consistent"] is True
 
 
-def test_a_removed_source_url_is_cleared(repo):
-    first = _anchors().ensure_source_anchor(
-        kind="artifact", source_id="art2", name="A", source_hash="h1", source_url="/a/art2"
-    )
-    _anchors().ensure_source_anchor(kind="artifact", source_id="art2", name="A", source_hash="h1")
+def test_an_anchor_always_points_at_the_sources_own_page(repo):
+    first = _anchors().ensure_source_anchor(kind="artifact", source_id="art/2", name="A", source_hash="h1")
     with _engine().connect() as conn:
         url = conn.execute(
             sa.text("SELECT source_url FROM corpus_file_sources WHERE corpus_file_id = :id"),
             {"id": first["corpus_file_id"]},
         ).scalar()
-    assert url is None
+    assert url == "/artifacts/art%2F2"
 
 
 def test_deleting_an_anchor_removes_its_claims_and_files(repo):
@@ -987,7 +990,7 @@ def test_deleting_an_anchor_removes_its_claims_and_files(repo):
 
 def test_anchor_stores_identity_and_source_hash(repo):
     first = _anchors().ensure_source_anchor(kind="artifact", source_id="art1", name="A", source_hash="h1")
-    _anchors().ensure_source_anchor(kind="artifact", source_id="art1", name="B", source_hash="h2", source_url="/a/art1")
+    _anchors().ensure_source_anchor(kind="artifact", source_id="art1", name="B", source_hash="h2")
     with _engine().connect() as conn:
         row = (
             conn.execute(
@@ -1008,14 +1011,14 @@ def test_anchor_stores_identity_and_source_hash(repo):
         "processing_status": "indexed",
         "source_stable_id": "art1",
         "source_sha256": "h2",
-        "source_url": "/a/art1",
+        "source_url": "/artifacts/art1",
         "source_doc_id": None,
     }
     assert _anchors().delete_source_anchor(kind="artifact", source_id="art1") is True
     assert _anchors().delete_source_anchor(kind="artifact", source_id="art1") is False
 
 
-@pytest.mark.parametrize("kind", ["metric", "skill", "memory", "person", "nonsense"])
+@pytest.mark.parametrize("kind", ["skill", "memory", "person", "nonsense"])
 def test_kinds_without_a_reader_are_refused(repo, kind):
     from src.source_anchors import UnknownAnchorKind, read_kind
 

@@ -80,8 +80,10 @@ from app.auth.data_app_viewer import can_edit_data_app, can_view_data_app, data_
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
+    is_agent_surface_credential,
     is_chat_session_credential,
     is_mcp_connector_credential,
+    refuse_agent_surface_credential,
     reject_keboola_header_credential,
     request_credential_anchor_claims,
     request_credential_lineage_claims,
@@ -1620,12 +1622,16 @@ def _mint_git_credential(row: dict, *, lineage: dict | None = None, for_user: di
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
+def _agent_token_reaching_as_admin(row: dict, request: Request, user: dict | None) -> bool:
+    return user is not None and is_agent_surface_credential(request) and _my_role(user, row) == "admin"
+
+
 def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -> str:
     for_user = _collaborator_subject(row, user)
     if is_chat_session_credential(request):
         _require_owner_can_author(row, for_user)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
-    if is_mcp_connector_credential(request):
+    if is_mcp_connector_credential(request) or _agent_token_reaching_as_admin(row, request, user):
         _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
     return _mint_git_credential(row, lineage=request_credential_lineage_claims(request), for_user=for_user)
@@ -3433,6 +3439,12 @@ async def mint_git_credential(
 ):
     """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
+    An Admin reaching someone else's app on an MCP connector, Kai engine or
+    chat token gets `403 sandbox_credential_not_allowed`, even when also a
+    collaborator: that credential would carry the owner's identity and outlive
+    the token that asked for it. The app's owner and a collaborator who is not
+    an Admin keep this route on those tokens.
+
     A chat-session caller gets the credential-free relay URL
     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
     push token reaches the conversation transcript. An MCP client connected
@@ -3454,6 +3466,8 @@ async def mint_git_credential(
     _feature_gate()
     row = _get_row_or_404(slug)
     _require_app_editor(user, row)
+    if _my_role(user, row) == "admin":
+        refuse_agent_surface_credential(request)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3544,7 +3558,8 @@ async def create_draft(
     they're a ref + a registry row layered on top of the parent's); the
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
-    credential only for a PAT, browser or Kai-engine caller
+    credential only for a PAT, browser or Kai-engine caller, and never for a
+    Kai engine token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes

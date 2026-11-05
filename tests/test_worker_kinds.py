@@ -149,6 +149,7 @@ class TestRegisterAllKinds:
         "voice-call-post",
         "workflow-phone-call-result",
         "voice-call-sweep",
+        "graph-record-reconcile",
         "artifacts-refresh",
         "artifacts-filtered-run",
         "session-facets",

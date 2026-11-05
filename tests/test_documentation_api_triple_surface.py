@@ -4266,6 +4266,11 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/records/reconcile": (
+        "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
+        "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
+        "agent must not be able to reach"
+    ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "
         "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "

@@ -424,7 +424,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/agent_runtime.py": 4,
     "app/api/agent_templates.py": 2,
     "app/api/agent_voice.py": 1,
-    "app/api/agents_admin.py": 11,
+    "app/api/agents_admin.py": 10,
     "app/api/artifacts_admin.py": 1,
     "app/api/collections.py": 1,
     "app/api/data_apps.py": 5,

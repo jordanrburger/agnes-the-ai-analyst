@@ -35,15 +35,18 @@ Accepted with it as defaults:
 1. **Order:**
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
-   3. A customer running in collection mode.
-   4. Instances in SharePoint document mode, once ticket 13 is done.
-   5. Declared claims and extraction, later and separately.
+   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later".
+   4. A customer running in collection mode.
+   5. Instances in SharePoint document mode, once ticket 13 is done.
+   6. Other declared claims and extraction, later and separately.
 2. **What must pass before any customer gets it:**
    - Questions 1 to 3 of ticket 07 pass on the rerun.
    - The customer question passes once the entity list is in, including two organisations with the same name staying
      apart.
    - The source-parity check (ticket 01, condition 8) passes for a real non-admin. A paused admin does not count, because
      some paths ignore the pause.
+   - Type-only graph search on a large record type stays inside the 20 s budget. A 183k-node document type is still over
+     budget, taking 29 to 32 s to time out with anchored claims live, and the cause isn't diagnosed (#6552).
    - The first record claim on an instance with document claims and unbuilt stats does not change reads unexpectedly,
      because stats-backed reads switch on at that point. Tracked on #6500.
 3. **One rollout switch per route**, off by default, turned on for one instance at a time (rule 19).

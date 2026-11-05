@@ -283,6 +283,9 @@ async def delete_metric(
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Metric '{metric_id}' not found")
     _drop_governance(metric_id, user)
+    from src.record_route import forget_source_record
+
+    forget_source_record("metric", metric_id)
 
 
 def _drop_governance(metric_id: str, user: dict) -> None:
