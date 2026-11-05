@@ -332,7 +332,7 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 ## Artifacts
 
 **Artifact Page**:
-A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of a Space.
+A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page can sit under another Page of the same Artifact, which forms the page tree under the Home Page. A Page is not an independently shared member of a Space.
 
 **Backlink**:
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.

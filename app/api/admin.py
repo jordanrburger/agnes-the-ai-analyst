@@ -9452,6 +9452,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next request."
             ),
         },
+        "confluence_import": {
+            "kind": "bool",
+            "default": _flag_default("features", "confluence_import", False),
+            "hint": (
+                "The Confluence import with the page tree, original dates and Origin. Pages of an artifact "
+                "can be moved under one another and created under a parent. OFF by default. "
+                "Takes effect on the next request."
+            ),
+        },
         "artifact_knowledge_spaces": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_knowledge_spaces", False),

@@ -1348,7 +1348,19 @@ class ArtifactPage(Base):
     __tablename__ = "artifact_pages"
     __table_args__ = (
         Index("ix_artifact_pages_parent", "artifact_id"),
+        Index("ix_artifact_pages_tree_parent", "artifact_id", "parent_page_id"),
         UniqueConstraint("artifact_id", "id", name="uq_artifact_pages_artifact_id_id"),
+        ForeignKeyConstraint(
+            ["artifact_id", "parent_page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_pages_tree_parent",
+            ondelete="SET NULL",
+        ),
+        CheckConstraint(
+            "parent_page_id IS NULL OR (parent_page_id <> id AND kind = 'page' "
+            "AND parent_page_id <> 'ap_' || md5('home:' || artifact_id))",
+            name="ck_artifact_pages_tree_parent",
+        ),
         CheckConstraint("kind IN ('home', 'page')", name="ck_artifact_pages_kind"),
         CheckConstraint(
             "(kind = 'home') = (id = 'ap_' || md5('home:' || artifact_id))", name="ck_artifact_pages_home_id"
@@ -1363,6 +1375,8 @@ class ArtifactPage(Base):
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'page'"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    parent_page_id: Mapped[str | None] = mapped_column(Text)
+    tree_position: Mapped[int | None] = mapped_column(Integer)
     head_version: Mapped[int | None] = mapped_column(Integer)
     latest_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

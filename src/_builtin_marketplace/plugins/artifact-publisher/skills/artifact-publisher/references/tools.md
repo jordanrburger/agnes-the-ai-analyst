@@ -113,6 +113,7 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_section_replace(page_id=PAGE, section_id=SEC, expected_sha256=H, markdown=TEXT, base_version=N, idempotency_key=KEY, note=NOTE?, title=T?, summary=S?, keywords=K?)` | `page section-update ID PAGE SEC --markdown FILE --expected-sha256 H --base-version N [--idempotency-key KEY]` | `PUT /pages/{page_id}/sections/{section_id}`, body `{expected_sha256, markdown, base_version, idempotency_key, note?, title?, summary?, keywords?}` |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
+| `artifact_page_move(page_id=PAGE, parent_page_id=PARENT or null, position=N?)` | `page move ID PAGE --parent PARENT\|home [--position N]` | `POST /pages/{page_id}/move`, body `{parent_page_id, position?}` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
 | `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
 | `artifact_space_member_add(member_id=MEMBER, position=N)` | `space add ID MEMBER [--position N]` | `PUT /space-members/{member_id}`, body `{position}` |

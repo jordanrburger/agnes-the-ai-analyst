@@ -354,6 +354,11 @@ def _unsupported_content(manifest: Manifest) -> list[str]:
         ]
         if reasons:
             items.append(f"revision:{revision.page_id}:v{revision.number}({','.join(reasons)})")
+    if "page_tree" in manifest.required_capabilities:
+        from src.artifacts import page_tree
+
+        if not page_tree.enabled():
+            items.append("capability:page_tree")
     return items
 
 
@@ -1406,6 +1411,14 @@ class _Replay:
             "report": report,
         }
         pages = []
+        tree_order: dict[str | None, int] = {}
+        tree_slot: dict[str, tuple[str | None, int]] = {}
+        for page in self.manifest.pages:
+            if page.id == HOME_PAGE_ID or page.id not in self.pmap:
+                continue
+            parent = self.pmap.get(page.parent_id) if page.parent_id is not None else None
+            tree_slot[page.id] = (parent, tree_order.get(parent, 0))
+            tree_order[parent] = tree_order.get(parent, 0) + 1
         for page in self.import_pages():
             if page.id not in self.pmap:
                 continue
@@ -1415,6 +1428,8 @@ class _Replay:
                     "id": new_id,
                     "title": page.title,
                     "position": page.position,
+                    "parent_page_id": tree_slot[page.id][0],
+                    "tree_position": tree_slot[page.id][1],
                     "head_version": self.pvmap.get(f"{page.id}:{page.displayed_revision}")
                     if page.displayed_revision is not None
                     else max(v for k, v in self.pvmap.items() if k.startswith(f"{page.id}:")),

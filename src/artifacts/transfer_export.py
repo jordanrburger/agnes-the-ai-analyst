@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import sqlalchemy as sa
 
-from src.artifacts import asset_refs, transfer
+from src.artifacts import asset_refs, page_tree, transfer
 from src.artifacts.errors import InvalidContent, NotFound, TooLarge
 from src.artifacts.pages import home_page_id
 from src.artifacts.properties import as_map
@@ -229,8 +229,10 @@ def snapshot(
                 "pages": _rows(
                     conn,
                     budget,
-                    "SELECT id, title, position, trashed_at, latest_version, head_version FROM artifact_pages "
-                    "WHERE artifact_id = :id AND kind = 'page'" + live_pages + " ORDER BY position, created_at, id",
+                    "SELECT id, title, position, parent_page_id, trashed_at, latest_version, head_version FROM artifact_pages "
+                    "WHERE artifact_id = :id AND kind = 'page'"
+                    + live_pages
+                    + " ORDER BY tree_position NULLS LAST, position, created_at, id",
                     id=artifact_id,
                 ),
                 "aliases": _rows(
@@ -730,6 +732,7 @@ def _build_manifest(
     for pv in snap["page_versions"]:
         page_versions.setdefault(pv["page_id"], []).append(pv)
     page_slots: list[tuple[PageEntry, dict[str, Any] | None, bool]] = []
+    tree_parents = page_tree.exportable_parents(snap["pages"], set(page_versions))
     for page in snap["pages"]:
         rows = page_versions.get(page["id"], [])
         page_live = {pv["number"] for pv in rows}
@@ -749,6 +752,7 @@ def _build_manifest(
                     displayed_revision=displayed,
                     latest_revision=page.get("latest_version"),
                     aliases=aliases.get(page["id"], []),
+                    parent_id=tree_parents.get(page["id"]),
                 ),
                 row,
                 trashed,
@@ -937,6 +941,7 @@ def _build_manifest(
         required_capabilities=[
             *(["properties"] if any(r.properties for r in revisions) else []),
             *(["assets"] if asset_entries else []),
+            *(["page_tree"] if tree_parents else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,

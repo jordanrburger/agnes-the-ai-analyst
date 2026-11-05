@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 
-from src.artifacts import asset_refs
+from src.artifacts import asset_refs, page_tree
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
@@ -121,6 +121,7 @@ class ArtifactPagesService:
             "head_pinned": artifact.get("head_mode") == "pinned",
             "latest_version": artifact.get("head_version"),
             "position": -1,
+            "parent_page_id": None,
             "trashed_at": None,
         }
 
@@ -200,7 +201,10 @@ class ArtifactPagesService:
         parent = self._parent(actor, artifact_id)
         if include_trashed:
             self._require_edit(actor, parent)
-        pages = [self._home(parent), *self.repo.list(artifact_id, include_trashed=include_trashed)]
+        rows = self.repo.list(artifact_id, include_trashed=include_trashed)
+        if page_tree.enabled():
+            rows = [dict(row) for row in page_tree.depth_first(rows)]
+        pages = [self._home(parent), *rows]
         return [self._metadata(parent, page) for page in pages]
 
     def get(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
@@ -326,12 +330,14 @@ class ArtifactPagesService:
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
         properties: Any = None,
+        parent_page_id: str | None = None,
     ) -> dict:
         parent = self._parent(actor, artifact_id, write=True)
         if properties is not None:
             self._require_manage(actor, parent)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
+        tree_parent = self._tree_parent_ref(artifact_id, parent_page_id)
         checked = self._checked(
             title, None, self._content(markdown, html, markdown_source), summary, keywords, properties
         )
@@ -349,6 +355,7 @@ class ArtifactPagesService:
                 require_head=True,
                 page_id=page_id,
                 create_page=True,
+                parent_page_id=tree_parent,
                 summary=checked["summary"],
                 keywords=checked["keywords"],
                 properties=checked["properties"],
@@ -357,6 +364,97 @@ class ArtifactPagesService:
             self.repo.delete_empty(artifact_id, page_id)
             raise
         return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+
+    def _tree_parent_ref(self, artifact_id: str, parent_ref: str | None) -> str | None:
+        if parent_ref is None or parent_ref == HOME_ALIAS:
+            return None
+        page_tree.require_enabled()
+        ref = resolve_page(artifact_id, parent_ref, repo=self.repo)
+        return None if ref.is_home else ref.storage_page_id
+
+    def move(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        page_id: str,
+        parent_page_id: str | None,
+        position: int | None = None,
+    ) -> dict:
+        page_tree.require_enabled()
+        self._parent(actor, artifact_id, write=True)
+        ref = resolve_page(artifact_id, page_id, repo=self.repo)
+        if ref.is_home:
+            raise InvalidContent("The homepage cannot be moved")
+        new_parent = self._tree_parent_ref(artifact_id, parent_page_id)
+        if position is not None and position < 0:
+            raise InvalidContent("A page position must not be negative")
+        with self.repo.engine.begin() as conn:
+            artifact = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+            if artifact is None or artifact["status"] == "trashed":
+                raise NotFound("Artifact not found")
+            self._require_edit(actor, artifact)
+            self.artifacts._refuse_if_finalized(artifact)
+            rows = self.repo.tree_rows(conn, artifact_id)
+            by_id = {row["id"]: row for row in rows}
+            page = by_id.get(ref.storage_page_id)
+            if page is None or page["head_version"] is None:
+                raise NotFound("Page not found")
+            if page["trashed_at"] is not None:
+                raise InvalidContent("Restore the page before moving it")
+            if new_parent is not None:
+                target = by_id.get(new_parent)
+                if target is None:
+                    raise NotFound("Parent page not found")
+                if target["trashed_at"] is not None or target["head_version"] is None:
+                    raise InvalidContent("A page can only sit under a live, published page")
+            parents = {row["id"]: row["parent_page_id"] for row in rows if row["trashed_at"] is None}
+            children = page_tree.ordered_children(rows)
+            page_tree.check_placement(parents, children, page["id"], new_parent)
+            source_parent = page["parent_page_id"]
+            target_ids = [i for i in children.get(new_parent, []) if i != page["id"]]
+            index = len(target_ids) if position is None else min(position, len(target_ids))
+            target_ids.insert(index, page["id"])
+            self.repo.set_parent(conn, artifact_id, page["id"], new_parent)
+            self.repo.set_tree_positions(conn, artifact_id, target_ids)
+            if source_parent != new_parent:
+                self.repo.set_tree_positions(
+                    conn, artifact_id, [i for i in children.get(source_parent, []) if i != page["id"]]
+                )
+        return self.get(actor=actor, artifact_id=artifact_id, page_id=ref.canonical_id)
+
+    def _promote_children(self, conn: Any, artifact_id: str, page: dict) -> None:
+        rows = self.repo.tree_rows(conn, artifact_id)
+        children = page_tree.ordered_children(rows)
+        lifted = children.get(page["id"], [])
+        if not lifted:
+            return
+        by_id = {row["id"]: row for row in rows}
+        new_parent = page["parent_page_id"]
+        anchor = by_id.get(new_parent) if new_parent is not None else None
+        if anchor is not None and anchor["trashed_at"] is not None:
+            new_parent = None
+        self.repo.promote_children(conn, artifact_id, page["id"], new_parent)
+        siblings = [i for i in children.get(new_parent, []) if i != page["id"] and i not in lifted]
+        self.repo.set_tree_positions(conn, artifact_id, siblings + lifted)
+
+    def _reattach(self, conn: Any, artifact_id: str, page: dict) -> None:
+        rows = self.repo.tree_rows(conn, artifact_id)
+        by_id = {row["id"]: row for row in rows}
+        children = page_tree.ordered_children(rows)
+        kept = page["parent_page_id"]
+        target = None
+        anchor = by_id.get(kept) if kept is not None else None
+        if anchor is not None and anchor["trashed_at"] is None and anchor["head_version"] is not None:
+            parents = {row["id"]: row["parent_page_id"] for row in rows if row["trashed_at"] is None}
+            try:
+                page_tree.check_placement(parents, children, page["id"], kept)
+                target = kept
+            except page_tree.PageTreeError:
+                target = None
+        self.repo.set_parent(conn, artifact_id, page["id"], target)
+        siblings = [i for i in children.get(target, []) if i != page["id"]]
+        self.repo.set_tree_positions(conn, artifact_id, siblings + [page["id"]])
 
     def publish(
         self,
@@ -467,6 +565,18 @@ class ArtifactPagesService:
             self.repo.delete_empty(artifact_id, page_id)
             raise
 
+    def _check_new_parent(self, conn: Any, artifact_id: str, page_id: str, parent_page_id: str | None) -> None:
+        if parent_page_id is None:
+            return
+        rows = self.repo.tree_rows(conn, artifact_id)
+        target = next((row for row in rows if row["id"] == parent_page_id), None)
+        if target is None:
+            raise NotFound("Parent page not found")
+        if target["trashed_at"] is not None or target["head_version"] is None:
+            raise InvalidContent("A page can only sit under a live, published page")
+        parents = {row["id"]: row["parent_page_id"] for row in rows if row["trashed_at"] is None}
+        page_tree.check_placement(parents, {}, page_id, parent_page_id)
+
     @staticmethod
     def _require_own_planned_page(conn: Any, page: dict, artifact_id: str, publish_token: str | None) -> None:
         conflict = ArtifactError("planned_page_conflict", 409, "The planned page id is already in use by another page")
@@ -497,9 +607,14 @@ class ArtifactPagesService:
                 raise NotFound("Artifact not found")
             self._require_edit(actor, parent)
             self.artifacts._refuse_if_finalized(parent)
+            before = self.repo.get(artifact_id, ref.storage_page_id, conn=conn, lock=True)
             page = self.repo.trash(artifact_id, ref.storage_page_id, trashed=trashed, conn=conn)
-            if page is None:
+            if page is None or before is None:
                 raise NotFound("Page not found")
+            if trashed and before["trashed_at"] is None:
+                self._promote_children(conn, artifact_id, page)
+            elif not trashed and before["trashed_at"] is not None:
+                self._reattach(conn, artifact_id, page)
         enqueue_page_index(artifact_id)
         return page
 
@@ -520,6 +635,7 @@ class ArtifactPagesService:
         import_ctx: Any = None,
         imported: Any = None,
         position: int = 0,
+        parent_page_id: str | None = None,
         editor_gate: bool = False,
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
@@ -578,7 +694,15 @@ class ArtifactPagesService:
             if create_page:
                 existing = self.repo.get_by_id(page_id, conn=conn, lock=True)
                 if existing is None:
-                    self.repo.create(artifact_id, document.title, page_id=page_id, position=position, conn=conn)
+                    self._check_new_parent(conn, artifact_id, page_id, parent_page_id)
+                    self.repo.create(
+                        artifact_id,
+                        document.title,
+                        page_id=page_id,
+                        position=position,
+                        parent_page_id=parent_page_id,
+                        conn=conn,
+                    )
                 else:
                     self._require_own_planned_page(conn, existing, artifact_id, publish_token)
                     if existing["head_version"] is None:

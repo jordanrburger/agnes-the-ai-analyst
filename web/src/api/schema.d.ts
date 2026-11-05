@@ -15381,6 +15381,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move Page */
+        post: operations["move_page_api_artifacts__artifact_id__pages__page_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/pages/{page_id}/outline": {
         parameters: {
             query?: never;
@@ -63973,6 +63990,8 @@ export interface components {
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Parent Page Id */
+            parent_page_id?: string | null;
             /** Properties */
             properties?: {
                 [key: string]: unknown;
@@ -64016,6 +64035,8 @@ export interface components {
             kind?: ("home" | "page") | null;
             /** Latest Version */
             latest_version?: number | null;
+            /** Parent Page Id */
+            parent_page_id?: string | null;
             /**
              * Position
              * @default 0
@@ -64076,6 +64097,13 @@ export interface components {
         PageList: {
             /** Data */
             data: components["schemas"]["PageItem"][];
+        };
+        /** PageMove */
+        PageMove: {
+            /** Parent Page Id */
+            parent_page_id: string | null;
+            /** Position */
+            position?: number | null;
         };
         /** PageOutline */
         PageOutline: {
@@ -112151,6 +112179,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageLinks"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_page_api_artifacts__artifact_id__pages__page_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageItem"];
                 };
             };
             /** @description Not authenticated */
