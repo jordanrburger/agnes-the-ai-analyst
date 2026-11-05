@@ -8,7 +8,7 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 |---|---|
 | Design | Checked against the code on 5 Nov, which changed the bar and the build cost. All three rulings accepted on 5 Nov |
 | Stage 0, build the test | In progress: [#6655](https://github.com/keboola/agnes-the-ai-analyst/pull/6655) (the company) and [#6653](https://github.com/keboola/agnes-the-ai-analyst/pull/6653) (safe stops) and [#6660](https://github.com/keboola/agnes-the-ai-analyst/pull/6660) (scoring) are drafts. Free-stack runs are still going |
-| Stage 1, build the graph | Approved in principle; the extraction run needs an OK on its exact command |
+| Stage 1, build the graph | Free run proved. The extraction run waits on Jordan's OK on its exact command |
 | Stage 2, room check | Not started; needs its own OK |
 | Stages 3 and 4, the comparison | Not started; each needs its own OK. Arm C waits on ticket 14 |
 | Stage 5, a real instance | Not approved |
@@ -77,7 +77,7 @@ say so.
   Length decides whether reading can finish, more than document count does.
 - **Not committed:** the generator, seed and a hash are committed, and the documents are rebuilt from them.
 - **One chunk each:** almost every document indexes as one chunk (5,033 chunks for 5,000 documents), so a 10-hit search returns about 10 whole documents. That makes reading easier than on long real files, and the room check will show whether it matters.
-- **Long tables stay long:** a price list can state up to 642 facts, more than extraction's 16,000 output tokens can hold. Long tables are real, so these stay, and the build reports how many replies were cut.
+- **Long tables stay long:** 9 price lists state more facts than extraction's 16,000 output tokens can hold, up to 642 each, and about 2,115 statements would be cut. Two cases depend on them, `wide/12-range-join/wide` heavily. Long tables are real, so these stay, and the build reports how many replies were cut.
 - **Truth first:** generate a world in tables, then write documents from it, as the exact-answer test did. Every answer
   comes from the tables, never from the graph.
 - **Real mess, each kept in the truth tables:** one entity written several ways, values superseded over years, the same
@@ -182,6 +182,10 @@ can't decide how the graph does on a customer's documents, which is what stage 5
 
 ## Stages, with a stop after each
 
+**The extraction score was proved first.** A scripted build scores 100% on this company, and deliberately damaged copies fall as they should: 59% with 40% of documents dropped, and 0% with every value on the wrong subject. That proof found the old scorer would have failed a good build on this company, which is now fixed.
+
+**Two known risks to stage 1.** The product's quote check needs a quote to start with a letter or digit, while the extraction prompt allows exact table text, so `| name | $120 |` and `$120` both fail. If a real model quotes tables that way, up to 41% of facts are at risk, which alone could trip the 70% stop. That would be a finding about real tables too, not a fault in this test, and no product code changes for it here. Separately, recall ignores periods, so a build can pass while losing them, and price lists state the year only in their title. The score now reports `period_kept` for that.
+
 Each paid stage needs Jordan's OK on the command, count and cost. Costs are estimates from one measured baseline: $0.0932
 to build 200 documents of 273 characters and a median of $0.116 per graph-off answer. The build estimate uses the generated
 documents themselves (10.2M characters and about 27,000 claims) at Haiku 5.5 prices, and is still an estimate until the run. The earlier $3 only held at today's length. Wide questions
@@ -190,7 +194,7 @@ will cost more per answer, which is why stage 2 runs first.
 | Stage | What | Answers | Cost estimate | Stops if |
 |---|---|---|---|---|
 | 0. Build the test | World generator, cases, code scoring, harness fixes; proved on the free stub stack; a scripted check that every case can be answered from the truth tables | 0 | Free | A case can't be answered, or the upload and search stack can't take 5,000 documents |
-| 1. Build the graph | Real extraction of 5,000 documents | 0 | About $4.25 from the generated documents, cap $12 | Extraction recall under 70%, against 95.5% on the clean company |
+| 1. Build the graph | Real extraction of 5,000 documents, run on the free stack, since only extraction calls a model | 0 | About $4.40 from the generated documents, cap $12. The harness prints $10.30, because it prices every document at the longest one's length | Extraction recall under 70%, against 95.5% on the clean company. Also read first: quotes dropped, and how many facts kept their period |
 | 2. **Room check** | Arm A only, once, on the 30 medium and wide cases | 30 | $4 to $15, cap $20 | **Arm A passes 70% or more: stop, go bigger or harder before paying for anything else** |
 | 3. Graph with today's tools | Arm B, all cases, once | 40 | $5 to $20 | Graph rarely used: fix before stage 4 |
 | 4. The comparison | Arms A and C at 3 runs; D and E once | 290 more, 360 in all | $35 to $145 | Waits on the ticket 14 prototype; external spend guard on |
@@ -251,7 +255,7 @@ to test on a real instance, not the final answer.
 2. **Accepted, 5 Nov: yes at 15 points with the range above zero, no when the range rules out 20, and the 70% room check.** It
    replaces the earlier 20-point bar, which would miss a real 20-point gap about half the time. Jordan accepted that this size
    of test can't separate a 10-point gain from nothing.
-3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12** (since re-estimated at about $4.25). The extraction run still comes
+3. **Accepted, 5 Nov: start stages 0 and 1, with three harness PRs and about $4 to $6, cap $12** (since re-estimated at about $4.40). The extraction run still comes
    back for an OK on its exact command, and everything after stage 1 comes back for its own OK.
 
 Stage 5 is not a ruling yet.
