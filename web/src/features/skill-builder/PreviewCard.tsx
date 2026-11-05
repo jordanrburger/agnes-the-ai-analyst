@@ -21,7 +21,9 @@ export function PreviewCard({ builder }: { builder: SkillBuilder }) {
       <div className="tw:flex tw:items-center tw:gap-3">
         <KindGlyph kind={GLYPH[type]} size={28} />
         <div className="tw:min-w-0">
-          <strong className="tw:block tw:truncate">{draft.name || `your-${type}`}</strong>
+          <strong className="tw:block tw:truncate" title={draft.name || `your-${type}`}>
+            {draft.name || `your-${type}`}
+          </strong>
           <span className="tw:text-sm tw:text-muted-foreground">
             {draft.category || config.label}
           </span>

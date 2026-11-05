@@ -102,7 +102,9 @@ export const PreviousUploadsDialog = ({
             <li key={row.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
               <span className="tw:flex tw:min-w-0 tw:flex-col">
                 <span className="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:truncate">{row.filename}</span>
+                  <span className="tw:truncate" title={row.filename}>
+                    {row.filename}
+                  </span>
                   <ConversionMark status={row.conversion} />
                 </span>
                 <span className="tw:text-xs tw:text-muted-foreground">

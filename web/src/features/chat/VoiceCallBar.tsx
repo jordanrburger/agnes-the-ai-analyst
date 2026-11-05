@@ -21,7 +21,9 @@ export const VoiceCallBar = ({ voice }: { voice: VoiceCall }) => {
       className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:flex-wrap tw:items-center tw:gap-3 tw:px-4 chat-gutter tw:pb-2"
     >
       <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-        <span className="tw:truncate tw:font-medium">{view.name}</span>
+        <span className="tw:truncate tw:font-medium" title={view.name}>
+          {view.name}
+        </span>
         <span className="tw:text-sm tw:text-muted-foreground">
           <span role="status" aria-live="polite">
             {statusText(view)}

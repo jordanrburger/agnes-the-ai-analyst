@@ -56,10 +56,33 @@ each artifact publishes its entities and connections as part of publishing.
 - **Ticket 13 is parked.** It is open and its blocker is resolved, so the frontier query lists it, but nobody
   should pick it up unasked. The Company brain coordinator assigns it. Instances in SharePoint document mode wait
   on it (ticket 10).
-- **Ticket 14 is sized and not assigned.** Ticket 16 reported on 4 Nov: today's graph tools can't give exact answers about
-  anything common, and the missing piece is the read tool. Ticket 14 is that tool. The frontier query lists it, but nobody
-  should pick it up unasked, because the Company brain coordinator holds the build cards. Ticket 15 is attributes on
-  relationships and number types, blocked by 14.
+- **Exact answers (ticket 14): slice 0 is done and slice 1 is being built.** Ticket 16 reported that today's graph tools can't
+  give exact answers about anything common, and the missing piece is the read tool. Jordan ruled on 5 Nov to build slices 0 and 1
+  alongside the record route, and to decide slices 2 and 3 once slice 1 reports. Slice 1's bar is questions 1, 3, 4, 5, 6, 7 and
+  9. Questions 10, 11, 12 and 15 need a second hop, so they join 2, 8, 13, 14 and 16 in the next decision. 10, 11 and 12 are ones
+  customers asked for directly, so two-hop filters deserve a place when that's sized. The frontier query lists ticket 14, but
+  nobody should pick it up unasked.
+- **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
+  re-extraction waits for the cheaper-model work.
+- **Ticket 15 is partly ruled** and waits on `<instance>`'s trial, not on a ticket, so the frontier query lists it, but nobody
+  should pick it up unasked.
+- **For the next record-route PR.** A title starting with `[`, like `[DRAFT] ...`, fails `_is_meaningful_quote`, so `src/record_route.py`
+  makes no node for it. That's 1 of the 798 artifact titles one internal credential can read. The rule makes sense for a quote,
+  and less so for a record's title.
+- **Asks from Jordan's call with Zena (5 Nov), none a ruling.** Nothing on topics, types or names was settled, and if #6411's design
+  conflicts with these, its merge doesn't wait.
+  - **How the Map reads the graph** is ticket 18: what it opens on, filtering it, what Ask Agnes hands over, and showing how the graph
+    got filled. It found that the Map draws a random sample of edges, which turns a fully connected synthetic graph into 645 pieces.
+  - **Whether a metric is a topic** is ticket 19.
+  - **Publishing.** Every artifact, memory and other item should publish an entry with its links, author and topics. Tickets 01, 02
+    and 11 cover part of this, and topics are the new piece.
+  - **Tables and metrics in the graph.** Jordan sees this as what joins structured and unstructured data, which fits the record
+    route. His motivating question is lookalike clients and what they pay.
+  - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
+    graph reads as small unconnected clusters. The Map's sampling can do that to a connected graph (ticket 18), but how much of it
+    explains that instance hasn't been compared. One-hop data and duplicates may be part of it too.
+- **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
+  query lists them, but nobody should pick them up unasked.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
   already ruled that a derived artifact is "checked at every read, never frozen"
   ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
@@ -82,7 +105,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
 - [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.
-- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Before any customer gets the record route, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
+- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, once the next weekly cut carries the record route. Before any customer gets it, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 - [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.

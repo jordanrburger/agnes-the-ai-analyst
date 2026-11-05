@@ -173,6 +173,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/admin/graph/stats/rebuild",
         "/api/admin/graph/alias-provenance/rebuild",
         "/api/admin/graph/records/reconcile",
+        "/api/admin/graph/records/remove",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection

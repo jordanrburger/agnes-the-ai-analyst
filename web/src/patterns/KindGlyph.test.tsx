@@ -51,6 +51,8 @@ describe('KindGlyph', () => {
     ['recipe', 'recipe'],
     ['skill', 'skill'],
     ['table', 'table'],
+    ['metrics', 'metrics'],
+    ['certified', 'certified'],
   ] as const)(
     'draws %s as the Agnes icon %s, the same drawing the server pages use',
     (kind, name) => {

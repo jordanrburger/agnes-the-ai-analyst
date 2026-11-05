@@ -555,7 +555,9 @@ function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
             <WhoMark who={who} />
           </span>
         )}
-        <span className="tw:min-w-0 tw:truncate">{who}</span>
+        <span className="tw:min-w-0 tw:truncate" title={who}>
+          {who}
+        </span>
         {trust && (
           <span className="tw:inline-flex tw:shrink-0">
             <AuthorTrust level={trust} />
