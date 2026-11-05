@@ -1202,14 +1202,27 @@ class TestDocumentsCollectionsInventory:
             agent_id="a1",
             owner_user_id="u1",
             owner_email="alice@example.com",
-            intersection={ResourceType.COLLECTION.value: frozenset({in_scope})},
+            intersection={
+                ResourceType.COLLECTION.value: frozenset({in_scope}),
+                ResourceType.MARKETPLACE_PLUGIN.value: frozenset({"m-in/p1"}),
+            },
         )
         _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
         caller = _user(is_admin=True)
-        plugin_in = {"marketplace_slug": "m-in", "original_name": "p1", "source": "marketplace"}
-        plugin_out = {"marketplace_slug": "m-out", "original_name": "p2", "source": "marketplace"}
-        monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", lambda _c, _u: [plugin_in, plugin_out])
-        monkeypatch.setattr("src.marketplace_filter.resolve_user_marketplace", lambda _c, _p: [plugin_in])
+        from types import SimpleNamespace
+
+        import src.marketplace_filter as mf
+
+        def _served(slug, name):
+            return {"marketplace_id": slug, "marketplace_slug": slug, "original_name": name}
+
+        owner_served = [_served("m-in", "p1"), _served("m-out", "p2")]
+        monkeypatch.setattr(mf, "resolve_allowed_plugins", lambda _c, _u: [dict(e) for e in owner_served])
+        monkeypatch.setattr(mf, "required_plugin_keys", lambda _c, _u: {("m-in", "p1"), ("m-out", "p2")})
+        monkeypatch.setattr(
+            mf, "user_curated_subscriptions_repo", lambda: SimpleNamespace(subscribed_set=lambda _u: set())
+        )
+        monkeypatch.setattr(mf, "user_store_installs_repo", lambda: SimpleNamespace(list_for_user=lambda *_a, **_k: []))
 
         whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
         assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}

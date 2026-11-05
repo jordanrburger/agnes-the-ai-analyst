@@ -1228,12 +1228,6 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     cannot be expressed in a static render), expressed as a downgrade rather
     than a refusal because this route's contract is closed (``200`` or
     ``204``) and a ``403`` would fail the turn instead of degrading it.
-
-    An agent session gets the render too, for the agent's own authority when
-    it narrows its caller. A deleted agent, or a narrowing session whose
-    identity does not resolve, falls back to the bundled text. The render is
-    skipped when the agent carries a persona (``_agent_workspace_members``
-    replaces ``CLAUDE.md`` outright).
     """
     if override_active and not _editor_prompt_overrides_a_git_template():
         # Git-bound prompt (or none): the clone's own CLAUDE.md ships verbatim,

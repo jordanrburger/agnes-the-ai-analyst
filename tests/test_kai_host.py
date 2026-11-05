@@ -1732,8 +1732,9 @@ def test_a_blank_render_leaves_the_templates_own_instructions_alone(seeded_app, 
 
 
 def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monkeypatch):
-    """A co-session degrades to the bundled text; a narrowing agent session is rendered for the agent."""
     from types import SimpleNamespace
+
+    import duckdb
 
     import app.api.kai as kai_mod
     import app.chat.session_identity as identity
@@ -1772,6 +1773,12 @@ def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monke
     assert readers[-1] is None
 
     monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: None)
+    assert kai_mod._workspace_prompt_for(scoped) is None
+
+    def _owner_lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=_owner_lookup_down))
     assert kai_mod._workspace_prompt_for(scoped) is None
 
     monkeypatch.setattr(
