@@ -33,7 +33,8 @@ path, which is worth knowing on its own.
 | `GET /api/graph/type-map` | whether ANY graph subject is visible to a persona declaring no readable collection |
 | `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
 | `GET /api/graph/facets` | the same question through the facet values of the subject's type |
-| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off) |
+| `POST /api/graph/edges` | the same question through a subject's relationships, when its entry declares `edge_type` |
+| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off). With `edge_type`, a count that disagrees with the edges the persona gets is a `DISAGREEMENT` |
 | `GET /library/facets/{facet}` | the same question through the Library entity typeahead, matching the subject's name in the offered labels (`facet`, default: the subject's `type`) |
 | `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
 | `POST /api/graph/neighbors` | the same question through traversal |

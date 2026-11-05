@@ -862,3 +862,90 @@ def test_document_mode_refuses_rather_than_runs_unmeasured():
             None, scope, graph_aggregate.AggregateSpec(metric="count", node_type="client"), edge_gate=None
         )
 
+
+def _edge_subject(world, *, visible_to):
+    return [{"id": world.tool, "type": "tool", "edge_type": "uses", "visible_to": visible_to}]
+
+
+def test_the_edge_and_exact_answer_probes_accept_a_correctly_scoped_reader(exact_world):
+    from leak_matrix import sweep_persona
+
+    world = exact_world
+    p = _persona("reader", world.analyst)
+    findings = []
+    sweep_persona(_Adapter(world.http), p, [], findings, fact_subjects=_edge_subject(world, visible_to=["reader"]))
+
+    surfaces = {"POST /api/graph/edges", "POST /api/graph/aggregate"}
+    assert not [f.line() for f in findings if f.surface in surfaces]
+    assert surfaces <= set(p.probed)
+
+
+def test_the_edge_and_exact_answer_probes_report_an_undeclared_reach(exact_world):
+    from leak_matrix import LEAK, sweep_persona
+
+    world = exact_world
+    p = _persona("understated", world.analyst)
+    findings = []
+    sweep_persona(_Adapter(world.http), p, [], findings, fact_subjects=_edge_subject(world, visible_to=[]))
+
+    leaking = {f.surface for f in findings if f.severity == LEAK}
+    assert {"POST /api/graph/edges", "POST /api/graph/aggregate"} <= leaking
+
+
+def test_the_edge_probe_reports_a_count_that_disagrees_with_the_row_read(exact_world, monkeypatch):
+    from leak_matrix import DISAGREEMENT, sweep_persona
+    from src.sharepoint_access import graph_aggregate
+
+    world = exact_world
+    real_read = graph_aggregate.read
+
+    def overcounting(engine, scope, spec, *, edge_gate):
+        answer = real_read(engine, scope, spec, edge_gate=edge_gate)
+        if spec.edge_type:
+            answer["rows"].append({"id": "e_not_in_the_row_read"})
+        return answer
+
+    monkeypatch.setattr(graph_aggregate, "read", overcounting)
+    p = _persona("reader", world.analyst)
+    findings = []
+    sweep_persona(_Adapter(world.http), p, [], findings, fact_subjects=_edge_subject(world, visible_to=["reader"]))
+
+    assert [f for f in findings if f.severity == DISAGREEMENT and f.surface == "POST /api/graph/aggregate"]
+
+
+def test_all_evidence_mode_counts_what_the_row_read_lists(exact_world):
+    import os
+
+    from app.instance_config import reset_cache
+
+    world = exact_world
+    world.add_hidden_rows()
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    overlay.write_text("graph:\n  enabled: true\n  exact_answers: true\n  visibility_mode: all_evidence\n")
+    reset_cache()
+
+    subjects = _node_rows(world, world.analyst, "client")
+    answer = _exact(world, world.analyst, metric="count", type="client")
+    assert {row["id"] for row in answer["rows"]} == subjects
+
+    listed = {edge["id"] for edge in _edge_rows(world, world.analyst)}
+    counted = _exact(world, world.analyst, metric="count", edge_type="uses", of="edge")
+    assert {row["id"] for row in counted["rows"]} == listed
+
+
+def test_an_exact_answer_follows_the_source_of_an_anchored_claim(anchored_matrix, monkeypatch):
+    from src.sharepoint_access import graph_aggregate
+
+    monkeypatch.setattr(graph_aggregate, "enabled", lambda: True)
+    matrix = anchored_matrix
+    request = {"metric": "count", "type": "artifact"}
+    headers_for = {matrix["admin_token"]: True, matrix["analyst_token"]: False}
+    for token, reaches in headers_for.items():
+        answer = matrix["http"].post("/api/graph/aggregate", json=request, headers=_bearer(token)).json()
+        search = matrix["http"].post(
+            "/api/graph/search", json={"type": "artifact", "limit": 100}, headers=_bearer(token)
+        ).json()
+        rows = {row["id"] for row in answer["rows"]}
+        assert rows == {subject["id"] for subject in search["subjects"]}
+        assert (matrix["subject_id"] in rows) is reaches
+
