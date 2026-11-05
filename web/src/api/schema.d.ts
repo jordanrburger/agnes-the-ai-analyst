@@ -6899,7 +6899,8 @@ export interface paths {
          *     is the right trade.
          *
          *     Returns ``{"triggered": N, "applied": A, "no_apply_call": X,
-         *     "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R}``.
+         *     "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R,
+         *     "unreadable": U}``.
          *     ``applied`` counts a table whose session produced a NEW
          *     ``authoring_suggestions`` row before this call's wait ended, detected
          *     by diffing the semantic-drafter's pending suggestion count immediately
@@ -6912,7 +6913,9 @@ export interface paths {
          *     a suggestion may still arrive. ``no_apply_call`` is a session that
          *     genuinely finished and chose to file nothing; it keeps its stamp too
          *     and comes back via the TTL. ``remaining`` is how many eligible tables
-         *     were left over after this tick's batch.
+         *     were left over after this tick's batch. ``unreadable`` counts uncovered
+         *     tables the semantic-drafter identity cannot read: they are never drafted,
+         *     since every ``schema``/``query`` call of such a session is refused.
          *
          *     A3 PG-first ratchet: the dedup flag this sweep relies on
          *     (``table_registry.mark_semantic_draft_pending`` /
