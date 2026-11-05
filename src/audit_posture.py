@@ -569,6 +569,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/home/pins": "home.pin.add",
     "POST /api/me/home/pins/from-query": "home.pin.add",
     "POST /api/me/home/pins/usage": "home.pin.add",
+    "POST /api/me/home/pins/metric": "home.pin.add",
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
@@ -1438,6 +1439,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
+    "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",
@@ -2890,6 +2892,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/adoption/kpis",
         "GET /api/admin/adoption/users/{user_id}/kpis",
         "GET /api/me/home/usage/{key}",
+        "GET /api/me/home/metrics/{metric_id:path}",
         "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",

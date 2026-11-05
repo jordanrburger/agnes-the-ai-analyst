@@ -23,8 +23,10 @@ CHAT_PIN_QUERY = "value"
 CHAT_PIN_ARTIFACT_LIMIT = 20
 FROM_QUERY_PER_MINUTE = 10
 
-UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held", "usage_off"]
-PinKind = Literal["artifact", "usage"]
+UnavailableReason = Literal[
+    "removed", "no_access", "query_gone", "no_live_data", "held", "usage_off", "metrics_off", "metric_gone"
+]
+PinKind = Literal["artifact", "usage", "metric"]
 UsageScope = Literal["personal", "instance"]
 
 
@@ -79,6 +81,10 @@ class HomePinUsage(BaseModel):
     key: str = Field(min_length=1, max_length=200, description="A usage number's key from `tile-candidates`.")
 
 
+class HomePinMetric(BaseModel):
+    metric_id: str = Field(min_length=1, max_length=500, description="A metric's id from `tile-candidates`.")
+
+
 class HomePinFromQuery(BaseModel):
     sql: str = Field(min_length=1, max_length=20_000, description="The read-only statement the chat answer ran.")
     title: str | None = Field(default=None, max_length=500, description="The tile's name; defaults to a generic one.")
@@ -107,11 +113,27 @@ class UsageCandidate(BaseModel):
     pinned: bool
 
 
+class MetricCandidate(BaseModel):
+    metric_id: str
+    label: str
+    description: str
+    category: str | None = None
+    unit: str | None = None
+    pinned: bool
+
+
 class TileCandidateList(BaseModel):
     candidates: list[TileCandidate]
     usage: list[UsageCandidate] = Field(
         default_factory=list,
         description="Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+    )
+    metrics: list[MetricCandidate] = Field(
+        default_factory=list,
+        description=(
+            "Semantic-layer metrics the caller may read and pin; empty while the "
+            "`home_semantic_metric_numbers` switch is off."
+        ),
     )
 
 
@@ -148,6 +170,20 @@ def _usage_view(user: Any, base: dict) -> HomePin:
     return HomePin(**base, **info, available=True)
 
 
+def _metric_view(user: Any, base: dict) -> HomePin:
+    from app.services import home_metric_numbers as metrics
+
+    metric = metrics.find(base["query_name"])
+    if metric is None:
+        return HomePin(**base, kind="metric", available=False, unavailable_reason="metric_gone")
+    info = {"kind": "metric", "artifact_title": metrics.SOURCE, "query_description": metrics.label(metric)}
+    if not metrics.enabled():
+        return HomePin(**base, **info, available=False, unavailable_reason="metrics_off")
+    if not metrics.may_read(user, metric):
+        return HomePin(**base, **info, available=False, unavailable_reason="no_access")
+    return HomePin(**base, **info, available=True)
+
+
 def _view(user: Any, row: dict) -> HomePin:
     base = {
         "id": row["id"],
@@ -157,6 +193,8 @@ def _view(user: Any, row: dict) -> HomePin:
     }
     if row.get("kind") == "usage":
         return _usage_view(user, base)
+    if row.get("kind") == "metric":
+        return _metric_view(user, base)
     pub = artifacts_repo().get(row["artifact_id"])
     if pub is None or pub.get("status") == "trashed":
         return HomePin(**base, available=False, unavailable_reason="removed")
@@ -201,6 +239,8 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
 
     if pin.kind == "usage":
         return _usage_value(user, pin.query_name)
+    if pin.kind == "metric":
+        return None
 
     pub = artifacts_repo().get(pin.artifact_id)
     if pub is None:
@@ -314,6 +354,60 @@ def usage_number(key: str, user: Any = Depends(get_current_user), svc: Any = Dep
     if result is None:
         raise HTTPException(status_code=404, detail={"error": "usage_number_not_found"})
     return result
+
+
+@router.post("/pins/metric", response_model=HomePin, status_code=201)
+def create_metric_pin(
+    body: HomePinMetric,
+    response: Response,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> HomePin:
+    """Pin one semantic-layer metric to the caller's Home; no artifact is involved."""
+    from app.services import home_metric_numbers as metrics
+
+    metric = metrics.find(body.metric_id)
+    if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
+        raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
+    uid = human_id(user)
+    try:
+        row, created = _repo().add(uid, "", metric["id"], limit=HOME_PIN_LIMIT, kind="metric")
+    except HomePinLimitReached:
+        raise HTTPException(
+            status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
+        ) from None
+    if created:
+        log_safe(
+            user_id=uid,
+            action="home.pin.add",
+            resource=f"metric:{metric['id']}",
+            params={"pin_id": row["id"], "metric_id": metric["id"]},
+        )
+    else:
+        response.status_code = 200
+    return _view(user, row)
+
+
+@router.get("/metrics/{metric_id:path}", response_model=ArtifactQueryResult)
+def metric_number(
+    metric_id: str,
+    request: Request,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> ArtifactQueryResult:
+    """A semantic-layer metric's current value, computed from the metric's SQL with the caller's own access.
+
+    One row with one number is the value; a series of `(period, number)` rows becomes its latest
+    periods. Any other result comes back with `error` set. Values are kept for a few minutes per caller.
+    """
+    from app.api.activity import audit_filtered_read
+    from app.services import home_metric_numbers as metrics
+
+    metric = metrics.find(metric_id)
+    if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
+        raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
+    audit_filtered_read(user, "home.metric.read", {"metric_id": metric["id"]})
+    return ArtifactQueryResult.model_validate(metrics.value(user, human_id(user), metric, request))
 
 
 def _rate_limit(uid: str) -> None:
@@ -547,7 +641,7 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
         **filters,
     )
     pins = _repo().list_for_user(uid)
-    pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") != "usage"}
+    pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") == "artifact"}
     out: list[TileCandidate] = []
     for row in rows:
         mode = row.get("data_mode")
@@ -569,7 +663,26 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
             )
         if len(out) >= CANDIDATE_LIMIT:
             break
-    return TileCandidateList(candidates=out, usage=_usage_candidates(user, pins))
+    return TileCandidateList(
+        candidates=out, usage=_usage_candidates(user, pins), metrics=_metric_candidates(user, pins)
+    )
+
+
+def _metric_candidates(user: Any, pins: list[dict]) -> list[MetricCandidate]:
+    from app.services import home_metric_numbers as metrics
+
+    pinned = {p["query_name"] for p in pins if p.get("kind") == "metric"}
+    return [
+        MetricCandidate(
+            metric_id=m["id"],
+            label=metrics.label(m),
+            description=metrics.description(m),
+            category=m.get("category"),
+            unit=m.get("unit"),
+            pinned=m["id"] in pinned,
+        )
+        for m in metrics.offered(user)
+    ]
 
 
 def _usage_candidates(user: Any, pins: list[dict]) -> list[UsageCandidate]:
