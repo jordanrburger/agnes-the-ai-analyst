@@ -107,7 +107,15 @@ function Tool({
   )
 }
 
-export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula, mediaLabel }: ToolbarProps) {
+export function Toolbar({
+  editor,
+  mode,
+  lockedReason,
+  onLink,
+  onImage,
+  onFormula,
+  mediaLabel,
+}: ToolbarProps) {
   const on = useActive(editor)
   const run = () => editor.chain().focus()
   const breakLabel = mode === 'slides' ? 'Page break' : 'Divider'

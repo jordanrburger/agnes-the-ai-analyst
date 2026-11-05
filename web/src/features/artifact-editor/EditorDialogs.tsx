@@ -123,7 +123,6 @@ export function ImageDialog({
   onAdd: (file: File, alt: string) => void
   onClose: () => void
 }) {
-
   const [file, setFile] = useState<File | null>(null)
   const [alt, setAlt] = useState('')
   const [error, setError] = useState<string | undefined>()
@@ -159,7 +158,9 @@ export function ImageDialog({
       <FormGroup>
         <Label htmlFor="editor-image-file">{media ? 'File' : 'Image'}</Label>
         <FileUpload
-          accept={Object.fromEntries((media ? MEDIA_ACCEPT_TYPES : IMAGE_TYPES).map((type) => [type, []]))}
+          accept={Object.fromEntries(
+            (media ? MEDIA_ACCEPT_TYPES : IMAGE_TYPES).map((type) => [type, []]),
+          )}
           multiple={false}
           maxFiles={1}
           onFilesChange={(files) => {
@@ -175,10 +176,14 @@ export function ImageDialog({
             )
           }}
         >
-          <FileUpload.DropZone inputId="editor-image-file" aria-label={media ? 'File to add' : 'Image to add'}>
+          <FileUpload.DropZone
+            inputId="editor-image-file"
+            aria-label={media ? 'File to add' : 'Image to add'}
+          >
             <Upload aria-hidden className="tw:size-8 tw:text-muted-foreground" />
             <p className="tw:m-0 tw:text-sm">
-              <strong>{media ? 'Drop a file here' : 'Drop an image here'}</strong> or click to choose
+              <strong>{media ? 'Drop a file here' : 'Drop an image here'}</strong> or click to
+              choose
             </p>
           </FileUpload.DropZone>
           <FileUpload.FileList files={file ? [file] : []} onRemove={() => setFile(null)} />
