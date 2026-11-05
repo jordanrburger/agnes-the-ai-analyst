@@ -409,6 +409,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.records.reconcile": AuditEvent(
+        "graph.records.reconcile",
+        "mutation",
+        "The record route's sweep was run by hand, with its counts per source kind and whether a large delete was allowed.",
+    ),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
@@ -1453,6 +1458,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The headless semantic-model auto-draft sweep ran (one row per sweep, "
         "params carry queued/skipped/errored counts).",
+    ),
+    "semantic_drafter.access_grant": AuditEvent(
+        "semantic_drafter.access_grant",
+        "mutation",
+        "An admin let the semantic-drafter identity read uncovered tables by granting its system group "
+        "the Data Packages that hold them (params carry the table and package ids).",
     ),
     "semantic_annotation.suspend": AuditEvent(
         "semantic_annotation.suspend",

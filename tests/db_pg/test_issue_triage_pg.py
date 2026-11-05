@@ -321,17 +321,35 @@ def test_the_rubric_date_decides_for_a_report_with_no_triage(env):
     assert _triage_jobs(after["id"]) == ["queued"]
 
 
-def test_a_withheld_report_skips_triage(env, super_admin_on):
-    super_admin_on(["admin@test.com"])
+@pytest.mark.parametrize("mode", [True, False])
+def test_a_restricted_report_skips_triage(env, super_admin_on, mode):
+    from src.issue_triage import REASON_RESTRICTED, REASON_WITHHELD
+    from src.repositories import issue_triage_repo
+
+    if mode:
+        super_admin_on(["admin@test.com"])
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["admin_token"], page_url="https://agnes.example.com/admin/sessions/s1")
 
     triage = _triage(row["id"])
     assert (triage["state"], triage["responder_id"]) == ("skipped", "default")
+    [move] = issue_triage_repo().list_moves(row["id"])
+    assert move["reason"] == (REASON_WITHHELD if mode else REASON_RESTRICTED)
     assert _triage_jobs(row["id"]) == []
     assert repo().get(row["id"])["external_error"] is None
     assert env["filed"] == []
     assert env["llm"].calls == []
+
+
+def test_the_rubric_as_shown_saves_back_unchanged_and_unknown_fields_are_still_refused(env):
+    _rubric_on(env, TRACKER)
+    shown = env["client"].get(RUBRIC, headers=auth(env["admin_token"])).json()
+    assert {"default_group_id", "enabled_at", "updated_at", "updated_by"} <= shown.keys()
+
+    saved = _put_rubric(env, **shown)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["responders"], saved.json()["enabled"]) == (shown["responders"], True)
+    assert _put_rubric(env, **shown, colour="red").status_code == 422
 
 
 def test_the_rubric_refuses_coordinators_nobody_staffs(env):

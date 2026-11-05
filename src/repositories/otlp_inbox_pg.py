@@ -211,8 +211,7 @@ class OtlpInboxPgRepository:
             pending = conn.execute(
                 sa.text(
                     "select count(*) as n_rows, coalesce(sum(size_bytes), 0) as n_bytes, "
-                    "(select received_at from otlp_inbox where state = 'pending' order by id limit 1) as oldest, "
-                    "(select max(received_at) from otlp_inbox where state = 'pending') as newest "
+                    "min(received_at) as oldest, max(received_at) as newest "
                     "from otlp_inbox where state = 'pending'"
                 )
             ).one()

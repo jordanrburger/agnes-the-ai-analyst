@@ -866,7 +866,7 @@ groups match its audience and who is granted one of its memory domains. See
 ## Source anchors: graph evidence beyond documents
 
 A graph Claim needs a `corpus_file_id`, and every read path decides visibility from
-it. A Claim whose source is a Source Record (an artifact or a table so far) keeps
+it. A Claim whose source is a Source Record (an artifact, a table or a metric so far) keeps
 those columns by citing a **source anchor**: a `corpus_files` row with no chunks and
 no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 `corpus_file_sources.source_stable_id`. `sha256` holds a hash of the source's fields.
@@ -886,7 +886,8 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
   to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
   routes do not see them, including for admins.
 - Names follow the file through `node_alias_file_sources`, never the collection.
-- A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to.
+- A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to. `add_claim` enforces it for every path that writes a Claim: on `anchor_table` a Claim must be a node Claim with no attributes, whose quote equals `table_registry.name` read in the same transaction. Internal tables get no anchor.
+- A metric is readable when every table it names resolves and is readable, as on the metric API, so a metric naming no table is readable by everyone. Only its display name enters the graph.
 - An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
   (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
   only while every anchor collection that exists answers "all". A credential that is
@@ -904,10 +905,52 @@ with the switch off or `sharepoint.read_model: document`, anchored Claims are hi
 everyone and none can be written. Document mode stays blocked until anchor-only `edges`
 reads fit the time limit there; that read arm is not built.
 
-**Still open.** Nothing fills anchors yet. There is no reconcile sweep, so nothing removes
-an anchor whose source was deleted; the reader already hides it. How a Source Record
-citation reads in chat and on the graph page is unspecified, and the Library evidence
-panel's preview of one reports that the document could not be loaded.
+**Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
+Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
+and calls no model. For each kind it reads the source's own table, hashes the fields its
+Claims come from (the name, the update time and the outgoing relationships) and compares that with the
+anchor: same hash, nothing; different, the anchor's Claims and name are replaced in one
+transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
+created. `sweep_orphans` runs after any change. Relationship types are the constant
+`CORE_EDGE_TYPES` (`artifact uses table`, `artifact uses metric`, `metric computed_from
+table`), and the writer refuses anything else. An edge Claim's quote is always its source's
+own name, never the other end's, and the other end's name only comes from its own anchor,
+so a reader of a shared artifact who cannot read the table sees the relationship with an
+opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
+error, so a failing lookup can't remove its links.
+
+Guards, because a sweep deletes: existence comes from the source's table and never a
+reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
+than `MAX_DELETE_SHARE` of a kind's anchors (or `MIN_DELETE_ALLOWANCE`, if larger) stops
+and reports. `POST /api/admin/graph/records/reconcile` runs a sweep by hand and alone can
+pass `allow_large_delete`, for one named kind; the job ignores its payload, because
+`POST /api/jobs` takes any payload from any admin credential. The route refuses a chat or
+MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration
+and metric deletion delete the anchor and its names after their own commit, with any
+switch state, and never fail the source's operation.
+
+The core ontology is that constant and is not a semantic model: it carries no
+`ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
+it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
+an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
+name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
+with a space or a three-letter metric name can be found.
+
+**Citations.** A readable anchored Claim carries `source_record: {kind, id, url, label:
+"record"}`, where `url` is the source's own page (`/artifacts/<id>`, `/catalog/t/<id>`,
+`/metric-catalog/<id>`), which applies its own rule when opened. The writer sets the URL.
+A metric's `url` is null while metric governance is off, because the metric catalog page
+does not exist then.
+It is absent when the Claim is not readable, including on a `revealed` subject. A file card
+gives an anchored Claim no collection slug, and the Library evidence panel shows the quote
+and a link instead of a preview.
+
+**Read cost.** While anchored Claims are live, type-only search finds readable candidates with
+a join rather than the correlated evidence test, which degrades to one scan per candidate once
+the planner stops hashing it. Any other state keeps the old SQL.
+
+**Still open.** Skills and memory. How a chat answer words a citation is left to the agent,
+which gets the fields above.
 
 ## Hosted Data Apps
 
@@ -1542,7 +1585,7 @@ them.
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
 unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
-below). The `ingest` lane (4 slots) runs no jobs: it drains the telemetry inbox
+below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 (`otlp_inbox`) with its own capacity, so session telemetry processing never
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s

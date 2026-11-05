@@ -842,6 +842,10 @@ class WatchChannelsResponse(_Out):
     surfaces: WatchSurfaces
     surface_status: WatchSurfaceStatus
     max_channels: int
+    manager_events: bool = Field(
+        default=False,
+        description="Read and Expiry may be added to a watch on an artifact the caller can manage.",
+    )
 
 
 class ArtifactWatch(_Out):

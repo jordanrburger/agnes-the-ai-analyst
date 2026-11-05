@@ -1275,6 +1275,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How long (1-720 hours) a person with a telemetry token can have sessions uploaded without any "
         "session telemetry arriving before they are listed as gone quiet.",
     },
+    "session_telemetry.inbox_limit_mib": {
+        "label": "Telemetry inbox limit (MiB)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How much unprocessed session telemetry (64-32768 MiB, 512 by default) the inbox holds before the "
+        "server asks clients to retry a second later. Raise it when the background worker cannot keep up at peak.",
+    },
     "session_telemetry.purge_lock_timeout_seconds": {
         "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
@@ -1868,9 +1876,19 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact or a table instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.record_route": {
+        "label": "Fill the graph from tables, metrics and artifacts",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
+        "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
+        "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {
@@ -2480,6 +2498,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.data_app_labels_enabled": {
+        "label": "My labels on apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
+        "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
@@ -2496,6 +2523,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
         "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
+    "features.mutation_success_toast": {
+        "label": "Confirm actions with a success message",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
+        "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
     "features.product_events_unfinished_turns": {
@@ -2609,8 +2645,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "The AI model that picks a responder for each new issue report. "
-        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "help": "The AI model that picks a responder for each new issue report. A model set here wins, "
+        "unless Model routes has a route for issue triage. "
+        "Blank uses Claude Sonnet 5.5 on Anthropic or Vertex, or the default AI model when Sonnet 5.5 isn't "
+        "available there, and the default AI model on any other provider.",
         "control": "model",
     },
     "issue_triage.confidence_threshold": {
@@ -2842,6 +2880,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.chat_user_message_echo": {
+        "label": "Show a question in every open tab of a chat",
+        "area": "chat",
+        "group": "Web chat",
+        "tier": "advanced",
+        "help": "Shows a question typed in one browser tab to every other tab attached to the same "
+        "conversation. Off, only the tab that sent it shows it until the conversation is reloaded.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
@@ -2926,15 +2973,6 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
-    "features.app_opens_telemetry": {
-        "label": "Show app usage in the Activity center",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Adds an Apps page to the Activity center: opens, different people and last opened per app "
-        "for the chosen window. Counts exist only for apps counted by the open counts switch.",
-        "control": "toggle",
-    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",
@@ -2959,7 +2997,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
-        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on. "
+        "Adds an Apps page to the Activity center with opens, different people and last opened per app.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3407,7 +3446,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
         "control": "toggle",
     },
     "features.improvement_five_tabs": {
@@ -3499,6 +3538,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.semantic_drafter_access": {
+        "label": "Show tables the auto-draft sweep cannot read",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
+        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
+        "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
@@ -4001,6 +4049,16 @@ FIELDS: dict[str, _Field] = {
         "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
         "and a model with no built-in price needs one in Admin-set prices.",
     },
+    "ai.fallbacks": {
+        "label": "Model fallbacks",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tiers or models, comma-separated and tried in order, that a call moves "
+        "to when its model is unreachable, rate-limited, out of quota or failing upstream. Fallbacks need a "
+        "route under the same key in Model routes, and a model with no built-in price needs one in "
+        "Admin-set prices.",
+    },
     "ai.prices": {
         "label": "Admin-set prices",
         "area": "ai",
@@ -4018,8 +4076,9 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
         "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
-        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Set each "
-        "one's key with agnes admin ai-key set --provider NAME. Used while Route AI calls by task is on.",
+        "this instance does not use yet is saved only once you confirm it, since customer data goes there. Once "
+        "saved, each one that needs a key has a card for it under Connections; agnes admin ai-key set --provider "
+        "NAME sets the same key. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -4213,6 +4272,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
         "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.artifact_watch_manager_events": {
+        "label": "Read and Expiry on watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An artifact's owner and Editors can get Read and Expiry events through one of their saved watch "
+        "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
     "features.artifact_space_reader": {
@@ -5426,7 +5494,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
-    (("ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

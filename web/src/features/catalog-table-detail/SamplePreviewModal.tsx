@@ -3,6 +3,7 @@ import { Button, Modal } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { IndexBody, StateView, type Column } from '../../patterns'
 import { sessionFetch } from '../../api/sessionExpiry'
+import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 
 export interface SamplePreviewModalProps {
   tableId: string
@@ -81,6 +82,7 @@ function PreviewBody({ state }: { state: PreviewState }) {
 
 export function SamplePreviewModal({ tableId, tableName, open, onClose }: SamplePreviewModalProps) {
   const [state, setState] = useState<PreviewState>({ kind: 'loading' })
+  const dialogFocus = useDialogOpenerFocus()
 
   useEffect(() => {
     if (!open) return
@@ -121,7 +123,10 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
 
   return (
     <Modal open={open} onOpenChange={(next) => !next && onClose()}>
-      <Modal.Content size={state.kind === 'rows' && state.rows.length > 0 ? 'large' : 'medium'}>
+      <Modal.Content
+        size={state.kind === 'rows' && state.rows.length > 0 ? 'large' : 'medium'}
+        {...dialogFocus}
+      >
         <Modal.Header>Sample data — {tableName}</Modal.Header>
         <Modal.Body>
           <PreviewBody state={state} />

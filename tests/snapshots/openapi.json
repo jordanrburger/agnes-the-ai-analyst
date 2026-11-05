@@ -36650,6 +36650,20 @@
             ],
             "title": "Mem Limit"
           },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
+          },
           "my_role": {
             "enum": [
               "owner",
@@ -37155,6 +37169,98 @@
         "title": "DataAppFilesSecretsStatus",
         "type": "object"
       },
+      "DataAppLabelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "count"
+        ],
+        "title": "DataAppLabelCount",
+        "type": "object"
+      },
+      "DataAppLabelsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppLabelCount"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataAppLabelsOut",
+        "type": "object"
+      },
+      "DataAppLabelsUpdate": {
+        "properties": {
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Add",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Remove",
+            "type": "array"
+          }
+        },
+        "title": "DataAppLabelsUpdate",
+        "type": "object"
+      },
+      "DataAppLabelsUpdateOut": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "labels"
+        ],
+        "title": "DataAppLabelsUpdateOut",
+        "type": "object"
+      },
       "DataAppLastDeploymentOut": {
         "properties": {
           "finished_at": {
@@ -37419,6 +37525,20 @@
               }
             ],
             "title": "Mem Limit"
+          },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Labels"
           },
           "my_role": {
             "enum": [
@@ -43772,6 +43892,95 @@
           "headings"
         ],
         "title": "DocumentationPage",
+        "type": "object"
+      },
+      "DrafterAccessPackage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table_count"
+        ],
+        "title": "DrafterAccessPackage",
+        "type": "object"
+      },
+      "DrafterAccessRequest": {
+        "properties": {
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "table_ids"
+        ],
+        "title": "DrafterAccessRequest",
+        "type": "object"
+      },
+      "DrafterAccessResponse": {
+        "properties": {
+          "granted": {
+            "items": {
+              "$ref": "#/components/schemas/DrafterPackageGrant"
+            },
+            "title": "Granted",
+            "type": "array"
+          },
+          "not_in_a_data_package": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not In A Data Package",
+            "type": "array"
+          }
+        },
+        "required": [
+          "granted",
+          "not_in_a_data_package"
+        ],
+        "title": "DrafterAccessResponse",
+        "type": "object"
+      },
+      "DrafterPackageGrant": {
+        "properties": {
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package_id",
+          "package_name",
+          "table_ids"
+        ],
+        "title": "DrafterPackageGrant",
         "type": "object"
       },
       "DriftOut": {
@@ -57112,6 +57321,18 @@
             "title": "Author Kind",
             "type": "string"
           },
+          "author_team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder team a staff reply was written for, when the report had one; null otherwise.",
+            "title": "Author Team"
+          },
           "body": {
             "title": "Body",
             "type": "string"
@@ -62781,6 +63002,28 @@
             "title": "Escalations",
             "type": "integer"
           },
+          "fallback_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback Models",
+            "type": "array"
+          },
+          "fallback_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Rate"
+          },
+          "fallbacks": {
+            "title": "Fallbacks",
+            "type": "integer"
+          },
           "format_failures": {
             "title": "Format Failures",
             "type": "integer"
@@ -62847,6 +63090,7 @@
           "purpose",
           "model",
           "cascade_model",
+          "fallback_models",
           "source",
           "observed_models",
           "calls",
@@ -62855,6 +63099,8 @@
           "format_failures",
           "escalations",
           "escalation_rate",
+          "fallbacks",
+          "fallback_rate",
           "cost_per_call_usd",
           "cascade_only_cost_per_call_usd",
           "max_input_tokens",
@@ -70393,6 +70639,17 @@
             ],
             "title": "Curator Tools"
           },
+          "data_requests": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Requests"
+          },
           "five_tabs": {
             "anyOf": [
               {
@@ -75004,6 +75261,7 @@
           "version_number": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -85780,6 +86038,125 @@
         "title": "ReconciliationState",
         "type": "object"
       },
+      "RecordKindReport": {
+        "properties": {
+          "anchors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchors"
+          },
+          "below_floor": {
+            "title": "Below Floor",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          },
+          "would_delete": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Delete"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "created",
+          "updated",
+          "unchanged",
+          "deleted",
+          "errors",
+          "below_floor"
+        ],
+        "title": "RecordKindReport",
+        "type": "object"
+      },
+      "RecordReconcileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_large_delete": {
+            "default": false,
+            "title": "Allow Large Delete",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        "title": "RecordReconcileRequest",
+        "type": "object"
+      },
+      "RecordReconcileResult": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/RecordKindReport"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "orphans_deleted": {
+            "title": "Orphans Deleted",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kinds",
+          "orphans_deleted"
+        ],
+        "title": "RecordReconcileResult",
+        "type": "object"
+      },
       "ReextractResult": {
         "properties": {
           "row": {
@@ -88772,7 +89149,7 @@
       },
       "RubricBody": {
         "additionalProperties": false,
-        "description": "The rubric an admin saves.",
+        "description": "The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.",
         "properties": {
           "coordinators_group_id": {
             "anyOf": [
@@ -114357,6 +114734,60 @@
         "title": "UnreadCount",
         "type": "object"
       },
+      "UnreadableTable": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrafterAccessPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "package_not_granted",
+              "not_in_a_data_package"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "name",
+          "reason",
+          "package"
+        ],
+        "title": "UnreadableTable",
+        "type": "object"
+      },
+      "UnreadableTablesResponse": {
+        "properties": {
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/UnreadableTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables"
+        ],
+        "title": "UnreadableTablesResponse",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "action_policy": {
@@ -120227,6 +120658,12 @@
             ],
             "title": "Default Channel Id"
           },
+          "manager_events": {
+            "default": false,
+            "description": "Read and Expiry may be added to a watch on an artifact the caller can manage.",
+            "title": "Manager Events",
+            "type": "boolean"
+          },
           "max_channels": {
             "title": "Max Channels",
             "type": "integer"
@@ -120268,7 +120705,9 @@
                 "items": {
                   "enum": [
                     "version",
-                    "comment"
+                    "comment",
+                    "read",
+                    "expiry"
                   ],
                   "type": "string"
                 },
@@ -120278,7 +120717,7 @@
                 "type": "null"
               }
             ],
-            "description": "Change kinds to deliver \u2014 version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+            "description": "Change kinds to deliver \u2014 version, comment, read, expiry; default new versions. A comment change reaches you only for comments you may see. read and expiry only while you can manage the artifact (owner or Editor).",
             "title": "Events"
           }
         },
@@ -133473,6 +133912,79 @@
         ]
       }
     },
+    "/api/admin/graph/records/reconcile": {
+      "post": {
+        "description": "Run the record route's sweep now and report it per source kind. The\nhourly job never takes ``allow_large_delete``: only this route does, and it\nrefuses a credential an agent carries.",
+        "operationId": "graph_records_reconcile_api_admin_graph_records_reconcile_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RecordReconcileRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordReconcileResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Records Reconcile",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/graph/stats/rebuild": {
       "post": {
         "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Also recomputes the per-ACL-set membership that SharePoint\ndocument mode reads for Library facets. Response:\n``{\"collections_rebuilt\": n, \"acl_membership_collections_rebuilt\": m}``.",
@@ -146645,7 +147157,7 @@
     },
     "/api/admin/semantic-auto-draft-sweep": {
       "post": {
-        "description": "Draft a semantic model for tables with zero semantic-layer coverage.\n\nScheduler-triggered every 55 minutes (``services/scheduler/__main__.py``)\n\u2014 admins can also fire it on demand. For up to ``_SWEEP_BATCH_SIZE``\nuncovered, eligible tables (``tables_without_semantic_coverage`` narrowed\nand ordered by :func:`_sweep_candidates`), runs a headless\n``semantic-model-builder`` chat session (``app.chat.headless.\nrun_one_shot``) authenticated as the non-admin ``semantic-drafter``\nsystem identity (``app.auth.system_users``) \u2014 so every draft it\nproduces lands in the ``authoring_suggestions`` moderation queue\nexactly like a human-submitted proposal, never applied directly.\n\nDedup: each selected table's ``semantic_draft_pending_at`` is stamped\nBEFORE its session is invoked, not after \u2014 a concurrent or overlapping\nsweep tick can then never pick up the same table twice. The flag\nclears when an admin resolves the resulting suggestion, approve or\nreject alike (``app/api/authoring_suggestions.py``).\n\nRe-eligibility is by stamp AGE, not by clearing the stamp on the way\nout of a tick that filed nothing: a stamp older than\n``_SWEEP_STAMP_RETRY_AFTER_S`` (7 days) makes the table a candidate\nagain, and never-stamped tables sort ahead of stale-stamped ones. That\nis what keeps two things true at once \u2014 a slow session's table is not\nre-drafted while its sandbox is still working on the turn, and a table\nthe drafter keeps declining does not sit at the head of every batch\nforever. See the constant's own comment for the two bugs an immediate\nclear caused.\n\nA session hitting the chat manager's per-user concurrency cap\n(``ConcurrencyCapHit``) is counted and skipped, never raised as a\n500 \u2014 and its dedup flag IS cleared again on the way out, so the\ntable is eligible on the very next tick rather than in a week. That\nun-stamping is safe here and nowhere else: the cap is enforced inside\n``ChatManager.create_session``, before the prompt is ever sent, so a\ncapped table's session provably never started and cannot file anything\nin the background.\n\nANY other failure from a table's session is treated the same way\n(counted in ``errored``): the table is un-stamped, logged, and the\nsweep moves on rather than letting one transient broker/LLM/spawn\nerror 500 the whole tick and abandon the rest of the batch. Un-stamping\non an error the session may have survived can at worst cost a duplicate\ndraft \u2014 one extra queued suggestion an admin rejects \u2014 and unlike the\ntimeout case it is not the routine outcome, so paying for a fast retry\nis the right trade.\n\nReturns ``{\"triggered\": N, \"applied\": A, \"no_apply_call\": X,\n\"timed_out\": T, \"skipped_cap\": M, \"errored\": E, \"remaining\": R}``.\n``applied`` counts a table whose session produced a NEW\n``authoring_suggestions`` row before this call's wait ended, detected\nby diffing the semantic-drafter's pending suggestion count immediately\nbefore and after each session (sessions run strictly in order, one at a\ntime, so the diff cannot be confused by another table's suggestion).\n``timed_out`` counts a session whose wait hit ``_SWEEP_SESSION_TIMEOUT_S``\nwith nothing filed yet \u2014 ``run_one_shot`` reports that by RETURNING\n``timed_out=True`` rather than raising, and the sandbox keeps\nprocessing the turn after it returns, so the table keeps its stamp and\na suggestion may still arrive. ``no_apply_call`` is a session that\ngenuinely finished and chose to file nothing; it keeps its stamp too\nand comes back via the TTL. ``remaining`` is how many eligible tables\nwere left over after this tick's batch.\n\nA3 PG-first ratchet: the dedup flag this sweep relies on\n(``table_registry.mark_semantic_draft_pending`` /\n``clear_semantic_draft_pending``) is a Postgres-only capability \u2014 the\nDuckDB app-state ladder is frozen at v124 and never gained the backing\ncolumn. On a DuckDB-backend instance this raises\n:class:`~src.repositories.RequiresPostgresBackend`, translated by the\napp-wide handler in ``app/main.py`` into a clean ``501`` naming the\nfeature, before any real work (no chat session, no table scan) runs.",
+        "description": "Draft a semantic model for tables with zero semantic-layer coverage.\n\nScheduler-triggered every 55 minutes (``services/scheduler/__main__.py``)\n\u2014 admins can also fire it on demand. For up to ``_SWEEP_BATCH_SIZE``\nuncovered, eligible tables (``tables_without_semantic_coverage`` narrowed\nand ordered by :func:`_sweep_candidates`), runs a headless\n``semantic-model-builder`` chat session (``app.chat.headless.\nrun_one_shot``) authenticated as the non-admin ``semantic-drafter``\nsystem identity (``app.auth.system_users``) \u2014 so every draft it\nproduces lands in the ``authoring_suggestions`` moderation queue\nexactly like a human-submitted proposal, never applied directly.\n\nDedup: each selected table's ``semantic_draft_pending_at`` is stamped\nBEFORE its session is invoked, not after \u2014 a concurrent or overlapping\nsweep tick can then never pick up the same table twice. The flag\nclears when an admin resolves the resulting suggestion, approve or\nreject alike (``app/api/authoring_suggestions.py``).\n\nRe-eligibility is by stamp AGE, not by clearing the stamp on the way\nout of a tick that filed nothing: a stamp older than\n``_SWEEP_STAMP_RETRY_AFTER_S`` (7 days) makes the table a candidate\nagain, and never-stamped tables sort ahead of stale-stamped ones. That\nis what keeps two things true at once \u2014 a slow session's table is not\nre-drafted while its sandbox is still working on the turn, and a table\nthe drafter keeps declining does not sit at the head of every batch\nforever. See the constant's own comment for the two bugs an immediate\nclear caused.\n\nA session hitting the chat manager's per-user concurrency cap\n(``ConcurrencyCapHit``) is counted and skipped, never raised as a\n500 \u2014 and its dedup flag IS cleared again on the way out, so the\ntable is eligible on the very next tick rather than in a week. That\nun-stamping is safe here and nowhere else: the cap is enforced inside\n``ChatManager.create_session``, before the prompt is ever sent, so a\ncapped table's session provably never started and cannot file anything\nin the background.\n\nANY other failure from a table's session is treated the same way\n(counted in ``errored``): the table is un-stamped, logged, and the\nsweep moves on rather than letting one transient broker/LLM/spawn\nerror 500 the whole tick and abandon the rest of the batch. Un-stamping\non an error the session may have survived can at worst cost a duplicate\ndraft \u2014 one extra queued suggestion an admin rejects \u2014 and unlike the\ntimeout case it is not the routine outcome, so paying for a fast retry\nis the right trade.\n\nReturns ``{\"triggered\": N, \"applied\": A, \"no_apply_call\": X,\n\"timed_out\": T, \"skipped_cap\": M, \"errored\": E, \"remaining\": R,\n\"unreadable\": U}``.\n``applied`` counts a table whose session produced a NEW\n``authoring_suggestions`` row before this call's wait ended, detected\nby diffing the semantic-drafter's pending suggestion count immediately\nbefore and after each session (sessions run strictly in order, one at a\ntime, so the diff cannot be confused by another table's suggestion).\n``timed_out`` counts a session whose wait hit ``_SWEEP_SESSION_TIMEOUT_S``\nwith nothing filed yet \u2014 ``run_one_shot`` reports that by RETURNING\n``timed_out=True`` rather than raising, and the sandbox keeps\nprocessing the turn after it returns, so the table keeps its stamp and\na suggestion may still arrive. ``no_apply_call`` is a session that\ngenuinely finished and chose to file nothing; it keeps its stamp too\nand comes back via the TTL. ``remaining`` is how many eligible tables\nwere left over after this tick's batch. ``unreadable`` counts uncovered\ntables the semantic-drafter identity cannot read: they are never drafted,\nsince every ``schema``/``query`` call of such a session is refused.\n\nA3 PG-first ratchet: the dedup flag this sweep relies on\n(``table_registry.mark_semantic_draft_pending`` /\n``clear_semantic_draft_pending``) is a Postgres-only capability \u2014 the\nDuckDB app-state ladder is frozen at v124 and never gained the backing\ncolumn. On a DuckDB-backend instance this raises\n:class:`~src.repositories.RequiresPostgresBackend`, translated by the\napp-wide handler in ``app/main.py`` into a clean ``501`` naming the\nfeature, before any real work (no chat session, no table scan) runs.",
         "operationId": "semantic_auto_draft_sweep_api_admin_semantic_auto_draft_sweep_post",
         "parameters": [
           {
@@ -146699,7 +147211,7 @@
     },
     "/api/admin/semantic-coverage": {
       "get": {
-        "description": "Registered tables with NO valid semantic model describing them.\n\nSource-agnostic \u2014 unlike ``GET /api/admin/semantic-layer/coverage``\n(Keboola-only, predicts live against one connected project's Metastore),\nthis reads what is already stored in ``semantic_models`` regardless of\nsource (Keboola, git, manual, upload, connection) and answers a\nnarrower question: does a registered table appear in ANY valid model's\ndatasets at all. See ``src.semantic_coverage.tables_without_semantic_\ncoverage`` for the resolution rules.\n\nReturns ``{\"tables\": [...]}`` \u2014 full ``table_registry`` rows.",
+        "description": "Registered tables with NO valid semantic model describing them.\n\nSource-agnostic \u2014 unlike ``GET /api/admin/semantic-layer/coverage``\n(Keboola-only, predicts live against one connected project's Metastore),\nthis reads what is already stored in ``semantic_models`` regardless of\nsource (Keboola, git, manual, upload, connection) and answers a\nnarrower question: does a registered table appear in ANY valid model's\ndatasets at all. See ``src.semantic_coverage.tables_without_semantic_\ncoverage`` for the resolution rules.\n\nReturns ``{\"tables\": [...]}`` \u2014 full ``table_registry`` rows. With the\n``semantic_drafter_access`` switch on, each row also carries\n``drafter_access``: ``null`` when the semantic-drafter identity can read\nthe table, else its ``reason`` and the ``package`` a grant would add.",
         "operationId": "get_semantic_coverage_api_admin_semantic_coverage_get",
         "parameters": [
           {
@@ -146746,6 +147258,126 @@
           }
         },
         "summary": "Get Semantic Coverage",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/admin/semantic-coverage/drafter-access": {
+      "get": {
+        "description": "Uncovered tables the semantic-drafter identity cannot read, with why.\n\nThe auto-draft sweep skips these. ``package`` is the smallest Data\nPackage holding the table, which ``POST`` on this path would grant.",
+        "operationId": "list_semantic_drafter_unreadable_tables_api_admin_semantic_coverage_drafter_access_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadableTablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Semantic Drafter Unreadable Tables",
+        "tags": [
+          "semantic-models"
+        ]
+      },
+      "post": {
+        "description": "Let the semantic-drafter identity read the given uncovered tables.\n\nGrants the ``Semantic drafter`` system group, whose only member is that\nidentity, the smallest Data Package holding each table. A table in no\nData Package cannot be fixed here and is returned under\n``not_in_a_data_package``.",
+        "operationId": "grant_semantic_drafter_access_api_admin_semantic_coverage_drafter_access_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DrafterAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrafterAccessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Semantic Drafter Access",
         "tags": [
           "semantic-models"
         ]
@@ -155031,7 +155663,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": {
       "get": {
-        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts (``document`` read\nmode, no full-access credential) gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
+        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
         "operationId": "facts_graph_counts_api_admin_sharepoint_connections__connection_id__facts_graph_counts_get",
         "parameters": [
           {
@@ -181421,6 +182053,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -181586,6 +182234,61 @@
           }
         },
         "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/labels": {
+      "get": {
+        "operationId": "list_my_app_labels_api_data_apps_labels_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -181766,7 +182469,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -182657,7 +183360,7 @@
     },
     "/api/data-apps/{slug}/drafts": {
       "post": {
-        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT, browser or Kai-engine caller\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
+        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT, browser or Kai-engine caller, and never for a\nKai engine token of an Admin who does not own the app\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
         "operationId": "create_draft_api_data_apps__slug__drafts_post",
         "parameters": [
           {
@@ -183033,7 +183736,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
+        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nAn Admin reaching someone else's app on an MCP connector, Kai engine or\nchat token gets `403 sandbox_credential_not_allowed`, even when also a\ncollaborator: that credential would carry the owner's identity and outlive\nthe token that asked for it. The app's owner and a collaborator who is not\nan Admin keep this route on those tokens.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -183089,6 +183792,80 @@
           }
         },
         "summary": "Mint Git Credential",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/labels": {
+      "put": {
+        "operationId": "set_my_app_labels_api_data_apps__slug__labels_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppLabelsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppLabelsUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My App Labels",
         "tags": [
           "data-apps"
         ]
@@ -189532,7 +190309,7 @@
     },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off,\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team\nwhere nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {
@@ -225888,7 +226665,7 @@
     },
     "/api/v1/sessions/{session_id}/files/link": {
       "post": {
-        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing. Only a deliverable can be\nlinked: the file must exist under `outputs/`, so a workspace file the\nagent did not produce answers the same `404` as a missing one.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin; the request's own host is never\nused, and `409 public_url_not_pinned` is returned when no such origin is\nconfigured). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
+        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing. Only a deliverable can be\nlinked: the file must exist under `outputs/`; a path elsewhere answers\n`404 file_not_found` with a hint saying so.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin; the request's own host is never\nused, and `409 public_url_not_pinned` is returned when no such origin is\nconfigured). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
         "operationId": "create_agent_session_file_link_api_v1_sessions__session_id__files_link_post",
         "parameters": [
           {

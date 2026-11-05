@@ -19,6 +19,7 @@ from src.issue_triage import (
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
+    REASON_RESTRICTED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
     REFUSED_DECLINED,
@@ -346,7 +347,7 @@ class IssueTriagePgRepository:
                 sa.text(
                     """SELECT move, count(*) FROM issue_responder_moves
                         WHERE actor_id IS NULL AND move IN (:triage, :unsure, :failed)
-                          AND reason IS DISTINCT FROM :withheld
+                          AND (reason IS NULL OR reason NOT IN (:withheld, :restricted))
                           AND created_at > GREATEST(
                                 current_timestamp - make_interval(secs => :within),
                                 (SELECT updated_at FROM issue_triage_rubric WHERE id = :rubric))
@@ -358,6 +359,7 @@ class IssueTriagePgRepository:
                     "unsure": MOVE_UNSURE,
                     "failed": MOVE_FAILED,
                     "withheld": REASON_WITHHELD,
+                    "restricted": REASON_RESTRICTED,
                     "rubric": RUBRIC_ROW_ID,
                 },
             ).all()

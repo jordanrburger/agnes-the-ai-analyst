@@ -1797,8 +1797,7 @@ def facts_graph_counts(
     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
     flat, indexed `GROUP BY` over `claims`, capped at a 5s
     `statement_timeout` (see that method's own docstring for what it does
-    not account for). A caller the read scope restricts (``document`` read
-    mode, no full-access credential) gets null counts and
+    not account for). A caller the read scope restricts gets null counts and
     ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O

@@ -315,6 +315,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools. `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `get_agent_workflows_enabled()` |
+| Expose private My labels on apps, shared with the labels on pages: `PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps/labels`, `agnes app label`, the `data_app_label` MCP tool and the label chips, bar action and My labels section in the web app. Needs a Postgres-backed instance. `false` makes the label routes answer 404 `data_app_labels_disabled` and listed apps carry `my_labels: null`. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_labels_enabled` | `false` | `get_data_app_labels_enabled()` |
 | Expose workflow rework loops: a `rework` block that returns a workflow to its start when an approval inside it is rejected, and the `agent(...) or person(...)` approval. `false` refuses definitions that use them and holds runs that already contain one. Needs `features.agent_workflows`. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_rework_loops` | `false` | `switch_value("workflow_rework_loops")` |
 | Workflow email: let a workflow send an email from the instance's mail relay in a named person's name after that person approves the exact text, and read the direct replies from the instance's technical reply mailbox. `false` removes the `email.send` and `email.find_replies` actions. Needs `features.agent_workflows` and a configured mail relay. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_email_send` | `false` | `switch_value("workflow_email_send")` |
 | Reply address for workflow emails: an address containing `{token}`, such as `agnes-replies+{token}@example.com`, delivered to the reply mailbox. Empty: no reply address, replies cannot be read | — | `workflows.email_reply_address_template` | empty | `get_value("workflows", "email_reply_address_template")` |
@@ -343,6 +344,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
+| Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
@@ -617,15 +619,16 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).
 Keys are read on every call and take effect on the next extractor built. See
 [`llm-routing.md`](llm-routing.md#model-routing-llm_model_routing) for the
-resolution order, the cascade and the refusals.
+resolution order, the cascade, the fallback and the refusals.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Model for each tier: `light`, `standard`, `heavy` (aliases `haiku`, `sonnet`, `opus`) | `ai.tiers` | unset: each tier uses today's `MODEL_TIERS` | `connectors/llm/routing.py::resolve_tier()`, every call |
 | Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+| Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
 
 ### Session analysis (conversation facet extraction)
 
@@ -899,6 +902,20 @@ start when it was switched off. Read on every call, so a save in
 `/admin/server-config` applies without a restart. See
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
+
+### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Telemetry inbox limit, in MiB | `session_telemetry.inbox_limit_mib` | `512` (valid 64 to 32768) | `src.session_telemetry.inbox.inbox_limit_bytes()` |
+
+While the batches waiting in the telemetry inbox add up to more than the limit,
+the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
+value outside the range or one that is not a whole number means 512. The
+receiver refreshes it together with its pending-total read (at most every two
+seconds), so a save in `/admin/server-config` applies without a restart.
+
+---
 
 ### Super admin mode: `access.super_admins` and `access.super_admin_enabled`
 

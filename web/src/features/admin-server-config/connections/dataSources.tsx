@@ -248,9 +248,22 @@ function DataSourceConnections({
     queryKey: SOURCE_CONNECTIONS_QUERY_KEY,
     queryFn: client.sourceConnections,
   })
-  if (!secrets.data) return <Loading failed={secrets.isError} what="the data source keys" />
+  if (!secrets.data)
+    return (
+      <Loading
+        failed={secrets.isError}
+        what="the data source keys"
+        onRetry={() => void secrets.refetch()}
+      />
+    )
   if (!connections.data)
-    return <Loading failed={connections.isError} what="the data source connections" />
+    return (
+      <Loading
+        failed={connections.isError}
+        what="the data source connections"
+        onRetry={() => void connections.refetch()}
+      />
+    )
   const chosen = text(valueOf(data, 'data_source.type'))
   const main = SOURCES.find((s) => s.id === chosen)
   const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES

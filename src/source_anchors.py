@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote, unquote
 
 import sqlalchemy as sa
 
@@ -14,7 +15,23 @@ ANCHOR_COLLECTION_PREFIX = "anchor_"
 ANCHOR_ORIGIN = "graph_anchor"
 ANCHOR_FILE_TYPE = "source_record"
 ANCHOR_CREATED_BY = "system"
+TABLE_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}table"
 MAX_READABLE_ANCHORS = 10_000
+RECORD_CITATION_LABEL = "record"
+SEARCH_KEY_SUFFIX = ":~"
+CORE_NODE_TYPES = ("table", "metric", "artifact")
+CORE_EDGE_TYPES: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("artifact", "uses", "table"),
+        ("artifact", "uses", "metric"),
+        ("metric", "computed_from", "table"),
+    }
+)
+_SOURCE_PAGES = {
+    "artifact": "/artifacts/",
+    "metric": "/metric-catalog/",
+    "table": "/catalog/t/",
+}
 DOCUMENT_MODE_REFUSAL = (
     "Source anchors stay off while the SharePoint read model is document: reads on anchor-only relationship "
     "types do not fit the graph's time limit in that mode, so anchored claims are hidden from everyone."
@@ -31,6 +48,25 @@ class UnknownAnchorKind(ValueError):
 
 class SourceAnchorGrantRefused(ValueError):
     pass
+
+
+class RowTextOnTableAnchor(ValueError):
+    pass
+
+
+class InternalTableAnchorRefused(ValueError):
+    pass
+
+
+class OffCoreRelationship(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class RecordEdge:
+    type: str
+    dst_kind: str
+    dst_id: str
 
 
 def is_anchor_collection(corpus_id: str) -> bool:
@@ -67,6 +103,111 @@ def source_node_key(kind: str, source_id: str) -> str:
     return f"{kind}:id:{source_id}"
 
 
+def source_search_key(kind: str, name: str) -> str:
+    return f"{kind}:{name.casefold().replace(' ', '-')}{SEARCH_KEY_SUFFIX}"
+
+
+def is_source_node_key(natural_key: str) -> bool:
+    kind, separator, rest = natural_key.partition(":")
+    if not separator or kind not in _READERS:
+        return False
+    return rest.startswith("id:") or rest.endswith(SEARCH_KEY_SUFFIX)
+
+
+def without_source_node_keys(natural_keys: Iterable[str]) -> list[str]:
+    return [key for key in natural_keys if not is_source_node_key(key)]
+
+
+def source_page(kind: str, source_id: str) -> str:
+    return f"{_SOURCE_PAGES[kind]}{quote(source_id, safe='')}"
+
+
+def openable_url(corpus_id: str, source_url: str | None) -> str | None:
+    from app.instance_config import get_metric_governance_enabled
+
+    if corpus_id == f"{ANCHOR_COLLECTION_PREFIX}metric" and not get_metric_governance_enabled():
+        return None
+    return source_url
+
+
+def source_record_citation(corpus_id: str, source_url: str | None) -> dict[str, str | None] | None:
+    if not source_url or not is_anchor_collection(corpus_id):
+        return None
+    kind = corpus_id[len(ANCHOR_COLLECTION_PREFIX) :]
+    page = _SOURCE_PAGES.get(kind)
+    if page is None or not source_url.startswith(page):
+        return None
+    return {
+        "kind": kind,
+        "id": unquote(source_url[len(page) :]),
+        "url": openable_url(corpus_id, source_url),
+        "label": RECORD_CITATION_LABEL,
+    }
+
+
+def citation_field(corpus_id: str, source_url: str | None, *, readable: bool) -> dict[str, dict[str, str | None]]:
+    citation = source_record_citation(corpus_id, source_url) if readable else None
+    return {"source_record": citation} if citation else {}
+
+
+def document_link_fields(row: Any, record_urls: dict[str, str]) -> dict[str, Any]:
+    if not is_anchor_collection(row["corpus_id"]):
+        return {"collection_slug": row["collection_slug"]}
+    return {"collection_slug": None, "source_url": openable_url(row["corpus_id"], record_urls.get(row["corpus_file_id"]))}
+
+
+def note_display_name(display_name: dict[str, str], fact_id: str, natural_key: str) -> None:
+    if not is_source_node_key(natural_key):
+        display_name.setdefault(fact_id, natural_key)
+
+
+def name_limit_sql(node_type: str | None) -> str:
+    return "" if node_type in CORE_NODE_TYPES else "LIMIT 1"
+
+
+def refuse_off_core_relationship(src_kind: str, edge_type: str, dst_kind: str) -> None:
+    if (src_kind, edge_type, dst_kind) not in CORE_EDGE_TYPES:
+        raise OffCoreRelationship(f"{src_kind} {edge_type} {dst_kind}")
+
+
+def _registered_table(conn: Any, table_id: str) -> Any:
+    return conn.execute(
+        sa.text("SELECT name, source_type FROM table_registry WHERE id = :id"), {"id": table_id}
+    ).first()
+
+
+def refuse_table_anchor(conn: Any, source_id: str, name: str) -> None:
+    from connectors.internal.access import is_internal_table
+
+    row = _registered_table(conn, source_id)
+    if is_internal_table(source_id) or (row is not None and row.source_type == "internal"):
+        raise InternalTableAnchorRefused(source_id)
+    if row is None or name != row.name:
+        raise RowTextOnTableAnchor(source_id)
+
+
+def refuse_anchor_target(corpus_id: str) -> None:
+    if is_anchor_collection(corpus_id):
+        raise ValueError(f"claims cannot move into {corpus_id}")
+
+
+def refuse_row_text(
+    conn: Any, corpus_id: str, corpus_file_id: str, edge_id: str | None, quote_text: str, attrs: dict | None
+) -> None:
+    if corpus_id != TABLE_ANCHOR_COLLECTION:
+        return
+    source_id = conn.execute(
+        sa.text(
+            "SELECT source_stable_id FROM corpus_file_sources "
+            "WHERE corpus_file_id = :file_id AND corpus_id = :corpus_id"
+        ),
+        {"file_id": corpus_file_id, "corpus_id": TABLE_ANCHOR_COLLECTION},
+    ).scalar()
+    if source_id is None or edge_id is not None or attrs:
+        raise RowTextOnTableAnchor(corpus_file_id)
+    refuse_table_anchor(conn, source_id, quote_text)
+
+
 def _artifact_reader(principal: Any) -> frozenset[str] | None:
     from app import instance_config
     from app.artifacts.access import readable_artifact_ids
@@ -83,8 +224,26 @@ def _table_reader(principal: Any) -> frozenset[str] | None:
     return None if tables is None else frozenset(tables)
 
 
+def _metric_reader(principal: Any) -> frozenset[str] | None:
+    from app.api.metrics import _metric_table_names
+    from src.rbac import get_accessible_tables
+    from src.repositories import metric_repo, table_registry_repo
+
+    tables = get_accessible_tables(principal)
+    if tables is None:
+        return None
+    allowed = frozenset(tables)
+    table_ids = {name: table_id for table_id, name in table_registry_repo().list_name_index()}
+    return frozenset(
+        metric["id"]
+        for metric in metric_repo().list()
+        if all(table_ids.get(name) in allowed for name in _metric_table_names(metric))
+    )
+
+
 _READERS: dict[str, Callable[[Any], frozenset[str] | None]] = {
     "artifact": _artifact_reader,
+    "metric": _metric_reader,
     "table": _table_reader,
 }
 

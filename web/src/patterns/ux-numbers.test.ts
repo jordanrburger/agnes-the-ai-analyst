@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features', 'chrome', 'api']
 const PRINCIPLE = 'numbers'
-const DEBT_CEILING = 1
+const DEBT_CEILING = 0
 const RAW_METHODS = new Set(['toFixed', 'toLocaleString'])
 
 interface Exemption {

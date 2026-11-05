@@ -133,6 +133,7 @@ class LlmCallRecord:
     stream_complete: bool | None
     response_truncated: bool | None = None
     error_reason: str | None = None
+    route_hop: str | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The ledger row — column names are the field names, one to one."""
@@ -148,6 +149,7 @@ class LlmCallRecord:
             agent_id=self.agent_id,
             job_id=self.job_id,
             subject_id=self.subject_id,
+            route_hop=self.route_hop,
         )
 
     def span_attributes(self) -> dict[str, Any]:
@@ -234,6 +236,7 @@ def build_record(
         stream_complete=stream_complete,
         response_truncated=response_truncated,
         error_reason=error_reason or ("other" if status == "error" else None),
+        route_hop=context.route_hop,
         **tokens,
     )
 

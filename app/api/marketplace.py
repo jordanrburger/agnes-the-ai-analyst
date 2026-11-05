@@ -2782,7 +2782,7 @@ def _safe_sample_interaction(raw: Any) -> Optional[SampleInteraction]:
     Same rationale as :func:`_safe_use_case` — partial curator JSON should
     silently drop the section, not crash the endpoint.
     """
-    from app.markdown_render import render_safe
+    from app.documentation import render_curated
 
     if not isinstance(raw, dict):
         return None
@@ -2793,7 +2793,7 @@ def _safe_sample_interaction(raw: Any) -> Optional[SampleInteraction]:
     return SampleInteraction(
         user=user,
         assistant=assistant,
-        assistant_html=render_safe(assistant),
+        assistant_html=render_curated(assistant),
     )
 
 
@@ -2887,7 +2887,7 @@ def _curated_inner_enrichment(
                 continue
             docs.append(DocEntry(name=link.name, url=served))
 
-    from app.markdown_render import render_safe
+    from app.documentation import render_curated
 
     out: Dict[str, Any] = {
         "cover_photo_url": cover_url,
@@ -2911,9 +2911,9 @@ def _curated_inner_enrichment(
     if "category" in resolved:
         out["category"] = resolved["category"]
     if "description" in resolved:
-        out["description_long_html"] = render_safe(resolved["description"])
+        out["description_long_html"] = render_curated(resolved["description"])
     if "when_to_use" in resolved:
-        out["when_to_use_html"] = render_safe(resolved["when_to_use"])
+        out["when_to_use_html"] = render_curated(resolved["when_to_use"])
     if "invocation" in resolved:
         out["invocation"] = resolved["invocation"]
 
@@ -3004,7 +3004,7 @@ def _curated_plugin_enrichment(
     ``marketplace_plugins`` rows written at sync time — only the NEW rich
     fields are read on-demand here.
     """
-    from app.markdown_render import render_safe
+    from app.documentation import render_curated
     from src.marketplace_metadata import resolve_plugin_metadata
 
     metadata = _read_metadata_cached(marketplace_id)
@@ -3021,7 +3021,7 @@ def _curated_plugin_enrichment(
     if "tagline" in resolved:
         out["tagline"] = resolved["tagline"]
     if "description" in resolved:
-        out["description_long_html"] = render_safe(resolved["description"])
+        out["description_long_html"] = render_curated(resolved["description"])
 
     use_cases_raw = resolved.get("use_cases") or []
     if use_cases_raw:

@@ -55,6 +55,7 @@ export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryL
     isPending: query.isPending,
     isError: query.isError,
     error: query.error,
+    refetch: query.refetch,
   }
 }
 

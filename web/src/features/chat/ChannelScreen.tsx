@@ -14,6 +14,7 @@ export const ChannelScreen = ({
   threadId,
   viewerEmail,
   brand,
+  agentPanel,
   onThreadChange,
   onLeave,
 }: {
@@ -22,6 +23,7 @@ export const ChannelScreen = ({
   threadId: string | null
   viewerEmail: string | undefined
   brand: string
+  agentPanel: boolean
   onThreadChange: (threadId: string | null) => void
   onLeave: () => void
 }) => {
@@ -53,6 +55,7 @@ export const ChannelScreen = ({
           threadId={threadId}
           viewerEmail={viewerEmail}
           brand={brand}
+          agentPanel={agentPanel}
           onThreadChange={onThreadChange}
           onRailChange={reloadRail}
           onLeave={onLeave}

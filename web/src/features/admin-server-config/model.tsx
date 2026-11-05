@@ -232,7 +232,7 @@ export function signinNames(methods: string[]): string {
 
 export function areaNotices(overview: OverviewResponse | undefined, area: string) {
   const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
-    .filter((a) => a.href.startsWith(`${BASE}/${area}#card-`))
+    .filter((a) => a.tone !== 'bad' && a.href.startsWith(`${BASE}/${area}#card-`))
     .map(({ id, tone, text }) => ({ id, tone, text }))
   const chat = overview?.areas.chat?.summary ?? ''
   if (area === 'chat' && chat.includes('its own AI key'))

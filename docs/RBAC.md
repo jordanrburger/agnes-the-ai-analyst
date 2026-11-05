@@ -650,6 +650,32 @@ and tools from reaching private content on an admin's behalf, it does not contai
 the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
 Admin level.
 
+The admin access-management lists narrow the same way, in collection mode and
+in SharePoint document mode alike. On a `surface='stack'` credential
+`GET /api/admin/access/resources/{resource_type}/search` (the grant picker) and
+the `collection` and `corpus_file` blocks of `GET /api/admin/access-overview`
+list only the collections and files the credential reaches;
+`GET /api/graph/corrections` and `GET /api/graph/ingest-runs` withhold
+subjects and run details from collections it cannot read, and
+`PUT /api/graph/corrections/{subject_kind}/{subject_id}` answers
+`404 subject_not_found` for such a subject;
+`GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts`
+answers `graph_counts_kind: "unavailable"`; and
+`GET /api/v1/agents/{agent_id}/reach` and `GET /api/v1/agents/{agent_id}/panel`
+name only the agent's items the credential reaches and count the rest. A
+narrowed admin's lists are therefore partial: the grants themselves
+(`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
+write routes are unchanged, but an item it cannot reach does not appear in the
+picker, and `GET /api/admin/users/{user_id}/effective-access` and the
+overview's `grant_names` show such an item by its id instead of its name.
+In collection mode `GET /api/me/effective-access` still names a file shared
+with the caller on its own, outside any collection they can open. Complete grant management needs
+a full-surface credential: a browser session (the `/admin/access` page), a
+regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
+reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
+on, or an admin who is not a super admin while super-admin mode is on) gets
+the same partial lists.
+
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
 every shareable type): on a stack credential an admin shares only what they own,
 or what no person owns and the credential can read through that type's own read
@@ -665,6 +691,15 @@ transfer ownership (`refuse_agent_surface_credential`). A stack PAT keeps them
 for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MCP
 tools therefore work only over a person's own token, not from a chat agent or a
 connector. The other `require_admin` routes are not covered by this refusal.
+
+The same refusal covers one route that is not admin-gated:
+`POST /api/data-apps/{slug}/git-credential`, when the token belongs to an admin
+who does not own the app, even if that admin is also a collaborator. The
+credential it issues carries the app owner's identity for 24 hours, so an agent
+token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
+draft on such a token but returns a URL with no credential. The app's owner and a
+collaborator who is not an admin keep both routes on their own connector and Kai
+tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries

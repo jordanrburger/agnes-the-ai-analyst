@@ -1063,7 +1063,8 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **My labels** (your own, private),
+lists the things you can filter by: **My labels** (your own, private; they
+can be put on apps too, see [data apps](/documentation/data-apps)),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
@@ -1172,8 +1173,10 @@ The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
 you choose on your [watches page](/me/artifact-watches). The first time you
 watch something without a channel, a dialog asks where changes should go: one
-of your channels, or a new one (your agent, or a URL of yours). That choice
-becomes your default, so the next watch is one click. On everything you
+of your channels, or a new one (your agent, or a URL of yours). Your first
+channel becomes your default, so the next watch is one click; watching through
+another channel leaves the default as it is, and **Make default** on your
+watches page changes it. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
 A channel that posts to a URL of yours can send one extra request header with
@@ -1194,6 +1197,18 @@ own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+
+To reuse a channel you already set up on your watches page, your agent or a URL,
+select **Use a saved watch channel** in the same section instead of pasting the URL
+again. The dialog starts on a channel this artifact doesn't use yet; channels
+already on it are marked and can't be picked twice.
+
+When your admin has turned it on, a watch on an artifact you own or edit can
+also tell you about **Read** and **Expiry** through one of your saved channels,
+so you don't paste the same URL into every artifact's webhooks. The watch
+dialog offers the two only on artifacts you can manage. If someone removes
+your Editor role, that watch keeps telling you about new versions and comments
+and stops telling you about reads and expiry.
 
 ### An artifact's details page
 

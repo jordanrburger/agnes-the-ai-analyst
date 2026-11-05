@@ -99,9 +99,9 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
-from src.source_anchors import is_anchor_collection
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import is_anchor_collection
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +273,9 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope if scope.sp_active else None)
+    files = corpus_files_repo().search_across_corpora(
+        q, limit=limit, scope=None if scope.reads_all_collections else scope
+    )
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -3551,6 +3553,14 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
+    for gr in grants_rows:
+        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
+            try:
+                granted_file = corpus_files_repo().get(gr["resource_id"])
+            except Exception:
+                granted_file = None
+            if granted_file:
+                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}

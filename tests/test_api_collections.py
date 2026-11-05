@@ -839,6 +839,39 @@ class TestNarrowedAdminCredential:
         assert "Quokka Admin Own" in prompt
         assert "Zephyr Analyst Private" not in prompt
 
+    def test_stack_surface_admin_access_lists_omit_another_persons_private_collection(self, seeded_app):
+        c = seeded_app["client"]
+        analyst = _auth(seeded_app["analyst_token"])
+        cid = c.post("/api/collections", json={"name": "Zephyr Hidden"}, headers=analyst).json()["id"]
+        up = c.post(
+            f"/api/collections/{cid}/files",
+            files={"files": ("zephyr-hidden.csv", io.BytesIO(b"id\n1\n"), "text/csv")},
+            headers=analyst,
+        )
+        assert up.status_code == 201, up.text
+        fid = up.json()[0]["file_id"]
+
+        def listed(headers):
+            cols = c.get("/api/admin/access/resources/collection/search?q=Zephyr", headers=headers).json()
+            files = c.get("/api/admin/access/resources/corpus_file/search?q=zephyr-hidden", headers=headers).json()
+            overview = c.get("/api/admin/access-overview", headers=headers).json()
+            blocks = {r["type_key"]: r["blocks"] for r in overview["resources"]}
+            overview_ids = {
+                item["resource_id"]
+                for key in ("collection", "corpus_file")
+                for block in blocks.get(key, [])
+                for item in block["items"]
+            }
+            return (
+                cid in {x["resource_id"] for x in cols},
+                fid in {x["resource_id"] for x in files},
+                cid in overview_ids,
+                fid in overview_ids,
+            )
+
+        assert listed(_auth(_admin_stack_pat())) == (False, False, False, False)
+        assert listed(_auth(seeded_app["admin_token"])) == (True, True, True, True)
+
 
 class TestDeleteFile:
     def test_reader_member_cannot_change_files(self, seeded_app):

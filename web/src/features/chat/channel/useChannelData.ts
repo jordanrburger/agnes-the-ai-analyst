@@ -27,6 +27,7 @@ export const useChannelData = (
   client: ChannelViewClient,
   channelId: string,
   doneOpen: boolean,
+  agentPanel: boolean,
 ): ChannelData => {
   const channelPoll = usePollBackoff(listDelay)
   const threadsPoll = usePollBackoff(listDelay)
@@ -63,7 +64,7 @@ export const useChannelData = (
   const panel = useQuery({
     queryKey: channelKeys.panel(agentId ?? ''),
     queryFn: () => client.panel(agentId ?? ''),
-    enabled: agentId !== undefined,
+    enabled: agentPanel && agentId !== undefined,
     retry: false,
     staleTime: Infinity,
     meta: { errorShownInline: true },

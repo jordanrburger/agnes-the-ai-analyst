@@ -218,9 +218,6 @@ def query_table(
         if relation.policied:
             from_sql = policied_from_sql(relation, table_name=table["name"], source_sql=quote_ident(view_name))
             columns = _describe_columns(analytics_conn, from_sql, relation.params)
-            # Read-path guard: duplicate output names (a masking policy that
-            # re-derives a column `*` still emits) leak the plaintext copy
-            # through the pandas `.to_dict` rename below. Fail closed.
             try:
                 assert_unique_output_columns(columns, relation.table_id)
             except PolicyError as exc:
@@ -324,28 +321,16 @@ def _build_select(
 
 
 def _coerce_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Convert pandas / numpy scalar types to JSON-friendly Python natives.
-
-    DuckDB returns timestamps as pd.Timestamp and ints as np.int64;
-    pydantic + json both handle native datetime / int just fine but
-    not the pandas wrappers. ISO-format timestamps, int() the numerics,
-    leave everything else alone.
-    """
     out: List[Dict[str, Any]] = []
     for rec in records:
         row: Dict[str, Any] = {}
         for k, v in rec.items():
             if v is None:
                 row[k] = None
-            elif hasattr(v, "isoformat"):  # datetime / pd.Timestamp
+            elif hasattr(v, "isoformat"):
                 row[k] = v.isoformat()
             elif isinstance(v, Decimal):
                 row[k] = float(v)
-            elif hasattr(v, "item"):  # numpy scalar
-                try:
-                    row[k] = v.item()
-                except Exception:
-                    row[k] = str(v)
             else:
                 row[k] = v
         out.append(row)
