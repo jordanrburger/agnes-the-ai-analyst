@@ -227,6 +227,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
         "imported_first": original_dates.imported_first(pub),
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,

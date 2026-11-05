@@ -66,10 +66,30 @@ class ArtifactPagesPgRepository:
             return {str(r[0]) for r in rows}
 
     def navigation_pages(
-        self, artifact_id: str, *, limit: int = 50, offset: int = 0
+        self, artifact_id: str, *, limit: int = 50, offset: int = 0, tree: bool = False
     ) -> tuple[builtins.list[dict[str, Any]], bool]:
         if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
             raise ValueError("Invalid artifact page navigation page")
+        if tree:
+            from src.artifacts import page_tree
+
+            with self.engine.connect() as conn:
+                every = [
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT p.id, p.artifact_id, p.title, p.position, p.head_version, p.parent_page_id, "
+                            "p.tree_position, p.created_at FROM artifact_pages p "
+                            "JOIN artifact_page_versions v ON v.page_id = p.id AND v.number = p.head_version "
+                            "WHERE p.artifact_id = :id AND p.kind = 'page' AND p.trashed_at IS NULL "
+                            "AND v.state = 'live'"
+                        ),
+                        {"id": artifact_id},
+                    ).mappings()
+                ]
+            ordered = page_tree.depth_first(every)
+            context, chunk = page_tree.window(ordered, offset, limit)
+            return [dict(r) for r in (*context, *chunk)], offset + limit < len(ordered)
         with self.engine.connect() as conn:
             rows = [
                 dict(row)

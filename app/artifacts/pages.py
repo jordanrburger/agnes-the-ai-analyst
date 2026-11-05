@@ -786,6 +786,7 @@ def space_reader_script_tag(
     navigation_enabled: bool = True,
     current_title: str | None = None,
     page_title: str | None = None,
+    page_trail: list[dict] | None = None,
     space_scope: bool = False,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
@@ -822,6 +823,10 @@ def space_reader_script_tag(
         if parent is not None:
             href += "?" + urlencode(space_context_query(parent))
         crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        crumbs.extend(
+            f'<a href="{html.escape(step["url"], quote=True)}">{html.escape(step["title"])}</a>'
+            for step in page_trail or []
+        )
         title = page_title
     crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
     header = (
@@ -845,7 +850,9 @@ def reader_document_list(
     q: str = "",
 ) -> str:
     rows = "".join(
-        '<li><a href="'
+        "<li"
+        + (f' class="d{min(int(item["depth"]), 11)}"' if item.get("depth") else "")
+        + '><a href="'
         + html.escape(item["url"], quote=True)
         + '">'
         + html.escape(item["title"])
@@ -882,7 +889,7 @@ def reader_document_list(
         )
     return _page(
         title,
-        "",
+        "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
         "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
     )
 
