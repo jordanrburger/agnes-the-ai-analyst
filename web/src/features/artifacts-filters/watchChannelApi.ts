@@ -25,6 +25,7 @@ interface AgentRow {
 export const WATCH_CHANNEL_KEYS = {
   channels: ['artifacts-filters', 'watch-channels'] as const,
   agents: ['artifacts-filters', 'watch-agents'] as const,
+  watched: (artifactId: string) => ['artifacts-filters', 'watched-channels', artifactId] as const,
 }
 
 export const NEW_CHANNEL = '__new'
@@ -138,9 +139,11 @@ export function channelItems(
 export function initialChannel(
   channels: WatchChannel[],
   defaultId: string | null | undefined,
+  taken: ReadonlySet<string> = new Set(),
 ): string {
-  if (defaultId && channels.some((c) => c.id === defaultId)) return defaultId
-  return channels[0]?.id ?? NEW_CHANNEL
+  const free = channels.filter((c) => !taken.has(c.id))
+  if (defaultId && free.some((c) => c.id === defaultId)) return defaultId
+  return free[0]?.id ?? NEW_CHANNEL
 }
 
 export function suggestName(kind: ChannelKind, channels: WatchChannel[]): string {
@@ -233,6 +236,12 @@ export function watchChannelApi(api: ApiClient) {
           cause: error,
         })
       }
+    },
+    watchedChannels: async (artifactId: string): Promise<string[]> => {
+      const body = await unwrap(
+        api.GET('/api/artifacts/{artifact_id}/watches', artifactPath(artifactId)),
+      )
+      return body.data.flatMap((w) => (w.channel_id ? [w.channel_id] : []))
     },
     makeDefault: async (channelId: string): Promise<void> => {
       await unwrap(

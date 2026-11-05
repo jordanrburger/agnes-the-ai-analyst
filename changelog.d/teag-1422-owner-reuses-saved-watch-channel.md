@@ -1,0 +1,2 @@
+### Fixed
+- **On artifacts you own, you can pick one of your saved watch channels instead of pasting its URL again.** The Webhooks section now starts with "Use a saved channel", which opens the watch dialog for your agent and URL channels; adding a webhook by URL stays below it. The watch dialog no longer starts on a channel the artifact already uses: channels already on the artifact are marked and can't be picked, and when all of them are, it starts on setting up a new one. The confirmation and the remove question now name a URL or your agent, matching the channel.

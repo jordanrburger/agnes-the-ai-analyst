@@ -24,6 +24,7 @@ import {
   WATCH_EVENTS,
   watchChannelApi,
   watchErrorText,
+  type ChannelKind,
   type WatchChannel,
   type WatchChannelsResponse,
   type WatchEvent,
@@ -34,7 +35,12 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
-  onWatched: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
+  onWatched: (
+    channelId: string,
+    madeDefault: boolean,
+    events: WatchEvent[],
+    kind: ChannelKind,
+  ) => void
 }
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
@@ -61,6 +67,13 @@ export function WatchChannelDialog({
     enabled: open,
     retry: false,
   })
+  const watched = useQuery({
+    queryKey: WATCH_CHANNEL_KEYS.watched(artifact.id),
+    queryFn: () => api.watchedChannels(artifact.id),
+    enabled: open,
+    retry: false,
+  })
+  const taken = watched.isPending ? undefined : new Set(watched.data ?? [])
 
   return (
     <>
@@ -82,15 +95,16 @@ export function WatchChannelDialog({
               artifactId={artifact.id}
               channels={channels.data}
               channelsError={channels.error}
+              taken={taken}
               agents={agents.data}
               agentsFailed={agents.isError || channels.data?.agent_runs_available === false}
               refreshAgents={async () => (await agents.refetch()).data ?? []}
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
-              onDone={(channelId, madeDefault, events) => {
+              onDone={(channelId, madeDefault, events, kind) => {
                 onOpenChange(false)
-                onWatched(channelId, madeDefault, events)
+                onWatched(channelId, madeDefault, events, kind)
               }}
             />
           )}
@@ -110,20 +124,27 @@ interface WatchFormProps {
   artifactId: string
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
+  taken: ReadonlySet<string> | undefined
   agents: { id: string; name: string }[] | undefined
   agentsFailed: boolean
   refreshAgents: () => Promise<{ id: string; name: string }[]>
   refreshChannels: () => Promise<unknown>
   onCancel: () => void
   onSecret: (secret: string) => void
-  onDone: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
+  onDone: (channelId: string, madeDefault: boolean, events: WatchEvent[], kind: ChannelKind) => void
 }
+
+const TAKEN_HINT = 'Already on this artifact'
+
+const kindOf = (c: WatchChannel | undefined): ChannelKind =>
+  c?.target_kind === 'url' ? 'url' : 'agent'
 
 function WatchForm({
   api,
   artifactId,
   channels,
   channelsError,
+  taken,
   agents,
   agentsFailed,
   refreshAgents,
@@ -150,7 +171,9 @@ function WatchForm({
     refreshAgents,
   })
 
-  const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
+  const ready = channels && taken
+  const picked =
+    channel ?? (ready ? initialChannel(known, channels.default_channel_id, taken) : null)
   const isNew = picked === NEW_CHANNEL
 
   useEffect(() => {
@@ -171,13 +194,14 @@ function WatchForm({
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
+      const kind = isNew ? draft.kind : kindOf(known.find((c) => c.id === picked))
       const channelId = picked && !isNew ? picked : await createChannel()
       await api.watch(artifactId, channelId, chosen)
       const madeDefault = await api.makeDefault(channelId).then(
         () => true,
         () => false,
       )
-      onDone(channelId, madeDefault, chosen)
+      onDone(channelId, madeDefault, chosen, kind)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -194,12 +218,14 @@ function WatchForm({
             <Select
               id={ids.channel}
               items={
-                channels
-                  ? channelItems(known, channels.default_channel_id)
+                ready
+                  ? channelItems(known, channels.default_channel_id).map((item) =>
+                      taken.has(item.value) ? { ...item, disabled: true, hint: TAKEN_HINT } : item,
+                    )
                   : [{ value: '', label: 'Loading your channels…' }]
               }
               value={picked ?? ''}
-              disabled={!channels}
+              disabled={!ready}
               onValueChange={setChannel}
             />
           </FormGroup>
@@ -236,7 +262,7 @@ function WatchForm({
           type="button"
           variant="primary"
           disabled={busy}
-          disabledReason={channels ? undefined : 'Waiting for your channels to load.'}
+          disabledReason={ready ? undefined : 'Waiting for your channels to load.'}
           onClick={() => void submit()}
         >
           Watch this artifact

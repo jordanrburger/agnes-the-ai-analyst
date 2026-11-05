@@ -1196,6 +1196,11 @@ be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
 
+To reuse a channel you already set up on your watches page, your agent or a URL,
+select **Use a saved channel** in the same section instead of pasting the URL
+again. The dialog starts on a channel this artifact doesn't use yet; channels
+already on it are marked and can't be picked twice.
+
 ### An artifact's details page
 
 Select **Open settings** (or **Open details**, if you cannot edit the
