@@ -92,9 +92,11 @@ def _instant(cell: Any) -> datetime | None:
         moment = cell
     elif isinstance(cell, date):
         moment = datetime(cell.year, cell.month, cell.day, tzinfo=UTC)
-    elif isinstance(cell, str):
+    elif isinstance(cell, int) and not isinstance(cell, bool) and 1000 <= cell <= 9999:
+        moment = datetime(cell, 1, 1, tzinfo=UTC)
+    elif isinstance(cell, (str, int)) and not isinstance(cell, bool):
         try:
-            moment = datetime.fromisoformat(cell.strip())
+            moment = datetime.fromisoformat(str(cell).strip())
         except ValueError:
             return None
     else:
