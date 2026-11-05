@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from src.data_semantics_scaffold import _dump_yaml, humanize
+from src.semantic.dialect import is_unknown_dialect_metric, model_metrics, unknown_dialect_view
 from src.semantic.projection import _glossary_entries
 
 # Fáze 1 open question #1 (semanticlayer/plan.md §5.1) — "default TTL cache
@@ -186,7 +187,11 @@ def render_semantic_cache(
         glossary: list[dict] = []
         for model in models:
             datasets.extend(d for d in (model.get("datasets") or []) if isinstance(d, dict) and d.get("name"))
-            metrics.extend(m for m in (model.get("metrics") or []) if isinstance(m, dict) and m.get("name"))
+            metrics.extend(
+                unknown_dialect_view(m) if is_unknown_dialect_metric(m) else m
+                for m in model_metrics(model)
+                if m.get("name")
+            )
             glossary.extend(_glossary_entries(model))
 
         header_kw = dict(

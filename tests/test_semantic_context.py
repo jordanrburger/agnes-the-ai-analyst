@@ -10,6 +10,8 @@ database.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from src.semantic_context import get_semantic_context, get_semantic_schema
@@ -139,6 +141,26 @@ class TestGetSemanticContextFull:
         entry = result["results"][0]["objects"][0]
         assert entry["expression"]["dialects"][0] == {"dialect": "SNOWFLAKE", "expression": expression}
         assert local.items() <= entry["local_expression"].items()
+
+
+    def test_unknown_dialect_metric_is_listed_and_marked_not_locally_runnable(self):
+        document = {
+            "name": "m",
+            "metrics": [],
+            "custom_extensions": [
+                {
+                    "vendor_name": "AGNES",
+                    "data": json.dumps({"unknown_dialect_metrics": [{"name": "arr", "sql": "APPROX_TOP_K(a, 3)"}]}),
+                }
+            ],
+        }
+        compact = get_semantic_context([document], [{"semantic_type": "metric"}])["results"][0]["objects"]
+        full = get_semantic_context([document], [{"semantic_type": "metric", "ids": ["arr"]}])["results"][0]["objects"]
+        assert [o["name"] for o in compact] == ["arr"]
+        assert "not locally runnable; run server-side" in compact[0]["local_expression"]["reason"]
+        assert full[0]["sql"] == "APPROX_TOP_K(a, 3)"
+        assert full[0]["dialect"] == "warehouse (unknown dialect)"
+        assert full[0]["local_expression"]["expression"] is None
 
 
 class TestGetSemanticContextMultiModelAndUnknown:

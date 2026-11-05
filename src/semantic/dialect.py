@@ -19,7 +19,9 @@ is more dangerous than one that fails.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from typing import Any
 
 import sqlglot
 from sqlglot.errors import ErrorLevel, SqlglotError
@@ -129,6 +131,49 @@ def resolve_unknown_dialect_expression(sql: str | None) -> LocalExpression:
     if passes_local_gate(sql):
         return LocalExpression(sql, "ANSI_SQL", True)
     return LocalExpression(sql, UNKNOWN_WAREHOUSE_DIALECT, False)
+
+
+SERVER_SIDE_NOTE_MARKER = "not locally runnable; run server-side"
+UNKNOWN_DIALECT_NOTE = f"{UNKNOWN_WAREHOUSE_DIALECT} expression — {SERVER_SIDE_NOTE_MARKER} on the source warehouse."
+
+
+def _agnes_data(ext: Any) -> dict:
+    if not isinstance(ext, dict) or str(ext.get("vendor_name") or "").casefold() != "agnes":
+        return {}
+    raw = ext.get("data")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        data = json.loads(raw or "")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def unknown_dialect_metrics(model: dict) -> list[dict]:
+    entries: list[dict] = []
+    for ext in model.get("custom_extensions") or []:
+        stored = _agnes_data(ext).get(UNKNOWN_DIALECT_METRICS_KEY)
+        if isinstance(stored, list):
+            entries.extend(entry for entry in stored if isinstance(entry, dict))
+    return entries
+
+
+def model_metrics(model: dict) -> list[dict]:
+    declared = [metric for metric in model.get("metrics") or [] if isinstance(metric, dict)]
+    return declared + unknown_dialect_metrics(model)
+
+
+def is_unknown_dialect_metric(metric: dict) -> bool:
+    return "expression" not in metric and isinstance(metric.get("sql"), str)
+
+
+def unknown_dialect_view(entry: dict) -> dict:
+    return {
+        **entry,
+        "dialect": UNKNOWN_WAREHOUSE_DIALECT,
+        "local_expression": {"dialect": None, "expression": None, "reason": UNKNOWN_DIALECT_NOTE},
+    }
 
 
 def _warehouse_variants(expression: dict) -> list[tuple[str, str]]:

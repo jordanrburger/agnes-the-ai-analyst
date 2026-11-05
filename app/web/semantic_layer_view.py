@@ -15,7 +15,8 @@ editing is a later increment.
 from __future__ import annotations
 
 import json
-from typing import Optional
+
+from src.semantic.dialect import UNKNOWN_WAREHOUSE_DIALECT, is_unknown_dialect_metric, model_metrics
 
 # custom_extensions[].vendor_name Agnes rides its own concepts under. Compared
 # casefolded here — matching the query validator (src/semantic_validation.py::
@@ -67,13 +68,13 @@ _SOURCE_LABELS: dict[str, str] = {
 }
 
 
-def source_label(source: Optional[str]) -> str:
+def source_label(source: str | None) -> str:
     """Human label for a stored row's ``source`` column."""
     key = (source or "manual").strip()
     return _SOURCE_LABELS.get(key, key or "Native")
 
 
-def is_imported(source: Optional[str]) -> bool:
+def is_imported(source: str | None) -> bool:
     """Whether ``source`` marks a row as owned by a sync rather than
     hand-authored — the read-only rule (design spec, "Read-only rule"):
     only ``'manual'`` is native/editable in a later increment; everything
@@ -241,13 +242,12 @@ def model_glossary(model: dict) -> list[dict]:
 
 def _projected_server_side(model: dict, source: str | None, source_ref: str | None) -> dict[str, bool]:
     from src.repositories import metric_repo
-    from src.semantic.projection import projected_metric_id, runs_server_side, unknown_dialect_metrics
+    from src.semantic.dialect import model_metrics
+    from src.semantic.projection import projected_metric_id, runs_server_side
 
     if not source:
         return {}
-    names = [
-        m.get("name") for m in (model.get("metrics") or []) + unknown_dialect_metrics(model) if isinstance(m, dict)
-    ]
+    names = [m.get("name") for m in model_metrics(model)]
     repo = metric_repo()
     verdicts: dict[str, bool] = {}
     for name in names:
@@ -260,8 +260,7 @@ def _projected_server_side(model: dict, source: str | None, source_ref: str | No
 
 
 def _model_warehouse_only_count(model: dict, source: str | None, source_ref: str | None) -> int:
-    from src.semantic.dialect import count_warehouse_only_metrics
-    from src.semantic.projection import unknown_dialect_metrics
+    from src.semantic.dialect import count_warehouse_only_metrics, unknown_dialect_metrics
 
     return count_warehouse_only_metrics(
         model.get("metrics") or [],
@@ -280,7 +279,7 @@ def object_counts(model: dict) -> dict[str, int]:
     """Per-type object counts for the model-list row."""
     return {
         "datasets": len(model.get("datasets") or []),
-        "metrics": len(model.get("metrics") or []),
+        "metrics": len(model_metrics(model)),
         "constraints": len(model_constraints(model)),
         "relationships": len(model.get("relationships") or []),
         "glossary": len(model_glossary(model)),
@@ -317,7 +316,7 @@ def ai_groups(obj: dict) -> dict[str, list[str]]:
     return out
 
 
-def ai_instructions_and_examples(obj: dict) -> tuple[Optional[str], list[str]]:
+def ai_instructions_and_examples(obj: dict) -> tuple[str | None, list[str]]:
     """The two ``ai_context`` fields the core Ossie schema DOES define
     (``instructions``, ``examples``) — rendered alongside the five groups
     above so real imported content (the Keboola adapter folds its ``hints``
@@ -372,6 +371,8 @@ def dataset_field_rows(dataset: dict) -> list[dict]:
 def metric_expressions(metric: dict) -> list[dict]:
     """A metric's declared ``{dialect, expression}`` pairs, in document
     order — the SQL fragment(s) an object-detail page renders."""
+    if is_unknown_dialect_metric(metric):
+        return [{"dialect": UNKNOWN_WAREHOUSE_DIALECT, "expression": str(metric.get("sql") or "")}]
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return []
@@ -385,14 +386,14 @@ def metric_expressions(metric: dict) -> list[dict]:
     ]
 
 
-def find_object(model: dict, object_type: str, name: str) -> Optional[dict]:
+def find_object(model: dict, object_type: str, name: str) -> dict | None:
     """Look up one object of ``object_type`` by its display name (or, for
     glossary, its ``term``) — case-insensitive, matching every other name
     join over imported document text in this codebase."""
     if object_type == "dataset":
         pool, key = model.get("datasets") or [], "name"
     elif object_type == "metric":
-        pool, key = model.get("metrics") or [], "name"
+        pool, key = model_metrics(model), "name"
     elif object_type == "relationship":
         pool, key = model.get("relationships") or [], "name"
     elif object_type == "constraint":
@@ -439,9 +440,7 @@ def projected_metric_ids(row: dict) -> dict[str, str]:
     for model in doc.get("semantic_model") or []:
         if not isinstance(model, dict):
             continue
-        for metric in model.get("metrics") or []:
-            if not isinstance(metric, dict):
-                continue
+        for metric in model_metrics(model):
             name = metric.get("name")
             if not isinstance(name, str) or not name:
                 continue
@@ -532,7 +531,7 @@ class DeclaringModels:
     def slugs_for_term(self, term: str) -> list[str]:
         return sorted(set(self._terms.get(str(term or "").strip().casefold(), [])))
 
-    def slug_for_metric(self, metric_id: str) -> Optional[str]:
+    def slug_for_metric(self, metric_id: str) -> str | None:
         return self._metrics.get(str(metric_id or ""))
 
     def for_term(self, term: str) -> list[dict]:
@@ -550,9 +549,9 @@ class DeclaringModels:
 __all__ = [
     "AI_GROUPS",
     "DIRECT_LABEL",
-    "DeclaringModels",
     "OBJECT_TYPE_LABELS",
     "OBJECT_TYPE_TAB",
+    "DeclaringModels",
     "agnes_extension_payload",
     "ai_groups",
     "ai_instructions_and_examples",

@@ -25,7 +25,12 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
-from src.semantic.dialect import resolve_local_expression
+from src.semantic.dialect import (
+    is_unknown_dialect_metric,
+    model_metrics,
+    resolve_local_expression,
+    unknown_dialect_view,
+)
 from src.semantic.effective import caveats_of
 
 # Public API type name -> the document key that type's objects live under in
@@ -76,6 +81,8 @@ def _summary(obj: dict[str, Any]) -> str:
 
 def _compact(obj: dict[str, Any], semantic_type: str, applied_ids: Collection[str]) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
+    if semantic_type == "metric" and is_unknown_dialect_metric(obj):
+        entry["local_expression"] = unknown_dialect_view(obj)["local_expression"]
     caveats = caveats_of(obj, applied_ids)
     if semantic_type == "dataset":
         for field in obj.get("fields") or []:
@@ -87,6 +94,8 @@ def _compact(obj: dict[str, Any], semantic_type: str, applied_ids: Collection[st
 
 
 def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
+    if is_unknown_dialect_metric(metric):
+        return unknown_dialect_view(metric)
     expression = metric.get("expression")
     resolved = resolve_local_expression(expression if isinstance(expression, dict) else {})
     if resolved.sql is None or (resolved.locally_runnable and resolved.translated_from is None):
@@ -168,7 +177,8 @@ def get_semantic_context(
         objects: list[dict[str, Any]] = []
         for document, document_annotation_ids in pairs:
             model_name = document.get("name")
-            for obj in document.get(doc_key) or []:
+            objects_of_type = model_metrics(document) if semantic_type == "metric" else document.get(doc_key) or []
+            for obj in objects_of_type:
                 if not isinstance(obj, dict) or not obj.get("name"):
                     continue
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
