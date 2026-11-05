@@ -153,6 +153,7 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
+  originFacetQuery,
   ownerIdsToNames,
   YOU,
   REPORT,
@@ -271,8 +272,9 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
   return width
 }
 
-function useFacets(api: FiltersApi, query: FacetQuery) {
+function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: KEYS.facets(query),
     queryFn: () => api.facets(query),
     placeholderData: keepPreviousData,
@@ -302,6 +304,7 @@ export interface ArtifactSettings {
   origin?: string | null
   apps?: boolean
   metric_governance?: boolean
+  confluence_import_enabled?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
@@ -441,7 +444,10 @@ export function ArtifactsFiltersPage({
 
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
 
-  const query = listQuery(search)
+  const originOn = instanceSettings?.confluence_import_enabled === true
+  const effective = originOn ? search : { ...search, origin: undefined }
+  const query = listQuery(effective)
+  const originCounts = useFacets(api, originFacetQuery(query), originOn)
   const isLibrary = place === 'systems'
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
@@ -633,7 +639,18 @@ export function ArtifactsFiltersPage({
         !(appsOff && !reportsOn && f.key === 'kind') &&
         !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
     )
+    .filter((f) => originOn || f.key !== 'origin')
     .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
+    .map((f) =>
+      f.key === 'origin'
+        ? {
+            ...f,
+            counts: Object.fromEntries(
+              (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
+            ),
+          }
+        : f,
+    )
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
     const name = ownerName(row, me, lookNext)
@@ -708,9 +725,9 @@ export function ArtifactsFiltersPage({
   useReturnScroll(settled && (!appsMerged || !apps.isPending), !isLibrary)
 
   const serverNarrowed =
-    listQuery(search).tag !== undefined ||
-    listQuery(search).keyword !== undefined ||
-    listQuery(search).report !== undefined
+    listQuery(effective).tag !== undefined ||
+    listQuery(effective).keyword !== undefined ||
+    listQuery(effective).report !== undefined
   const placeTotal =
     sharedPlace || serverNarrowed || list.isPlaceholderData || listTotal === undefined
       ? undefined
@@ -755,8 +772,8 @@ export function ArtifactsFiltersPage({
 
   const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = facets
     .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-    .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
-    .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
+    .filter((f) => f.key !== 'tags' || listQuery(effective).tag === undefined)
+    .filter((f) => f.key !== 'topic' || listQuery(effective).keyword === undefined)
     .map((f) => {
       const rest = { ...selection }
       delete rest[f.key]
@@ -950,7 +967,7 @@ export function ArtifactsFiltersPage({
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([listQuery(search), selectionOf(search), search.status])
+  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])

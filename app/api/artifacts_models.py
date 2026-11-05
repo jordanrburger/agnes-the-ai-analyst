@@ -161,6 +161,7 @@ class ArtifactOut(ArtifactReaderUrls):
     last_edited_at: Stamp | None = Field(
         default=None, description="The last real publish after an import; absent until one happens."
     )
+    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence or notion.")
     effective_created_at: Stamp | None = Field(
         default=None, description="original_created_at when the import switch is on and it is set, else created_at."
     )
@@ -334,6 +335,11 @@ class ArtifactFacetAgent(_Out):
     count: int
 
 
+class ArtifactFacetOrigin(_Out):
+    origin: str
+    count: int
+
+
 class ArtifactFacetLabel(_Out):
     tag: str
     count: int
@@ -345,6 +351,9 @@ class ArtifactFacetsResponse(_Out):
     owners: list[ArtifactFacetOwner]
     agents: list[ArtifactFacetAgent]
     made_by_my_agents: int
+    origins: list[ArtifactFacetOrigin] | None = Field(
+        default=None, description="Rows per origin, ignoring the origin filter; absent while confluence_import is off."
+    )
     my_labels: list[ArtifactFacetLabel] | None = Field(
         default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
     )

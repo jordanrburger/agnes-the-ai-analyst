@@ -1654,6 +1654,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
+            origin="agent" if self._agent_id(actor) else "person",
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],

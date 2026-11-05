@@ -200,6 +200,7 @@ const baseContext: PageContext = {
   settings_redesign_enabled: false,
   knowledge_spaces_enabled: false,
   confluence_import_enabled: false,
+  imported_first: false,
   space_reader_enabled: false,
   is_space: false,
   has_pages: false,

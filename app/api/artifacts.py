@@ -36,6 +36,7 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Literal
 
@@ -90,7 +91,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
-from src.artifacts import covers, semantic_search
+from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
@@ -447,6 +448,7 @@ class HeadUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
 ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
 def _normalized_tag_or_400(tag: str) -> str:
@@ -478,7 +480,18 @@ def _list_filters(
     keyword: str | None,
     watching: bool,
     made_by_agents: bool,
+    origin: str | None = None,
 ) -> dict:
+    if origin is not None:
+        try:
+            page_tree.require_enabled()
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        if not re.fullmatch(ORIGIN_PATTERN, origin):
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_origin", "message": "origin is a lowercase slug such as person or agent"},
+            )
     scope = pub_access.restricted_principal_scope(user)
     sees_every_artifact = pub_access.admin_sees_every_artifact(user)
     if view == "instance" and not sees_every_artifact:
@@ -513,6 +526,7 @@ def _list_filters(
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
         "made_by_agents": made_by_agents,
+        "origin": origin,
     }
     if scope is not None:
         out["principal_ids"], out["principal_agent_id"] = scope
@@ -578,6 +592,7 @@ def list_artifacts(
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
     id: str | None = Query(default=None, max_length=200),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,
@@ -630,7 +645,9 @@ def list_artifacts(
     queries (0 when the metric governance switch is off, in which case
     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
     caller's visibility. A restricted principal gets ``400 person_only_filter``
-    for ``tag``, ``watching`` and ``made_by_agents``.
+    for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
+    origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
+    ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
@@ -641,7 +658,9 @@ def list_artifacts(
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
-    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    filters = _list_filters(
+        user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
+    )
     governed = get_metric_governance_enabled()
     from app.switches import switch_value
 
@@ -729,6 +748,7 @@ def list_facets(
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,
@@ -745,11 +765,15 @@ def list_facets(
     shows at once. Topics are the head version's keywords, normalized, top 20,
     counted per distinct artifact. ``my_labels`` is the caller's private labels
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
-    only reports, as on the list.
+    only reports, as on the list. ``origins`` counts each origin over the same
+    rows except that it ignores ``origin``; it is absent while the
+    ``confluence_import`` switch is off.
     """
     uid = human_id(user)
-    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
-    return svc.repo.list_view_facets(
+    filters = _list_filters(
+        user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
+    )
+    facets = svc.repo.list_view_facets(
         uid,
         report=report and get_metric_governance_enabled(),
         q=q,
@@ -760,6 +784,9 @@ def list_facets(
         agent=agent,
         **filters,
     )
+    if not page_tree.enabled():
+        facets.pop("origins", None)
+    return facets
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)

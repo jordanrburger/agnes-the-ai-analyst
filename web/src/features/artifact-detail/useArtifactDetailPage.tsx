@@ -465,15 +465,7 @@ export function useArtifactDetailPage(
           : 'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
         'warning',
       )
-  }, [
-    search.edit,
-    context,
-    navigate,
-    openEditor,
-    editedPage,
-    pageEntry.isPending,
-    pageEntry.data,
-  ])
+  }, [search.edit, context, navigate, openEditor, editedPage, pageEntry.isPending, pageEntry.data])
 
   const openConfirm = (kind: ConfirmKind) => {
     setProblem(undefined)

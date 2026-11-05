@@ -1310,7 +1310,9 @@ or in the list filters the list by it, and clicking it in the list again
 removes that filter), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
-not). Pick one to see its values and how many artifacts each would show with
+not). Where Confluence import is on, **Origin** narrows the list to what people made, what agents made, or what was
+imported from Confluence or Notion; it lists only the origins your artifacts have, and its counts ignore your own
+Origin choice so you can switch between them. Pick one to see its values and how many artifacts each would show with
 your other filters. Status, Data, Access, Edited and Comments always list all
 their values, so the menu reads the same every time: a value with nothing in
 it right now shows 0, muted, and you can still pick it, for example for a

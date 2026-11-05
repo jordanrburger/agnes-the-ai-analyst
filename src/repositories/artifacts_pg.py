@@ -47,7 +47,7 @@ _PUB_COLS = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, imported_from, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
 
 _REFERENCED_KEYS_SQL = (
@@ -521,6 +521,7 @@ class ArtifactsPgRepository:
         design_system_ref: str | None = None,
         content_system_ref: str | None = None,
         writing_style_ref: str | None = None,
+        origin: str = "person",
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -536,10 +537,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref)
+                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, origin)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds, :cs, :ws)
+                       CAST(:rmh AS jsonb), :ds, :cs, :ws, :origin)
                     """
                 ),
                 {
@@ -557,6 +558,7 @@ class ArtifactsPgRepository:
                     "ds": design_system_ref,
                     "cs": content_system_ref,
                     "ws": writing_style_ref,
+                    "origin": origin,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -704,13 +706,14 @@ class ArtifactsPgRepository:
         lease_seconds: int,
         progress: dict[str, Any],
         imported_from: dict[str, Any] | None,
+        origin: str = "person",
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO artifacts (id, share_id, owner_user_id, title, visibility, instance_audience, "
-                "reader_menu, import_state, import_digest, import_lease_until, import_progress, imported_from) "
+                "reader_menu, import_state, import_digest, import_lease_until, import_progress, imported_from, origin) "
                 "VALUES (:id, :id, :owner, :title, :vis, :aud, :rm, 'importing', :digest, "
-                "now() + (:lease * interval '1 second'), CAST(:progress AS jsonb), CAST(:origin AS jsonb))"
+                "now() + (:lease * interval '1 second'), CAST(:progress AS jsonb), CAST(:origin AS jsonb), :kind)"
             ),
             {
                 "id": artifact_id,
@@ -723,6 +726,7 @@ class ArtifactsPgRepository:
                 "lease": lease_seconds,
                 "progress": json.dumps(progress),
                 "origin": _json(imported_from),
+                "kind": origin,
             },
         )
 
@@ -1131,6 +1135,7 @@ class ArtifactsPgRepository:
         report: bool = False,
         opens_for_all: bool = False,
         artifact_ids: Collection[str] | None = None,
+        origin: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1195,6 +1200,7 @@ class ArtifactsPgRepository:
             made_by_agents=made_by_agents,
             report=report,
             artifact_ids=artifact_ids,
+            origin=origin,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1446,6 +1452,7 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         report: bool = False,
+        origin: str | None = None,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -1474,9 +1481,14 @@ class ArtifactsPgRepository:
             "principal_agent_id": principal_agent_id,
         }
         where, params, personal = self._list_view_where(
-            user_id, status=status, include_trashed=include_trashed, **common
+            user_id, status=status, include_trashed=include_trashed, origin=origin, **common
         )
-        status_where, status_params, _ = self._list_view_where(user_id, status=None, include_trashed=True, **common)
+        status_where, status_params, _ = self._list_view_where(
+            user_id, status=None, include_trashed=True, origin=origin, **common
+        )
+        origin_where, origin_params, _ = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, origin=None, **common
+        )
         joins = f"""
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
@@ -1489,6 +1501,10 @@ class ArtifactsPgRepository:
                 status_params,
             ).all()
             total = int(conn.execute(sa.text(f"SELECT COUNT(*) {joins} WHERE {where}"), params).scalar_one())
+            origin_rows = conn.execute(
+                sa.text(f"SELECT p.origin AS k, COUNT(*) AS n {joins} WHERE {origin_where} GROUP BY p.origin"),
+                origin_params,
+            ).all()
             keyword_rows = conn.execute(
                 sa.text(
                     f"SELECT p.id AS pid, kw.k AS k {joins} "
@@ -1538,6 +1554,7 @@ class ArtifactsPgRepository:
                 ).all()
                 labels = [{"tag": r.tag, "count": int(r.n)} for r in label_rows]
         by_status = {r.k: int(r.n) for r in status_rows}
+        by_origin = {r.k: int(r.n) for r in origin_rows}
         seen: dict[str, set[str]] = {}
         for r in keyword_rows:
             topic = normalize_topic(r.k)
@@ -1552,6 +1569,7 @@ class ArtifactsPgRepository:
             "owners": [{"user_id": r.user_id, "name": r.name, "count": int(r.n)} for r in owner_rows],
             "agents": [{"agent_id": r.agent_id, "name": r.name, "count": int(r.n)} for r in agent_rows],
             "made_by_my_agents": made,
+            "origins": [{"origin": k, "count": n} for k, n in sorted(by_origin.items(), key=lambda x: (-x[1], x[0]))],
             "my_labels": labels,
             "total": total,
         }
@@ -1572,6 +1590,7 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         limit: int = 500,
+        origin: str | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
         """The distinct owners of the rows :meth:`list_view` would show.
 
@@ -1599,6 +1618,7 @@ class ArtifactsPgRepository:
             watching=watching,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            origin=origin,
         )
         cap = max(1, min(int(limit), 1000))
         params["limit"] = cap + 1
@@ -1656,6 +1676,7 @@ class ArtifactsPgRepository:
         made_by_agents: bool = False,
         report: bool = False,
         artifact_ids: Collection[str] | None = None,
+        origin: str | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -1746,6 +1767,9 @@ class ArtifactsPgRepository:
         if agent:
             where += " AND p.created_by_agent_id = :agent"
             params["agent"] = agent
+        if origin:
+            where += " AND p.origin = :origin"
+            params["origin"] = origin
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:

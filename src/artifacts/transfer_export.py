@@ -104,8 +104,8 @@ _DECISION_COLUMNS = (
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
-    "cover_key, cover_sha256, created_at, imported_from, original_created_at, original_updated_at, last_edited_at "
-    "FROM artifacts WHERE id = :id"
+    "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
+    "last_edited_at FROM artifacts WHERE id = :id"
 )
 
 
@@ -953,6 +953,7 @@ def _build_manifest(
             *(["assets"] if asset_entries else []),
             *(["page_tree"] if tree_parents else []),
             *(["original_dates"] if has_dates else []),
+            *(["origin"] if art.get("origin", "person") != "person" else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
@@ -977,6 +978,7 @@ def _build_manifest(
             original_created_at=_iso(art.get("original_created_at")),
             original_updated_at=_iso(art.get("original_updated_at")),
             last_edited_at=_iso(art.get("last_edited_at")),
+            origin=art.get("origin") or "person",
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
         ),
