@@ -1053,6 +1053,7 @@ def reader_menu_script_tag(
     copy_path: str | None = None,
     page_id: str | None = None,
     pages_url: str | None = None,
+    open_comments: int | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1174,6 +1175,9 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if open_comments is not None:
+        count = str(int(open_comments))
+        attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
     return attrs + "></script>"
 
 
@@ -1775,6 +1779,7 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    comment_flow: bool = False,
     page_id: str | None = None,
     revision: int | None = None,
     head_revision: int | None = None,
@@ -1813,6 +1818,18 @@ def review_page(
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    copy_button = (
+        '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
+        'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
+        'height="14" aria-hidden="true" focusable="false"><path d="M5 2h8v9H5zM3 5v9h8"/></svg></button>'
+        if comment_flow
+        else ""
+    )
+
+    def key_hint(hint_id: str) -> str:
+        return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
+
+    flow_attr = ' data-comment-flow="1"' if comment_flow else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
@@ -1841,12 +1858,17 @@ def review_page(
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>
-<div class="rv-quote" id="rv-quote"></div>
+<div class="rv-quoterow">
+<div class="rv-quote" id="rv-quote"></div>{copy_button}
+</div>
+<div class="rv-retarget" id="rv-retarget" hidden>
+<button type="button" class="btn btn-sm" id="rv-retarget-go">Comment on this passage instead</button>
+</div>
 <label for="rv-comment">Your comment</label>
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>{key_hint("rv-post-hint")}
 <button type="button" class="btn btn-sm" id="rv-cancel">Cancel</button>
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
@@ -1860,7 +1882,7 @@ older version may no longer match this text.</p>
 <textarea class="rv-field" id="rv-doc-comment"
   placeholder="Your overall notes, or a complete suggested text"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>{key_hint("rv-doc-post-hint")}
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
@@ -1927,7 +1949,7 @@ it</button>
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"{page_attrs}
+<script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)

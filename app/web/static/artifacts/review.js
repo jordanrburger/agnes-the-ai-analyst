@@ -40,7 +40,9 @@
   var PAGE_MODE = /^[A-Za-z0-9_-]{1,128}$/.test(PAGE) && REVISION > 0;
   var REVIEW_PATH = PAGE_MODE ? PATH + "/pages/" + encodeURIComponent(PAGE) : PATH;
 
+  var FLOW = script ? script.getAttribute("data-comment-flow") === "1" : false;
   var MAX_QUOTE = 2000;
+  var MAX_COPY = 100000;
   var MAX_BODY = 20000;
   var MAX_DOCUMENT_BODY = 200 * 1024;
   var LIVE_INTERVAL_MS = 10000;
@@ -89,6 +91,8 @@
   };
   var mview = "reading";
   var pendingSelection = null;
+  var copyable = "";
+  var retarget = null;
   var backThreadId = null;
   var openerNode = null;
   var viewportFrame = null;
@@ -296,6 +300,7 @@
       return navigator.clipboard.writeText(text);
     }
     return new Promise(function (resolve, reject) {
+      var previous = document.activeElement;
       var field = document.createElement("textarea");
       field.value = text;
       document.body.appendChild(field);
@@ -303,7 +308,36 @@
       var ok = false;
       try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
       document.body.removeChild(field);
+      if (previous && previous.focus) { previous.focus(); }
       if (ok) { resolve(); } else { reject(new Error("copy failed")); }
+    });
+  }
+
+  function copyKeyWanted(event) {
+    if (!copyable || String(event.key).toLowerCase() !== "c") { return false; }
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) { return false; }
+    var field = document.activeElement;
+    if (field && field.selectionStart !== undefined) {
+      if (field !== $("rv-comment") || field.selectionStart !== field.selectionEnd) { return false; }
+    }
+    var page = window.getSelection ? window.getSelection() : null;
+    return !(page && !page.isCollapsed);
+  }
+
+  function copyPassage(text) {
+    var node = $("rv-copy-quote");
+    if (!text) { return; }
+    copyText(text).then(function () {
+      if (!node) { return; }
+      var label = node.getAttribute("aria-label");
+      node.classList.add("is-copied");
+      node.setAttribute("aria-label", "Passage copied");
+      window.setTimeout(function () {
+        node.classList.remove("is-copied");
+        node.setAttribute("aria-label", label);
+      }, 1500);
+    }, function () {
+      setError($("rv-composer-error"), "Could not copy. Select the text and copy it again.");
     });
   }
 
@@ -401,6 +435,7 @@
     box.addEventListener("click", function (event) { event.stopPropagation(); });
     box.addEventListener("blur", function () { window.setTimeout(close, 150); });
     box.addEventListener("keydown", function (event) {
+      if (FLOW && event.key === "Enter" && (event.metaKey || event.ctrlKey)) { close(); return; }
       if (!popup || !options.length) { return; }
       if (event.key === "ArrowDown") { selected = (selected + 1) % options.length; paint(); event.preventDefault(); }
       else if (event.key === "ArrowUp") { selected = (selected + options.length - 1) % options.length; paint(); event.preventDefault(); }
@@ -428,12 +463,21 @@
 
   /* A selection the frame proposed. Every field is coerced to a bounded
      string; anything else is rejected outright rather than "cleaned". */
+  function copyTextFor(text, exact) {
+    if (typeof text !== "string" || !text) { return exact; }
+    var bare = text.replace(/\s+/g, "");
+    var quote = exact.replace(/\s+/g, "");
+    var fits = exact.length >= MAX_QUOTE ? bare.indexOf(quote) === 0 : bare === quote;
+    return fits ? text.slice(0, MAX_COPY) : exact;
+  }
+
   function readSelection(data) {
     if (!data || typeof data.exact !== "string") { return null; }
     var exact = data.exact.slice(0, MAX_QUOTE);
     if (!exact.replace(/\s+/g, "")) { return null; }
     return {
       exact: exact,
+      text: copyTextFor(data.text, exact),
       prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
       suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
       pending: data.pending === true,
@@ -817,6 +861,24 @@
     updateBar();
   }
 
+  function bindSend(box, button) {
+    button.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");
+    box.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) { return; }
+      if (event.isComposing || !box.value.trim()) { return; }
+      event.preventDefault();
+      button.click();
+    });
+  }
+
+  function showKeyHints() {
+    var mac = /Mac|iPhone|iPad/.test((navigator && navigator.platform) || "");
+    ["rv-post-hint", "rv-doc-post-hint"].forEach(function (id) {
+      var node = $(id);
+      if (node) { node.textContent = mac ? "\u2318\u21b5" : "Ctrl\u21b5"; }
+    });
+  }
+
   function dismissView() {
     if (mview === "reading") { return; }
     if (mview === "composing-passage" && !$("rv-comment").value.trim()) {
@@ -999,7 +1061,7 @@
     }
 
     if (canComment) {
-      button(box.hidden ? "Reply" : "Post", "", function (node) {
+      var postButton = button(box.hidden ? "Reply" : "Post", "", function (node) {
         if (box.hidden) { box.hidden = false; node.textContent = "Post"; box.focus(); return; }
         var text = box.value.trim();
         if (!text) { box.hidden = true; node.textContent = "Reply"; delete drafts[thread.id]; return; }
@@ -1020,6 +1082,7 @@
           });
         });
       });
+      if (FLOW) { bindSend(box, postButton); }
     }
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
@@ -1076,9 +1139,15 @@
     $("rv-post").disabled = false;
   }
 
+  function hideRetarget() {
+    retarget = null;
+    show($("rv-retarget"), false);
+  }
+
   function fillComposer(data) {
     setNote("");
     releaseComposer();
+    hideRetarget();
     selection = data;
     $("rv-quote").textContent = data.exact;
     setError($("rv-composer-error"), "");
@@ -1113,6 +1182,8 @@
 
   function closeComposer() {
     releaseComposer();
+    hideRetarget();
+    copyable = "";
     selection = null;
     passageMentions.reset();
     $("rv-comment").value = "";
@@ -1299,6 +1370,8 @@
       docLoadedAt = Date.now();
     }
     pendingSelection = null;
+    copyable = "";
+    hideRetarget();
     updateBar();
     show($("rv-live"), false);
   }
@@ -1351,12 +1424,14 @@
     if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
+      copyable = "";
+      hideRetarget();
       if (isMobile() && mview !== "composing-passage") { pendingSelection = null; updateBar(); }
       return;
     }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
-      if (picked) { setNote(""); }
+      if (picked) { copyable = picked.text; setNote(""); }
       if (picked && picked.requested) {
         if (!canComment) { return; }
         if (isMobile()) {
@@ -1374,7 +1449,15 @@
       /* A reader who may not comment gets no composer at all: opening one
          and refusing only on "Comment" asked for text that could never be
          sent. The "closed" note in its place says why. */
-      if (picked && canComment) { openComposer(picked); }
+      if (picked && canComment) {
+        if (FLOW && selection && $("rv-comment").value.trim()) {
+          retarget = picked;
+          show($("rv-retarget"), true);
+          $("rv-comment").focus();
+          return;
+        }
+        openComposer(picked);
+      }
       return;
     }
     if (data.type === "pub-open" && typeof data.tid === "string") { focusThread(data.tid); }
@@ -1387,6 +1470,11 @@
 
   $("rv-post").addEventListener("click", submitComment);
   $("rv-doc-post").addEventListener("click", submitDocumentComment);
+  if (FLOW) {
+    bindSend($("rv-comment"), $("rv-post"));
+    bindSend($("rv-doc-comment"), $("rv-doc-post"));
+    showKeyHints();
+  }
   $("rv-cancel").addEventListener("click", closeComposer);
   $("rv-toggle").addEventListener("click", function () {
     if (isMobile()) {
@@ -1408,7 +1496,29 @@
   $("rv-mclose").addEventListener("click", dismissView);
   $("rv-backdrop").addEventListener("click", dismissView);
   window.addEventListener("keydown", function (event) {
-    if (event && event.key === "Escape") { dismissView(); }
+    if (event && event.key === "Escape") {
+      if (FLOW && event.defaultPrevented) { return; }
+      if (FLOW && !isMobile() && !$("rv-composer").hidden && !$("rv-comment").value.trim()) {
+        closeComposer();
+        return;
+      }
+      dismissView();
+    }
+    if (FLOW && event && copyKeyWanted(event)) {
+      event.preventDefault();
+      copyPassage(copyable);
+    }
+  });
+  if ($("rv-copy-quote")) {
+    $("rv-copy-quote").addEventListener("click", function () {
+      copyPassage(selection && selection.text);
+      if (!$("rv-composer").hidden) { $("rv-comment").focus(); }
+    });
+  }
+  $("rv-retarget-go").addEventListener("click", function () {
+    if (!retarget || composerSend) { return; }
+    fillComposer(retarget);
+    $("rv-comment").focus();
   });
   if (window.visualViewport && window.visualViewport.addEventListener) {
     window.visualViewport.addEventListener("resize", scheduleViewport);
