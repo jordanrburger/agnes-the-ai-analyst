@@ -11,14 +11,16 @@ const PROVIDERS = [
 
 function renderLoginPage(error: string | null) {
   render(
-    <LoginPage
-      instanceName="Acme"
-      operator=""
-      logoSvg=""
-      hiddenFeatures={[]}
-      providers={PROVIDERS}
-      error={error}
-    />,
+    <main>
+      <LoginPage
+        instanceName="Acme"
+        operator=""
+        logoSvg=""
+        hiddenFeatures={[]}
+        providers={PROVIDERS}
+        error={error}
+      />
+    </main>,
   )
 }
 
@@ -29,10 +31,10 @@ describe('LoginPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(error)
   })
 
-  it('has one main heading and no nested main landmark', () => {
+  it('adds no main landmark inside the shell main and has one h1', () => {
     renderLoginPage(null)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(screen.queryByRole('main')).toBeNull()
   })
 
   it('shows no alert without an error', () => {
