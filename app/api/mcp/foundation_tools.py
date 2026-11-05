@@ -6488,7 +6488,9 @@ def register_foundation_tools(
 
         Args:
             tab:    ``knowledge`` or ``capabilities``; empty for both.
-            query:  Substring to match against names and descriptions; a
+            query:  Words that must all appear, in any order and ignoring
+                    case and accents, in a row's name, description, type,
+                    owner or tags, as in the Library page's search box; a
                     data package also matches the names and ids of its tables,
                     except in an agent, chat or channel session.
             limit:  Rows per page; 0 (default) leaves it to the server's own
