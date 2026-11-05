@@ -168,15 +168,9 @@ def model_dialects(model: dict) -> list[str]:
     the model — so this is derived from what the metrics actually declare.
     """
     seen: dict[str, None] = {}
-    for metric in model.get("metrics") or []:
-        if not isinstance(metric, dict):
-            continue
-        expression = metric.get("expression")
-        if not isinstance(expression, dict):
-            continue
-        for dialect_entry in expression.get("dialects") or []:
-            if isinstance(dialect_entry, dict) and dialect_entry.get("dialect"):
-                seen.setdefault(str(dialect_entry["dialect"]), None)
+    for metric in model_metrics(model):
+        for pair in metric_expressions(metric):
+            seen.setdefault(pair["dialect"], None)
     return list(seen)
 
 
