@@ -492,9 +492,6 @@ auth:
 #                          # restart. /admin/session-analysis has a "Run now"
 #                          # button that does not wait for either.
 #   corpora: []            # empty = both; else a subset of [chat, analyst]
-#   telemetry_sessions_enabled: true   # false stops analysis of telemetry sessions
-#                          # alone: no calls, facets or signals from them, while
-#                          # uploads and chat are still analysed. Deletes nothing.
 #   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also

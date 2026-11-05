@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -56,15 +57,18 @@ def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
 
 
 def _store_holds_more(rows: Sequence[Mapping[str, Any]], record: ConversationRecord) -> bool:
-    said = {message.content for message in record.messages}
-    return any(
-        row["source"] == "telemetry"
-        and row["kind"] in ("prompt", "response")
-        and not row["agent"]
-        and row["content"]
-        and row["content"] not in said
-        for row in rows
-    )
+    roles = {"prompt": "user", "response": "assistant"}
+    said = Counter((message.role, message.content) for message in record.messages)
+    telemetry: Counter[tuple[str, str]] = Counter()
+    for row in rows:
+        role = roles.get(row["kind"])
+        if role is None or row["agent"] or not row["content"]:
+            continue
+        if row["source"] == "telemetry":
+            telemetry[(role, row["content"])] += 1
+        else:
+            said[(role, row["content"])] -= 1
+    return any(count > said[message] for message, count in telemetry.items())
 
 
 def _analyse_upload(

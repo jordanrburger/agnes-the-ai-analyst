@@ -220,9 +220,10 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
     from src.repositories import client_sessions_repo
 
     def merged(session_id: str, text: str) -> None:
-        _store_session(store, [("logs", claude_prompt_batch(session_id, text))])
+        _store_session(store, [("logs", claude_prompt_batch(session_id, text, attrs={"prompt.id": session_id}))])
         turn = {
             "type": "user",
+            "promptId": session_id,
             "sessionId": session_id,
             "timestamp": "2026-10-04T08:00:00Z",
             "message": {"role": "user", "content": text},
