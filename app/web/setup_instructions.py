@@ -931,6 +931,92 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
     return "\n".join(parts)
 
 
+def _grok_bot_llms_body(server_url: str, brand: str) -> str:
+    return "\n".join(
+        [
+            "## Requirements",
+            "",
+            "- A Grok Bot computer (Linux) with `curl` and `git`; `uv` is used when present, otherwise `pip --user`.",
+            "- Network access to the server above. The person's message carries a",
+            "  one-time setup code; no other credential is needed.",
+            "",
+            "## What setup changes on this computer",
+            "",
+            "- Installs the `agnes` command-line tool (a Python wheel served by this instance).",
+            "- Creates the workspace folder named in the person's message (default",
+            f"  `~/{brand}`) and clones the person's filtered plugin marketplace to `~/.agnes/marketplace`.",
+            "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
+            "  from the setup code. The code itself is invalid after that exchange.",
+            "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
+            "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
+            "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
+            "- Adds one cron entry that runs `agnes update --quiet` every 5 minutes, which keeps the",
+            "  CLI, the data and those skills current.",
+            "",
+            "## Workspace location",
+            "",
+            "The workspace goes where the person's message says. `agnes init` creates the files",
+            "inside an existing folder; create it first (`mkdir -p <FOLDER>`).",
+            "",
+            "## Step 1 — Install the Agnes CLI",
+            "",
+            f"    curl -fsSL {server_url}/cli/install.sh | bash",
+            '    export PATH="$HOME/.local/bin:$PATH"',
+            "",
+            "Running it again refreshes the CLI. The `export` fixes the current shell; cron below uses",
+            "the absolute path of the binary.",
+            "",
+            "## Step 2 — Authenticate and create the workspace",
+            "",
+            "`<FOLDER>` is the folder from the person's message and `<CODE>` is their one-time setup code:",
+            "",
+            "    mkdir -p <FOLDER>",
+            f'    cd <FOLDER> && agnes init --server-url "{server_url}" --setup-code <CODE>',
+            "",
+            "## Step 3 — Download the data and the skills",
+            "",
+            "    agnes update",
+            "    agnes update",
+            "",
+            "The first run may upgrade the CLI itself and says so; the second finishes converging.",
+            "The report lists every step. A `grok-bot-skills` row says how many skills were written to",
+            "`~/agent-data/workflows`. Without that row the instance has not switched on `Skills in Grok Bot`",
+            "(an administrator does that in the server configuration); the data and the rest still work.",
+            "",
+            "## Step 4 — Keep it current every 5 minutes",
+            "",
+            '    AGNES_BIN="$(command -v agnes)"',
+            "    ( crontab -l 2>/dev/null | grep -v 'agnes.* update --quiet'; \\",
+            '      echo "*/5 * * * * $AGNES_BIN update --quiet >/dev/null 2>&1" ) | crontab -',
+            "    crontab -l | grep 'update --quiet'",
+            "",
+            "Re-running replaces the line instead of adding another. Two updates never run at once: the",
+            "CLI holds a lock.",
+            "",
+            "## Verify the connection",
+            "",
+            "    agnes auth whoami   # who the stored token belongs to",
+            "    agnes catalog       # the tables this account can query",
+            "    ls ~/agent-data/workflows   # the skills copied for the Bot",
+            "",
+            "Start a new conversation afterwards: the Bot lists its skills when a conversation starts.",
+            "",
+            "## Resume an interrupted setup",
+            "",
+            "Every step converges when repeated. After the first exchange the stored token is reused, so",
+            "running Step 2 again works even though its setup code is spent; a new code is needed only when",
+            "no valid credential exists for this server (the CLI says so).",
+            "",
+            "## Troubleshooting",
+            "",
+            "- `agnes: command not found` right after install → PATH, see Step 1.",
+            "- Setup code rejected and no stored credential → the person copies a",
+            f"  fresh prompt from {server_url}/home.",
+            "- `crontab: command not found` → no scheduled update; `agnes update` still works when run by hand.",
+        ]
+    )
+
+
 def render_llms_txt(
     *,
     server_url: str,
@@ -961,7 +1047,7 @@ def render_llms_txt(
     preamble = "\n".join(
         [
             f"# {brand} setup for a coding agent ("
-            + ("Codex" if agent == "codex" else "Claude Code, Codex, Cursor, …")
+            + {"codex": "Codex", "grok-bot": "Grok Bot"}.get(agent or "", "Claude Code, Codex, Cursor, …")
             + ")",
             "",
             f"This page documents how a computer is connected to {brand} at",
@@ -975,6 +1061,9 @@ def render_llms_txt(
     )
 
     body: str | None = None
+    if agent == "grok-bot":
+        override_content = None
+        body = _grok_bot_llms_body(server_url, brand)
     if override_content:
         try:
             env = make_prompt_env()
@@ -1005,6 +1094,13 @@ def render_llms_txt(
         'run that prints "Setup is incomplete" is not finished — its NEXT line\n'
         "says how to recover.\n"
     )
+    if agent == "grok-bot":
+        confirm = (
+            "\n## When it is done\n\n"
+            "A finished run has a stored token (`agnes auth whoami` names the person), a\n"
+            "`grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
+            "and a cron entry listed by `crontab -l`. A new conversation shows the skills.\n"
+        )
 
     return preamble + body + agent_notes + confirm
 

@@ -30,3 +30,18 @@ def test_home_has_one_default_folder(seeded_app):
     assert "~/Desktop/" not in body
     assert "\\Desktop\\" not in body
     assert "/Users/yourname/Desktop" not in body
+
+
+def test_grok_bot_tile_appears_only_when_its_switch_is_on(tmp_path, monkeypatch):
+    import app.instance_config as ic
+    from app.web.agent_registry import visible_agents
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir()
+    ic.reset_cache()
+    assert "grok-bot" not in [agent.id for agent in visible_agents()]
+
+    (tmp_path / "state" / "instance.yaml").write_text("features:\n  grok_bot_skills: true\n")
+    ic.reset_cache()
+    assert "grok-bot" in [agent.id for agent in visible_agents()]
+    ic.reset_cache()

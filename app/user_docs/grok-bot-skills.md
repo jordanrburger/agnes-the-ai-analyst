@@ -1,6 +1,6 @@
 ---
 title: Your {{ brand }} skills in Grok Bot
-summary: Keep the skills you can use in {{ brand }} available to a Grok Bot, on the Bot's own computer, with one command.
+summary: Set up a Grok Bot from Home so the skills you can use in {{ brand }} are on the Bot's own computer and stay current.
 section: Using Agnes in your tools
 order: 25
 requires: grok_bot_skills
@@ -8,6 +8,18 @@ requires: grok_bot_skills
 
 A Grok Bot reads its skills from a folder on its own computer. {{ brand }} fills
 that folder with the skills you are allowed to use, and keeps them current.
+
+## Set it up from Home
+
+1. Open [Home](/home), pick **Grok Bot** under *Which agent are you using?*, and copy the prompt.
+2. Paste the prompt into a conversation with your Bot.
+
+The Bot installs the `agnes` command-line tool on its own computer, signs in with the
+one-time code in the prompt (there is no token for you to create or paste), creates the
+workspace folder, downloads the data you are allowed to see and your skills, and adds a
+schedule that updates them every 5 minutes. It asks before using a folder that already
+holds files. Start a new conversation afterwards: a Bot reads its skills when a
+conversation starts, so a skill added in the middle of one shows up in the next.
 
 ## What you get
 
@@ -17,35 +29,33 @@ on the next run. A skill folder the Bot owner created by hand is never
 overwritten. If two plugins ship a skill with the same name, both arrive and the
 plugin name is added to the second folder name.
 
-## Set it up
+## Keep it current
 
-Ask your Bot to run these in its shell. Sign in with a personal access token and
-keep it out of the chat: create one in [your API settings](/settings/api), then give it
-to the Bot through a secret field, not as a message.
+The schedule from the setup runs `agnes update --quiet` every 5 minutes, so new and
+changed skills reach the Bot without anything from you. Ask the Bot to run
+`crontab -l` to see the entry, or `agnes update` to refresh at once. If the Bot's
+computer is recreated, paste the Home prompt again: every step is safe to repeat and the
+stored sign-in is reused.
+
+## Set it up by hand
+
+Ask your Bot to run these in its shell, with the one-time code from the Home prompt:
 
 ```bash
 curl -fsSL {{ server_url }}/cli/install.sh | bash
-agnes auth import-token --server {{ server_url }}
-mkdir -p ~/agnes && cd ~/agnes && agnes init --server-url {{ server_url }}
+mkdir -p ~/agnes && cd ~/agnes && agnes init --server-url {{ server_url }} --setup-code <CODE>
 agnes update
 ```
 
 `agnes init` creates the workspace folder once; afterwards `agnes update` works from any folder.
 
-Start a new conversation afterwards. A Bot reads its skills when a conversation
-starts, so a skill added in the middle of one shows up in the next.
-
-## Keep it current
-
-Run `agnes update` again whenever skills change, or ask the Bot to run it for
-you. The skills of a Bot that lost its tools after the computer was recreated
-come back with the same commands.
-
 ## Limits
 
 - Only the Bot's own computer is filled. A folder on your laptop is not read by
   a Bot, even when it runs commands there.
+- Session sync is not part of this setup: {{ brand }} does not upload a Grok Bot's conversations.
 - Only the default CLI profile is synced; a named profile leaves the Bot's skill folder alone.
+- The schedule needs `cron` on the Bot's computer. Without it, run `agnes update` yourself or ask the Bot to.
 - The Bot has to reach {{ brand }} from its computer. On a private instance, ask
   your administrator how a Grok Bot reaches it.
 - A skill that calls a service on a private network works only where that

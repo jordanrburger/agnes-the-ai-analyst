@@ -122,3 +122,15 @@ class TestLlmsTxtCodexVariant:
             body = client.get("/llms.txt", params=params).text
             assert "mkdir -p <FOLDER>" in body
             assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
+
+
+class TestLlmsTxtGrokBotVariant:
+    def test_grok_bot_variant_installs_inits_updates_and_schedules(self, seeded_app):
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        assert "(Grok Bot)" in body
+        assert "/cli/install.sh | bash" in body
+        assert "agnes init --server-url" in body and "--setup-code <CODE>" in body
+        assert "agnes onboard --server-url" not in body
+        assert "*/5 * * * *" in body and "update --quiet" in body
+        assert "~/agent-data/workflows" in body
+        assert not _JWT_LOOKING.search(body)
