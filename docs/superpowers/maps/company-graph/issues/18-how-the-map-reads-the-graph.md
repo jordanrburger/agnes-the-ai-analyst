@@ -19,7 +19,7 @@ need deciding:
 
 ## What main does today
 
-Read on main at 3ba48f05c4, and on #6411's branch for Brain's Map. Nothing was run, so nothing here is timed.
+Read on main at 3ba48f05c4, and on #6411's branch for Brain's Map. The numbers come from the measure below.
 
 **The Map doesn't load the graph. It loads a random sample.** `overview` in `web/src/features/library/knowledge.ts` reads the type
 map, then the first 100 edges of each of the 8 most common edge types through `POST /api/graph/edges`. That's at most 800 edges
@@ -28,15 +28,15 @@ random draw.
 
 Three things follow:
 
-- **Part of the "little molecules" may come from the sampling.** A random 100 edges out of thousands rarely touch each other, so
-  even a well-connected graph would draw as small pieces. Real one-hop data and duplicates may also be part of it. This hasn't been
-  measured, so it comes first (below).
+- **The sampling alone makes "little molecules".** On a fully connected synthetic graph, the draw shows 645 pieces, the largest with
+  13 nodes. Real one-hop data and duplicates may add to that on a real instance.
 - **Browser memory isn't explained by graph size.** At most 800 edges load whatever the instance holds. The cost may be in
   rendering (`react-force-graph-2d`, `-3d`, `three`), and nobody has profiled it.
-- **Opening the Map takes the slow path.** The type map plus up to 8 parallel unpinned edge reads run for each viewer, against a default
-  pool of 15 connections per process. Those reads start from every edge. #6568's session measured `count_visible_edges_by_type` at
-  about 5.2 s for a wide reader, and unpinned `edges` in document mode timing out at 20 s. `overview` catches a failed read, so a
-  type can go missing from the Map with no message (`noting`).
+- **The type map is the slow part of opening it.** Each viewer's open computes both type counts, taking 17 to 31 s in total, while the
+  8 edge reads took about 2 s (load 15 to 17). Each count has a 20 s limit (`graph.library_read_timeout_s`). If the type map fails, the
+  Map fails, because `overview` only catches failed edge reads and searches. A failed edge read drops that type with no message (`noting`).
+- **The edge reads take over half the pool.** They hold 8 connections at once, against a default of 15 per process. By arithmetic, two
+  people opening the Map together would need 16.
 
 | The rest of the Map | Today |
 |---|---|
@@ -47,10 +47,11 @@ Three things follow:
 
 ## Recommendation for Jordan (not a decision)
 
-1. **Open on something chosen, never on a sample.** Show type counts from the type map, which are already computed, plus a seed:
-   whatever was searched or filtered, the topic someone came from, or the most connected nodes if those can be precomputed. Grow
-   by clicking, adding one node's edges to the Map. Since #6568 a read of one node's edges took about 0.003 s on the synthetic graph.
-   Remove the 8 unpinned reads on open. What a first-time viewer sees is a design question for Zena.
+1. **Open on something chosen, never on a sample.** Start from a seed: whatever was searched or filtered, the topic someone came
+   from, or the most connected nodes if those can be precomputed. Grow by clicking, adding one node's edges to the Map. In the measure
+   below, the same 800 edges grown from one busy node stay in one piece, and since #6568 a read of one node's edges took about 0.003 s
+   on the synthetic graph. Remove the 8 unpinned reads on open. **Don't block the Map on the type map.** Load the counts after it's up, or
+   make them cheap, and a failed count shouldn't fail the Map. What a first-time viewer sees is a design question for Zena.
 2. **Filter with ticket 14's read, not a new one.** Slice 1's request already says "this type, through this edge, to this node":
    `edge_type`, `src_type`, `dst_id`, plus range filters and paged rows, under one visibility gate and a limit on how many run at
    once. "Projects with this tool" is one hop. A third read would be a third copy of that gate. The Map needs nodes and edges to
@@ -67,14 +68,33 @@ Three things follow:
    tickets 01 and 02 already define, and fix "found in documents" for nodes that didn't come from documents. The record route gives
    the first real test on internal after the next weekly cut.
 
-## Measure first, at no LLM cost
+## The measure (5 Nov)
 
-- **Is it the sampling?** On a synthetic graph, compare the number of connected pieces in `overview`'s 800 random edges with the same
-  nodes' real connections. The Knowledge Graph Coordinator holds that graph. If a well-connected graph draws as small pieces, then
-  sampling is a large part of the problem, and it's a cheap one to fix.
-- **What does opening the Map cost?** Time `overview` as a wide reader on that graph, and how many connections it holds.
-- **Where does browser memory go?** Profile the Map in a real browser on a large instance, in 2D and in 3D. A customer instance needs its
-  operator or Jordan to do this.
+The Knowledge Graph Coordinator ran this on its clean synthetic graph, at repository level, with a wide reader listed on all 20
+collections and no LLM. It wasn't rerun here.
+
+| View | Nodes | Edges | Pieces | Largest piece |
+|---|---|---|---|---|
+| What `overview` draws | 1,445 | 800 | **645** | **13** (0.9%) |
+| The same nodes, with all their real edges to each other | 1,445 | 1,944 | 7 | 1,433 (99.2%) |
+| The whole graph | 900,970 | 2,434,875 | 1 | all |
+| The same 800 edges, grown from the busiest node, 20 per node | 748 | 800 | 1 | all |
+
+| Reads when opening, three runs at load 15 to 17 | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Type map | 31.5 s | 26.7 s | 17.0 s |
+| 8 edge reads in parallel | 1.6 s | 1.7 s | 2.1 s |
+| 4 type-only searches in parallel, limit 25 | 12.3 s | 11.8 s | 8.9 s |
+
+`overview` only runs those searches when no edges came back, so a normal open is the first two rows.
+
+**Limits:**
+- The synthetic graph is more connected than a real one, because its hubs tie everything together, so "1 piece" flatters it.
+- It's one fixed draw, since edge ids don't change. The last connectivity row was a shape check in memory, not timed as reads.
+- It doesn't cover HTTP, anchors, corrections, document mode or the browser.
+
+**Still to measure:** where browser memory goes, by profiling the Map in a real browser on a large instance, in 2D and in 3D. A customer
+instance needs its operator or Jordan to do this.
 
 ## What this doesn't settle
 

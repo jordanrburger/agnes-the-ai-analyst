@@ -72,14 +72,14 @@ each artifact publishes its entities and connections as part of publishing.
 - **Asks from Jordan's call with Zena (5 Nov), none a ruling.** Nothing on topics, types or names was settled, and if #6411's design
   conflicts with these, its merge doesn't wait.
   - **How the Map reads the graph** is ticket 18: what it opens on, filtering it, what Ask Agnes hands over, and showing how the graph
-    got filled. It also found that the Map draws a random sample of edges today.
+    got filled. It found that the Map draws a random sample of edges, which turns a fully connected synthetic graph into 645 pieces.
   - **Whether a metric is a topic** is ticket 19.
   - **Publishing.** Every artifact, memory and other item should publish an entry with its links, author and topics. Tickets 01, 02
     and 11 cover part of this, and topics are the new piece.
   - **Tables and metrics in the graph.** Jordan sees this as what joins structured and unstructured data, which fits the record
     route. His motivating question is lookalike clients and what they pay.
   - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
-    graph reads as small unconnected clusters, and duplicates and the Map's sampling (ticket 18) may both be part of that.
+    graph reads as small unconnected clusters. The Map's sampling causes that by itself (ticket 18), and duplicates may add to it.
 - **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
   query lists them, but nobody should pick them up unasked.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
