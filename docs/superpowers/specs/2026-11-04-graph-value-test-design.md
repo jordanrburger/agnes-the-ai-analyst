@@ -190,6 +190,12 @@ The range assumes $0.12 to $0.50 per answer; the top of it is a guess until stag
 could reach about $1. The synthetic part totals about **$50 to $190**. If the room check fails, we've spent under $35. That's
 comparable to the old full run's projected $63, with a far better chance of an answer.
 
+**A cap can overshoot, so each run's limit is set below the stage's cap.** Nothing can stop an answer already running, and costs
+inside the ledger's 35 s lag are only estimates. On a faked stack with costs up to $5 per answer, a $20 limit stopped at a median
+of $19.79 and at worst $26.16. So stage 2 runs with `--max-usd 15`, which keeps it near its $20 cap, and the checkpoint means
+stopping there loses nothing if you OK more. A timed-out turn keeps spending, because the server has no way to cancel one, so
+paid runs need a stack nothing else is using.
+
 **Harness work, no product code.** Three PRs before stage 2:
 
 1. The generated company: world tables, documents, cases and a scripted check that the truth tables answer every case.
