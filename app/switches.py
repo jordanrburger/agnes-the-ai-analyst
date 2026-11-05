@@ -978,10 +978,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
+        default_on_since="2026-11-05",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -993,8 +994,9 @@ SWITCHES: tuple[Switch, ...] = (
             "verified gone before the conversation takes new input. With this on, a "
             "deploy ends running answers (the sandbox's process memory and any call in "
             "flight are lost, nothing is replayed) instead of pausing them. Needs a "
-            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
-            "behaviour. Takes effect for conversations started after the save."
+            "Postgres-backed instance; on DuckDB the switch does nothing. On by default; "
+            "an instance that saved it off stays off. Off: a deploy pauses running answers "
+            "as before. Takes effect for conversations started after the save."
         ),
     ),
     Switch(
@@ -2570,6 +2572,11 @@ SWITCHES: tuple[Switch, ...] = (
             "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
             "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
             "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "It also adds an Apps page to the Activity center (`/admin/app-usage`) with opens, different "
+            "people and last opened per app for the window chosen at the top of the page, and lets the "
+            "optional `days` of `GET /api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the "
+            "MCP tool `admin_data_apps_usage` limit the same counts to a period. Off: that page and its "
+            "menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. "
             "Postgres only. Read on every open and every list."
         ),
     ),
@@ -3697,26 +3704,6 @@ SWITCHES: tuple[Switch, ...] = (
             "without an account, tokens the server refuses). The receiver counts every answer whatever this "
             "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
             "the command and the tool are hidden. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="app_opens_telemetry",
-        purpose="rollout",
-        issue=5940,
-        introduced="2026-11-02",
-        config_keys=("features", "app_opens_telemetry"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An Apps page in the Activity center (`/admin/app-usage`) lists opens, different people and last "
-            "opened per app for the window chosen at the top of the page. The optional `days` of `GET "
-            "/api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool "
-            "`admin_data_apps_usage` limit the same counts to a period only while this switch is on. "
-            "Counts exist only for apps counted by `open_counts`. Off: the page and its menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. Read on every request."
         ),
     ),
     Switch(

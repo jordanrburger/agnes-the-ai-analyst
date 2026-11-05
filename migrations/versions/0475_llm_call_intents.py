@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0474_llm_call_intents"
-down_revision = "0473_copilot_gateway_foreground"
+revision = "0475_llm_call_intents"
+down_revision = "0474_copilot_gateway_foreground"
 branch_labels = None
 depends_on = None
 

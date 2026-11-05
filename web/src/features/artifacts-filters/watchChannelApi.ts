@@ -150,9 +150,11 @@ export function channelItems(
 export function initialChannel(
   channels: WatchChannel[],
   defaultId: string | null | undefined,
+  taken: ReadonlySet<string>,
 ): string {
-  if (defaultId && channels.some((c) => c.id === defaultId)) return defaultId
-  return channels[0]?.id ?? NEW_CHANNEL
+  const free = channels.filter((c) => !taken.has(c.id))
+  if (defaultId && free.some((c) => c.id === defaultId)) return defaultId
+  return free[0]?.id ?? NEW_CHANNEL
 }
 
 export function suggestName(kind: ChannelKind, channels: WatchChannel[]): string {
@@ -193,7 +195,6 @@ function isSlugTaken(error: unknown): boolean {
   return d?.error === 'slug_taken' || d?.code === 'slug_taken'
 }
 
-const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
 
 export function watchChannelApi(api: ApiClient) {
@@ -245,14 +246,6 @@ export function watchChannelApi(api: ApiClient) {
           cause: error,
         })
       }
-    },
-    makeDefault: async (channelId: string): Promise<void> => {
-      await unwrap(
-        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
-          ...channelPath(channelId),
-          body: { is_default: true },
-        }),
-      )
     },
   }
 }

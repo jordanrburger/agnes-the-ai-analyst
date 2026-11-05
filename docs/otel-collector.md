@@ -32,8 +32,8 @@ startup script, so a running VM picks it up only on recreate.
 
 | Signal | Source |
 |---|---|
-| Host CPU, memory, disk, filesystem, network, load | `hostmetrics` |
-| Container CPU, memory, I/O, network, uptime | `docker_stats` (the short-lived migrate/extract containers are dropped) |
+| Host CPU, memory, disk, filesystem, network, load | `hostmetrics` every 30 seconds |
+| Container CPU, memory, I/O, network, uptime | `docker_stats` every 30 seconds (the short-lived migrate/extract containers are dropped) |
 | App metrics | the app's `/metrics` on `127.0.0.1:8000` every 30 seconds, every family except `*_created` |
 | Readiness, health body (`status == "ok"`), plain-HTTP listener | `httpcheck`, the same three probes as the Datadog `http_check` |
 | Certificate expiry of the domain and its alias | `tlscheck` (TLS VMs only) |

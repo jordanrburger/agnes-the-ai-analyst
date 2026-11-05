@@ -1994,7 +1994,7 @@ answer `501` and every enforcement point runs with the instance defaults.
 recommendation for Scout Runs). It sets how long one agent API, schedule or
 trigger run waits on the `agent_response` job path, and only while
 `scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
-(`agent_job_durable_runs` or selected Docker/Copilot) has no wall-clock limit
+(`agent_job_durable_runs`) has no wall-clock limit
 of its own, so the setting does not shorten it. Three other clocks still apply to a long run and
 are not changed by it: the runner's per-turn idle limit
 (`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
@@ -2662,9 +2662,9 @@ user's on-host workspace tree.
 
 ## Saved questions during startup
 
-Early admission requires Postgres and durable turns. It is enabled by
-selected Docker/Copilot or the independent default-off
-`features.chat_early_admission` switch for other harnesses. A compatible Web
+Early admission requires Postgres, durable turns and the independent default-off
+`features.chat_early_admission` switch. Selecting Docker/Copilot does not override
+that switch; Copilot also requires its own rollout switch. A compatible Web
 client can save its question before the runner is ready. The canonical user message and its pending turn
 commit together; the private acknowledgement means saved and queued, with the
 same message and turn IDs used for execution. A legacy duplicate is saved
@@ -2701,9 +2701,8 @@ that does not understand this lifecycle.
 
 ## Durable turns
 
-On Postgres, selected Docker/Copilot or the independent
-`features.chat_durable_turns` switch (default off, live) makes a web chat turn
-a recorded thing instead of an in-memory one. See
+`features.chat_durable_turns` (default on since 2026-11-05, Postgres only, live) makes a web
+chat turn a recorded thing instead of an in-memory one. See
 [`feature-flags.md`](feature-flags.md).
 
 - **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0470_issue_comment_author_team"
+    "0470_issue_comment_author_team",
+    "0471_ops_turn_outcomes_daily"
   ],
-  "stamp": "0473_copilot_gateway_foreground"
+  "stamp": "0474_copilot_gateway_foreground"
 }

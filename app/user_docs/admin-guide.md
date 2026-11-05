@@ -443,8 +443,8 @@ instance in the instance's configuration, not in the settings page.
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. When **Show app
-usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
+its owner switched on usage tracking) and whose data it reads. When **Count opens
+of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
 (today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
 or by opened and not opened, and order it from **Display**; it shows counts, not

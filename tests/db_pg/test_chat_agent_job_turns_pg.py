@@ -491,7 +491,11 @@ def test_a_crash_records_the_lost_bound_turn_interrupted_and_does_not_redeliver_
     assert second_msgs == []
 
 
-def test_a_crash_still_redelivers_an_unbound_pending_turn(env):
+def test_a_crash_still_redelivers_an_unbound_pending_turn(env, monkeypatch):
+    from app.chat import durable_turns
+
+    monkeypatch.setattr(durable_turns, "enabled", lambda: False)
+
     async def run():
         chat_id, task = await _live_session(env)
         await env.mgr.send_user_message(chat_id, "plain question")
