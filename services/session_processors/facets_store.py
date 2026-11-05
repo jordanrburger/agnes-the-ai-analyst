@@ -9,7 +9,7 @@ from typing import Any
 
 from app.switches import switch_value
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import parse_jsonl
+from services.session_pipeline.lib import compute_file_hash, parse_jsonl
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
 from services.session_processors.telemetry_merge import uploaded_file_path
@@ -54,15 +54,31 @@ def _said(record: ConversationRecord) -> set[tuple[str, str]]:
 
 
 def _analyse_upload(
-    processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any
+    processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any, ledger: Any, username: str
 ) -> tuple[ProcessorResult, str]:
+    key = session["legacy_key"]
+    file_hash = compute_file_hash(path)
     record = record_from_turns(
         parse_jsonl(path), thread_id=session["client_session_id"], user_id=session["owner_user_id"]
     )
     fingerprint = _fingerprint(session)
     if _said(record_from_store(session, store.events(session["id"]))) - _said(record):
         fingerprint = f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"
-    return processor.analyse(record, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)), fingerprint
+    analysed = (
+        ledger.is_processed(processor.name, key, file_hash, version=processor.version, accept_newer=True)
+        and ledger.get_states_for_session_files(processor.name, [key])[key]["items_extracted"] > 0
+    )
+    result = processor.analyse(record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC))
+    if result.items_count:
+        ledger.mark_processed(
+            processor_name=processor.name,
+            session_file=key,
+            username=username,
+            items_count=result.items_count,
+            file_hash=file_hash,
+            version=processor.version,
+        )
+    return result, fingerprint
 
 
 def _empty_stats() -> dict[str, Any]:
@@ -119,7 +135,7 @@ def run_store_sessions(
                 if upload is None:
                     result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
                 else:
-                    result, fingerprint = _analyse_upload(processor, session, upload, store)
+                    result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1

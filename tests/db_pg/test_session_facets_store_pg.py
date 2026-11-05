@@ -280,3 +280,46 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
     assert "TELEMETRY-ONLY" in extractor.prompts[2]
     assert not any("PRIVATE-WORDS" in prompt for prompt in extractor.prompts)
     assert "telemetry-only" in {row["thread_id"] for row in _analyst_rows()}
+
+
+def test_switched_off_a_merged_file_with_an_earlier_turn_is_read_though_the_end_did_not_move(store, tmp_path):
+    from app.instance_config import reset_cache
+    from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.telemetry_merge import hand_off_to_store
+
+    def turn(timestamp: str, text: str) -> dict:
+        return {
+            "type": "user",
+            "sessionId": "resumed",
+            "timestamp": timestamp,
+            "message": {"role": "user", "content": text},
+        }
+
+    extractor = _Extractor()
+    processor = _processor(extractor)
+
+    def tick() -> None:
+        run_facets_tick(None, processor, max_sessions_per_run=20, session_data_dir=tmp_path / "user_sessions")
+
+    attrs = {"prompt.id": "last", "event.timestamp": "2026-10-04T09:00:00Z"}
+    _store_session(store, [("logs", claude_prompt_batch("resumed", "LAST-TURN", attrs=attrs))])
+    _settle(store)
+    tick()
+    turns = [turn("2026-10-04T08:00:00Z", "EARLIER-TURN"), turn("2026-10-04T09:00:00Z", "LAST-TURN")]
+    _write_file(tmp_path, "resumed.jsonl", turns)
+    assert hand_off_to_store("u-anna/resumed.jsonl", "resumed.jsonl", "u-anna", turns) > 0
+    _settle(store)
+
+    reset_cache()
+    try:
+        (tmp_path / "state").mkdir()
+        (tmp_path / "state" / "instance.yaml").write_text(
+            "session_analysis:\n  telemetry_sessions_enabled: false\n", encoding="utf-8"
+        )
+        tick()
+        tick()
+    finally:
+        reset_cache()
+
+    assert len(extractor.prompts) == 2
+    assert "EARLIER-TURN" in extractor.prompts[1]
