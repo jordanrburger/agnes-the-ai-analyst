@@ -52,6 +52,7 @@ export interface ComposerProps {
   call?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
+  sendWhileAnswering?: boolean
 }
 
 const placeholderFor = (
@@ -98,6 +99,7 @@ export const Composer = ({
   call,
   dialog,
   onDialogChange,
+  sendWhileAnswering = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -136,6 +138,7 @@ export const Composer = ({
           textareaRef={textareaRef}
           status={streaming ? 'streaming' : 'ready'}
           busy={busy}
+          allowSendWhileBusy={sendWhileAnswering}
           disabled={readOnly || paused}
           blurOnEscape
           canSubmitEmpty={attachments.count > 0}
