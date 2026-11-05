@@ -456,18 +456,53 @@ revision by hand and re-stamp, as in the recipe below.
 
 A skip only proves that something of that name exists, and a revision guarded by
 its own catalog check (`if table exists: return`) stops without raising anything.
-So the re-stamp also sets a comment on `alembic_version`, in the same
-transaction, and once the database reaches head the boot compares it with the
-SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
-migration chain. Extra objects are ignored. Anything missing or different refuses
-the boot and is named in the error: tables, columns and their types, nullability
-and defaults, indexes, unique constraints and foreign keys. The comment stays
-until the comparison passes, so a crash, a failed upgrade or a refused boot is
-checked again on the next boot, and the fix is to add what the error lists, or
-restore a backup, and boot again. Check constraints, views, triggers, functions
-and sequences are not in the models, so for those the repair relies on the
-statement replay alone: a guarded revision that stops early can still leave one
-of them missing.
+So the re-stamp also records the stranded id in a comment on `alembic_version`,
+in the same transaction, and once the database reaches head the boot compares it
+with the SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
+migration chain. The comparison counts only what the replayed revisions name: a
+gap whose table and object both appear in the source of a revision in that repair's
+`apply`. Extra objects and differences elsewhere in the schema are ignored, so drift
+that has nothing to do with the repair cannot refuse the boot. Anything counted
+refuses the boot and is named in the error: tables, columns and their types,
+nullability and defaults, indexes, unique constraints and foreign keys. The comment
+stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
+checked again on the next boot. A database with no comment is never compared, and
+ordinary migrations never run through any of this.
+
+The comparison has limits. Check constraints, views, triggers, functions and
+sequences are not in the models, so a guarded revision that stops early can still
+leave one of them missing. A name a revision builds at run time is not seen. A
+revision that deliberately skips an index on a large table leaves a gap the
+comparison counts, so that repair refuses until the index exists.
+
+**When the boot refuses after a repair.** Only a database whose `alembic_version`
+holds a key of `RENUMBERED_REVISION_REPAIRS`, or whose comment records one, can
+reach these errors. Start by reading both:
+
+```sql
+SELECT version_num FROM alembic_version;
+SELECT obj_description('alembic_version'::regclass);
+```
+
+- *"The repair of renumbered revision(s) ... left the schema short of what those
+  revisions create"*: the repair and the upgrade have committed. Add what the
+  error lists, taking the definition from the revision file, or restore a backup,
+  and restart. The check runs again and clears the comment when it passes.
+- *"Automatic repair of renumbered revision ... failed"*: nothing changed and the
+  database is still on the stranded id. The cause follows in the error, often a data
+  statement after a skip. Finish that revision by hand, confirm its backfill ran,
+  and follow the recipe below for the rest of that repair's `apply` list and the
+  re-stamp.
+- *"Automatic Alembic upgrade to head failed"* with a duplicate-object error: the
+  repair has committed and its `apply` list reaches past its `stamp`, so the upgrade
+  replays revisions that already ran. Seven old branch ids have this shape,
+  `0289_artifact_follows_and_events` and `0296` to `0301` of the same name; `main`
+  and release tags never carried them, so only a database a branch image migrated can
+  be on one. Re-stamp to the last revision in the list and restart:
+  `UPDATE alembic_version SET version_num = '0311_sharepoint_chat_marks';`
+
+`AGNES_SKIP_PG_REVISION_CHECK=1` boots past all of these in an emergency, on a schema
+that may be missing what the error named.
 
 **Generic manual recipe**, for a stranding this map does not (yet) cover, or
 for an operator who wants to apply the fix by hand instead of relying on the

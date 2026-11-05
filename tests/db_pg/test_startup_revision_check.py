@@ -492,6 +492,7 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
     command.upgrade(cfg, "0464_ops_turn_outcomes")
     with pg_under_app.begin() as conn:
         conn.execute(sa.text("ALTER TABLE chat_channel_messages ADD COLUMN agent_id VARCHAR"))
+        conn.execute(sa.text("DROP INDEX idx_ontology_drafts_created_by"))
         conn.execute(sa.text("DELETE FROM alembic_version"))
         conn.execute(sa.text("INSERT INTO alembic_version VALUES ('0463_ops_turn_outcomes')"))
 
@@ -523,7 +524,8 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
         conn.execute(sa.text("CREATE INDEX ix_data_app_user_tags_user_tag ON data_app_user_tags (user_id, tag)"))
 
     db_pg.ensure_pg_at_head()
-    assert not db_pg._repair_awaits_schema_check(pg_under_app)
+    with pg_under_app.connect() as conn:
+        assert db_pg._repairs_awaiting_schema_check(conn) == []
 
 
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(

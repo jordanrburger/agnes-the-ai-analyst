@@ -874,7 +874,7 @@ def assert_pg_at_head() -> None:
 _ALREADY_EXISTS_SQLSTATES = frozenset({"42P07", "42701", "42710"})
 
 
-_REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema not yet checked after a renumbered-revision repair"
+_REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema check pending after repairing: "
 _DATA_STATEMENT = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b|WITH\b.*\b(?:INSERT|UPDATE|DELETE)\b)",
     re.IGNORECASE | re.DOTALL,
@@ -932,44 +932,59 @@ def _run_revision_skipping_existing_objects(migration_ctx: Any, rev_id: str, upg
         sa.event.remove(conn, "before_cursor_execute", refuse_data_statement_after_a_skip)
 
 
-def _repair_awaits_schema_check(engine: sa.Engine) -> bool:
-    with engine.connect() as conn:
-        comment = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
-    return comment == _REPAIR_AWAITS_SCHEMA_CHECK
+def _repairs_awaiting_schema_check(conn: sa.Connection) -> list[str]:
+    comment = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
+    if not comment or not comment.startswith(_REPAIR_AWAITS_SCHEMA_CHECK):
+        return []
+    return comment.removeprefix(_REPAIR_AWAITS_SCHEMA_CHECK).split()
 
 
-def _describe_schema_gap(diff: Any) -> str:
+def _schema_gap_names(diff: Any) -> tuple[str, list[str]]:
     if isinstance(diff, list):
         op, _schema, table, column, *_rest = diff[0]
-        return f"{op} {table}.{column}"
+        return f"{op} {table}.{column}", [table, column]
     op, item = diff[0], diff[-1]
-    table = getattr(item, "table", None)
-    return f"{op} {item.name}" if table is None else f"{op} {table.name}.{item.name}"
+    if isinstance(item, sa.Table):
+        return f"{op} {item.name}", [item.name]
+    if isinstance(item, (sa.ForeignKeyConstraint, sa.UniqueConstraint)):
+        columns = list(item.columns.keys())
+        return f"{op} {item.table.name}({', '.join(columns)})", [item.table.name, *columns]
+    return f"{op} {item.table.name}.{item.name}", [item.table.name, item.name]
 
 
-def _schema_gaps_against_models(conn: sa.Connection) -> list[str]:
+def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str]) -> list[str]:
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
 
     importlib.import_module("src.models")
+    script = ScriptDirectory.from_config(_alembic_config())
+    named: set[str] = set()
+    for stranded in repaired:
+        if stranded in RENUMBERED_REVISION_REPAIRS:
+            for rev_id in RENUMBERED_REVISION_REPAIRS[stranded]["apply"]:
+                named.update(re.findall(r"\w+", Path(script.get_revision(rev_id).path).read_text(encoding="utf-8")))
     migration_ctx = MigrationContext.configure(conn, opts={"compare_type": True, "compare_server_default": True})
-    return sorted(
-        _describe_schema_gap(diff)
-        for diff in compare_metadata(migration_ctx, Base.metadata)
-        if not (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_")
-    )
+    gaps = []
+    for diff in compare_metadata(migration_ctx, Base.metadata):
+        if (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_"):
+            continue
+        description, names = _schema_gap_names(diff)
+        if named.issuperset(names):
+            gaps.append(description)
+    return sorted(gaps)
 
 
-def _finish_repair_schema_check(engine: sa.Engine) -> None:
+def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
     with engine.begin() as conn:
-        gaps = _schema_gaps_against_models(conn)
+        gaps = _schema_gaps_in_replayed_revisions(conn, repaired)
         if gaps:
             raise RuntimeError(
-                "A renumbered-revision repair ran on this database and its schema still differs from what "
-                f"this image expects: {'; '.join(gaps)}. Refusing to serve on it. Add what is listed by hand "
-                "or restore a backup; this check runs on every boot until it passes. See docs/migrations.md -> "
-                '"A database stranded by a renumbered revision". Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot '
-                "anyway (emergency only)."
+                f"The repair of renumbered revision(s) {', '.join(repaired)} left the schema short of what those "
+                f"revisions create: {'; '.join(gaps)}. Refusing to serve on it. Add what is listed by hand or "
+                "restore a backup; this check runs on every boot until it passes. See docs/migrations.md -> "
+                '"When the boot refuses after a repair". Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway '
+                "(emergency only)."
             )
         conn.execute(sa.text("COMMENT ON TABLE alembic_version IS NULL"))
 
@@ -1003,7 +1018,7 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
     duplicate-object error from a statement a revision runs directly on
     ``op.get_bind()``. A skip proves only that an object of that name exists,
     and a revision can stop early on its own catalog check, so the re-stamp
-    also marks the database for ``_finish_repair_schema_check``.
+    also records ``current`` for ``_finish_repair_schema_check``.
 
     Raises ``RuntimeError`` if the final re-stamp does not affect exactly
     one row (expected to always affect exactly one — callers hold
@@ -1039,7 +1054,10 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
             migration_ctx = MigrationContext.configure(conn, environment_context=EnvironmentContext(config, script))
             _run_revision_skipping_existing_objects(migration_ctx, rev_id, script.get_revision(rev_id).module.upgrade)
 
-        conn.execute(sa.text(f"COMMENT ON TABLE alembic_version IS '{_REPAIR_AWAITS_SCHEMA_CHECK}'"))
+        repaired = [*_repairs_awaiting_schema_check(conn), current]
+        conn.execute(
+            sa.text(f"COMMENT ON TABLE alembic_version IS '{_REPAIR_AWAITS_SCHEMA_CHECK}{' '.join(repaired)}'")
+        )
         result = conn.execute(
             sa.text("UPDATE alembic_version SET version_num = :new WHERE version_num = :old"),
             {"new": stamp_id, "old": current},
@@ -1108,10 +1126,12 @@ def ensure_pg_at_head() -> None:
         assert_pg_at_head()
         return
     engine = get_engine()
+    with engine.connect() as conn:
+        repair_check_pending = bool(_repairs_awaiting_schema_check(conn))
     if (
         not (revisions.current & RENUMBERED_REVISION_REPAIRS.keys())
         and (revisions.at_head or revisions.db_ahead)
-        and not _repair_awaits_schema_check(engine)
+        and not repair_check_pending
     ):
         assert_pg_at_head()  # no-op, or the AHEAD/STRANDED refusal
         return
@@ -1182,8 +1202,10 @@ def ensure_pg_at_head() -> None:
                         "(emergency only)."
                     ) from exc
                 logger.warning("Postgres schema auto-migrated to head %s.", _revisions_label(revisions.heads))
-            if _repair_awaits_schema_check(engine):
-                _finish_repair_schema_check(engine)
+            with engine.connect() as conn:
+                repaired = _repairs_awaiting_schema_check(conn)
+            if repaired:
+                _finish_repair_schema_check(engine, repaired)
         finally:
             lock_conn.execute(
                 sa.text("SELECT pg_advisory_unlock(:key)"),
