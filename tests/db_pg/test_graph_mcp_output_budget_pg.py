@@ -340,6 +340,21 @@ def test_graph_aggregate_says_up_front_when_a_list_is_too_long_to_read_here():
     assert "rows_note" not in short_list
 
 
+def test_a_first_page_full_of_groups_still_carries_a_row_and_its_cursor():
+    from src.mcp_tooling import compact_aggregate_result
+    from src.sharepoint_access.graph_aggregate import row_cursor
+
+    rows = [{"id": f"f_{index:03d}", "group": f"g_{index}"} for index in range(50)]
+    groups = [{"group": f"g_{index}-{'w' * 600}", "value": 1, "counted": 1} for index in range(200)]
+    payload = {"value": 50, "counted": 50, "rows": rows, "rows_truncated": False, "groups": groups, "rows_after": None}
+
+    page = compact_aggregate_result(payload, next_step="next", budget=20_000)
+
+    assert page["rows"] == rows[:1]
+    assert page["rows_truncated"] is True and page["next_rows_after"] == row_cursor(rows[0])
+    assert page["groups_truncated"] is True and page["next_groups_after"]
+
+
 def test_the_number_survives_the_limit_with_a_second_hop(repo, mcp_call, monkeypatch):
     from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
     from src.sharepoint_access import graph_aggregate

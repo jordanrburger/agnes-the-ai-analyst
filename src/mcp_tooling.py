@@ -554,7 +554,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -631,6 +634,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:

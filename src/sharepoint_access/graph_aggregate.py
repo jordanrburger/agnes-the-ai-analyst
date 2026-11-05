@@ -688,6 +688,7 @@ def read(engine: Engine, scope: ReadScope, spec: AggregateSpec, *, edge_gate: Ca
     statement = builder.build(edge_gate)
     with _slot(), read_timeout_hint("aggregate read", "graph_aggregate_timeout"), engine.begin() as conn:
         conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+        conn.execute(sa.text("SET LOCAL plan_cache_mode = force_custom_plan"))
         row = conn.execute(statement, builder.params).mappings().one()
     return _result(spec, row)
 
