@@ -14,6 +14,7 @@ import importlib.util
 import logging
 import os
 import threading
+from contextlib import nullcontext
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ _MODEL_NAME = os.environ.get("AGNES_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
 _model_lock = threading.Lock()
+_mps_encode_lock = threading.Lock()
 
 
 def _load_model():
@@ -140,13 +142,19 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
     if model is None:
         return None
     try:
-        vectors = model.encode(list(texts), normalize_embeddings=True)
+        vectors = _encode(model, list(texts))
     except Exception as exc:  # noqa: BLE001 - any runtime encode failure degrades, never propagates
         global _model
         logger.warning("embeddings: encode failed — degrading to lexical-only: %s", exc)
         _model = False
         return None
     return [[float(x) for x in row] for row in vectors]
+
+
+def _encode(model, texts: list[str]):
+    on_mps = getattr(getattr(model, "device", None), "type", None) == "mps"
+    with _mps_encode_lock if on_mps else nullcontext():
+        return model.encode(texts, normalize_embeddings=True)
 
 
 def embed_query(text: str) -> list[float] | None:

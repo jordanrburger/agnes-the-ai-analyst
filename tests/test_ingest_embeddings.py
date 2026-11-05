@@ -117,3 +117,32 @@ def test_concurrent_first_loads_construct_the_model_once(monkeypatch):
 
     assert len(built) == 1
     assert all(r is built[0] for r in results)
+
+
+def test_encodes_on_mps_run_one_at_a_time(monkeypatch):
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from src.ingest import embeddings
+
+    active, peak = [0], [0]
+
+    class _MpsModel:
+        device = SimpleNamespace(type="mps")
+
+        def encode(self, texts, **_kwargs):
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+            time.sleep(0.02)
+            active[0] -= 1
+            return [[0.0] for _ in texts]
+
+    monkeypatch.setattr(embeddings, "_model", _MpsModel())
+    threads = [threading.Thread(target=embeddings.embed_texts, args=(["hi"],)) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert peak[0] == 1
