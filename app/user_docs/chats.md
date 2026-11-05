@@ -14,6 +14,12 @@ while to start, the waiting dots carry a short word saying what {{ brand }} is
 doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
 or the kind of step it is preparing.
 
+An answer you stop keeps what {{ brand }} had written so far and ends with the
+note **This answer was stopped.** The note stays in place when you reload the
+page. When the same conversation is open in two browser tabs, an admin can
+turn on showing a question you type in one tab in the other tab as well; until
+then the other tab shows only the answer.
+
 A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
