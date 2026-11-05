@@ -590,6 +590,7 @@ export function AddTileDialog({
     pins.data?.pins.find((p) => p.kind === 'metric' && p.query_name === metricId)?.id
   const pinMetric = useMutation({
     mutationFn: (m: MetricCandidate) => client.pinMetric(m.metric_id),
+    meta: { success: { inPlace: true } },
     onSuccess: refresh,
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
@@ -598,6 +599,7 @@ export function AddTileDialog({
       const id = metricPinId(m.metric_id)
       return id ? client.unpin(id) : Promise.reject(new Error('not pinned'))
     },
+    meta: { success: { inPlace: true } },
     onSuccess: refresh,
     onError: () => toast.error('Could not remove this number. Try again.'),
   })
