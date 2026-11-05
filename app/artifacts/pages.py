@@ -1046,6 +1046,7 @@ def reader_menu_script_tag(
     copy_path: str | None = None,
     page_id: str | None = None,
     pages_url: str | None = None,
+    open_comments: int | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1118,6 +1119,11 @@ def reader_menu_script_tag(
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
     Omitted when empty; the script then falls back to "Agnes".
+
+    ``open_comments`` is the number of Open Artifact comments this reader may
+    see; the script shows it as a badge on the menu button and in the Comment
+    row. Omitted entirely when ``None`` (switch off, a page, or the Comment
+    row hidden).
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -1164,6 +1170,8 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if open_comments is not None:
+        attrs += f' data-open-comments="{int(open_comments)}"'
     return attrs + "></script>"
 
 

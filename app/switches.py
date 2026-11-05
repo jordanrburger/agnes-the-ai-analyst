@@ -3531,7 +3531,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact comment flow on the review page: Cmd/Ctrl+C copies the selected passage while the focus "
             "stays in the comment field, a copy button sits next to the quoted passage, and selecting other text "
-            "while a comment is half written keeps that comment on its passage and offers to move it. "
+            "while a comment is half written keeps that comment on its passage and offers to move it; "
+            "Cmd/Ctrl+Enter sends and Esc closes the composer; the reader menu shows the Open comment count. "
             "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
             "Live, read per page load."
         ),

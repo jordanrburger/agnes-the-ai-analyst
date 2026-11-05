@@ -2684,6 +2684,14 @@ never does.
 | MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
 | Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter; the review page's thread list (below) | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
 
+**Comment flow (switch `artifact_comment_flow`).** On the review page,
+Cmd/Ctrl+C copies the selected passage while the cursor stays in the comment
+field and a copy button sits next to the quoted passage; selecting other text
+while a comment is half written keeps that comment on its passage and offers to
+move it; Cmd/Ctrl+Enter sends the comment or reply and Esc closes the composer;
+and the reader menu shows the open-comment count (see the document menu).
+Off: all four behave as before.
+
 **The review page's thread list.** `GET /p/{share_id}/comments` returns every
 thread the caller may see; which of them the page shows is decided in the
 browser (`app/web/static/artifacts/review.js`). A reader with no remembered
@@ -3231,6 +3239,16 @@ calls no API and never names the reader. Top to bottom:
 | Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`) | yes |
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
 | Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
+
+With the rollout switch `artifact_comment_flow` on, a count of the Open
+Artifact comments the reader may see (`data-open-comments`, computed by
+`_open_comment_count` through `_visible_threads`, so a reader sees only their
+own while comments are hidden from other readers, and form answers are never
+counted) appears as a badge on the menu button (`99+` above 99) and turns the
+**Comment** row into **Comments (N)**, even for a reader who may not comment.
+It is on the document's Home only, never on a Page, and absent when the author
+hid `comment` or turned the menu off. The badge is a child of the button, so it
+carries `data-agnes-chrome` and is hidden while presenting.
 
 The owner or an Editor controls it in the **For readers** panel of the
 detail page: *Show document menu* turns the whole menu off (`reader_menu`),

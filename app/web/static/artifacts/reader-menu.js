@@ -338,6 +338,8 @@ html.agnes-presenting .pubspace-return { display: none; }
      `data-manage` carry a URL at all. */
   var viewAs = script.getAttribute("data-view-as") === "1";
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  var openCommentsRaw = script.getAttribute("data-open-comments") || "";
+  var openComments = /^[1-9][0-9]{0,8}$/.test(openCommentsRaw) ? parseInt(openCommentsRaw, 10) : 0;
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
      the `#present` URL fragment still works, this is only the menu offer. */
   var presentationOff = script.getAttribute("data-presentation") === "off";
@@ -472,6 +474,15 @@ html.agnes-presenting .pubspace-return { display: none; }
   btn.appendChild(el("span", "pubmenu-bar", null));
   btn.appendChild(el("span", "pubmenu-bar", null));
   btn.appendChild(el("span", "pubmenu-bar", null));
+  if (openComments > 0 && !isHidden("comment")) {
+    var countBadge = el("span", "pubmenu-count", openComments > 99 ? "99+" : String(openComments));
+    countBadge.style.cssText = "position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;" +
+      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:#c62828;color:#fff;" +
+      "font:700 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none";
+    btn.appendChild(countBadge);
+    btn.setAttribute("aria-label", btn.getAttribute("aria-label") + ", " + openComments +
+      (openComments === 1 ? " open comment" : " open comments"));
+  }
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
@@ -689,8 +700,9 @@ html.agnes-presenting .pubspace-return { display: none; }
     field.setAttribute("aria-label", "Link to this document");
     field.value = copyUrl;
   }
-  if (mayComment && !isHidden("comment")) {
-    var commentLink = el("a", "pubmenu-action", "Comment");
+  var showCommentCount = openComments > 0 && !isHidden("comment");
+  if ((mayComment || showCommentCount) && !isHidden("comment")) {
+    var commentLink = el("a", "pubmenu-action", showCommentCount ? "Comments (" + openComments + ")" : "Comment");
     commentLink.href = base + "/review";
     actions.appendChild(commentLink);
   }

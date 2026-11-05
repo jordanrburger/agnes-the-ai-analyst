@@ -1904,6 +1904,13 @@ def _menu_tail(
             copy_path += f"/v/{int(number)}"
         if space_parent is not None:
             copy_path += "?" + urlencode(pages.space_context_query(space_parent))
+    from app.switches import switch_value
+
+    open_comments = (
+        _open_comment_count(ctx)
+        if page is None and "comment" not in hidden and switch_value("artifact_comment_flow")
+        else None
+    )
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1925,6 +1932,7 @@ def _menu_tail(
         space_parent=space_parent,
         space_home=space_home,
         copy_path=copy_path,
+        open_comments=open_comments,
         page_id=str(page["id"]) if page is not None else None,
         pages_url=(
             "/p/"
@@ -3508,6 +3516,14 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
         and not ctx.read_only
         and may_comment(ctx.level, ctx.artifact)
         and ctx.artifact.get("status") != "trashed"
+    )
+
+
+def _open_comment_count(ctx: ReaderContext) -> int:
+    return sum(
+        1
+        for thread in _visible_threads(ctx)
+        if thread.get("status") == "open" and thread.get("origin") != "form"
     )
 
 
