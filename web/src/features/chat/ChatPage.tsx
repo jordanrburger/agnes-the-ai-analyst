@@ -1063,6 +1063,7 @@ export const ChatPage = ({
     (card) => card.decision === null,
   )
 
+  const discussing = discuss.subject !== null || discuss.dataAppSubject !== null
   const subjectStarters =
     discuss.subject && starterQuestions.length > 0 && !hasTurns ? (
       <div className="tw:w-full tw:text-left">
@@ -1423,6 +1424,7 @@ export const ChatPage = ({
             <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
               <ChatLanding
                 view={landing.view}
+                bare={discussing}
                 brand={brand}
                 branded={branded}
                 brandMark={brandMark}
@@ -1452,7 +1454,8 @@ export const ChatPage = ({
                   </>
                 }
                 starters={
-                  subjectStarters ?? (
+                  subjectStarters ??
+                  (discussing ? null : (
                     <StarterList
                       row={landing.view.starters}
                       loading={landing.view.loading}
@@ -1463,7 +1466,7 @@ export const ChatPage = ({
                       onPick={pickStarter}
                       onRetry={landing.retry}
                     />
-                  )
+                  ))
                 }
               />
             </div>

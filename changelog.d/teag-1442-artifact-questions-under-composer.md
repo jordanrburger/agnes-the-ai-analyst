@@ -1,5 +1,5 @@
 ### Changed
-- **Asking about an artifact puts its questions right under the message box.**
-  When a new conversation opens on an artifact, its suggested questions now sit
-  directly below the input instead of at the top of the page, and the generic
-  starter questions from other data no longer show in that conversation.
+- **A conversation about an artifact or a data app opens on the message box,
+  not the chat welcome.** The greeting, avatar, description and generic
+  starter questions are left out; the artifact's own suggested questions sit
+  directly below the input, under the "Discussing" line.
