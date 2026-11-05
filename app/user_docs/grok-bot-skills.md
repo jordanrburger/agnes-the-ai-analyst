@@ -26,6 +26,7 @@ to the Bot through a secret field, not as a message.
 ```bash
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 agnes auth import-token --server {{ server_url }}
+agnes init --server-url {{ server_url }}
 agnes update
 ```
 
@@ -36,7 +37,7 @@ starts, so a skill added in the middle of one shows up in the next.
 
 Run `agnes update` again whenever skills change, or ask the Bot to run it for
 you. The skills of a Bot that lost its tools after the computer was recreated
-come back with the same three commands.
+come back with the same commands.
 
 ## Limits
 

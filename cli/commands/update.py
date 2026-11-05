@@ -809,11 +809,13 @@ def _step_grok_bot_skills(*, report: list[dict]) -> None:
     if library is None or GROK_BOT_SKILLS not in cached_server_features() or not (clone_dir() / ".git").is_dir():
         return
     result = grok_bot_skills.sync_skills(clone_dir(), library)
-    changed = bool(result.written or result.removed)
     detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"
     if result.skipped:
         detail += f"; {len(result.skipped)} kept because the name is taken by another skill"
-    report.append({"stage": "grok-bot-skills", "status": "updated" if changed else "ok", "detail": detail})
+    if result.failed:
+        detail += f"; could not remove {', '.join(result.failed)}"
+    status = "error" if result.failed else "updated" if result.written or result.removed else "ok"
+    report.append({"stage": "grok-bot-skills", "status": status, "detail": detail})
 
 
 # --------------------------------------------------------------------------- #

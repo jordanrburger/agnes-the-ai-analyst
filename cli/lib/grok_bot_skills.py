@@ -7,6 +7,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cli.profile import atomic_write_text
+
 MANIFEST = ".agnes-managed.json"
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -16,6 +18,7 @@ class SyncResult:
     written: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
 
 
 def library_dir() -> Path | None:
@@ -35,22 +38,23 @@ def _digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def _wanted(marketplace: Path) -> tuple[dict[str, Path], list[str]]:
+def _wanted(marketplace: Path) -> dict[str, Path]:
     root = marketplace.resolve()
     owners: dict[str, list[Path]] = {}
     for skill_file in sorted(marketplace.glob("plugins/*/skills/*/SKILL.md")):
-        if skill_file.resolve().is_relative_to(root):
-            owners.setdefault(skill_file.parent.name, []).append(skill_file.parent)
-    wanted: dict[str, Path] = {}
-    dropped: list[str] = []
+        folder = skill_file.parent
+        names = (folder.name, folder.parent.parent.name)
+        if skill_file.resolve().is_relative_to(root) and all(_SAFE_NAME.fullmatch(n) for n in names):
+            owners.setdefault(folder.name, []).append(folder)
+    wanted = {name: folders[0] for name, folders in owners.items() if len(folders) == 1}
     for name, folders in owners.items():
-        for folder in folders:
-            slug = name if len(folders) == 1 else f"{name}-{folder.parent.parent.name}"
-            if slug in wanted or not _SAFE_NAME.fullmatch(slug):
-                dropped.append(slug)
-            else:
-                wanted[slug] = folder
-    return wanted, dropped
+        for folder in folders if len(folders) > 1 else []:
+            base = f"{name}-{folder.parent.parent.name}"
+            slug, count = base, 2
+            while slug in wanted:
+                slug, count = f"{base}-{count}", count + 1
+            wanted[slug] = folder
+    return wanted
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -64,19 +68,23 @@ def _copy(source: Path, target: Path) -> None:
     staging.rename(target)
 
 
+def _read_manifest(manifest: Path) -> dict[str, str]:
+    try:
+        stored = json.loads(manifest.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(stored, dict):
+        raise ValueError(f"{manifest} is not a JSON object")
+    return {k: v for k, v in stored.items() if _SAFE_NAME.fullmatch(k)}
+
+
 def sync_skills(marketplace: Path, library: Path) -> SyncResult:
     result = SyncResult()
     manifest = library / MANIFEST
-    try:
-        stored = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        stored = {}
-    previous = {k: v for k, v in stored.items() if _SAFE_NAME.fullmatch(k)} if isinstance(stored, dict) else {}
+    previous = _read_manifest(manifest)
     library.mkdir(parents=True, exist_ok=True)
     current: dict[str, str] = {}
-    wanted, dropped = _wanted(marketplace)
-    result.skipped.extend(dropped)
-    for slug, source in wanted.items():
+    for slug, source in _wanted(marketplace).items():
         target = library / slug
         if slug not in previous and target.exists():
             result.skipped.append(slug)
@@ -87,7 +95,11 @@ def sync_skills(marketplace: Path, library: Path) -> SyncResult:
             result.written.append(slug)
     for slug in previous.keys() - current.keys():
         shutil.rmtree(library / slug, ignore_errors=True)
-        result.removed.append(slug)
+        if (library / slug).exists():
+            current[slug] = previous[slug]
+            result.failed.append(slug)
+        else:
+            result.removed.append(slug)
     if current != previous:
-        manifest.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")
+        atomic_write_text(manifest, json.dumps(current, indent=2, sort_keys=True))
     return result

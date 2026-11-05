@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -53,8 +54,9 @@ def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):
     _marketplace(market, {"alpha": {"report": "a", "report-beta": "taken"}, "beta": {"report": "b"}})
     result = sync_skills(market, library)
     assert (library / "report-alpha" / "SKILL.md").read_text(encoding="utf-8") == "a"
-    assert (library / "report-beta" / "SKILL.md").read_text(encoding="utf-8") == "b"
-    assert result.skipped == ["report-beta"]
+    assert (library / "report-beta" / "SKILL.md").read_text(encoding="utf-8") == "taken"
+    assert (library / "report-beta-2" / "SKILL.md").read_text(encoding="utf-8") == "b"
+    assert result.skipped == []
 
 
 def test_nothing_outside_the_clone_or_the_bot_folder_is_read_or_deleted(tmp_path):
@@ -76,6 +78,34 @@ def test_nothing_outside_the_clone_or_the_bot_folder_is_read_or_deleted(tmp_path
     assert not (library / "elsewhere").exists()
     assert (library / "query" / "SKILL.md").exists()
     assert not (library / "query" / "leak.txt").exists()
+
+
+def test_a_corrupt_manifest_stops_the_run_and_changes_nothing(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "v1"}})
+    sync_skills(market, library)
+    (library / MANIFEST).write_text("{broken", encoding="utf-8")
+    (market / "plugins" / "data" / "skills" / "query" / "SKILL.md").write_text("v2", encoding="utf-8")
+    with pytest.raises(ValueError):
+        sync_skills(market, library)
+    assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "v1"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can delete a read-only folder")
+def test_a_skill_that_cannot_be_removed_stays_in_the_manifest(tmp_path):
+    market, library = tmp_path / "market", tmp_path / "workflows"
+    _marketplace(market, {"data": {"query": "v1", "export": "v1"}})
+    sync_skills(market, library)
+    (market / "plugins" / "data" / "skills" / "export" / "SKILL.md").unlink()
+    (market / "plugins" / "data" / "skills" / "export").rmdir()
+    (library / "export").chmod(0o500)
+    try:
+        result = sync_skills(market, library)
+    finally:
+        (library / "export").chmod(0o700)
+    assert result.failed == ["export"] and result.removed == []
+    assert "export" in json.loads((library / MANIFEST).read_text(encoding="utf-8"))
+    assert sync_skills(market, library).removed == ["export"]
 
 
 @pytest.fixture
