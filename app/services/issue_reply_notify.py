@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -109,12 +109,16 @@ def _publish(report: dict, payload: dict, *, skip: str | None = None) -> None:
             publish_notification(participant, _for_participant(payload, report))
 
 
-def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
+def _notify(report: dict, build: Callable[[], dict], *, skip: str | None) -> None:
     try:
         if report.get("created_by"):
-            _publish(report, _transition_payload(report, "awaiting_customer", report["updated_at"]), skip=actor_id)
+            _publish(report, build(), skip=skip)
     except Exception:
         logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+
+
+def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
+    _notify(report, lambda: _transition_payload(report, "awaiting_customer", report["updated_at"]), skip=actor_id)
 
 
 def clear_awaiting(issue_id: str, resolution: str) -> None:
@@ -124,22 +128,20 @@ def clear_awaiting(issue_id: str, resolution: str) -> None:
 
 
 def notify_staff_reply(report: dict, comment: Mapping[str, Any]) -> None:
-    try:
-        if report.get("created_by"):
-            payload = _payload(report, STAFF_REPLY_EVENT, f"issue_comment:{report['id']}:{comment['id']}")
-            _publish(report, payload, skip=comment.get("author_id"))
-    except Exception:
-        logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+    _notify(
+        report,
+        lambda: _payload(report, STAFF_REPLY_EVENT, f"issue_comment:{report['id']}:{comment['id']}"),
+        skip=comment.get("author_id"),
+    )
 
 
 def notify_resolved(report: dict, *, actor_id: str | None) -> None:
     clear_awaiting(report["id"], TRANSITION_EVENTS["resolved"])
-    try:
-        if report.get("created_by"):
-            changed_at = report.get("resolved_at") or report["updated_at"]
-            _publish(report, _transition_payload(report, "resolved", changed_at), skip=actor_id)
-    except Exception:
-        logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+    _notify(
+        report,
+        lambda: _transition_payload(report, "resolved", report.get("resolved_at") or report["updated_at"]),
+        skip=actor_id,
+    )
 
 
 def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:

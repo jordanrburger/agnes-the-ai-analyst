@@ -2810,7 +2810,7 @@ async def reassign_issue(
 
     await run_in_threadpool(announce_assignment, row, target, moved.version)
     if target.kind == "support_tracker" and row["status"] == "awaiting_customer":
-        await run_in_threadpool(clear_awaiting, row["id"], NO_LONGER_WAITING)
+        background.add_task(clear_awaiting, row["id"], NO_LONGER_WAITING)
     if moved.relinked_key:
         from app.services.support_sender import deliver_relink
 
@@ -2953,7 +2953,7 @@ async def mark_duplicate(
     from app.services.support_sender import send_pending_participants
 
     await run_in_threadpool(close_items, row["id"], RESOLVED)
-    await run_in_threadpool(clear_awaiting, row["id"], RESOLVED)
+    background.add_task(clear_awaiting, row["id"], RESOLVED)
     for user_id in marked.added:
         background.add_task(notify_participant_added, original, user_id)
     if marked.added:

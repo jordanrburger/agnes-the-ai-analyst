@@ -74,24 +74,20 @@ def sees_report(responder: Responder, row: Mapping[str, Any]) -> bool:
     right = issue_right(row)
     if right is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
         return True
-    return next(_holders(responder.group_id, right), None) is not None
+    return next(_holders(responder.group_id, row), None) is not None
 
 
-def _holders(group_id: str | None, right: str | None) -> Iterator[str]:
+def _holders(group_id: str | None, row: Mapping[str, Any]) -> Iterator[str]:
     if not group_id:
         return
-    from app.auth.super_admin import holds_right
-    from app.resource_types import ResourceType
+    from src.issue_participants import may_see
     from src.repositories import user_group_members_repo
     from src.service_accounts import is_person
 
     for member in user_group_members_repo().list_members_for_group(group_id):
         member_id = str(member["id"])
-        if member.get("active") is False or not is_person(member):
-            continue
-        if right is not None and not holds_right(member_id, ResourceType(right)):
-            continue
-        yield member_id
+        if member.get("active") is not False and is_person(member) and may_see(row, member_id):
+            yield member_id
 
 
 def reassign_choices(
@@ -303,13 +299,10 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
 
 
 def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
-    if not group_id:
-        return []
     from app.notifications import admin_recipients
-    from src.issue_privacy import issue_right
 
     admins = {str(r["id"]) for r in admin_recipients()}
-    return [member_id for member_id in _holders(group_id, issue_right(row)) if member_id not in admins]
+    return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
 
 
 def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:
