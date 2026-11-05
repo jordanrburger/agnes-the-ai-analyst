@@ -1190,6 +1190,36 @@ class TestDocumentsCollectionsInventory:
         assert "### Your collections" not in out
         assert f"(`{cid}`)" not in out
 
+    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn):
+        from app.auth.session_principal import AgentPrincipal
+        from app.resource_types import ResourceType
+
+        _make_admin(conn)
+        in_scope = _seed_collection("In scope")
+        out_of_scope = _seed_collection("Out of scope")
+        agent = AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="alice@example.com",
+            intersection={ResourceType.COLLECTION.value: frozenset({in_scope})},
+        )
+        _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
+        caller = _user(is_admin=True)
+
+        whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
+        assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}
+        assert [t["name"] for t in whole["tables"]] == ["events"]
+
+        scoped = build_claude_md_context(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert {c["id"] for c in scoped["collections"]["entries"]} == {in_scope}
+        assert scoped["collections"]["total"] == 1
+        assert scoped["tables"] == []
+
+        rendered = render_claude_md(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert f"(`{in_scope}`)" in rendered
+        assert f"(`{out_of_scope}`)" not in rendered
+
     def test_inventory_is_capped_and_says_so(self, conn):
         from src.claude_md import PROMPT_COLLECTIONS_LIMIT
 

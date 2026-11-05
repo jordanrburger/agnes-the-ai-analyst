@@ -436,6 +436,7 @@ def build_claude_md_context(
     data_overview: bool = False,
     now: datetime | None = None,
     graph_enabled: bool = True,
+    access_reader: Any = None,
 ) -> dict[str, Any]:
     """Compose the Jinja2 render context for the CLAUDE.md template. Pure, no side effects.
 
@@ -458,8 +459,9 @@ def build_claude_md_context(
 
     now = datetime.now(UTC) if now is None else now
     parsed = urlparse(server_url)
-    tables = _list_tables(conn, user=user)
-    semantic_models = _semantic_layer_models(conn, user=user)
+    reader = user if access_reader is None else access_reader
+    tables = _list_tables(conn, user=reader)
+    semantic_models = _semantic_layer_models(conn, user=reader)
     return {
         "instance": {
             "name": get_instance_name(),
@@ -479,7 +481,7 @@ def build_claude_md_context(
             "source_types": sorted({t["source_type"] for t in tables if t["source_type"]}),
         },
         "tables": tables,
-        "metrics": _metrics_summary(conn, user=user),
+        "metrics": _metrics_summary(conn, user=reader),
         "semantic_layer": {
             "has_models": bool(semantic_models),
             "models": semantic_models,
@@ -494,7 +496,7 @@ def build_claude_md_context(
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
-        "collections": _collections_for_user(conn, user=user),
+        "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
             "id": user.get("id", ""),
@@ -643,6 +645,7 @@ def render_claude_md(
     data_overview: bool = False,
     now: datetime | None = None,
     graph_enabled: bool = True,
+    access_reader: Any = None,
 ) -> str:
     """Resolve the active template (override or default) and render it for the given user.
 
@@ -686,6 +689,7 @@ def render_claude_md(
             data_overview=data_overview,
             now=now,
             graph_enabled=graph_enabled,
+            access_reader=access_reader,
         )
     )
     # An override replaced the shipped template, and with it the spelling

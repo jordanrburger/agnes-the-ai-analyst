@@ -118,3 +118,13 @@ def narrows_the_caller(principal: Any, owner: dict[str, Any] | None) -> bool:
     stack on exactly the path that could not identify the session.
     """
     return principal is not owner
+
+
+def narrowed_reader(session: Any) -> tuple[bool, Any]:
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_email(session.user_email)
+    principal = content_principal(session, owner)
+    if not narrows_the_caller(principal, owner):
+        return True, None
+    return principal is not None, principal
