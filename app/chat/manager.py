@@ -8140,6 +8140,18 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _sync_native_uploads(self, live: LiveSession) -> None:
+        if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
+            return
+        try:
+            await asyncio.to_thread(
+                self._workdir_mgr.sync_session_uploads, live.session_dir, live.user_email, live.chat_id
+            )
+        except OSError:
+            logger.warning(
+                "chat uploads: could not refresh uploads for %s before the turn", live.chat_id, exc_info=True
+            )
+
     async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
         """Kill and replace this session's native sandbox because its
         agent's execution profile changed since it was spawned, so the turn
@@ -8403,6 +8415,7 @@ class ChatManager:
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
+        await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         artifact_states = await self._artifact_states(live)
         original_text = text
