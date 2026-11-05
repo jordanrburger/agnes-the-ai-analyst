@@ -15,6 +15,7 @@ editing is a later increment.
 from __future__ import annotations
 
 import json
+from typing import Optional
 
 from src.semantic.dialect import UNKNOWN_WAREHOUSE_DIALECT, is_unknown_dialect_metric, model_metrics
 
@@ -68,13 +69,13 @@ _SOURCE_LABELS: dict[str, str] = {
 }
 
 
-def source_label(source: str | None) -> str:
+def source_label(source: Optional[str]) -> str:
     """Human label for a stored row's ``source`` column."""
     key = (source or "manual").strip()
     return _SOURCE_LABELS.get(key, key or "Native")
 
 
-def is_imported(source: str | None) -> bool:
+def is_imported(source: Optional[str]) -> bool:
     """Whether ``source`` marks a row as owned by a sync rather than
     hand-authored — the read-only rule (design spec, "Read-only rule"):
     only ``'manual'`` is native/editable in a later increment; everything
@@ -316,7 +317,7 @@ def ai_groups(obj: dict) -> dict[str, list[str]]:
     return out
 
 
-def ai_instructions_and_examples(obj: dict) -> tuple[str | None, list[str]]:
+def ai_instructions_and_examples(obj: dict) -> tuple[Optional[str], list[str]]:
     """The two ``ai_context`` fields the core Ossie schema DOES define
     (``instructions``, ``examples``) — rendered alongside the five groups
     above so real imported content (the Keboola adapter folds its ``hints``
@@ -386,7 +387,7 @@ def metric_expressions(metric: dict) -> list[dict]:
     ]
 
 
-def find_object(model: dict, object_type: str, name: str) -> dict | None:
+def find_object(model: dict, object_type: str, name: str) -> Optional[dict]:
     """Look up one object of ``object_type`` by its display name (or, for
     glossary, its ``term``) — case-insensitive, matching every other name
     join over imported document text in this codebase."""
@@ -531,7 +532,7 @@ class DeclaringModels:
     def slugs_for_term(self, term: str) -> list[str]:
         return sorted(set(self._terms.get(str(term or "").strip().casefold(), [])))
 
-    def slug_for_metric(self, metric_id: str) -> str | None:
+    def slug_for_metric(self, metric_id: str) -> Optional[str]:
         return self._metrics.get(str(metric_id or ""))
 
     def for_term(self, term: str) -> list[dict]:
@@ -549,9 +550,9 @@ class DeclaringModels:
 __all__ = [
     "AI_GROUPS",
     "DIRECT_LABEL",
+    "DeclaringModels",
     "OBJECT_TYPE_LABELS",
     "OBJECT_TYPE_TAB",
-    "DeclaringModels",
     "agnes_extension_payload",
     "ai_groups",
     "ai_instructions_and_examples",
