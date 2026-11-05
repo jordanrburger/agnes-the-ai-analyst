@@ -7,6 +7,7 @@ import {
   type SettingsChange,
   type SettingValue,
 } from '../../patterns/settingsParts'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SettingsResponse = components['schemas']['ServerConfigSettingsResponse']
 export type ApiSetting = SettingsResponse['settings'][number]
@@ -21,6 +22,12 @@ export type DatasourceSecrets = components['schemas']['DatasourceSecretsResponse
 export type ConnectionTests = components['schemas']['ConnectionTestsResponse']
 export const CONNECTION_TESTS_QUERY_KEY = ['server-config', 'connection-tests'] as const
 export const AI_KEY_QUERY_KEY = ['server-config', 'ai-key'] as const
+
+export type ProviderKeyStatus = components['schemas']['ProviderKeyStatus']
+export type ProviderStatus = components['schemas']['LlmProviderStatus']
+export const providerKeyQueryKey = (name: string) =>
+  ['server-config', 'ai-provider-key', name] as const
+export const PROVIDER_STATUSES_QUERY_KEY = ['server-config', 'ai-provider-statuses'] as const
 
 export const CHAT_READINESS_QUERY_KEY = ['server-config', 'chat-readiness'] as const
 export const SOURCE_CONNECTIONS_QUERY_KEY = ['server-config', 'source-connections'] as const
@@ -48,6 +55,10 @@ const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   enforcement_mode_would_widen: {
     flag: 'confirm_widen',
     title: "Read BigQuery with the server's access instead of each person's?",
+  },
+  ai_provider_needs_acknowledgement: {
+    flag: 'acknowledge_subprocessor',
+    title: 'Send customer data to a new named provider?',
   },
 }
 
@@ -132,6 +143,8 @@ export const KEY_ERRORS: Record<string, string> = {
     "That isn't a Google service account key. Paste the whole JSON file you downloaded from Google Cloud.",
   vault_key_not_configured:
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
+  llm_model_routing_disabled:
+    "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {
@@ -237,7 +250,7 @@ export function serverConfigApi(api: ApiClient) {
         const r = await unwrap(api.POST('/api/admin/keboola/test-connection'))
         return {
           ok: true,
-          text: `Agnes reached Keboola and can see ${r.bucket_count} bucket${r.bucket_count === 1 ? '' : 's'}.`,
+          text: `Agnes reached Keboola and can see ${pluralize(r.bucket_count, 'bucket')}.`,
         }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'Keboola') }
@@ -250,6 +263,25 @@ export function serverConfigApi(api: ApiClient) {
     removeAiKey: async (): Promise<void> => {
       await plain(api.DELETE('/api/admin/ai/key'))
     },
+    providerKey: (name: string): Promise<ProviderKeyStatus> =>
+      unwrap(api.GET('/api/admin/ai/providers/{name}/key', { params: { path: { name } } })),
+    setProviderKey: async (name: string, value: string): Promise<void> => {
+      await plain(
+        api.PUT('/api/admin/ai/providers/{name}/key', {
+          params: { path: { name } },
+          body: { value },
+        }),
+      )
+    },
+    removeProviderKey: async (name: string): Promise<void> => {
+      await plain(api.DELETE('/api/admin/ai/providers/{name}/key', { params: { path: { name } } }))
+    },
+    providerStatuses: async (): Promise<Record<string, ProviderStatus>> =>
+      (
+        await unwrap(
+          api.GET('/api/admin/telemetry/llm-routes', { params: { query: { window: '1d' } } }),
+        )
+      ).providers,
     sourceConnections: async (): Promise<SourceConnection[]> =>
       (await unwrap(api.GET('/api/admin/source-connections'))) as SourceConnection[],
     testSourceConnection: async (
@@ -325,6 +357,7 @@ export function serverConfigApi(api: ApiClient) {
               confirm_danger: true,
               confirm_connection_change: confirmations.includes('confirm_connection_change'),
               confirm_widen: confirmations.includes('confirm_widen'),
+              acknowledge_subprocessor: confirmations.includes('acknowledge_subprocessor'),
             },
           }),
         )

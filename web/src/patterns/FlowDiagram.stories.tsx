@@ -40,9 +40,9 @@ export const LanesNarrow: Story = {
   decorators: Narrow.decorators,
 }
 
-export const CollectionNavigation: Story = {
+export const SpaceNavigation: Story = {
   args: {
-    label: 'Collection structure',
+    label: 'Space structure',
     selectedId: 'policy',
     focusSelected: true,
     nodes: [
@@ -50,9 +50,9 @@ export const CollectionNavigation: Story = {
         id: 'home',
         shape: 'card',
         tone: 'flow',
-        glyph: 'collection',
+        glyph: 'space',
         title: 'Team handbook',
-        kindLabel: 'Collection',
+        kindLabel: 'Space',
         detail: 'Owner',
         href: '#home',
       },

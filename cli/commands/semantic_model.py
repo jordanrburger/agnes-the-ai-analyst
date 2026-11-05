@@ -33,6 +33,7 @@ from pathlib import Path
 import typer
 
 from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
+from cli.error_render import render_response_error
 from cli.lib.user_input import read_user_text
 
 semantic_model_app = typer.Typer(
@@ -63,11 +64,7 @@ _EXPORT_LAYERS = ("effective", "source")
 
 
 def _fail(resp) -> None:
-    try:
-        detail = resp.json().get("detail")
-    except Exception:
-        detail = None
-    typer.echo(f"Error ({resp.status_code}): {detail or resp.text}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -321,11 +318,8 @@ def apply(
 
     resp = api_post("/api/semantic-models/apply", json=payload)
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except ValueError:
-            detail = resp.text
-        typer.echo(f"Failed: {detail}", err=True)
+        typer.echo(render_response_error(resp), err=True)
+        detail = error_detail_object(resp)
         if isinstance(detail, dict) and detail.get("code") == "invalid_document":
             typer.echo("  Pre-check locally: agnes semantic-model validate <file>", err=True)
         raise typer.Exit(1)

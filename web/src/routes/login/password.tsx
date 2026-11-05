@@ -19,6 +19,7 @@ function PasswordLoginRoute() {
       next={options.data?.next ?? ''}
       googleUrl={options.data?.google_url ?? null}
       error={options.data?.error ?? null}
+      csrfToken={bootstrap.csrf_token}
     />
   )
 }

@@ -59,6 +59,7 @@ import {
   showSummary,
   summaryShown,
 } from './summary'
+import { pluralize } from '../../../patterns/pluralize'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -159,7 +160,7 @@ export function fitHistory(turns: HistoryTurn[]): HistoryTurn[] {
 }
 
 function slidesSummary(slides: number, breaks: number): string {
-  return `${slides} slides, ${breaks === 1 ? '1 page break' : `${breaks} page breaks`}`
+  return `${slides} slides, ${pluralize(breaks, 'page break')}`
 }
 
 function selectionKey(editor: Editor, reading: SelectionReading): string | null {

@@ -7,7 +7,7 @@ import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
-export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<boolean>
+export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
 export interface AnswerPin {
   candidate: PinCandidate
@@ -58,9 +58,10 @@ export const AnswerFooter = ({
       toast.warning("Couldn't send feedback.")
       return
     }
-    void onFeedback(turnId, next).then((ok) => {
-      if (ok) setVote(next)
-    })
+    onFeedback(turnId, next).then(
+      () => setVote(next),
+      () => undefined,
+    )
   }
   return (
     <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
@@ -106,12 +107,13 @@ export const AnswerFooter = ({
             : []),
         ]}
         onCopy={() => toast.success('Message copied')}
+        onCopyError={() => toast.warning("Couldn't copy to clipboard")}
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}
-        onDownComment={(text) => {
-          if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
-        }}
+        onDownComment={(text) =>
+          turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
+        }
         commentPlaceholder="What was wrong? (optional)"
         onRegenerate={onAskAgain}
         regenerateLabel="Ask the same question again"

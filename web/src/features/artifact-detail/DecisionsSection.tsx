@@ -31,6 +31,7 @@ import {
 } from './decisions'
 import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
+import { pluralize } from '../../patterns/pluralize'
 
 const DECISIONS_SHOWN = 25
 
@@ -269,7 +270,7 @@ export function DecisionsSection({
                   items={[
                     {
                       id: `sources-${index}`,
-                      summary: `Based on ${draft.source_thread_ids.length} comment${draft.source_thread_ids.length === 1 ? '' : 's'}`,
+                      summary: `Based on ${pluralize(draft.source_thread_ids.length, 'comment')}`,
                       detail: (
                         <ul className="tw:m-0 tw:pl-4">
                           {draft.source_thread_ids.map((id) => (

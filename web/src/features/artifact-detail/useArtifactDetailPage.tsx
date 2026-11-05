@@ -14,6 +14,8 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
+import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import {
   artifactDetailApi,
@@ -31,20 +33,19 @@ import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { PagesSection } from './PagesSection'
-import { CollectionSection } from './CollectionSection'
-import { CollectionContext } from './CollectionContext'
+import { SpaceSection } from './SpaceSection'
+import { SpaceContext } from './SpaceContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
-  collectionPath,
-  collectionManageHref,
-  collectionReaderHref,
-  collectionViewHints,
+  spacePath,
+  spaceManageHref,
+  spaceReaderHref,
+  spaceViewHints,
   listHref,
   metaLine,
-  plural,
   shareLinks,
   topicHref,
 } from './model'
@@ -58,6 +59,8 @@ import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -70,21 +73,21 @@ export interface ArtifactDetailSearch {
   version?: number
   page_version?: number
   page?: string
-  collection?: string
-  collection_path?: string
-  collection_position?: string
-  collection_offset?: string
-  collection_limit?: string
-  collection_q?: string
+  space?: string
+  space_path?: string
+  space_position?: string
+  space_offset?: string
+  space_limit?: string
+  space_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
 
 const copy = (text: string) =>
-  navigator.clipboard.writeText(text).then(
-    () => toast.success('Link copied'),
-    () => toast('Could not copy — select and copy manually', 'error'),
-  )
+  copyText(text, {
+    copied: 'Link copied',
+    failed: 'Could not copy — select and copy manually',
+  })
 
 const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
   'pd-reach': 'artifact-reach',
@@ -111,7 +114,9 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
 }
 
 const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
+  hooks.length + watching.length > 0
+    ? pluralize(hooks.length + watching.length, 'webhook')
+    : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 
@@ -150,22 +155,18 @@ export function useArtifactDetailPage(
   })
   useFocusOnHash()
   const navigationEnabled = Boolean(
-    page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
+    page.data?.context.knowledge_spaces_enabled && page.data?.context.space_reader_enabled,
   )
-  const requestedPath = collectionPath(
-    search.collection,
-    search.collection_path,
-    page.data?.artifact.share_id,
-  )
+  const requestedPath = spacePath(search.space, search.space_path, page.data?.artifact.share_id)
   const ancestors = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'collection-path', requestedPath.join(',')],
+    queryKey: ['artifact-detail', artifactId, 'space-path', requestedPath.join(',')],
     enabled: navigationEnabled && requestedPath.length > 0,
     queryFn: async () => {
-      const result: Awaited<ReturnType<ArtifactDetailApi['collections']>>['data'] = []
+      const result: Awaited<ReturnType<ArtifactDetailApi['spaces']>>['data'] = []
       let childId = artifactId
       for (const shareId of [...requestedPath].reverse()) {
         try {
-          const parents = await client.collections(childId)
+          const parents = await client.spaces(childId)
           const parent = parents.data.find((item) => item.share_id === shareId)
           if (!parent) break
           result.unshift(parent)
@@ -180,10 +181,10 @@ export function useArtifactDetailPage(
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
-  const viewHints = collectionViewHints({ ...search })
+  const viewHints = spaceViewHints({ ...search })
   const contextualReaderUrl = (url: string | null | undefined) =>
     navigationEnabled
-      ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
+      ? spaceReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
       : url
   const pageTitle = page.data?.artifact.title
   useEffect(() => {
@@ -281,7 +282,7 @@ export function useArtifactDetailPage(
       setPrompt(null)
       refresh()
     },
-    onError: (error) => setProblem(`Could not set the password: ${error.message}`),
+    onError: (error) => setProblem(`Could not set the password: ${serverMessage(error)}`),
   })
 
   const editor = useMutation({
@@ -289,7 +290,7 @@ export function useArtifactDetailPage(
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
-    onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
+    onError: (error) => toast(`Could not open the editor: ${humanError(error)}`, 'error'),
   })
 
   const context = page.data?.context
@@ -412,7 +413,7 @@ export function useArtifactDetailPage(
         back: { href: listHref(search.return), label: 'Artifacts' },
         crumbs: activeAncestors.map((parent, index) => ({
           label: parent.title,
-          href: collectionManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
+          href: spaceManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
         })),
         tags: (artifact.head_keywords ?? []).length ? (
           <>
@@ -441,8 +442,8 @@ export function useArtifactDetailPage(
           <Button onClick={() => openConfirm('restore')}>Restore from trash</Button>
         ) : artifact.url && !contextPending ? (
           <Button asChild>
-            <AppLink href={openUrl ?? artifact.url} target="_blank" rel="noopener">
-              Open ↗
+            <AppLink href={openUrl ?? artifact.url} external>
+              Open
             </AppLink>
           </Button>
         ) : undefined,
@@ -459,17 +460,17 @@ export function useArtifactDetailPage(
     },
     notes: ({ artifact, context }) =>
       context.knowledge_spaces_enabled &&
-      context.collection_reader_enabled &&
+      context.space_reader_enabled &&
       !abilities(artifact, context).trashed ? (
         contextPending ? (
-          <StateView state="loading" message="Loading collection navigation" />
+          <StateView state="loading" message="Loading space navigation" />
         ) : (
-          <CollectionContext
+          <SpaceContext
             client={client}
             artifactId={artifactId}
-            collectionShareId={activePath.at(-1)}
-            collectionPath={activePath}
-            isCollection={context.is_collection}
+            spaceShareId={activePath.at(-1)}
+            spacePath={activePath}
+            isSpace={context.is_space}
             readerUrl={artifact.url}
           />
         )
@@ -515,19 +516,19 @@ export function useArtifactDetailPage(
         ...(context.knowledge_spaces_enabled && !can.trashed
           ? [
               {
-                id: 'pd-collection',
-                title: 'Artifact Collections',
+                id: 'pd-space',
+                title: 'Spaces',
                 collapsible: 'open' as const,
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
-                  <CollectionSection
+                  <SpaceSection
                     client={client}
                     artifactId={artifactId}
-                    enabled={context.is_collection}
-                    collectionShareId={artifact.share_id}
+                    enabled={context.is_space}
+                    spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
                     canEdit={can.manage}
                   />
@@ -539,7 +540,7 @@ export function useArtifactDetailPage(
                 collapsible:
                   context.has_pages || search.page ? ('open' as const) : ('closed' as const),
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
                   <PagesSection
                     client={client}
@@ -547,9 +548,9 @@ export function useArtifactDetailPage(
                     canEdit={can.manage && artifact.status !== 'final'}
                     pageId={search.page}
                     pageVersion={search.page_version}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
-                    collectionPath={activePath}
+                    spacePath={activePath}
                     viewHints={viewHints}
                     onSelectPage={(pageId) => {
                       void navigate({
@@ -587,7 +588,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-tags',
           title: 'My labels',
-          meta: context.my_tags ? plural(context.my_tags.length, 'label') : 'not available',
+          meta: context.my_tags ? pluralize(context.my_tags.length, 'label') : 'not available',
           collapsible: 'open',
           body: (
             <LabelsSection
@@ -741,7 +742,7 @@ export function useArtifactDetailPage(
               {
                 id: 'access-requests',
                 title: 'Access requests',
-                meta: plural((requests.data ?? []).length, 'pending request'),
+                meta: pluralize((requests.data ?? []).length, 'pending request'),
                 collapsible: 'open' as const,
                 body: (
                   <AccessRequestsSection
@@ -760,7 +761,7 @@ export function useArtifactDetailPage(
                 title: 'Access analytics',
                 meta: [
                   artifact.readership_enabled ? 'recording on' : 'recording off',
-                  ...(reads.data ? [plural(reads.data.summary.total, 'open')] : []),
+                  ...(reads.data ? [pluralize(reads.data.summary.total, 'open')] : []),
                 ].join(' · '),
                 collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
                 body: (
@@ -803,6 +804,7 @@ export function useArtifactDetailPage(
                       client={client}
                       apiClient={api}
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                      canManage={can.manage}
                     />
                   ),
                 },
@@ -851,7 +853,7 @@ export function useArtifactDetailPage(
             open
             secret
             title="Set a password"
-            body="Readers must enter this to open the link."
+            body={`Readers must enter this to open the link. Use at least ${MIN_LINK_PASSWORD_LENGTH} characters.`}
             label="Password"
             confirmLabel="Save"
             busy={password.isPending}

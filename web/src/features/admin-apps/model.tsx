@@ -1,6 +1,16 @@
 import { Badge } from '@keboola/design'
-import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
+import { useRouter } from '@tanstack/react-router'
+import type { Bootstrap } from '../../bootstrap'
+import {
+  StatusMark,
+  TitleCell,
+  Timestamp,
+  type Column,
+  type IndexOrdering,
+  type StatusMarkProps,
+} from '../../patterns'
 import type { AdminAppRow } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
   {
@@ -34,7 +44,19 @@ const BADGE_COLOR = {
   sleeping: 'amber-inverse',
 } as const
 
+const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
+  running: { tone: 'ready', label: 'Running', quiet: true },
+  deploying: { tone: 'running', label: 'Deploying' },
+  sleeping: { tone: 'paused', label: 'Sleeping' },
+  stopped: { tone: 'stopped' },
+  error: { tone: 'failed' },
+}
+
 function StateCell({ row }: { row: AdminAppRow }) {
+  const context = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
+  const marks = context?.bootstrap?.switches?.admin_apps_status_marks === true
+  const mark = marks && row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
+  if (mark) return <StatusMark {...mark} />
   if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />
   if (row.kind === 'hosted' && row.state === 'stopped') return <StatusMark tone="stopped" />
   const color =
@@ -44,7 +66,7 @@ function StateCell({ row }: { row: AdminAppRow }) {
 
 function idleText(days: number | null | undefined): string | null {
   if (days === null || days === undefined) return null
-  return days === 1 ? 'unused for 1 day' : `unused for ${days} days`
+  return `unused for ${pluralize(days, 'day')}`
 }
 
 function LastUsedCell({ row }: { row: AdminAppRow }) {

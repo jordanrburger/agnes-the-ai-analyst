@@ -208,7 +208,7 @@ def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_
     denied = _cite(c, seeded_app["analyst_token"], "metric", "headcount/active")
     assert denied.status_code == 403
     detail = denied.json()["detail"]
-    assert "hr_headcount" in detail, "the sentence names the table and what to ask for"
+    assert "headcount/active" in detail and "hr_headcount" not in detail, "the sentence names only the metric"
     assert "SELECT" not in json.dumps(denied.json()), "nothing of the definition may travel with a denial"
 
     allowed = _cite(c, seeded_app["admin_token"], "metric", "headcount/active").json()

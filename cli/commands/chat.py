@@ -66,7 +66,9 @@ from cli.config import conversation_link
 from cli.error_render import (
     AGENT_NOT_FOUND_ACCESS_HINT,
     agent_not_found_access_hint,
+    refusal_sentence,
     render_error,
+    render_response_error,
     validation_errors_text,
 )
 from cli.lib.upload_name import safe_upload_name
@@ -188,17 +190,7 @@ chat_app = typer.Typer(
 
 
 def _fail(resp) -> None:
-    try:
-        body = resp.json()
-    except Exception:
-        body = {}
-    detail = body.get("detail") if isinstance(body, dict) else None
-    msg = (
-        detail
-        if isinstance(detail, str) and detail
-        else validation_errors_text(detail) or resp.text or f"HTTP {resp.status_code}"
-    )
-    typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -2454,14 +2446,14 @@ def _agent_refusal_message(code: str, ref: str | None) -> str | None:
         subject = f": {ref}" if ref else ""
         return f"Agent not found{subject}. List your agents with: agnes agent list\n{AGENT_NOT_FOUND_ACCESS_HINT}"
     if not ref:
-        return None
+        return refusal_sentence(code)
     if code == "agent_paused":
         return f"Agent {ref} is paused. Its owner can resume it with: agnes agent resume {ref}"
     if code == "agent_owner_deactivated":
         return f"Agent {ref} is paused: its owner's account is deactivated."
     if code == "default_agent_has_chats":
         return f"{ref} is your default agent: it keeps separate chats, not one conversation."
-    return None
+    return refusal_sentence(code)
 
 
 def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:

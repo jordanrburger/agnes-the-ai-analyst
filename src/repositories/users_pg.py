@@ -477,6 +477,13 @@ class UsersPgRepository:
                 {"user_id": user_id},
             )
             conn.execute(
+                sa.text(
+                    "UPDATE personal_access_tokens SET revoked_at = :now "
+                    "WHERE user_id = :user_id AND revoked_at IS NULL"
+                ),
+                {"now": datetime.now(timezone.utc), "user_id": user_id},
+            )
+            conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )

@@ -1,6 +1,7 @@
 import { ReadMore, RowActions, StatusMark, type Column, type RowAction } from '../../patterns'
 import { DISPUTED_LABEL } from '../memory-common/words'
 import type { ReceivedItem } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ReceivedView = 'used' | 'dismissed'
 
@@ -21,7 +22,7 @@ export const itemSearchText = (item: ReceivedItem): string[] => [item.title, ite
 
 export function taughtIn(count: number): string {
   if (count === 0) return 'Added by a reviewer'
-  return `Taught in ${count} conversation${count === 1 ? '' : 's'}`
+  return `Taught in ${pluralize(count, 'conversation')}`
 }
 
 export const RECEIVED_COLUMNS: Column<ReceivedItem>[] = [

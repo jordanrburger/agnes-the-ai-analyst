@@ -12,10 +12,11 @@
 
 **Enforcement:**
 
-- spa: `StatusMark` passed `quiet` in a list draws nothing for a settled row (decision D32), so a list built on it follows the rule. Whether a list passes `quiet`, and every collection not built on it, is review only (`agnes-reviewer-ui`).
+- spa: `StatusMark` passed `quiet` in a list draws nothing for a settled row (decision D32), so a list built on it follows the rule. Guard: `web/src/patterns/ux-exceptions-carry-marks.test.ts` fails a `StatusMark` in a table `cell` that has no `quiet` (or `bare`) and whose tone is computed or settled, unless its file is in `web/ux-exemptions.json` as `status-board` (a column whose job is to compare every row's state) or `debt`; the number of `debt` entries only goes down. Collections not built on `StatusMark` are review only (`agnes-reviewer-ui`).
 - jinja: review only.
 
 **Known gaps:**
 
-- No guard detects a list that leaves out `quiet` or marks every row some other way.
+- The guard sees `StatusMark` inside a `cell:` of a column definition only; a list that renders rows by hand, or marks every row another way, is review only.
+- 16 files are `debt`: their lists can mark settled rows until each is made quiet or exempted as a status board.
 - Which states count as settled for a given collection is a judgement the reviewer makes from the page's purpose.

@@ -107,7 +107,7 @@ describe('SharePanel', () => {
   it('opens the reader in a new tab and the in-app details in the pane', async () => {
     stubApi({ 'GET /api/artifacts/art_7': () => json({ title: 'Q3 revenue plan' }) })
     const { onViewDetails, onMarkRead } = renderPanel()
-    const open = await screen.findByRole('link', { name: 'Open' })
+    const open = await screen.findByRole('link', { name: /^Open\s?\(opens in a new tab\)$/ })
     expect(open).toHaveAttribute('href', 'https://reader.example.com/p/sh_9f2')
     expect(open).toHaveAttribute('target', '_blank')
     open.addEventListener('click', (event) => event.preventDefault())

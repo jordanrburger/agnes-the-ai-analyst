@@ -79,6 +79,11 @@ FEATURES: dict[str, OffFeature] = {
         "Whether session telemetry is being refused, kept up with and complete.",
         "telemetry_health",
     ),
+    "open_counts": OffFeature(
+        "App usage",
+        "How often each app is opened and by how many people.",
+        "open_counts",
+    ),
     "wallet": OffFeature(
         "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),

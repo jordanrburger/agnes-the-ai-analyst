@@ -1228,6 +1228,7 @@ class TestMutationResponsesAreTyped:
 
 
 class TestRailWorkingSet:
+    @pytest.mark.usefixtures("server_rail")
     def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
         """`.on` in the rail means "you are looking at this". /chats is a
         destination like Library or Agents, so it takes the tint there — and only

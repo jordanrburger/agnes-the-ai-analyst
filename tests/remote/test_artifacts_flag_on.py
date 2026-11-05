@@ -6,7 +6,7 @@ import pytest
 from tests.remote._artifacts import (
     ARTIFACT_API_PATHS,
     ARTIFACT_APPROVAL_PROBE,
-    ARTIFACT_MENU_MARKER,
+    ARTIFACT_MENU_PROBE,
     ARTIFACT_PLUGIN,
     ARTIFACTS_PATH,
     artifact_plugins,
@@ -66,7 +66,8 @@ def test_chat_menu_offers_artifact_entry(analyst_a):
     if response.is_redirect:
         pytest.skip(f"chat is not available to the persona; {brief(response)}")
     assert response.status_code == 200, f"R1-F: /chat must render; {brief(response)}"
-    assert ARTIFACT_MENU_MARKER in response.text, "R1-F: with artifacts on, the composer '+' menu must offer Artifact"
+    probe = analyst_a.get(ARTIFACT_MENU_PROBE)
+    assert probe.status_code == 200, f"R1-F: the composer '+' menu offers Artifact only on this probe; {brief(probe)}"
 
 
 def test_tool_approvals_offer_artifact_tools(analyst_a_session, analyst_agent):

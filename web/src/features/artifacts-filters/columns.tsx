@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
@@ -33,10 +34,11 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { plural } from './format'
+
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
@@ -165,7 +167,7 @@ export function rowFlags(
   if (verifiable > 0)
     flags.push(
       <Badge key="report" color="gray-inverse">
-        {`Report · ${verifiable} verifiable ${verifiable === 1 ? 'number' : 'numbers'}`}
+        {`Report · ${verifiable} verifiable ${pluralWord(verifiable, 'number')}`}
       </Badge>,
     )
   if (row.data_mode && row.data_mode !== 'none')
@@ -177,7 +179,7 @@ export function rowFlags(
   const comments = row.open_comments ?? 0
   if (comments > 0)
     flags.push(
-      <IconFlag key="comments" tooltip={`${comments} open comment${comments === 1 ? '' : 's'}`}>
+      <IconFlag key="comments" tooltip={`${comments} open ${pluralWord(comments, 'comment')}`}>
         <MessageSquare aria-hidden size={ICON} />
         {comments}
       </IconFlag>,
@@ -547,11 +549,11 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0
-  const people = `${u} ${u === 1 ? 'person' : 'people'}`
+  const people = pluralize(u, 'person', 'people')
   return {
-    label: plural(n, 'open'),
+    label: pluralize(n, 'open'),
     people: u > 0 ? people : n > 0 ? 'anonymous only' : undefined,
-    title: `${plural(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${u === 1 ? 'person' : 'people'}`,
+    title: `${pluralize(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${pluralWord(u, 'person', 'people')}`,
   }
 }
 
@@ -627,9 +629,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
       <DropdownMenu.Content align="end" data-row-activate-ignore>
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
-            <a href={row.url} target="_blank" rel="noopener noreferrer">
+            <AppLink href={row.url} external>
               {app ? 'Open app' : 'Open in new tab'}
-            </a>
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {ctx.canWebEdit?.(row) === true && (
@@ -641,21 +643,23 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a
+          <AppLink
             href={ctx.detailsHref(row)}
             title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
           >
             {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
-          </a>
+          </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
             Copy link
           </DropdownMenu.Item>
         )}
-        {!trashed && !app && (
+        {!trashed && (!app || row.my_tags != null) && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
+            <AppLink href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>
+              Edit my labels…
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&
@@ -664,7 +668,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
-              <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
+              <AppLink href={ctx.detailsHref(row, 'pd-access')}>Share…</AppLink>
             </DropdownMenu.Item>
           ))}
         {canEdit && !trashed && (
@@ -714,10 +718,9 @@ function PreviewLink({
   const opens = readerUrl(row)
   if (!opens) return <>{preview}</>
   return (
-    <a
+    <AppLink
       href={opens}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -725,7 +728,7 @@ function PreviewLink({
       className={className}
     >
       {preview}
-    </a>
+    </AppLink>
   )
 }
 

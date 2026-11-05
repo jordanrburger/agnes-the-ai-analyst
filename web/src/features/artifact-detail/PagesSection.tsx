@@ -15,7 +15,7 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import { collectionReaderHref } from './model'
+import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
 const HTML_EDIT_UNAVAILABLE =
@@ -273,12 +273,8 @@ function PageRead({
         <>
           {readerEnabled && openUrl && (
             <Button asChild variant="primary">
-              <AppLink
-                href={readerHref(openUrl) ?? openUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {pageVersion ? `Open Page v${pageVersion} ↗` : 'Open Page ↗'}
+              <AppLink href={readerHref(openUrl) ?? openUrl} external>
+                {pageVersion ? `Open Page v${pageVersion}` : 'Open Page'}
               </AppLink>
             </Button>
           )}
@@ -366,11 +362,7 @@ function PageRead({
               header: 'Version',
               cell: (row) =>
                 readerEnabled && row.reader_url ? (
-                  <AppLink
-                    href={readerHref(row.reader_url) ?? row.reader_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <AppLink href={readerHref(row.reader_url) ?? row.reader_url} external>
                     v{row.number}
                   </AppLink>
                 ) : (
@@ -399,7 +391,7 @@ export function PagesSection({
   pageVersion,
   readerEnabled,
   readerUrl,
-  collectionPath,
+  spacePath,
   viewHints,
   onSelectPage,
 }: {
@@ -410,12 +402,12 @@ export function PagesSection({
   pageVersion?: number
   readerEnabled: boolean
   readerUrl?: string | null
-  collectionPath: string[]
+  spacePath: string[]
   viewHints: Record<string, string>
   onSelectPage: (pageId: string | undefined) => void
 }) {
   const readerHref = (url: string | null | undefined) =>
-    collectionReaderHref(url, readerUrl, collectionPath.at(-1), collectionPath, viewHints)
+    spaceReaderHref(url, readerUrl, spacePath.at(-1), spacePath, viewHints)
   const cache = useQueryClient()
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -461,7 +453,7 @@ export function PagesSection({
     <>
       <Note tone="neutral">
         Pages are additional documents inside this artifact and share its access. To link
-        independent documents with their own addresses and permissions, use Artifact Collections.
+        independent documents with their own addresses and permissions, use Spaces.
       </Note>
       <IndexSection
         title="Pages in this document"

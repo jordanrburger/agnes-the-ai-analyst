@@ -63,6 +63,52 @@ def stats_rebuild(
         typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
+records_app = typer.Typer(help="Fill the Knowledge Graph from tables, metrics and artifacts.")
+admin_graph_app.add_typer(records_app, name="records")
+
+
+@records_app.command("reconcile")
+def records_reconcile(
+    kind: str = typer.Option("", "--kind", help="Only this source kind: table, metric or artifact."),
+    allow_large_delete: bool = typer.Option(
+        False,
+        "--allow-large-delete",
+        help="Let a sweep delete more than its usual share of one kind's records. Needs --kind.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Run the record route's sweep now, and report what it did per source kind.
+
+    The sweep also runs hourly. It compares each table, metric and artifact with
+    what the graph holds, writes what changed and removes what is gone. It stops
+    a kind rather than delete more than a set share of it.
+    """
+    body: dict = {}
+    if kind:
+        body["kind"] = kind
+    if allow_large_delete:
+        body["allow_large_delete"] = True
+    resp = api_post("/api/admin/graph/records/reconcile", json=body or None, timeout=600.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    for row in data.get("kinds", []):
+        typer.echo(
+            f"{row['kind']}: {row['status']} — {row['created']} created, {row['updated']} updated, "
+            f"{row['unchanged']} unchanged, {row['deleted']} deleted, {row['errors']} errors, "
+            f"{row['below_floor']} names too short to quote"
+        )
+        if row["status"] == "stopped_large_delete":
+            typer.echo(
+                f"  Stopped: it would delete {row['would_delete']} of {row['anchors']}. Check the source, then rerun "
+                f"with --kind {row['kind']} --allow-large-delete if the removal is real."
+            )
+
+
 alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
 admin_graph_app.add_typer(alias_provenance_app, name="alias-provenance")
 

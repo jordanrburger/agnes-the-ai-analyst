@@ -38,11 +38,8 @@ from src.artifacts.secrets import new_signing_key
 
 log = logging.getLogger(__name__)
 
-#: The change kinds a watch may subscribe to: a new version and a new (or
-#: changed) comment. ``read`` stays an owner-webhook kind
-#: (``src.artifacts.service.WEBHOOK_EVENTS``; a test pins that these are a
-#: subset of it) — who read an artifact is not a reader's business.
-WATCH_EVENTS: tuple[str, ...] = ("version", "comment")
+WATCH_EVENTS: tuple[str, ...] = ("version", "comment", "read", "expiry")
+MANAGER_WATCH_EVENTS: tuple[str, ...] = ("read", "expiry")
 #: A reader cares about the content: new versions, unless they ask for more.
 DEFAULT_WATCH_EVENTS: tuple[str, ...] = ("version",)
 TARGET_KINDS: tuple[str, ...] = ("url", "agent")
@@ -250,15 +247,28 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def check_events(events: Any) -> list[str]:
+def manager_events_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_watch_manager_events"))
+
+
+def allowed_events(manages: bool) -> tuple[str, ...]:
+    if manages and manager_events_enabled():
+        return WATCH_EVENTS
+    return tuple(e for e in WATCH_EVENTS if e not in MANAGER_WATCH_EVENTS)
+
+
+def check_events(events: Any, *, manages: bool = False) -> list[str]:
     """``events`` validated: a non-empty subset of :data:`WATCH_EVENTS`
     (``None`` means the default, new versions)."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
-    if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS for e in events):
+    allowed = allowed_events(manages)
+    if not isinstance(events, list) or not events or any(e not in allowed for e in events):
         raise InvalidContent(
-            f"events must be a non-empty subset of {', '.join(WATCH_EVENTS)}",
-            hint="reads are reported to the owner's webhooks only",
+            f"events must be a non-empty subset of {', '.join(allowed)}",
+            hint="reads and expiry reminders go only to the artifact's owner and Editors",
         )
     return list(dict.fromkeys(events))
 
@@ -366,10 +376,7 @@ def create_channel(
     if target_kind == "url":
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("a URL channel needs the receiver's url")
-        try:
-            validate_url(url.strip())
-        except ValueError as exc:
-            raise InvalidContent(f"url refused: {exc}") from None
+        _check_url(url.strip())
         header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         secret = new_signing_key()
         channel_id = prefixed("awc")
@@ -433,6 +440,7 @@ def list_channels(user_id: str) -> dict:
         "surfaces": {name: state == "ready" for name, state in status.items()},
         "surface_status": status,
         "max_channels": max_channels_per_user(),
+        "manager_events": manager_events_enabled(),
     }
 
 
@@ -452,18 +460,68 @@ def get_channel(user_id: str, ref: str) -> dict:
     return public_channel(_find(user_id, ref))
 
 
+def _check_url(url: str) -> None:
+    try:
+        validate_url(url)
+    except ValueError as exc:
+        raise InvalidContent(f"url refused: {exc}") from None
+
+
+def _new_url(row: dict, url: Any) -> str:
+    if row["target_kind"] != "url":
+        raise InvalidContent("url applies to a URL channel only", hint="an agent channel runs an agent, not a URL")
+    if not isinstance(url, str) or not url.strip():
+        raise InvalidContent("a URL channel needs the receiver's url")
+    url = url.strip()
+    if url == row["url"]:
+        return url
+    from app.instance_config import get_watch_channel_edit_enabled
+
+    if not get_watch_channel_edit_enabled():
+        raise ArtifactError(
+            "watch_channel_edit_disabled",
+            409,
+            "changing a channel's URL is turned off on this instance",
+            hint="create a new channel with the new URL, or ask an admin to turn on watch channel editing",
+        )
+    _check_url(url)
+    return url
+
+
+def _url_patch(row: dict, url: str, header_sent: bool) -> dict[str, Any]:
+    if url == row["url"]:
+        return {}
+    if auth_header_module.has_header(row) and not header_sent:
+        raise ArtifactError(
+            "auth_header_reentry_required",
+            409,
+            "this channel's auth header is bound to its current URL",
+            hint="send the header again (auth_header) or remove it (auth_header: null) together with the new url",
+        )
+    return {"url": url}
+
+
 def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
-    """Rename, retune (instruction, digest, delivery surface), switch a
-    channel on/off, or make it (``is_default``) the one the artifacts list's
-    "Watch" reuses. The target itself (URL, agent) is not editable — a
-    different target is a different channel."""
+    row = _find(user_id, ref)
+    if fields.get("url") is not None:
+        fields["url"] = _new_url(row, fields["url"])
+        if fields["url"] == row["url"]:
+            del fields["url"]
+    if fields.get("url") is None and "auth_header" not in fields:
+        return _apply_update(user_id, row, fields)
+    with _repo().delivery_lock(row["id"]):
+        return _apply_update(user_id, _find(user_id, row["id"]), fields)
+
+
+def _apply_update(user_id: str, row: dict, fields: dict[str, Any]) -> dict:
     import sqlalchemy as sa
 
-    row = _find(user_id, ref)
     is_default = fields.get("is_default")
     if is_default is not None and not isinstance(is_default, bool):
         raise InvalidContent("is_default must be true or false")
     patch: dict[str, Any] = {}
+    if fields.get("url") is not None:
+        patch.update(_url_patch(row, fields["url"], "auth_header" in fields))
     if fields.get("name") is not None:
         patch["name"] = _check_name(fields["name"])
     if fields.get("digest_minutes") is not None:
@@ -480,7 +538,7 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
         if fields.get("deliver_to") is not None:
             patch["deliver_to"] = _check_deliver_to(user_id, fields["deliver_to"])
     if "auth_header" in fields:
-        patch.update(_auth_header_patch(row, user_id, fields["auth_header"]))
+        patch.update(_auth_header_patch(row, user_id, fields["auth_header"], patch.get("url", row["url"])))
     if patch:
         try:
             updated = _repo().update_channel(row["id"], user_id, **patch)
@@ -500,7 +558,7 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
     return public_channel(row)
 
 
-def _auth_header_patch(row: dict, user_id: str, auth_header: Any) -> dict[str, Any]:
+def _auth_header_patch(row: dict, user_id: str, auth_header: Any, url: str) -> dict[str, Any]:
     if auth_header is None:
         return {"auth_header_name": None, "auth_header_value_enc": None}
     if row["target_kind"] != "url":
@@ -512,7 +570,7 @@ def _auth_header_patch(row: dict, user_id: str, auth_header: Any) -> dict[str, A
             auth_header_module.PURPOSE_CHANNEL,
             row_id=row["id"],
             owner_id=user_id,
-            url=row["url"],
+            url=url,
             name=name,
             value=value,
         ),
@@ -643,6 +701,8 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
     thread: always while comments are visible to everyone; otherwise only
     Editors and the thread's author (``comment_author``)."""
     repo = repo if repo is not None else _repo()
+    if kind in MANAGER_WATCH_EVENTS and not manager_events_enabled():
+        return
     try:
         watches = [
             w
@@ -654,24 +714,12 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
         return
     if kind not in WATCH_EVENTS:
         return
-    if kind == "comment" and not artifact.get("comments_visible", True):
+    if kind in MANAGER_WATCH_EVENTS:
+        watches = managing_watches(watches, artifact)
+    elif kind == "comment" and not artifact.get("comments_visible", True):
         # Hidden comments: an Editor sees every thread, anyone else only the
         # ones they started — a watch never tells a reader more than that.
-        sees: dict[str, bool] = {}
-        kept = []
-        for watch in watches:
-            uid = watch["user_id"]
-            if uid not in sees:
-                try:
-                    sees[uid] = (comment_author is not None and uid == comment_author) or may_manage(
-                        watcher_level(uid, artifact)
-                    )
-                except Exception:
-                    log.exception("watch fan-out: level check failed for user=%s", uid)
-                    sees[uid] = False
-            if sees[uid]:
-                kept.append(watch)
-        watches = kept
+        watches = managing_watches(watches, artifact, also=comment_author)
     ts = datetime.now(UTC).isoformat()
     for watch in watches:
         event_id = prefixed("evt")
@@ -688,6 +736,22 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
             schedule_digest(watch["channel_id"], int(watch.get("digest_minutes") or 0), event_id)
         except Exception:
             log.exception("watch fan-out: could not queue a change for channel=%s", watch.get("channel_id"))
+
+
+def managing_watches(watches: list[dict], artifact: dict, *, also: str | None = None) -> list[dict]:
+    manages: dict[str, bool] = {}
+    kept = []
+    for watch in watches:
+        uid = watch["user_id"]
+        if uid not in manages:
+            try:
+                manages[uid] = (also is not None and uid == also) or may_manage(watcher_level(uid, artifact))
+            except Exception:
+                log.exception("watch fan-out: level check failed for user=%s", uid)
+                manages[uid] = False
+        if manages[uid]:
+            kept.append(watch)
+    return kept
 
 
 def merge_changes(changes: list[dict]) -> list[dict]:

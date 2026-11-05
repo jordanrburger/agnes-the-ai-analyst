@@ -2,6 +2,7 @@ import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
 import { relativeAgo } from '../../patterns/moment'
 import { contentSyncStale } from './spOps'
 import type { DataSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const KIND: Record<string, string> = {
   keboola: 'Keboola',
@@ -15,8 +16,6 @@ const KIND: Record<string, string> = {
 
 const SYNC_LABEL: Record<string, string> = { jira: 'Webhook', local: 'Freshness' }
 const NEVER_SYNCED: Record<string, string> = { jira: 'No events yet', local: 'Never updated' }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function searchText(s: DataSource): string[] {
   return [s.name, kindLabel(s.source_type), s.subtitle ?? '']
@@ -54,7 +53,7 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
   }
   if (!s.tables && !s.sync && !s.feeds) return null
   const errors = s.sync?.errors ?? 0
-  if (errors) return { tone: 'failed', reason: plural(errors, 'failing sync') }
+  if (errors) return { tone: 'failed', reason: pluralize(errors, 'failing sync') }
   if (!s.tables?.count && !s.tables?.unlinked) return { tone: 'needs-you', reason: 'No tables yet' }
   const next = s.feeds?.next?.key
   if (next) return { tone: 'needs-you', reason: NEXT_REASON[next] }
@@ -95,7 +94,7 @@ function semanticFact(s: DataSource): StripFact | null {
   const value = !sem.token
     ? 'Token not set'
     : sem.metrics || sem.terms
-      ? `✓ ${plural(sem.metrics, 'metric')} · ${plural(sem.terms, 'term')}`
+      ? `✓ ${pluralize(sem.metrics, 'metric')} · ${pluralize(sem.terms, 'term')}`
       : 'Nothing imported yet'
   return { label: 'Semantic layer', value }
 }
@@ -108,8 +107,8 @@ function feedsFact(s: DataSource): StripFact {
       value: '0 packages',
       hint: 'Tables reach analysts only through a data package',
     }
-  const reach = f.people === -1 ? 'everyone' : plural(f.people, 'person', 'people')
-  return { label: 'Feeds', value: `${plural(f.packages, 'package')} → ${reach}` }
+  const reach = f.people === -1 ? 'everyone' : pluralize(f.people, 'person', 'people')
+  return { label: 'Feeds', value: `${pluralize(f.packages, 'package')} → ${reach}` }
 }
 
 function fileSourceFacts(s: DataSource): StripFact[] {

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import functools
+import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app import documentation
 from app.agnes_features import content
 from app.agnes_features.availability import CapabilityContext, FeatureAvailability, resolve_capability
 from app.agnes_features.content import EditorialStatus, Maturity
@@ -12,6 +15,13 @@ from app.auth.dependencies import get_current_user
 from app.instance_config import get_agnes_features_enabled
 
 HIGHLIGHT_LIMIT = 5
+_UNROUTABLE_LINK_RE = re.compile(
+    r"(?<!!)\["
+    + documentation.LINK_TEXT
+    + r"\]\((?!/|#|[A-Za-z][A-Za-z0-9+.-]*:)[^)\s]*"
+    + documentation.LINK_TITLE
+    + r"\)"
+)
 
 
 def require_agnes_features(user: dict = Depends(get_current_user)) -> None:
@@ -188,16 +198,25 @@ class _Resolver:
             self._seen[key] = resolve_capability(key, self._ctx)
         return self._seen[key]
 
+    @functools.cached_property
+    def live_slugs(self) -> set[str]:
+        return documentation.live_slugs()
+
+
+def _live_href(href: str | None, resolve: _Resolver) -> str | None:
+    return href if href is not None and documentation.link_is_live(href, resolve.live_slugs) else None
+
 
 def _block(block: content.Block, resolve: _Resolver):
     if isinstance(block, content.Prose):
-        return FeatureProseBlock(markdown=block.markdown)
+        markdown = documentation.outside_code(block.markdown, lambda part: _UNROUTABLE_LINK_RE.sub(r"\1", part))
+        return FeatureProseBlock(markdown=documentation.drop_dead_links(markdown, resolve.live_slugs))
     if isinstance(block, content.Capabilities):
         return FeatureCapabilitiesBlock(
             cards=[
                 FeatureCapabilityCardModel(
                     title=c.title,
-                    href=c.href,
+                    href=_live_href(c.href, resolve),
                     text=c.text,
                     requires=c.requires,
                     status=c.status,
@@ -238,7 +257,12 @@ def _page_model(page: content.PageContent, resolve: _Resolver) -> FeaturePageMod
             outcome=page.outcome,
         ),
         trust_points=[
-            FeatureTrustPointModel(title=t.title, text=t.text, href=t.href, link_label=t.link_label)
+            FeatureTrustPointModel(
+                title=t.title,
+                text=t.text,
+                href=_live_href(t.href, resolve),
+                link_label=t.link_label if _live_href(t.href, resolve) else None,
+            )
             for t in page.trust_points
         ],
         intro=[_block(b, resolve) for b in page.intro],

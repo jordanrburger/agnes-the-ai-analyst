@@ -48,7 +48,10 @@ from src.issue_participants import (
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
+    MOVE_AWAIT_REPORTER,
+    MOVE_AWAIT_UNDONE,
     MOVE_DECLINE,
+    MOVE_REPORTER_REPLIED,
     MOVE_RESOLVE,
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
@@ -74,6 +77,7 @@ from src.models.issue_reports import (
 from src.repositories.issue_triage_pg import (
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
+    TRACKER_HOLDS_SQL,
     insert_move,
     lock_triage,
     record_decline,
@@ -194,6 +198,12 @@ class IssueExternallyManaged(Exception):
     def __init__(self, external_key: str):
         super().__init__(external_key)
         self.external_key = external_key
+
+
+class IssueStatusNotMovable(Exception):
+    def __init__(self, issue_id: str, *, status: str):
+        super().__init__(issue_id)
+        self.status = status
 
 
 class IssueNotExternallyManaged(Exception):
@@ -1453,8 +1463,10 @@ class IssueReportsPgRepository:
         author_email: str | None,
         author_kind: str,
         body: str,
+        author_team: str | None = None,
         attachments_expected: int = 0,
         replies_on_closed: bool = False,
+        reopens_awaiting: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -1472,7 +1484,7 @@ class IssueReportsPgRepository:
             report = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.created_by, r.external_replies_closed, r.external_key, "
+                        "SELECT r.created_by, r.external_replies_closed, r.external_key, r.status, "
                         f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
                         "WHERE r.id = :id FOR UPDATE OF r"
                     ),
@@ -1495,9 +1507,9 @@ class IssueReportsPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
-                                                attachments_expected, created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :body,
+                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
+                                                author_team, body, attachments_expected, created_at)
+                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
                             :attachments_expected, current_timestamp)
                     """
                 ),
@@ -1508,6 +1520,7 @@ class IssueReportsPgRepository:
                     "author_id": author_id,
                     "author_email": author_email,
                     "author_kind": author_kind,
+                    "author_team": author_team,
                     "body": body,
                     "attachments_expected": int(attachments_expected),
                 },
@@ -1518,6 +1531,20 @@ class IssueReportsPgRepository:
                 ),
                 {"id": issue_id},
             )
+            if (
+                reopens_awaiting
+                and author_kind in ("reporter", "participant")
+                and report["status"] == "awaiting_customer"
+            ):
+                reopened = conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports r SET status = 'open' "
+                        f"WHERE r.id = :id AND r.status = 'awaiting_customer' AND NOT {TRACKER_HOLDS_SQL}"
+                    ),
+                    {"id": issue_id, "bound_after": None},
+                ).rowcount
+                if reopened:
+                    record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
             row = (
                 conn.execute(sa.text("SELECT * FROM issue_comments WHERE id = :id"), {"id": comment_id})
                 .mappings()
@@ -1598,6 +1625,58 @@ class IssueReportsPgRepository:
                     raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
+                raise IssueChangedMeanwhile(issue_id)
+        return self.get(issue_id)
+
+    def tracker_holds(self, issue_id: str, *, bound_after: datetime | None = None) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(f"SELECT {TRACKER_HOLDS_SQL} FROM issue_reports r WHERE r.id = :id"),
+                    {"id": issue_id, "bound_after": bound_after},
+                ).scalar()
+            )
+
+    def set_awaiting(
+        self,
+        issue_id: str,
+        *,
+        waiting: bool,
+        actor_id: str | None,
+        triage_version: int | None = None,
+        bound_after: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        before, after = ("open", "awaiting_customer") if waiting else ("awaiting_customer", "open")
+        with self._engine.begin() as conn:
+            updated = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE issue_reports r
+                       SET status = :after, updated_at = current_timestamp, last_activity_at = current_timestamp
+                     WHERE r.id = :id AND r.status = :before AND NOT {TRACKER_HOLDS_SQL}
+                    """
+                ),
+                {"id": issue_id, "before": before, "after": after, "bound_after": bound_after},
+            ).rowcount
+            if not updated:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            f"SELECT r.status, r.external_key, {TRACKER_HOLDS_SQL} AS held "
+                            "FROM issue_reports r WHERE r.id = :id"
+                        ),
+                        {"id": issue_id, "bound_after": bound_after},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if row is None:
+                    return None
+                if row["held"]:
+                    raise IssueExternallyManaged(row["external_key"] or "")
+                raise IssueStatusNotMovable(issue_id, status=row["status"])
+            move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
+            if not record_status_move(conn, issue_id, move=move, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
 
@@ -2859,6 +2938,8 @@ class IssueReportsPgRepository:
                     sa.text(
                         "UPDATE issue_reports AS r "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
+                        "       status = CASE WHEN r.external_key IS NULL AND r.status = 'awaiting_customer' "
+                        "                     THEN 'open' ELSE r.status END, "
                         "       updated_at = current_timestamp "
                         " WHERE r.id = :id AND r.external_error IS NULL "
                         f"  AND {NOT_HELD_FROM_TRACKER_SQL} "

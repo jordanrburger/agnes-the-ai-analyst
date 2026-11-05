@@ -33,14 +33,17 @@ parsed once per process. Only the feature gates are read per call.
 from __future__ import annotations
 
 import functools
+import html
 import logging
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import yaml
+from markdown_it import MarkdownIt
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +87,24 @@ def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
     return issue_reporting_available()
+
+
+def _gate_issue_triage() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
+def _gate_issue_participants() -> bool:
+    from src.issue_participants import participants_on
+
+    return participants_on()
+
+
+def _gate_issue_responders() -> bool:
+    from src.issue_responders import active_rubric
+
+    return active_rubric() is not None
 
 
 def _gate_agent_profiles() -> bool:
@@ -156,6 +177,18 @@ def _gate_chat_channels() -> bool:
     return _gate_agent_profiles() and channels_enabled()
 
 
+def _gate_channel_shared_context() -> bool:
+    from app.switches import switch_value
+
+    return _gate_chat_channels() and bool(switch_value("channel_shared_context"))
+
+
+def _gate_collaborative_sessions() -> bool:
+    from src.chat_channels.config import collaborative_sessions_enabled
+
+    return _gate_chat_channels() and collaborative_sessions_enabled()
+
+
 def _gate_chief_of_staff() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
@@ -180,6 +213,12 @@ def _gate_agent_instruction_history() -> bool:
     from app.switches import switch_value
 
     return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
+
+
+def _gate_knowledge_repository_sharing() -> bool:
+    from src.knowledge_repository.shared import enabled
+
+    return enabled()
 
 
 def _gate_knowledge_repository() -> bool:
@@ -278,6 +317,18 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
+def _gate_agent_exchanges() -> bool:
+    from src.agent_exchanges.settings import enabled
+
+    return enabled()
+
+
+def _gate_agent_handoffs() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.nav_availability import company_decisions_available
 
@@ -287,11 +338,28 @@ def _gate_company_decisions() -> bool:
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
+def _gate_graph_source_anchors() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_source_anchors"))
+
+
+def _gate_semantic_drafter_access() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_drafter_access"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "graph_source_anchors": _gate_graph_source_anchors,
+    "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
+    "issue_triage": _gate_issue_triage,
+    "issue_participants": _gate_issue_participants,
+    "issue_responders": _gate_issue_responders,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
@@ -303,6 +371,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
     "wallet": _gate_wallet,
+    "channel_shared_context": _gate_channel_shared_context,
+    "collaborative_sessions": _gate_collaborative_sessions,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
@@ -321,8 +391,11 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
+    "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
+    "agent_exchanges": _gate_agent_exchanges,
+    "agent_handoffs": _gate_agent_handoffs,
 }
 
 
@@ -431,10 +504,16 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 #: every key is a live route and every gate is in FEATURE_GATES.
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
+    "/apps": "data_apps",
+    "/certified-queries": "metric_governance",
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
+    "/me/issues?scope=shared": "issue_participants",
+    "/me/issues?scope=assigned": "issue_responders",
+    "/admin/issues": "issue_reports",
+    "/admin/issues/triage": "issue_triage",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
     "/features": "agnes_features",
@@ -446,17 +525,84 @@ GATED_PATHS: dict[str, str] = {
     "/channels/new": "chat_channels",
 }
 
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
+LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
+LINK_TEXT = r"((?:[^\[\]]|\[[^\[\]]*\])+)"
+_LINK_RE = re.compile(r"\[" + LINK_TEXT + r"\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
+_CODE_SPAN_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)", re.DOTALL)
+_BLOCK_PARSER = MarkdownIt("commonmark")
 
 
-def _link_is_live(target: str, visible_slugs: set[str]) -> bool:
+def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
+    starts = [0, *(m.end() for m in re.finditer(r"\r\n|\r|\n", markdown)), len(markdown)]
+    blocks = [
+        (t.type, starts[min(t.map[0], len(starts) - 1)], starts[min(t.map[1], len(starts) - 1)])
+        for t in _BLOCK_PARSER.parse(markdown)
+        if t.type in ("fence", "code_block", "inline") and t.map
+    ]
+    out: list[str] = []
+    pos = 0
+    for kind, start, end in blocks:
+        block = markdown[start:end]
+        out += [fn(markdown[pos:start]), _outside_code_spans(block, fn) if kind == "inline" else block]
+        pos = end
+    out.append(fn(markdown[pos:]))
+    return "".join(out)
+
+
+def _outside_code_spans(markdown: str, fn: Callable[[str], str]) -> str:
+    spans: list[str] = []
+
+    def _mask(m: re.Match[str]) -> str:
+        spans.append(m.group(0))
+        return f"\x00{len(spans) - 1}\x00"
+
+    masked = _CODE_SPAN_RE.sub(_mask, markdown.replace("\x00", "\ufffd"))
+    return re.sub("\x00([0-9]+)\x00", lambda m: spans[int(m.group(1))], fn(masked))
+
+
+def live_slugs() -> set[str]:
+    return {p.slug for p in visible_pages()} | RESERVED_SLUGS
+
+
+def link_is_live(target: str, visible_slugs: set[str]) -> bool:
     path, _, anchor = target.partition("#")
-    path = path.split("?", 1)[0].rstrip("/") or "/"
+    path, _, query = path.partition("?")
+    path = path.rstrip("/") or "/"
     if path.startswith("/documentation/"):
         return path.removeprefix("/documentation/") in visible_slugs
-    gate = GATED_PATHS.get(f"{path}#{anchor}") if anchor else None
-    gate = gate or GATED_PATHS.get(path)
-    return gate is None or _feature_on(gate)
+    pairs = [f"{path}?{name}={value}" for name, value in parse_qsl(query.replace("&amp;", "&"))]
+    keys = [path, *pairs, *([f"{path}#{anchor}"] if anchor else [])]
+    return all(_feature_on(GATED_PATHS[key]) for key in keys if key in GATED_PATHS)
+
+
+ANCHOR_RE = re.compile(r'<a\b[^>]*?\bhref="(?P<href>[^"]*)"[^>]*>(?P<text>.*?)</a>', re.DOTALL)
+_SCHEME_OR_FRAGMENT_RE = re.compile(r"^(?:#|[a-z][a-z0-9+.-]*:)", re.IGNORECASE)
+
+
+def unlink_html(rendered: str, keep: Callable[[str], bool]) -> str:
+    return ANCHOR_RE.sub(lambda m: m.group(0) if keep(html.unescape(m["href"])) else m["text"], rendered)
+
+
+def render_curated(markdown: str | None, *, html_source: bool = False) -> str:
+    """:func:`app.markdown_render.render_safe` for text an author wrote for
+    this instance, with every link that would answer 404 here reduced to its
+    text: a relative path (a repository file), a switched-off in-app page or a
+    hidden docs page."""
+    from app.markdown_render import render_safe
+
+    rendered = render_safe(markdown, html_source=html_source)
+    if "href=" not in rendered:
+        return rendered
+    slugs = live_slugs()
+
+    def keep(href: str) -> bool:
+        if href.startswith("//"):
+            return True
+        if href.startswith("/"):
+            return link_is_live(href, slugs)
+        return _SCHEME_OR_FRAGMENT_RE.match(href) is not None
+
+    return unlink_html(rendered, keep)
 
 
 def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
@@ -464,12 +610,14 @@ def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
     substituted, and a link whose destination is switched off here — a hidden
     docs page, or an in-app page in :data:`GATED_PATHS` — reduced to its
     text, so no page links into a 404 or a redirect home."""
-    visible = {p.slug for p in visible_pages()} | RESERVED_SLUGS
+    return substitute(drop_dead_links(page.body, live_slugs()), brand=brand, server_url=server_url)
 
+
+def drop_dead_links(markdown: str, visible_slugs: set[str]) -> str:
     def _link(m: re.Match[str]) -> str:
-        return m.group(0) if _link_is_live(m.group(2), visible) else m.group(1)
+        return m.group(0) if link_is_live(m.group(2), visible_slugs) else m.group(1)
 
-    return substitute(_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
+    return outside_code(markdown, lambda part: _LINK_RE.sub(_link, part))
 
 
 # ── Rendering ────────────────────────────────────────────────────────────

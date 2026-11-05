@@ -14,13 +14,15 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.auth.access import require_admin
+from app.auth.dependencies import is_agent_surface_credential, refuse_agent_surface_credential
 from src.audit_helpers import identity_for_audit, log_safe
 from src.db_pg import get_engine
-from src.repositories import graph_alias_provenance_repo, graph_merge_repo, graph_repo
+from src.record_route import RECORD_KINDS, RecordReconcileBusy, RecordRouteOff, run_reconcile
+from src.repositories import graph_alias_provenance_repo, graph_merge_repo, graph_repo, source_anchors_repo
 from src.repositories.graph_merge_pg import MergeLogEntryNotFound, MergeRefused
 from src.repositories.graph_pg import SubjectNotFound
 from src.sharepoint_access import acl_facets
@@ -124,6 +126,82 @@ def alias_provenance_rebuild(
         },
     )
     return AliasProvenanceRebuildResult(**result)
+
+
+class RecordReconcileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Optional[str] = None
+    allow_large_delete: bool = False
+
+    @model_validator(mode="after")
+    def _large_delete_names_one_kind(self) -> "RecordReconcileRequest":
+        if self.kind is not None and self.kind not in RECORD_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(RECORD_KINDS)}")
+        if self.allow_large_delete and self.kind is None:
+            raise ValueError("allow_large_delete needs kind, so one source kind is chosen on purpose")
+        return self
+
+
+class RecordKindReport(BaseModel):
+    kind: str
+    status: str
+    created: int
+    updated: int
+    unchanged: int
+    deleted: int
+    errors: int
+    below_floor: int
+    would_delete: Optional[int] = None
+    anchors: Optional[int] = None
+
+
+class RecordReconcileResult(BaseModel):
+    status: str
+    kinds: List[RecordKindReport]
+    orphans_deleted: int
+
+
+@router.post("/records/reconcile", response_model=RecordReconcileResult)
+def graph_records_reconcile(
+    request: Request,
+    body: Optional[RecordReconcileRequest] = None,
+    user: dict = Depends(require_admin),
+) -> RecordReconcileResult:
+    """Run the record route's sweep now and report it per source kind. The
+    hourly job never takes ``allow_large_delete``: only this route does, and it
+    refuses a credential an agent carries."""
+    payload = body or RecordReconcileRequest()
+    user_id, _email = identity_for_audit(user)
+    audit = {"kind": payload.kind, "allow_large_delete": payload.allow_large_delete}
+    if is_agent_surface_credential(request):
+        log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.agent_credential")
+    refuse_agent_surface_credential(request)
+    source_anchors_repo()
+    kinds = (payload.kind,) if payload.kind else RECORD_KINDS
+    try:
+        result = run_reconcile(kinds=kinds, allow_large_delete=payload.allow_large_delete)
+    except RecordRouteOff:
+        log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.off")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "record_route_off",
+                "hint": "Turn on graph.record_route and graph.source_anchors; document mode keeps this off.",
+            },
+        )
+    except RecordReconcileBusy:
+        log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.in_progress")
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
+        )
+    log_safe(
+        user_id=user_id,
+        action="graph.records.reconcile",
+        params={**audit, "kinds": result["kinds"], "orphans_deleted": result["orphans_deleted"]},
+    )
+    return RecordReconcileResult(**result)
 
 
 MAX_MERGES_PER_REQUEST = 100
@@ -271,7 +349,7 @@ class SeparateResult(BaseModel):
     extraction_in_flight: Optional[ExtractionInFlight] = None
 
 
-@router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
+@router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
 def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin)) -> MergeApplyResult:
     """Apply a reviewed list of Node merges, each in its own transaction.
 
@@ -318,7 +396,7 @@ def graph_merges_list(
     return MergeLogPage(**graph_merge_repo().list_entries(limit=limit, before_seq=cursor))
 
 
-@router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
+@router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
 def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> MergeUndoResult:
     """Undo one merge or separation.
 
@@ -346,7 +424,7 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> Mer
         ) from exc
 
 
-@router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
+@router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
 def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin)) -> SeparateResult:
     """Move chosen claims and aliases off a Node onto a new one.
 

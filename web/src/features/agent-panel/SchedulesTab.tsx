@@ -18,6 +18,7 @@ import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/run
 import { StatusMark } from '../../patterns/StatusMark'
 import { runStatus } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
+import { humanError } from '../../api/errorMessages'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
@@ -232,7 +233,7 @@ export function SchedulesTab({
       toast(s.enabled ? 'Schedule switched off' : 'Schedule switched on', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const patchLive = (id: string, runId: string, patch: Partial<LiveRun>) =>
@@ -336,7 +337,7 @@ export function SchedulesTab({
         toast('This schedule is already running.', 'success')
         return invalidate()
       }
-      toast('Could not start run: ' + e.message, 'error')
+      toast('Could not start run: ' + humanError(e), 'error')
     },
   })
 

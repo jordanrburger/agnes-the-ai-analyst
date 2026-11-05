@@ -188,8 +188,10 @@ def _fail(resp, hint: str | None = None) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
-    if hint:
-        typer.echo(hint, err=True)
+    server_hint = detail.get("hint") if isinstance(detail, dict) else None
+    for line in (hint, server_hint):
+        if isinstance(line, str) and line:
+            typer.echo(line, err=True)
     raise typer.Exit(1)
 
 
@@ -417,6 +419,15 @@ def retry_empty(
     )
 
 
+def _reread_conflict_detail(resp: Any) -> Dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
 @admin_sharepoint_app.command("facts-extract", rich_help_panel=_SECTION_CRAWLS)
 def facts_extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -429,6 +440,13 @@ def facts_extract(
         help="Hard ceiling for this one run, seconds (0 = unbounded). Default: the configured "
         "extraction.facts.run_timeout_s.",
     ),
+    reread: bool = typer.Option(
+        False,
+        "--reread",
+        help="Read again every document extracted under an older model, prompt or ontology. Shows the document "
+        "count and estimated cost, then asks before starting.",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="With --reread: start without asking, after showing the count."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
@@ -448,6 +466,9 @@ def facts_extract(
     ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
+
+    With ``--doc-id`` it runs while ``extraction.facts.enabled`` is off, and
+    reads only those documents. With ``--reread`` it needs the switch on.
     """
     payload: dict = {}
     if doc_id:
@@ -455,10 +476,24 @@ def facts_extract(
     if timeout_s is not None:
         payload["timeout_s"] = timeout_s
 
-    resp = api_post(
-        f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
-        json=payload or None,
-    )
+    if reread:
+        payload["reread"] = True
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/facts-extract", json=payload or None)
+    if reread and resp.status_code == 409:
+        detail = _reread_conflict_detail(resp)
+        if detail.get("error") == "facts_reread_confirmation_required":
+            documents = int(detail.get("documents") or 0)
+            typer.echo(detail.get("message"))
+            if not documents:
+                return
+            cost = detail.get("estimated_cost_usd")
+            typer.echo(f"Estimated cost: {'unknown, no cost history yet' if cost is None else f'${cost:.2f}'}")
+            if not yes and not typer.confirm(f"Read {documents} documents?"):
+                raise typer.Exit(1)
+            resp = api_post(
+                f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
+                json={**payload, "confirm_documents": documents},
+            )
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
@@ -482,22 +517,23 @@ def facts_prune_excluded(
     """Remove fact-graph evidence from documents the exclude paths keep out.
 
     Deletes the claims of every document matching the connection's
-    ``exclude_paths`` (set with ``facts-config --exclude-path``), then
-    removes the nodes and edges left with no evidence. Works in bounded
-    requests and repeats until nothing is left, so it can be stopped and
-    run again. ``--dry-run`` reports the counts only. Collections another
-    connection also routes into are left alone.
+    ``exclude_paths`` (set with ``facts-config --exclude-path``), then removes
+    the nodes and edges left with no evidence, in bounded requests until none
+    are left; it can be stopped and run again. ``--dry-run`` only counts. In a
+    collection other connections route into, only what all exclude goes. A file
+    whose claims a kept identical copy relies on stays, as files_kept_for_copy.
 
     Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
     least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
     a facts-extraction pass runs or a submitted batch is still being
-    collected for the connection.
+    collected for any connection feeding a pruned collection.
     """
     totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
     while True:
         resp = api_post(
             f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
             json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+            timeout=600.0,
         )
         if resp.status_code != 200:
             _fail(resp)
@@ -506,10 +542,14 @@ def facts_prune_excluded(
             if as_json:
                 typer.echo(json.dumps(body, indent=2))
                 return
+            skipped = body.get("shared_collections_skipped")
+            why = " (another connection has no exclude paths, so nothing there can match)" if skipped else ""
             typer.echo(
                 f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
                 f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
-                f"shared_collections_skipped={body.get('shared_collections_skipped')}"
+                f"files_kept_for_copy={body.get('files_kept_for_copy')} "
+                f"claims_kept_for_copy={body.get('claims_kept_for_copy')} "
+                f"shared_collections_skipped={skipped}{why}"
             )
             return
         for key in totals:
@@ -528,9 +568,14 @@ def facts_prune_excluded(
             time.sleep(5)
     if not as_json:
         state = "done" if body.get("done") else "stopped after one request"
+        kept = (
+            f" files_kept_for_copy={body.get('files_kept_for_copy')} claims_kept_for_copy={body.get('claims_kept_for_copy')}"
+            if body.get("done")
+            else ""
+        )
         typer.echo(
             f"{state}: files_pruned={totals['files_pruned']} claims_deleted={totals['claims_deleted']} "
-            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}"
+            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}{kept}"
         )
 
 
@@ -1751,6 +1796,11 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
+    if facts.get("facts_stop"):
+        return f" · [bold yellow]{n} left, limit reached[/bold yellow]"
+    skipped = facts.get("facts_pass_skipped")
+    if skipped:
+        return f" · [bold yellow]{n} waiting, pass skipped during a {skipped.get('by')}[/bold yellow]"
     state = "continuing" if facts.get("facts_pass_running") else "not running"
     return f" · {n} backlog, {state}"
 
@@ -1880,6 +1930,9 @@ def _print_provider_limit_conditions(conditions: Optional[List[Dict[str, Any]]])
 
 def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     _print_provider_limit_conditions(body.get("conditions"))
+    spend_cap = body.get("facts_spend_cap") or {}
+    if spend_cap.get("status") not in (None, "off"):
+        _console.print(terminal_text(spend_cap.get("message")))
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"

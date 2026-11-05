@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
@@ -8,7 +9,9 @@ import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
+import { copyText } from '../../../patterns/useCopy'
 import { Timestamp } from '../../../patterns'
+import { pluralWord, pluralize } from '../../../patterns/pluralize'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
@@ -293,9 +296,9 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   )}
                   {ready && (
                     <Button size="small" variant="secondary" asChild>
-                      <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
-                        Try a real sign-in ↗
-                      </a>
+                      <AppLink href="/auth/sso/login?mode=test" external>
+                        Try a real sign-in
+                      </AppLink>
                     </Button>
                   )}
                   <Button
@@ -462,7 +465,7 @@ function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Okta did not accept the test. Check the settings.' }
   const n = t.groups.length
-  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const base = `${t.login} is in ${pluralize(n, 'group')}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
   return withAdminGroup(
     skipped ? `${base} ${skipped} would be skipped.` : base,
@@ -524,7 +527,7 @@ function OktaConflicts({
   return (
     <>
       <p className="settings__error">
-        {count} identity conflict{count === 1 ? '' : 's'}: an Okta user is linked to a different
+        {count} identity {pluralWord(count, 'conflict')}: an Okta user is linked to a different
         account. Unlink the account so it is matched again at the next refresh.
       </p>
       {query.isPending ? (
@@ -655,7 +658,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
         api.PUT('/api/admin/group-sources/okta/state', { body: { enabled: false } }),
       )
       await refresh()
-      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Okta removed.`
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Okta removed.`
     })
 
   const newKey = () =>
@@ -667,11 +670,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Okta admin.'
     })
 
@@ -922,7 +922,7 @@ function describeEntraTest(t: EntraTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Entra did not accept the test. Check the settings.' }
   const n = t.groups.length
-  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const base = `${t.login} is in ${pluralize(n, 'group')}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
   return withAdminGroup(
     skipped ? `${base} ${skipped} would be skipped.` : base,
@@ -1015,16 +1015,13 @@ function EntraConnection({ api }: { api: ApiClient }) {
         api.PUT('/api/admin/group-sources/entra/state', { body: { enabled: false } }),
       )
       await refresh()
-      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Entra removed.`
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Entra removed.`
     })
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Entra admin.'
     })
 
@@ -1053,7 +1050,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     s.not_eligible_users > 0 &&
       `${s.not_eligible_users} accounts get no Entra groups because no Microsoft, Google or company sign-on has been recorded for them.`,
     s.conflicts > 0 &&
-      `${s.conflicts} identity conflict${s.conflicts === 1 ? '' : 's'}: an Entra user is linked to a different account. Review them with "agnes admin group-source entra bindings --conflicts".`,
+      `${s.conflicts} identity ${pluralWord(s.conflicts, 'conflict')}: an Entra user is linked to a different account. Review them with "agnes admin group-source entra bindings --conflicts".`,
   ].filter(Boolean) as string[]
 
   const facts: { label: string; value: ReactNode }[] = [

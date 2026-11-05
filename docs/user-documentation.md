@@ -55,7 +55,7 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   `agent_profiles`, `issue_reports`, `mcp_connector_ui`, `metric_governance`, `news`,
   `workflow_data_reads`, `workflow_web_reads`, `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
   `autonomous_agent`, `standing_instructions`, `chat_channels`, `agent_panel`,
-  `agent_instruction_history`). The page is
+  `agent_instruction_history`, `graph_source_anchors`). The page is
   listed and served only while that feature is on, read live — each gate is
   the same predicate that draws the feature's own nav entry. A link to a
   hidden page from another page renders as plain text, never a 404. To gate a
@@ -63,7 +63,10 @@ Body in Markdown. No H1 — the title is rendered from front matter.
 - A link to an in-app page that only exists while a feature is on (`/agents`,
   `/artifacts`, `/mcp-connect`, …) degrades to text the same way when that
   feature is off. The list is `GATED_PATHS` in `app/documentation.py`; add a
-  row when a new page is feature-gated.
+  row when a new page is feature-gated. A row is keyed by the path, by
+  `path#anchor`, or by `path?query` for a tab a query string selects
+  (`/me/issues?scope=assigned`); a link passes only while the gate of every
+  row it matches is on, so a tab of a gated page needs both.
 - `audience: admin` marks a page written for admins (shown to everyone, in
   the *For admins* section, so a user can see what to ask for).
 

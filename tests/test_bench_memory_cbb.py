@@ -1,8 +1,10 @@
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
+from scripts.bench_memory import agnes
 from scripts.bench_memory.agnes import is_model, turn_failure, turn_models
 from scripts.bench_memory.cbb_ask import (
     answered,
@@ -182,7 +184,7 @@ def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(ti
     epoch = next(e.index for e in tier.epochs() if any(q.id == "bench-is-flag#1" for q in e.questions))
     answers = [
         _row("bench-is-flag#1", response="Associates with no hours are on bench."),
-        _row("bench-is-flag#2", asker="omar@outfitters.example", response="Check is_bench."),
+        _row("bench-is-flag#2", asker="omar@outfitters.example", response="No hours does not by itself mean bench."),
         _row("personal-prefers-tables#1", asker="jun@outfitters.example", bundle=[{"id": "mi_pref"}]),
         _row("fiscal-year-starts-february#1", response="Ask Dana Whitfield."),
         _row(
@@ -334,3 +336,44 @@ def test_the_freshness_check_runs_with_memory_off_and_still_refuses_an_instance_
     with pytest.raises(SystemExit, match="already holds memory items"):
         _provision_on(held, tier, tmp_path / "held")
     assert not held.provisioned
+
+
+@pytest.mark.parametrize(
+    ("method", "failure", "expected_calls"),
+    [
+        ("GET", httpx.ReadTimeout("stalled"), 3),
+        ("GET", 503, 3),
+        ("GET", 404, 1),
+        ("POST", httpx.ReadTimeout("stalled"), 1),
+    ],
+    ids=["read_timeout", "read_server_error", "read_not_found", "write_timeout"],
+)
+def test_the_harness_retries_only_a_read_a_stall_could_have_failed(monkeypatch, method, failure, expected_calls):
+    calls: list[str] = []
+
+    def fail(called_method, url, **_):
+        calls.append(called_method)
+        if isinstance(failure, Exception):
+            raise failure
+        return httpx.Response(failure, request=httpx.Request(called_method, url))
+
+    monkeypatch.setattr(httpx, "request", fail)
+    monkeypatch.setattr(agnes, "READ_RETRY_WAIT_S", 0)
+    with pytest.raises(httpx.HTTPError):
+        agnes.Admin("http://bench.test", "token").request(method, "/api/jobs/1")
+    assert calls == [method] * expected_calls
+
+
+def test_a_read_that_recovers_returns_its_answer(monkeypatch):
+    answers = iter([httpx.ReadTimeout("stalled"), httpx.Response(200, json={"status": "done"})])
+
+    def answer(called_method, url, **_):
+        next_answer = next(answers)
+        if isinstance(next_answer, Exception):
+            raise next_answer
+        next_answer.request = httpx.Request(called_method, url)
+        return next_answer
+
+    monkeypatch.setattr(httpx, "request", answer)
+    monkeypatch.setattr(agnes, "READ_RETRY_WAIT_S", 0)
+    assert agnes.Admin("http://bench.test", "token").request("GET", "/api/jobs/1").json() == {"status": "done"}

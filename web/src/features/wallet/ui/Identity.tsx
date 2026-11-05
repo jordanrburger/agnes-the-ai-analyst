@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { StatusMark } from '../../../patterns/StatusMark'
 import { personHref } from '../detail/hrefs'
 import { CopyIdButton } from './CopyButton'
@@ -32,9 +33,9 @@ export function PersonName({ person, automatic = false, detail = false }: Person
       {person.deleted ? (
         <StatusMark tone="unavailable" label={personLabel(person)} />
       ) : (
-        <a href={personHref(person.id)} title={person.email ?? undefined}>
+        <AppLink href={personHref(person.id)} title={person.email ?? undefined}>
           {personLabel(person)}
-        </a>
+        </AppLink>
       )}
       <CopyIdButton value={person.id} />
     </span>

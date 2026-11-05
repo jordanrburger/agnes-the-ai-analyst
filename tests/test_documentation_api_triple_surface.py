@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
     "/api/me/knowledge-repository/files/{path}": ("knowledge-repo read", "knowledge_repository_read"),
     "/api/me/knowledge-repository/links": ("knowledge-repo links", "knowledge_repository_links"),
+    "/api/v1/me/shared-knowledge": ("knowledge-repo shared", "shared_with_me"),
+    "/api/v1/me/shared-knowledge/search": ("knowledge-repo shared search", "shared_knowledge_search"),
+    "/api/v1/me/shared-knowledge/{owner}/files/{path}": ("knowledge-repo shared read", "shared_knowledge_read"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -409,6 +412,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     # list` with no slug is the CLI half — the command-UX standard's
     # "default scope = everywhere", rather than a second command.
     "/api/v1/agent-schedules": ("agent schedule list", "agent_schedules"),
+    "/api/v1/agent-exchanges": ("agent exchange list", "agent_exchanges_list"),
+    "/api/v1/agent-exchanges/{exchange_id}": ("agent exchange show", "agent_exchange_get"),
+    "/api/v1/agent-exchanges/{exchange_id}/answer": ("agent exchange approve", "agent_exchange_answer"),
+    "/api/v1/agent-exchanges/{exchange_id}/withdraw": ("agent exchange withdraw", "agent_exchange_withdraw"),
+    "/api/v1/colleagues": ("agent exchange colleagues", "colleagues_find"),
+    "/api/v1/agent-handoffs": ("agent exchange handoffs", "agent_handoffs_list"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -463,6 +472,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/admin/issues/{issue_id}/awaiting-reporter": ("admin issue await-reporter", "issue_await_reporter"),
+    "/api/issues/{issue_id}/awaiting-reporter": ("issue await-reporter", "assigned_issue_awaiting_reporter"),
     "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
     "/api/issues/shared": ("issue shared", "shared_issues_list"),
     "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
@@ -498,6 +509,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "data_app_deployment_unapprove",
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
+    "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -551,10 +563,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
-    "/api/artifacts/{artifact_id}/collection-curation": ("artifact collection curate", "artifact_collection_curate"),
-    "/api/artifacts/{artifact_id}/collection-index": ("artifact collection index", "artifact_collection_index"),
-    "/api/artifacts/{artifact_id}/collection-map": ("artifact collection map", "artifact_collection_map"),
-    "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
+    "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
+    "/api/artifacts/{artifact_id}/space-index": ("artifact space index", "artifact_space_index"),
+    "/api/artifacts/{artifact_id}/space-map": ("artifact space map", "artifact_space_map"),
+    "/api/artifacts/{artifact_id}/space": ("artifact space enable", "artifact_space_set"),
     "/api/artifacts/{artifact_id}/agent-content-grants": (
         "artifact agent-access list",
         "artifact_agent_content_grants",
@@ -563,12 +575,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact agent-access grant",
         "artifact_agent_content_grant",
     ),
-    "/api/artifacts/{artifact_id}/collection-members": ("artifact collection members", "artifact_collection_members"),
-    "/api/artifacts/{artifact_id}/collection-members/{member_id}": (
-        "artifact collection add",
-        "artifact_collection_member_add",
+    "/api/artifacts/{artifact_id}/space-members": ("artifact space members", "artifact_space_members"),
+    "/api/artifacts/{artifact_id}/space-members/{member_id}": (
+        "artifact space add",
+        "artifact_space_member_add",
     ),
-    "/api/artifacts/{artifact_id}/collections": ("artifact collection parents", "artifact_collections"),
+    "/api/artifacts/{artifact_id}/spaces": ("artifact space parents", "artifact_spaces"),
     "/api/artifacts/{artifact_id}/pages": ("artifact page list", "artifact_page_list"),
     "/api/artifacts/{artifact_id}/pages/{page_id}": ("artifact page show", "artifact_page_get"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
@@ -644,6 +656,16 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/v1/collaborative-sessions": ("collab list", "collaborative_sessions_list"),
+    "/api/v1/collaborative-sessions/{session_id}": ("collab show", "collaborative_session_get"),
+    "/api/v1/collaborative-sessions/{session_id}/guard-rails/me": (
+        "collab guard-rails",
+        "collaborative_session_guard_rails_get",
+    ),
+    "/api/v1/collaborative-sessions/{session_id}/guard-rail-questions": (
+        "collab questions",
+        "collaborative_session_questions",
+    ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
@@ -1424,8 +1446,51 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
     "writes': the import mints + vaults upstream project credentials, exactly "
     "the privilege-escalation seam that paragraph names"
 )
+_AGENT_EXCHANGE_RUN_REASON = (
+    "called from an agent's own live run with that run's session credential (a reply to another person's "
+    "agent, a wait on a thread, the owner's Sharing Rules set "
+    "from their own chat): the matching MCP tool is the surface. No CLI verb: a person at a terminal holds no "
+    "running agent session"
+)
+_EXCHANGE_POLICY_REASON = (
+    "whether other people's agents may ask yours: a person's consent, through `agnes agent exchange rules`. "
+    "No MCP tool: the agent's side is `/api/v1/own-sharing-rules`, set only from a chat the owner types"
+)
 
+_CHANNEL_CONTEXT_REASON = (
+    "contributed channel context: what a person lends into a channel, the guard rails on it, and the owner's "
+    "approvals and blocks. Listing, reading, adding and withdrawing one's own contributions and reading the "
+    "guard-rail library are `agnes channel context …`; the owner's policy, blocks and approvals, batch and copy, "
+    "and the guard-rail library writes have no CLI in this first release and are reached through the API and "
+    "the web channel view. No MCP tool by design, the reads included: sharing one's own data into a channel, "
+    "approving it and reviewing what one shares are a person's acts, never an agent's"
+)
+_CHANNEL_SEAT_REASON = (
+    "for the agent of a channel or Collaborative Session only, with the per-turn seat token: reached from "
+    "inside its sandbox through `agnes channel context …` / `agnes channel collab …`. No MCP tool: the seat "
+    "token exists only inside that sandbox"
+)
+_HARNESS_LENDER_REASON = (
+    "a lender's own view of their harness: what they could lend (to pick their scope) and every use the session "
+    "made of it, on the session page and `agnes collab options|uses`. No MCP tool: choosing what to lend and "
+    "checking its uses are the lender's own acts"
+)
+_COLLAB_SESSIONS_REASON = (
+    "Collaborative Sessions: invite, cancel an invitation, accept or decline, and the lender's answers to "
+    "guard-rail questions, with `agnes collab …` (promote and the guard-rails write share their paths with the "
+    "list and guard-rails reads in _COHORT). The reads (list, show, your guard rails, the questions) are MCP "
+    "tools; the approvals are not, by design: accepting an invitation and its guard rails, or answering a "
+    "guard-rail question, is the lender's approval, which an agent must never give for its person"
+)
 _EXEMPT: dict[str, str] = {
+    "/api/admin/semantic-coverage/drafter-access": (
+        "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
+        "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"
+    ),
+    "/api/data-apps/labels": (
+        "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app labels` "
+        "and an agent reads its own labels as `my_labels` on `data_apps_list`"
+    ),
     "/api/marketplace/flea/{entity_id}/edit": (
         "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
         "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
@@ -1862,6 +1927,11 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
+    ),
+    "/api/artifacts/{artifact_id}/archive": (
+        "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
+        "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
+        "download routes)"
     ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
@@ -2611,6 +2681,10 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
+    "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
+    "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
@@ -3045,6 +3119,12 @@ _EXEMPT: dict[str, str] = {
         "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
         "through `agnes admin ai-key`"
     ),
+    "/api/admin/ai/providers/{name}/key": (
+        "a named AI provider's key presence/set/clear (write-only vault row "
+        "ai/providers/<name>/api_key), deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --provider`"
+    ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
         "/admin/server-config page, a formatted view of audit rows the "
@@ -3246,6 +3326,12 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/v1/agent-exchanges/propose": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-exchanges/send": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-exchanges/{exchange_id}/reply": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-thread-waits": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/own-sharing-rules": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,
     "/api/v1/agent-questions/{question_id}/answer": _AGENT_QUESTION_ANSWER_REASON,
     "/api/v1/agents/{agent_id}/contacts": _AGENT_QUESTION_OWNER_REASON,
     "/api/v1/agents/{agent_id}/contacts/{email}": _AGENT_QUESTION_OWNER_REASON,
@@ -3261,6 +3347,38 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/chat-channel-threads/{thread_id}/read": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channel-threads/{thread_id}/state": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/channel-seat/collab/artifact": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/changes": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/events": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/message-session": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/post-to-main": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/requests": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/requests/{request_id}/done": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context/{contribution_id}": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context/{contribution_id}/call": _CHANNEL_SEAT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-blocks": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-blocks/{kind}/{ref_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-policy": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contribution-options": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/batch": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/copy": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails/suggest": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails/{rail_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/harness-uses": _HARNESS_LENDER_REASON,
+    "/api/v1/me/harness-options": _HARNESS_LENDER_REASON,
     "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/scope": _CHAT_CHANNEL_REASON,
@@ -3549,6 +3667,11 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/telemetry/llm-routes": (
         "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
     ),
+    "/api/admin/telemetry/llm-routes/preview": (
+        "admin-only cost estimate over every user's recorded LLM calls for one workload (per-task model "
+        "routing). CLI surface `agnes admin telemetry llm-route-preview`. No MCP tool: an agent has no "
+        "business reading every user's spend."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
@@ -3563,6 +3686,15 @@ _EXEMPT: dict[str, str] = {
         "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
         "reading every agent's run comparisons and spend."
+    ),
+    "/api/admin/telemetry/route-compare": (
+        "super-admin-only, money-spending comparison of one LLM purpose's stored answers with another model's "
+        "(per-task model routing). CLI surface `agnes admin telemetry route-compare`. No MCP tool: an agent has "
+        "no business starting a paid model run."
+    ),
+    "/api/admin/telemetry/route-compare/{job_id}": (
+        "super-admin-only read of one route comparison run's result, the other half of the route-compare "
+        "command above. CLI surface `agnes admin telemetry route-compare --job`. No MCP tool, as above."
     ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
@@ -4230,6 +4362,11 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/graph/nodes/{node_id}/separate": (
         "admin Knowledge Graph repair — CLI-reachable (agnes admin graph separate) but not MCP-exposed, same "
         "reason as /api/admin/graph/merges/apply"
+    ),
+    "/api/admin/graph/records/reconcile": (
+        "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
+        "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
+        "agent must not be able to reach"
     ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "

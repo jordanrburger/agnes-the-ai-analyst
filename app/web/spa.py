@@ -59,6 +59,7 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -74,16 +75,20 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
+    get_watch_channel_edit_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
+from app.web.chrome_state import agent_panel_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -254,6 +259,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _open_counts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and data_apps_nav_enabled()
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -271,6 +282,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
+    "agent_panel": agent_panel_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -293,6 +305,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
@@ -311,6 +324,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "open_counts",
         "debug",
         "password_provider",
         "password_change",
@@ -522,6 +536,21 @@ def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str
     return None
 
 
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
+    return None
+
+
 def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     email = request.query_params.get("email", "")
     if _password_provider_allowed() and email and _sso_forced(email):
@@ -546,7 +575,7 @@ def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> s
     from app.instance_config import get_home_dashboard_enabled
     from app.resource_types import ResourceType
 
-    if get_home_dashboard_enabled() or not isinstance(user, dict):
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
         return None
     chat_cfg = getattr(request.app.state, "chat_config", None)
     can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
@@ -630,6 +659,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -1267,14 +1297,22 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
     from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         return "not_a_curator"
-    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
         return None
     return "not_a_curator"
 
@@ -1707,7 +1745,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
-        "src/islands/collection-map/main.tsx",
+        "src/islands/space-map/main.tsx",
     }
 )
 
@@ -1966,6 +2004,10 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
+        "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "watch_channel_edit": get_watch_channel_edit_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2008,7 +2050,17 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
@@ -2029,6 +2081,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if _cant_answer_reports_available():
+        roles["data_requests"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
@@ -2115,11 +2169,11 @@ def _editor_assistant_settings() -> dict[str, bool]:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
-    from src.artifacts.collections import reader_enabled
+    from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
     return {
-        "collection_reader_enabled": reader_enabled(),
+        "space_reader_enabled": reader_enabled(),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -2128,7 +2182,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
-        "apps": get_artifacts_apps_merged_enabled(),
+        "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 
@@ -2167,6 +2221,10 @@ def brand_tokens_css() -> str:
     if is_operator_brand(brand):
         return brand_spa_tokens_css(brand)
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
+
+
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
 
 
 def render_shell(
@@ -2218,6 +2276,8 @@ def render_shell(
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
         response = templates.TemplateResponse(
             request,

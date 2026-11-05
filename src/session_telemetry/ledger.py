@@ -20,6 +20,7 @@ OUTCOMES = (
     "accepted",
     "busy",
     "db_unavailable",
+    "inbox_full",
     "client_gone_stored",
     "client_gone_lost",
     "too_large",
@@ -29,7 +30,7 @@ OUTCOMES = (
     "unsupported_media_type",
     "failed",
 )
-REFUSED_OUTCOMES = ("busy", "db_unavailable", "client_gone_lost", "too_large", "undecodable")
+REFUSED_OUTCOMES = ("busy", "db_unavailable", "inbox_full", "client_gone_lost", "too_large", "undecodable")
 SIGNAL_OTHER = "other"
 KNOWN_SIGNALS = ("logs", "traces", "metrics")
 BUCKET_UPPER_MS = (25, 100, 250, 500, 1000, 2500, 5000)

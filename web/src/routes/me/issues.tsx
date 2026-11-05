@@ -20,6 +20,8 @@ import {
 import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 declare global {
   interface Window {
@@ -81,7 +83,8 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId, scope } = Route.useSearch()
+  const routed = Route.useSearch()
+  const { report: openId, scope } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {
@@ -135,7 +138,25 @@ function MyIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
+      return refresh()
+    },
+  })
+
+  const awaiting = useMutation({
+    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
+      client.awaitingReporterAssigned(openId!, waiting, version),
+    onSuccess: (done, { waiting }) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : '#' + (done.number ?? '') + ' is back to open.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -154,7 +175,7 @@ function MyIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -166,12 +187,12 @@ function MyIssuesRoute() {
       const left = done.left_out.length
       const original = done.duplicate_of.number
       const tail =
-        left > 0 ? ` ${left} ${left === 1 ? 'person' : 'people'} could not join #${original}.` : ''
+        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
       toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -190,7 +211,7 @@ function MyIssuesRoute() {
   })
 
   useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
+    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
   }, [issues.error])
 
   const rows = issues.data?.rows
@@ -266,8 +287,8 @@ function MyIssuesRoute() {
             <>
               <p>You haven&rsquo;t reported anything yet.</p>
               <p>
-                Click <strong>Report a problem</strong> above, in the rail, or in your account menu
-                to file one.
+                Click <strong>Report a problem</strong> on this page, or in the Help menu, to file
+                one.
               </p>
             </>
           ),
@@ -302,6 +323,8 @@ function MyIssuesRoute() {
                   markDuplicate.mutate({ of, reason, version })
                 }
                 markingDuplicate={markDuplicate.isPending}
+                onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
+                awaitingReporterPending={awaiting.isPending}
               />
             ) : null
           }

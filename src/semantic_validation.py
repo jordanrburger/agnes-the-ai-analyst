@@ -74,6 +74,8 @@ import json
 import re
 from typing import Any
 
+from src.semantic.dialect import resolve_local_expression
+
 # Custom_extensions[].vendor_name under which Agnes-specific constraint data
 # travels (contract spec, "Background: Apache Ossie" -> custom_extensions).
 # The contract spec doesn't literally pin this string; "agnes" is this
@@ -449,6 +451,14 @@ def _used_metric_dialects(document: dict[str, Any], used_metrics: list[str]) -> 
     return [dialects for _name, dialects in _used_metric_dialect_pairs(document, used_metrics)]
 
 
+def _translates_to_duckdb(document: dict[str, Any], metric_name: str) -> bool:
+    for metric in document.get("metrics") or []:
+        if isinstance(metric, dict) and str(metric.get("name")) == metric_name:
+            expression = metric.get("expression")
+            return resolve_local_expression(expression if isinstance(expression, dict) else {}).locally_runnable
+    return False
+
+
 def _declares_unusable_expression(metric: dict[str, Any]) -> bool:
     """True when a metric declares ``dialects[]`` entries but not one of them
     carries an expression body.
@@ -536,7 +546,11 @@ def check_dialects(
             if key not in seen:
                 seen.add(key)
                 declared.append(dialect)
-        if metric_dialects and not any(_canonical_dialect(d) in usable for d in metric_dialects):
+        if (
+            metric_dialects
+            and not any(_canonical_dialect(d) in usable for d in metric_dialects)
+            and not (target == "duckdb" and _translates_to_duckdb(document, name))
+        ):
             not_executable.append(name)
 
     # A used metric that declares dialect entries none of which carry a body

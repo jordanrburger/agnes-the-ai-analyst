@@ -63,11 +63,12 @@ from typing import Any, Literal
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
 from app.api.tokens import MAX_PAT_TTL_DAYS
+from app.artifacts.access import require_person
 from app.auth.access import (
     access_denied_detail,
     has_resource_access,
@@ -79,14 +80,16 @@ from app.auth.data_app_viewer import can_edit_data_app, can_view_data_app, data_
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
+    is_agent_surface_credential,
     is_chat_session_credential,
     is_mcp_connector_credential,
+    refuse_agent_surface_credential,
     reject_keboola_header_credential,
     request_credential_anchor_claims,
     request_credential_lineage_claims,
 )
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
+from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, DATA_APP_PREVIEW_TOKEN_TTL_S, PARENT_TOKEN_ID_CLAIM
 from app.auth.public_url import cookie_secure
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.resource_types import ResourceType
@@ -118,10 +121,12 @@ from src.repositories import (
     access_token_repo,
     audit_repo,
     data_app_files_repo,
+    data_app_user_tags_repo,
     data_apps_repo,
     use_pg,
     users_repo,
 )
+from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
 
 logger = logging.getLogger(__name__)
 
@@ -1617,12 +1622,16 @@ def _mint_git_credential(row: dict, *, lineage: dict | None = None, for_user: di
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
+def _agent_token_reaching_as_admin(row: dict, request: Request, user: dict | None) -> bool:
+    return user is not None and is_agent_surface_credential(request) and _my_role(user, row) == "admin"
+
+
 def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -> str:
     for_user = _collaborator_subject(row, user)
     if is_chat_session_credential(request):
         _require_owner_can_author(row, for_user)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
-    if is_mcp_connector_credential(request):
+    if is_mcp_connector_credential(request) or _agent_token_reaching_as_admin(row, request, user):
         _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
     return _mint_git_credential(row, lineage=request_credential_lineage_claims(request), for_user=for_user)
@@ -1692,7 +1701,7 @@ class SlugNotCookieSafeError(ValueError):
 # Q4 (spec §7/§11): 30-minute default TTL, renewed on every
 # `agnes_data_app_preview` call, hard-capped by SessionEnd's best-effort
 # revoke (`revoke_preview_tokens_for_user`, called from `app/chat/manager.py`).
-_PREVIEW_TOKEN_TTL_S = 1800
+_PREVIEW_TOKEN_TTL_S = DATA_APP_PREVIEW_TOKEN_TTL_S
 
 
 def _preview_claims(
@@ -2182,6 +2191,27 @@ class DataAppOut(DataAppSerialized):
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
     can_edit: bool
+    my_labels: list[str] | None = None
+
+
+class DataAppLabelsUpdate(BaseModel):
+    labels: list[str] | None = Field(default=None, max_length=100)
+    add: list[str] = Field(default_factory=list, max_length=100)
+    remove: list[str] = Field(default_factory=list, max_length=100)
+
+
+class DataAppLabelCount(BaseModel):
+    label: str
+    count: int
+
+
+class DataAppLabelsOut(BaseModel):
+    data: list[DataAppLabelCount]
+
+
+class DataAppLabelsUpdateOut(BaseModel):
+    slug: str
+    labels: list[str]
 
 
 class DataAppDraftOut(BaseModel):
@@ -2292,6 +2322,38 @@ def _matches_query(app: dict, terms: list[str]) -> bool:
     return all(term in haystack for term in terms)
 
 
+def _labels_enabled() -> bool:
+    from app.instance_config import get_data_app_labels_enabled
+
+    return get_data_app_labels_enabled()
+
+
+def _labels_gate() -> None:
+    if not _labels_enabled():
+        raise HTTPException(status_code=404, detail="data_app_labels_disabled")
+
+
+def _app_ids_with_label(person_id: str, tag: str) -> list[str] | None:
+    try:
+        return data_app_user_tags_repo().app_ids_for_tag(person_id, tag)
+    except RequiresPostgresBackend:
+        return None
+
+
+def _my_labels_for(person_id: str, app_ids: list[str]) -> dict[str, list[str]] | None:
+    try:
+        return data_app_user_tags_repo().tags_for(person_id, app_ids)
+    except RequiresPostgresBackend:
+        return None
+
+
+def _person_id(user: Any) -> str | None:
+    try:
+        return require_person(user)
+    except HTTPException:
+        return None
+
+
 @router.get("", response_model=list[DataAppOut])
 async def list_data_apps(
     user: dict = Depends(get_current_user),
@@ -2299,8 +2361,17 @@ async def list_data_apps(
     source: str | None = None,
     q: str | None = None,
     view: str | None = None,
+    label: str | None = None,
 ):
     _feature_gate()
+    wanted_label: str | None = None
+    if label:
+        _labels_gate()
+        require_person(user)
+        try:
+            wanted_label = normalize_tag(label)
+        except InvalidTag as exc:
+            raise _invalid_label(exc) from exc
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
     if view not in (None, "", "mine", "shared", "all", "instance"):
@@ -2332,6 +2403,11 @@ async def list_data_apps(
         # excludes linked_hidden and scopes by connection prefix; source_ref
         # is "<connection_id>:<external_app_id>".
         rows = repo.list_linked(source_ref_prefix=f"{source}:" if source is not None else None)
+    elif wanted_label:
+        tagged_ids = _app_ids_with_label(_person_id(user) or "", wanted_label)
+        if tagged_ids is None:
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
+        rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
     else:
         rows = repo.list(include_drafts=False)
     visible: list[tuple[dict, str]] = []
@@ -2380,11 +2456,31 @@ async def list_data_apps(
         )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
+    person_id = _person_id(user) if _labels_enabled() else None
+    if person_id:
+        app_ids = [a["id"] for a in result]
+        mine_labels = await run_in_threadpool(_my_labels_for, person_id, app_ids)
+        if mine_labels is not None:
+            for app in result:
+                app["my_labels"] = mine_labels.get(app["id"], [])
+            if wanted_label:
+                result = [app for app in result if wanted_label in app["my_labels"]]
+        elif wanted_label:
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
     for app in result:
         app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
     usage.attach_totals(result, user["id"], caller_is_admin)
     return result
+
+
+@router.get("/labels", response_model=DataAppLabelsOut)
+async def list_my_app_labels(user: dict = Depends(get_current_user)):
+    _feature_gate()
+    _labels_gate()
+    person_id = require_person(user)
+    rows = await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))
+    return {"data": [{"label": row["tag"], "count": row["count"]} for row in rows]}
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -3014,6 +3110,30 @@ def _feature_enabled_for_library() -> bool:
     return True
 
 
+def _invalid_label(exc: InvalidTag) -> HTTPException:
+    message = _re.sub(r"\btags\b", "labels", _re.sub(r"\btag\b", "label", str(exc)))
+    return HTTPException(status_code=400, detail={"error": "invalid_label", "message": message})
+
+
+@router.put("/{slug}/labels", response_model=DataAppLabelsUpdateOut)
+async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = Depends(get_current_user)):
+    _feature_gate()
+    _labels_gate()
+    person_id = require_person(user)
+    row = _get_row_or_404(slug)
+    if not _can_view(user, row):
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    try:
+        labels = await run_in_threadpool(
+            lambda: data_app_user_tags_repo().update_tags(
+                person_id, row["id"], replace=body.labels, add=body.add, remove=body.remove
+            )
+        )
+    except InvalidTag as exc:
+        raise _invalid_label(exc) from exc
+    return {"slug": slug, "labels": labels}
+
+
 @router.get("/{slug}", response_model=DataAppDetailOut, response_model_exclude_unset=True)
 async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     from app.services.library_sharing import visibility_for
@@ -3028,6 +3148,11 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
+    person_id = _person_id(user) if _labels_enabled() else None
+    if person_id:
+        mine_labels = await run_in_threadpool(_my_labels_for, person_id, [row["id"]])
+        if mine_labels is not None:
+            out["my_labels"] = mine_labels.get(row["id"], [])
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
@@ -3319,6 +3444,12 @@ async def mint_git_credential(
 ):
     """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
+    An Admin reaching someone else's app on an MCP connector, Kai engine or
+    chat token gets `403 sandbox_credential_not_allowed`, even when also a
+    collaborator: that credential would carry the owner's identity and outlive
+    the token that asked for it. The app's owner and a collaborator who is not
+    an Admin keep this route on those tokens.
+
     A chat-session caller gets the credential-free relay URL
     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
     push token reaches the conversation transcript. An MCP client connected
@@ -3340,6 +3471,8 @@ async def mint_git_credential(
     _feature_gate()
     row = _get_row_or_404(slug)
     _require_app_editor(user, row)
+    if _my_role(user, row) == "admin":
+        refuse_agent_surface_credential(request)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3430,7 +3563,8 @@ async def create_draft(
     they're a ref + a registry row layered on top of the parent's); the
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
-    credential only for a PAT, browser or Kai-engine caller
+    credential only for a PAT, browser or Kai-engine caller, and never for a
+    Kai engine token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes
@@ -3664,7 +3798,7 @@ async def delete_data_app(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     delete_tables: bool = True,
 ):
-    """Runner stop + service-token revoke + git repo, sharing and registry row delete.
+    """Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.
 
     204 No Content, no body (project convention — see
     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
@@ -3676,6 +3810,13 @@ async def delete_data_app(
     ``services/apps_runner/api.py``) is different: it carries the
     now-revoked service JWT in plaintext, so it's removed best-effort as
     hygiene.
+
+    A linked app (``repo_mode='linked'``) only loses its registry row and its
+    collaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``
+    grants (the groups that can open it) are kept, so a lister sync that
+    lists it again under the same slug shares it with the same groups; a
+    linked app created again under the slug through ``POST /api/data-apps``
+    drops them and starts shared with nobody.
 
     Cascades to any live drafts: a prod app's drafts share its git repo and
     reference its id as ``parent_app_id``, so deleting the parent without

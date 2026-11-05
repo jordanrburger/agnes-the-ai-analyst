@@ -1,5 +1,6 @@
 import { UserNoteLine } from './UserNoteLine'
 import type { ChatApi } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const AutoNoted = ({
   notes,
@@ -12,9 +13,7 @@ export const AutoNoted = ({
 }) => (
   <section aria-label="Saved automatically" className="tw:flex tw:flex-col tw:gap-2">
     <p className="tw:m-0 tw:text-sm">
-      {notes.length === 1
-        ? '1 note saved automatically from your recent conversations:'
-        : `${notes.length} notes saved automatically from your recent conversations:`}
+      {`${pluralize(notes.length, 'note')} saved automatically from your recent conversations:`}
     </p>
     {notes.map((n) => (
       <UserNoteLine

@@ -19,16 +19,18 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { humanError } from '../api/errorMessages'
+import { toast } from './toast'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
-import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
@@ -36,6 +38,7 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import { UrlTabs, type UrlTab } from './UrlTabs'
+import { formatBytes } from './numberFormat'
 import './patterns.css'
 
 const CodeField = lazy(() => import('./CodeField'))
@@ -69,6 +72,7 @@ export type FormField =
         required?: boolean
         placeholder?: string
         type?: 'email' | 'date'
+        suggest?: FieldSuggest
       })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
@@ -106,10 +110,33 @@ export type FormField =
       tools?: CodeTool[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
+  | (FieldBase & { kind: 'custom'; render: (field: CustomFieldProps) => ReactNode })
+
+export interface CustomFieldProps {
+  label: string
+  help?: ReactNode
+  value: string
+  onChange: (value: string) => void
+}
 
 export interface FieldAction {
   label: string
   run: () => Promise<string | null>
+}
+
+export interface FieldSuggestion {
+  value: string
+  label?: string
+}
+
+export interface FieldSuggest {
+  label: string
+  busyLabel: string
+  load: (values: FormValues) => Promise<FieldSuggestion[]>
+  loaded: (count: number) => string
+  empty: (values: FormValues) => string
+  unavailable?: (values: FormValues) => string | null
+  dependsOn?: string[]
 }
 
 export interface SelectOption {
@@ -270,7 +297,8 @@ function isComputed(spec: FormField): boolean {
   return (
     spec.visibleWhen !== undefined ||
     typeof spec.help === 'function' ||
-    (spec.kind === 'readonly' && typeof spec.value === 'function')
+    (spec.kind === 'readonly' && typeof spec.value === 'function') ||
+    (spec.kind === 'text' && spec.suggest !== undefined)
   )
 }
 
@@ -278,6 +306,28 @@ function clearedValue(spec: FormField | undefined, value: FormValue): FormValue 
   if (spec?.kind === 'secret') return ''
   if (spec?.kind === 'file') return null
   return value
+}
+
+interface SectionScope {
+  field: (name: string) => string
+  plain: (values: FormValues) => FormValues
+  scoped: (values: FormValues) => FormValues
+}
+
+function sectionScope(sectionId: string): SectionScope {
+  const prefix = `${sectionId.replace(/[^A-Za-z0-9_-]/g, '-')}__`
+  const field = (name: string) => `${prefix}${name}`
+  return {
+    field,
+    plain: (values) =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([name, value]) =>
+          name.startsWith(prefix) ? [[name.slice(prefix.length), value]] : [],
+        ),
+      ),
+    scoped: (values) =>
+      Object.fromEntries(Object.entries(values).map(([name, value]) => [field(name), value])),
+  }
 }
 
 function initialValues(section: FormSection): FormValues {
@@ -345,7 +395,7 @@ function formatTypes(accept: FileAccept): string {
 
 function fileConstraints(spec: FileField): string | null {
   const types = spec.accept ? formatTypes(spec.accept) : ''
-  const size = spec.maxSize !== undefined ? formatSize(spec.maxSize) : ''
+  const size = spec.maxSize !== undefined ? formatBytes(spec.maxSize, { down: true }) : ''
   if (types && size) return `${types}, up to ${size}.`
   if (types) return `${types}.`
   if (size) return `Up to ${size}.`
@@ -356,7 +406,7 @@ function rejectionMessage(spec: FileField, rejection: FileUploadRejection): stri
   const name = rejection.file.name
   const copy: Record<FileUploadRejectionCode, string> = {
     'file-invalid-type': `${name} is not an accepted file type.`,
-    'file-too-large': `${name} is larger than ${spec.maxSize !== undefined ? formatSize(spec.maxSize) : 'the limit'}.`,
+    'file-too-large': `${name} is larger than ${spec.maxSize !== undefined ? formatBytes(spec.maxSize, { down: true }) : 'the limit'}.`,
     'file-too-small': `${name} is empty.`,
     'too-many-files': 'Choose one file.',
   }
@@ -496,13 +546,86 @@ function FieldActionButton({
   )
 }
 
+function SuggestButton({
+  suggest,
+  values,
+  onLoaded,
+}: {
+  suggest: FieldSuggest
+  values: FormValues
+  onLoaded: (options: FieldSuggestion[]) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    const blocked = suggest.unavailable?.(values)
+    if (blocked) {
+      toast(blocked, 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      const options = await suggest.load(values)
+      onLoaded(options)
+      if (options.length === 0) toast(suggest.empty(values), 'info')
+      else toast(suggest.loaded(options.length), 'success')
+    } catch (error) {
+      toast(`${humanError(error)} Type the name instead.`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ButtonInline type="button" disabled={busy} onClick={() => void run()}>
+      {busy ? suggest.busyLabel : suggest.label}
+    </ButtonInline>
+  )
+}
+
+function SuggestingText({
+  suggest,
+  values,
+  children,
+}: {
+  suggest: FieldSuggest | undefined
+  values: FormValues
+  children: (list: string | undefined, button: ReactNode) => ReactNode
+}) {
+  const listId = useId()
+  const basis = JSON.stringify((suggest?.dependsOn ?? []).map((name) => values[name] ?? ''))
+  const [loaded, setLoaded] = useState<{ basis: string; options: FieldSuggestion[] }>({
+    basis,
+    options: [],
+  })
+  if (!suggest) return children(undefined, null)
+  const options = loaded.basis === basis ? loaded.options : []
+  return (
+    <>
+      {children(
+        listId,
+        <SuggestButton
+          suggest={suggest}
+          values={values}
+          onLoaded={(next) => setLoaded({ basis, options: next })}
+        />,
+      )}
+      <datalist id={listId}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value} label={option.label} />
+        ))}
+      </datalist>
+    </>
+  )
+}
+
 function FieldControl({
   spec,
   form,
+  scope,
   values,
 }: {
   spec: FormField
   form: SectionForm
+  scope: SectionScope
   values: FormValues
 }) {
   const help = resolve(spec.help, values)
@@ -522,12 +645,14 @@ function FieldControl({
   }
   return (
     <form.AppField
-      name={spec.name}
+      name={scope.field(spec.name)}
       validators={
         hasLimits(spec)
           ? {
               onChange: ({ value, fieldApi }) =>
-                isVisible(spec, fieldApi.form.state.values) ? textError(spec, value) : undefined,
+                isVisible(spec, scope.plain(fieldApi.form.state.values))
+                  ? textError(spec, value)
+                  : undefined,
             }
           : undefined
       }
@@ -536,18 +661,32 @@ function FieldControl({
         switch (spec.kind) {
           case 'text':
             return (
-              <field.TextField
-                label={spec.label}
-                help={help}
-                required={spec.required}
-                placeholder={spec.placeholder}
-                type={spec.type}
-                action={
-                  spec.maxLength !== undefined && (
-                    <LengthCounter value={field.state.value} max={spec.maxLength} />
-                  )
-                }
-              />
+              <SuggestingText suggest={spec.suggest} values={values}>
+                {(list, suggestButton) => (
+                  <field.TextField
+                    label={spec.label}
+                    help={help}
+                    required={spec.required}
+                    placeholder={spec.placeholder}
+                    type={spec.type}
+                    list={list}
+                    action={
+                      suggestButton ? (
+                        <span className="form-page__field-tools">
+                          {spec.maxLength !== undefined && (
+                            <LengthCounter value={field.state.value} max={spec.maxLength} />
+                          )}
+                          {suggestButton}
+                        </span>
+                      ) : (
+                        spec.maxLength !== undefined && (
+                          <LengthCounter value={field.state.value} max={spec.maxLength} />
+                        )
+                      )
+                    }
+                  />
+                )}
+              </SuggestingText>
             )
           case 'number':
             return (
@@ -602,6 +741,13 @@ function FieldControl({
                 />
               </Suspense>
             )
+          case 'custom':
+            return spec.render({
+              label: spec.label,
+              help,
+              value: String(field.state.value ?? ''),
+              onChange: (value) => field.handleChange(value),
+            })
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
           case 'file':
@@ -672,29 +818,65 @@ function FieldControl({
   )
 }
 
-function useSectionForm(section: FormSection) {
+function sameValues(a: FormValues, b: FormValues): boolean {
+  const names = Object.keys(a)
+  return (
+    names.length === Object.keys(b).length &&
+    names.every((name) => Object.hasOwn(b, name) && Object.is(a[name], b[name]))
+  )
+}
+
+interface PinnedDefaults {
+  seen: FormValues
+  defaults: FormValues
+}
+
+function usePinnedDefaults(section: FormSection, scope: SectionScope): RefObject<PinnedDefaults> {
+  const incoming = scope.scoped(initialValues(section))
+  const pin = useRef({ seen: incoming, defaults: incoming })
+  if (!sameValues(pin.current.seen, incoming)) pin.current = { seen: incoming, defaults: incoming }
+  return pin
+}
+
+function useSectionForm(section: FormSection, scope: SectionScope, pin: RefObject<PinnedDefaults>) {
   return useAppForm({
-    defaultValues: initialValues(section),
+    defaultValues: pin.current.defaults,
     canSubmitWhenInvalid: true,
     listeners: {
-      onChange: ({ formApi }) => section.onValuesChange?.(formApi.state.values),
+      onChange: ({ formApi }) => section.onValuesChange?.(scope.plain(formApi.state.values)),
     },
-    onSubmit: async ({ value, formApi }) => {
+    onSubmit: async ({ value: scopedValue, formApi }) => {
+      const value = scope.plain(scopedValue)
+      const before = pin.current.seen
       try {
-        await section.onSubmit(submittedValues(section.fields, value))
+        const sent = submittedValues(section.fields, value)
+        await section.onSubmit(sent)
         const specs = new Map(section.fields.map((spec) => [spec.name, spec]))
-        const current = formApi.state.values
+        const current = scope.plain(formApi.state.values)
+        const previous = scope.plain(pin.current.defaults)
         const baseline = Object.fromEntries(
-          Object.entries(value).map(([name, v]) => [name, clearedValue(specs.get(name), v)]),
+          Object.entries(value).map(([name, v]) => [
+            name,
+            Object.hasOwn(sent, name) ? clearedValue(specs.get(name), v) : (previous[name] ?? null),
+          ]),
         )
-        formApi.reset(baseline)
+        const arrived = pin.current.seen !== before
+        pin.current = {
+          seen: pin.current.seen,
+          defaults: arrived ? pin.current.seen : scope.scoped(baseline),
+        }
+        formApi.reset(pin.current.defaults)
         for (const [name, newer] of Object.entries(current)) {
-          if (newer !== value[name]) formApi.setFieldValue(name, newer)
+          if (newer !== value[name]) formApi.setFieldValue(scope.field(name), newer)
         }
       } catch (error) {
         const names = editableNames(section.fields)
         const mapped =
-          error instanceof ApiError ? error.fieldErrors.filter((e) => names.has(e.field)) : []
+          error instanceof ApiError
+            ? error.fieldErrors
+                .filter((e) => names.has(e.field))
+                .map((e) => ({ ...e, field: scope.field(e.field) }))
+            : []
         const reported = error instanceof ApiError ? error.fieldErrors.length : 0
         if (mapped.length > 0) setServerFieldErrors(formApi, mapped)
         if (mapped.length === 0 || mapped.length < reported) setSubmitError(formApi, message(error))
@@ -708,18 +890,24 @@ type SectionForm = ReturnType<typeof useSectionForm>
 function RevisionSync({
   form,
   section,
+  scope,
+  pin,
   dirty,
 }: {
   form: SectionForm
   section: FormSection
+  scope: SectionScope
+  pin: RefObject<PinnedDefaults>
   dirty: boolean
 }) {
   const synced = useRef(section.revision)
   useEffect(() => {
     if (dirty || synced.current === section.revision) return
     synced.current = section.revision
-    form.reset(initialValues(section))
-  }, [form, section, dirty])
+    const incoming = scope.scoped(initialValues(section))
+    pin.current = { seen: incoming, defaults: incoming }
+    form.reset(incoming)
+  }, [form, section, scope, pin, dirty])
   return null
 }
 
@@ -747,7 +935,15 @@ function testedState(state: SectionForm['state']): string {
   )
 }
 
-function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
+function TestAction({
+  test,
+  form,
+  scope,
+}: {
+  test: SectionTest
+  form: SectionForm
+  scope: SectionScope
+}) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ tested: string; outcome: TestResult } | null>(null)
   const run = async () => {
@@ -755,7 +951,7 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
     setBusy(true)
     setResult(null)
     try {
-      setResult({ tested, outcome: await test.run(form.state.values) })
+      setResult({ tested, outcome: await test.run(scope.plain(form.state.values)) })
     } catch (error) {
       setResult({ tested, outcome: { ok: false, message: message(error) } })
     } finally {
@@ -832,7 +1028,9 @@ function SectionForm({
   section: FormSection
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
-  const form = useSectionForm(section)
+  const scope = useMemo(() => sectionScope(section.id), [section.id])
+  const pin = usePinnedDefaults(section, scope)
+  const form = useSectionForm(section, scope, pin)
   const formId = `${section.id}-form`
   const greyUntilDirty =
     section.disableSubmitUntilDirty === true &&
@@ -847,7 +1045,7 @@ function SectionForm({
       event.stopPropagation()
       return
     }
-    if (section.submitDisabled || !confirmFor(form.state.values as FormValues)) return
+    if (section.submitDisabled || !confirmFor(scope.plain(form.state.values))) return
     event.preventDefault()
     event.stopPropagation()
     setConfirming(true)
@@ -859,7 +1057,7 @@ function SectionForm({
         {(dirty) => (
           <>
             <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
-            <RevisionSync form={form} section={section} dirty={dirty} />
+            <RevisionSync form={form} section={section} scope={scope} pin={pin} dirty={dirty} />
           </>
         )}
       </form.Subscribe>
@@ -867,27 +1065,33 @@ function SectionForm({
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
           {section.fields.map((spec) =>
             isComputed(spec) ? (
-              <form.Subscribe key={spec.name} selector={(state) => state.values}>
+              <form.Subscribe key={spec.name} selector={(state) => scope.plain(state.values)}>
                 {(values) =>
                   isVisible(spec, values) && (
-                    <FieldControl spec={spec} form={form} values={values} />
+                    <FieldControl spec={spec} form={form} scope={scope} values={values} />
                   )
                 }
               </form.Subscribe>
             ) : (
-              <FieldControl key={spec.name} spec={spec} form={form} values={section.values} />
+              <FieldControl
+                key={spec.name}
+                spec={spec}
+                form={form}
+                scope={scope}
+                values={section.values}
+              />
             ),
           )}
           <form.SubmitErrorAlert />
           {!section.hideSubmit && (
             <div className="form-page__actions">
-              {section.test && <TestAction test={section.test} form={form} />}
+              {section.test && <TestAction test={section.test} form={form} scope={scope} />}
               {section.submitDisabled ? (
                 <Button type="button" disabled>
                   {section.submitLabel ?? 'Save'}
                 </Button>
               ) : confirm ? (
-                <form.Subscribe selector={(state) => state.values}>
+                <form.Subscribe selector={(state) => scope.plain(state.values)}>
                   {(values) => {
                     const resolved = confirmFor(values)
                     return resolved ? (

@@ -631,6 +631,11 @@ class ArtifactContentResponse(_Out):
     content: str
 
 
+class ArtifactErrorConnection(_Out):
+    key: str = Field(description="The source connection to connect, as Settings → Connections names it.")
+    label: str = Field(description="The connection's display name.")
+
+
 class ArtifactQueryResult(_Out):
     artifact_id: str | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
@@ -645,6 +650,13 @@ class ArtifactQueryResult(_Out):
     refreshed_at: str | None = None
     description: str | None = None
     error: str | None = None
+    error_connection: ArtifactErrorConnection | None = Field(
+        default=None,
+        description=(
+            "Viewer mode only: the caller's own source connection that refused the query "
+            "(credential_missing or credential_expired)."
+        ),
+    )
     stale_seconds: int | None = None
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
@@ -830,6 +842,10 @@ class WatchChannelsResponse(_Out):
     surfaces: WatchSurfaces
     surface_status: WatchSurfaceStatus
     max_channels: int
+    manager_events: bool = Field(
+        default=False,
+        description="Read and Expiry may be added to a watch on an artifact the caller can manage.",
+    )
 
 
 class ArtifactWatch(_Out):
@@ -1204,7 +1220,7 @@ class ArtifactKnowledgePages(_Out):
     data: list[ArtifactKnowledgePage]
 
 
-class ArtifactKnowledgeCollectionMember(_Out):
+class ArtifactKnowledgeSpaceMember(_Out):
     group_label: str | None = None
     url: str | None = None
     id: str
@@ -1213,9 +1229,9 @@ class ArtifactKnowledgeCollectionMember(_Out):
     cli: str
 
 
-class ArtifactKnowledgeCollection(_Out):
+class ArtifactKnowledgeSpace(_Out):
     navigation_enabled: bool | None = None
-    index_error: Literal["collection_index_too_large"] | None = Field(
+    index_error: Literal["space_index_too_large"] | None = Field(
         default=None,
         description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
     )
@@ -1225,14 +1241,14 @@ class ArtifactKnowledgeCollection(_Out):
     index_mcp: str | None = None
     index_cli: str | None = None
     next_offset: int | None = None
-    is_collection: bool
+    is_space: bool
     partial: bool
-    members: list[ArtifactKnowledgeCollectionMember]
+    members: list[ArtifactKnowledgeSpaceMember]
 
 
 class ArtifactKnowledgeResponse(_Out):
     pages: ArtifactKnowledgePages
-    collection: ArtifactKnowledgeCollection
+    space: ArtifactKnowledgeSpace
     artifact: ArtifactKnowledgeArtifact
     outline: ArtifactKnowledgeOutline
     decisions: ArtifactKnowledgeDecisions
@@ -1355,9 +1371,9 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
-    collection_reader_enabled: bool = False
+    space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
-    is_collection: bool = False
+    is_space: bool = False
     has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool

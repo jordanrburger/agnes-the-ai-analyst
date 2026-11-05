@@ -1,7 +1,9 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { StatusMark, Timestamp, type Column } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { StoreSubmissionAdminItem } from './types'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const STATUS: Record<string, { tone: StatusTone; label: string }> = {
   pending_inline: { tone: 'running', label: 'In review' },
@@ -25,10 +27,7 @@ export function storeDisplayName(name: string): string {
 }
 
 export function fmtSize(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return bytes == null ? '—' : formatBytes(bytes)
 }
 
 interface InlineChecksShape {
@@ -119,9 +118,9 @@ export function submissionColumns(
       cell: (s) => (
         <>
           <span style={{ color: 'var(--text-secondary, #6b7280)', fontSize: 11 }}>{s.type}</span>{' '}
-          <a href={`/admin/store/submissions/${s.id}`}>
+          <AppLink href={`/admin/store/submissions/${s.id}`}>
             <strong>{storeDisplayName(s.name)}</strong>
-          </a>
+          </AppLink>
         </>
       ),
     },

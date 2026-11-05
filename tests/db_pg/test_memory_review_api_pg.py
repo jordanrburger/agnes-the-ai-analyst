@@ -1017,11 +1017,11 @@ def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api, 
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=("mem_y",))
     rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
-    assert rows["proposals"][0]["conflict_items"] == []
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "improvement_five_tabs" or real(name))
-    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert rows["proposals"][0]["conflict_items"] == [{"id": item_id, "title": title}, {"id": "mem_y", "title": None}]
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "improvement_five_tabs" and real(name))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
+    assert rows["proposals"][0]["conflict_items"] == []
 
 
 def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_one(api):

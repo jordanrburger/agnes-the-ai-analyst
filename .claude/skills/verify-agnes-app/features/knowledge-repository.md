@@ -16,6 +16,7 @@ sizes and can erase one, never read it.
 - `kr-search` searches, reads and follows backlinks in the owner's index (CLI, REST, MCP).
 - `kr-session` claims the owner's own conversation private on the first read and refuses any other.
 - `kr-withheld` withholds a repository-marked conversation from admin transcript routes.
+- `kr-shared` lets a named non-admin reader list, search and read a colleague's shared notes (switch `knowledge_repository_sharing`, with `federation.enabled` and `federation_defaults` in a pushed `.scout-state/privacy-policy.json`); links to unshared notes read as their text; an admin who is not named, a paused admin and view-as get nothing.
 - `kr-capture` reads changed pages into the owner's personal notes after a push (at most `capture_max_per_run`), retires notes whose page is deleted or no longer says them, and runs the owner's backfill; repository notes reach only the owner's Private Sessions.
 
 ## How to get to it (user POV)

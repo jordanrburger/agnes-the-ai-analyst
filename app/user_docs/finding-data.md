@@ -157,6 +157,14 @@ The section shows only what you are allowed to see. If a file was shared with yo
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
 
+### The knowledge map
+
+Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
+
+If the map can't be loaded, the card says so instead of disappearing: reload the page to try again. An admin viewing as someone else sees a note that the map isn't available in that mode. It says nothing about what that person can read, and their own map isn't affected.
+
+The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in and more names appear, and drag to pan. Use the **2D | 3D** switch beside **Explore**, or above the zoom buttons in the full-screen map, to view it in **3D**, where the map turns slowly and you drag to rotate it. Both views show the same entities. The Library remembers your choice in this browser. The switch does not appear when your system asks for reduced motion or your browser cannot draw 3D, and the map then stays in 2D.
+
 ### Spreadsheets and CSV files as tables
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.

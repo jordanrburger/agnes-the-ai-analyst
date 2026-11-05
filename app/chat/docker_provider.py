@@ -49,8 +49,8 @@ from app.chat.config import sandbox_can_reach_directly
 # Reused rather than re-implemented: the queue-backed reader is the exact
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
-from app.chat.provider import SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
-from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError
+from app.chat.provider import RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
+from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError, SandboxRunnerUnavailable
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 from src.agent_runs import COMPLETION_EXECUTOR_END
 
@@ -292,6 +292,9 @@ class DockerSandboxHandle:
             return 0
         try:
             status = await self._client.status(self.sandbox_id)
+        except SandboxRunnerUnavailable:
+            logger.warning("sandbox %s runner unreachable after stream end", self.sandbox_id, exc_info=True)
+            return RUNNER_UNREACHABLE_RC
         except Exception:
             logger.warning("sandbox %s status lookup failed after stream end", self.sandbox_id, exc_info=True)
             return -1

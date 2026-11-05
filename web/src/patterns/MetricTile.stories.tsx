@@ -122,6 +122,13 @@ export const Grid: Story = {
         hint="From any artifact with live data"
         onClick={() => undefined}
       />
+      <MetricTileAdd
+        label="Add a number"
+        actions={[
+          { label: 'Pick one', onClick: () => undefined },
+          { label: 'Ask Agnes', onClick: () => undefined, ask: true },
+        ]}
+      />
     </MetricTileGrid>
   ),
 }
@@ -141,5 +148,28 @@ export const Selected: Story = {
     onAsk: undefined,
     onRemove: undefined,
     select: { pressed: true, onToggle: () => undefined },
+  },
+}
+
+export const UnpinnableWithFix: Story = {
+  args: {
+    label: 'Failed loads',
+    href: undefined,
+    onAsk: undefined,
+    onRemove: undefined,
+    source: 'Pipeline health',
+    select: { pressed: false, onToggle: () => undefined, disabled: true },
+    state: {
+      kind: 'unavailable',
+      title: 'Can’t pin this number yet',
+      message: 'The query returned text where a number was expected',
+      hint: 'Dana Novak, its owner, can fix it.',
+      technical: 'Query error: Conversion Error: Could not convert string ’n/a’ to INT32',
+      action: (
+        <Button variant="secondary" size="small">
+          Open artifact
+        </Button>
+      ),
+    },
   },
 }

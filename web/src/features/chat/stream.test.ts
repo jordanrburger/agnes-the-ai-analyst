@@ -64,6 +64,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
     onStatus: (status: StreamStatus) => statuses.push(status),
     onUndelivered: vi.fn(),
     onTurn: vi.fn(),
+    onConnected: vi.fn(),
     onReadOnly: vi.fn(),
     ...overrides,
   }
@@ -291,6 +292,17 @@ describe('chat stream: close codes', () => {
     )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sockets).toHaveLength(1)
+  })
+
+  it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {
+    const t = await connected()
+    t.drop(CLOSE.serviceRestart)
+    expect(t.frames.some((f) => f.type === 'error' && f.kind === 'server_restarting')).toBe(true)
+    const mint = vi.mocked(t.deps.mintTicket)
+    mint.mockRejectedValue(new Error('down'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mint.mock.calls.length).toBeGreaterThan(4)
+    expect(t.phase()).toBe('reconnecting')
   })
 
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {

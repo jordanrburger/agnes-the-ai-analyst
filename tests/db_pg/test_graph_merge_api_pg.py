@@ -96,6 +96,32 @@ def test_apply_list_and_undo_through_the_routes(seeded_app_both):
         assert again.json()["detail"]["reason"] == "already_undone"
 
 
+def test_merge_writes_refuse_a_credential_an_agent_carries(seeded_app_both):
+    canonical, merged = _seed_pair(seeded_app_both)
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+
+    import sqlalchemy as sa
+
+    with get_engine().connect() as conn:
+        email = conn.execute(sa.text("SELECT email FROM users WHERE id = 'admin1'")).scalar()
+    token = create_access_token(
+        "admin1", email or "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    entry = {"canonical_id": canonical, "merged_id": merged}
+    client = seeded_app_both["client"]
+    with _switch(True):
+        for url, body in (
+            (APPLY, {"merges": [entry]}),
+            (f"{LIST}/gm_any/undo", None),
+            (f"/api/admin/graph/nodes/{merged}/separate", {"aliases": ["client:x"], "file_glob": "*"}),
+        ):
+            refused = client.post(url, json=body, headers=headers)
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+
 def test_a_real_apply_is_refused_while_a_batch_is_in_flight(seeded_app_both):
     canonical, merged = _seed_pair(seeded_app_both)
     from connectors.sharepoint.state_store import put

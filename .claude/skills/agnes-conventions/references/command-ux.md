@@ -39,13 +39,15 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
-| `agnes artifact collection members\|parents` | Artifact Collection membership is server app-state, never pulled locally; output labels server origin. |
-| `agnes artifact collection map` | Collection membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
+| `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
+| `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
@@ -59,9 +61,12 @@ work — that is worse than not having the flag.
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
 | `agnes knowledge-repo search\|read\|links` | the index of a person's Personal Knowledge Repository is owner-only server app-state; the laptop vault is the person's own and is not Agnes's to search. Every hit is labelled "your repository"; text output ends with `source: server`. |
+| `agnes knowledge-repo shared [search\|read]` | notes other people share with you live only in their owners' repositories in Agnes, never on your computer; every hit is labelled with its owner's repository and who else it is shared with; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin graph merges` | past Knowledge Graph merges are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (`--scope auto` with the
@@ -107,6 +112,10 @@ goes in later paragraphs, which only the command's own `--help` shows.
   the sections by what a user wants to do ("Runs & results", "Sharing &
   access"), define them once as module constants, and put every visible
   subcommand in one.
+- **No Rich markup in help text.** Typer renders help with Rich, so a
+  bracketed word such as `[default: auto]` in a command's help, epilog or an
+  option's help is read as a style tag and disappears. Write a literal bracket
+  as `\[` (`"\\["` in Python source).
 
 `scripts/cli_help_lint.py` walks the whole command tree and checks these
 rules; `tests/test_cli_help_panels.py` fails on a command that breaks one.
@@ -182,7 +191,8 @@ next correct step, not just echo the server error:
       listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Help text: a one-line summary in the user's language, details in later
-      paragraphs; a group past 12 subcommands is split into sections.
+      paragraphs; a group past 12 subcommands is split into sections; no Rich
+      markup in command or option help (a literal bracket is `\[`).
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
 - [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`

@@ -12,6 +12,9 @@ export type HomePin = components['schemas']['HomePin']
 export type HomePinFromQuery = components['schemas']['HomePinFromQuery']
 export type HomePinList = components['schemas']['HomePinList']
 export type TileCandidate = components['schemas']['TileCandidate']
+export type TileCandidateList = components['schemas']['TileCandidateList']
+export type UsageCandidate = components['schemas']['UsageCandidate']
+export type MetricCandidate = components['schemas']['MetricCandidate']
 export type TileData = components['schemas']['ArtifactQueryResult']
 export type ScheduleRun = components['schemas']['ScheduleRunOut']
 export type InboxItem = components['schemas']['NotificationItem']
@@ -24,6 +27,11 @@ export type BriefRequest = components['schemas']['BriefRequest']
 
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
 export type ArtifactRow = components['schemas']['ArtifactListItem']
+
+export interface ArtifactAccess {
+  canEdit: boolean
+  ownerName: string | null
+}
 
 export const PINS_KEY = ['home-dashboard', 'pins'] as const
 const RECENT_ARTIFACTS = 4
@@ -50,11 +58,14 @@ export interface HomeSummary {
 export interface HomeFeatures {
   artifacts: boolean
   agents: boolean
+  guidedAdd?: boolean
 }
 
 export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
 
 const NO_PINS: HomePinList = { pins: [], limit: 0 }
+
+const NO_CANDIDATES: TileCandidateList = { candidates: [], usage: [], metrics: [] }
 
 export const isFeatureOff = (error: unknown) => apiErrorCode(error) === 'artifacts_disabled'
 
@@ -154,18 +165,49 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
       }
       return { pin: data, reused: response.status === 200 }
     },
+    pinUsage: (key: string): Promise<HomePin> =>
+      unwrap(api.POST('/api/me/home/pins/usage', { body: { key } })),
+    pinMetric: (metricId: string): Promise<HomePin> =>
+      unwrap(api.POST('/api/me/home/pins/metric', { body: { metric_id: metricId } })),
+    repin: (pin: HomePin): Promise<HomePin> => {
+      if (pin.kind === 'usage')
+        return unwrap(api.POST('/api/me/home/pins/usage', { body: { key: pin.query_name } }))
+      if (pin.kind === 'metric')
+        return unwrap(api.POST('/api/me/home/pins/metric', { body: { metric_id: pin.query_name } }))
+      return unwrap(
+        api.POST('/api/me/home/pins', {
+          body: { artifact_id: pin.artifact_id, query_name: pin.query_name },
+        }),
+      )
+    },
     unpin: (pinId: string) =>
       unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
     reorder: (ids: string[]): Promise<HomePinList> =>
       unwrap(api.PUT('/api/me/home/pins/order', { body: { ids } })),
-    candidates: (): Promise<TileCandidate[]> =>
-      artifacts(async () => (await unwrap(api.GET('/api/me/home/tile-candidates'))).candidates, []),
+    candidates: (): Promise<TileCandidateList> =>
+      artifacts(() => unwrap(api.GET('/api/me/home/tile-candidates')), NO_CANDIDATES),
+    usageData: (key: string): Promise<TileData> =>
+      unwrap(api.GET('/api/me/home/usage/{key}', { params: { path: { key } } })),
+    metricData: (metricId: string): Promise<TileData> =>
+      unwrap(
+        api.GET('/api/me/home/metrics/{metric_id}', { params: { path: { metric_id: metricId } } }),
+      ),
     tileData: (artifactId: string, name: string): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {
           params: { path: { artifact_id: artifactId, name } },
         }),
       ),
+    artifactAccess: async (artifactId: string): Promise<ArtifactAccess> => {
+      const { data } = await unwrap(
+        api.GET('/api/artifacts', { params: { query: { id: artifactId, limit: 1 } } }),
+      )
+      const row = data[0]
+      return {
+        canEdit: row?.capabilities?.edit ?? false,
+        ownerName: row?.owner_name ?? null,
+      }
+    },
     layout: (): Promise<SavedLayout> => unwrap(api.GET('/api/me/home/layout')),
     saveLayout: (
       layout: Record<string, unknown>,

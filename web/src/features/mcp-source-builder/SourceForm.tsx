@@ -12,6 +12,7 @@ import {
   type McpDraft,
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -372,9 +373,9 @@ function AccessSection({
     .filter((id) => !groupIds.includes(id))
     .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
   const summary = groupIds.length
-    ? `${groupIds.length} ${groupIds.length === 1 ? 'group' : 'groups'}`
+    ? pluralize(groupIds.length, 'group')
     : partial.length
-      ? `${partial.length} ${partial.length === 1 ? 'group' : 'groups'} with some tools`
+      ? `${pluralize(partial.length, 'group')} with some tools`
       : signsInPerUser(draft)
         ? 'everyone'
         : 'admins only'
@@ -428,7 +429,7 @@ function AccessSection({
                         </Button>
                       }
                     >
-                      {group.member_count} {group.member_count === 1 ? 'member' : 'members'}
+                      {pluralize(group.member_count, 'member')}
                     </BuilderItem>
                   )
                 })

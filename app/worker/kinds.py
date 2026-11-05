@@ -1436,6 +1436,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     the webhook row fresh — a row deleted or deactivated between enqueue and
     this claim is a clean no-op, exactly like ``webhook-deliver``.
     """
+    if payload.get("watch_id"):
+        from app.artifacts.watch_delivery import deliver_expiry
+
+        deliver_expiry(payload)
+        return
     webhook_id = payload.get("webhook_id")
     if not webhook_id:
         raise RuntimeError("artifact-webhook-deliver: payload missing webhook_id")
@@ -1532,6 +1537,12 @@ def _run_knowledge_repository_index(payload: dict) -> dict:
     from src.knowledge_repository.indexer import run
 
     return run(payload)
+
+
+def _run_knowledge_repository_relabel_sweep(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run_relabel_sweep
+
+    return run_relabel_sweep(payload)
 
 
 def _run_artifacts_index(payload: dict) -> dict:
@@ -2155,6 +2166,10 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         .enqueue_facts_extraction_passes``); absent (every job enqueued
         before this feature existed, or a fan-out that resolved to a
         single partition) runs exactly today's whole-connection pass.
+      - ``reread`` (optional bool) — an admin-started re-read of documents
+        extracted under an older model or prompt.
+      - ``max_documents`` (optional int) — this pass's document limit, in
+        place of ``extraction.facts.max_documents_per_pass``.
 
     Returns the pass report (see
     ``connectors.sharepoint.facts_extraction._Report.render``). When this
@@ -2188,7 +2203,14 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         if partition_field.get("count")
         else None
     )
-    return run_standalone_facts_extraction(connection_id, doc_ids=doc_ids, timeout_s=timeout_s, partition=partition)
+    return run_standalone_facts_extraction(
+        connection_id,
+        doc_ids=doc_ids,
+        timeout_s=timeout_s,
+        partition=partition,
+        reread=bool(payload.get("reread")),
+        max_documents=payload.get("max_documents"),
+    )
 
 
 def _run_conversation_export(payload: dict) -> dict:
@@ -2284,6 +2306,12 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     return backfill_missing_embeddings()
 
 
+def _run_graph_record_reconcile(payload: dict) -> dict:
+    from src.record_route import run_reconcile_job
+
+    return run_reconcile_job(payload)
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -2329,6 +2357,12 @@ def _run_skill_draft(payload: dict) -> dict:
     from app.worker.kinds_skill_draft import run
 
     return run()
+
+
+def _run_route_compare(payload: dict) -> dict:
+    from app.worker.kinds_route_compare import run_route_compare
+
+    return run_route_compare(payload)
 
 
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
@@ -2993,6 +3027,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-watch",
             handler=_run_workflow_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-relabel-sweep",
+            handler=_run_knowledge_repository_relabel_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3665,6 +3708,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="graph-record-reconcile",
+            handler=_run_graph_record_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,
@@ -3730,6 +3783,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="route-compare",
+            handler=_run_route_compare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -155,6 +155,40 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 MAX_ZIP_ENTRIES = 2000
 
 
+def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
+    if type_ != "plugin" or len(suffixed_name(name, username)) <= 64:
+        return None
+    return _plugin_name_length_message(username)
+
+
+def _plugin_name_length_message(username: str) -> str:
+    max_name_length = 64 - len(suffixed_name("", username))
+    message = "Plugin names including the '-by-<username>' suffix must be at most 64 characters. "
+    if max_name_length < 1:
+        return message + (
+            "This account's username leaves no room for even a one-character plugin name; "
+            "use an account with a shorter username."
+        )
+    return message + f"Use a name of at most {max_name_length} characters for this owner."
+
+
+def _published_name(name: str | None, meta: dict) -> str:
+    published = str(name or meta.get("name") or "").strip()
+    if published and not _NAME_RE.match(published):
+        raise HTTPException(status_code=400, detail="invalid_name_format")
+    return published
+
+
+def _require_stored_plugin_name_fits(entity: dict) -> None:
+    if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
+        return
+    owner_username = entity["owner_username"]
+    message = _plugin_name_length_message(owner_username)
+    if len(suffixed_name("", owner_username)) < 64:
+        message += " Rename this plugin first."
+    raise HTTPException(status_code=400, detail={"code": "plugin_name_too_long", "message": message})
+
+
 def _owner_name_conflict(existing: dict) -> HTTPException:
     name = existing.get("name") or ""
     entity_id = existing["id"]
@@ -2422,6 +2456,7 @@ async def get_entity_doc(
 def _preview_field_issues(
     user: dict,
     *,
+    type_: str,
     final_name: str,
     category: str | None,
 ) -> list[PreviewFieldIssue]:
@@ -2455,6 +2490,19 @@ def _preview_field_issues(
         # Name-slot collisions: both are 409s on save, and both are invisible
         # to the author until then — exactly the class of failure a pre-flight
         # exists to move earlier.
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type_, final_name, username) if username else None
+        if length_error:
+            issues.append(
+                PreviewFieldIssue(
+                    field="name",
+                    code="plugin_name_too_long",
+                    message=length_error,
+                )
+            )
         if store_entities_repo().get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
             issues.append(
                 PreviewFieldIssue(
@@ -2464,10 +2512,6 @@ def _preview_field_issues(
                 )
             )
         else:
-            try:
-                username = sanitize_username(user["email"])
-            except (KeyError, ValueError):
-                username = ""
             if username and _suffixed_already_taken(suffixed_name(final_name, username), exclude_archived=True):
                 issues.append(
                     PreviewFieldIssue(
@@ -2531,6 +2575,7 @@ async def preview_entity(
     # the fallback — so preview judges the name the save would actually use.
     field_issues = _preview_field_issues(
         user,
+        type_=type,
         final_name=(name or extracted_name or "").strip(),
         category=category,
     )
@@ -2641,6 +2686,7 @@ def _run_publish_lint(entity_id: str) -> None:
 async def dryrun_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
+    name: str | None = Form(None),
     description: str | None = Form(None),
     lint_only: bool = Form(False),
     user: dict = Depends(get_current_user),
@@ -2678,18 +2724,24 @@ async def dryrun_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
-        meta_name = meta.get("name") or ""
+        published_name = _published_name(name, meta)
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type, published_name, username) if username else None
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
 
-        # Bake into a throwaway tree so the checks see the same canonical
-        # layout the real create path would persist. final_name == the
-        # raw bundle name (no -by-<user> suffix needed for a dry-run; the
-        # checks don't care about the namespaced name).
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
-            final_name=meta_name,
-            suffixed=meta_name or "dryrun",
+            final_name=published_name,
+            suffixed=published_name or "dryrun",
             description=description,
         )
 
@@ -2719,7 +2771,7 @@ async def dryrun_entity(
                 llm_review.review_bundle,
                 plugin_dir,
                 type_=type,
-                name=meta_name,
+                name=published_name,
                 version="",
                 description=description,
                 api_key=default_api_key_loader(),
@@ -2753,7 +2805,7 @@ async def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": meta_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": description, "type": type}
                 lint_report = await run_in_threadpool(
                     _lint_skill_standalone,
                     lint_entity,
@@ -3508,6 +3560,7 @@ async def create_entity_from_components(
                 title=humanize_name(extracted_name) if extracted_name else None,
                 field_issues=_preview_field_issues(
                     user,
+                    type_="plugin",
                     final_name=name,
                     category=body.category,
                 ),
@@ -3694,11 +3747,15 @@ async def create_entity(
         meta = _validate_and_extract_metadata(type, scratch)
         _refuse_content_system_from_agent(user, request, uploaded=scratch)
         _require_valid_content_system_upload(scratch)
-        final_name = (name or meta.get("name") or "").strip()
+        final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
-        if not _NAME_RE.match(final_name):
-            raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(type, final_name, username)
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         final_description = description or meta.get("description")
 
         # v49: Title is user-supplied; pre-filled in the upload form by
@@ -4207,6 +4264,7 @@ async def _update_entity_locked(
     # idempotency check: skip entirely when this call would be a no-op, or
     # is bound for `private` (which needs no review).
     if access == "everyone" and _current_access(entity) == "private":
+        _require_stored_plugin_name_fits(entity)
         access_plugin_dir = _plugin_dir(entity_id)
         access_inline = run_inline_checks(
             access_plugin_dir,
@@ -4265,6 +4323,12 @@ async def _update_entity_locked(
         new_name = name.strip()
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(entity["type"], new_name, entity["owner_username"])
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         # Same-owner conflict (skip archived which already freed slot).
         conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
@@ -4282,6 +4346,9 @@ async def _update_entity_locked(
         ):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         rename_to = new_name
+
+    if file is not None:
+        _require_stored_plugin_name_fits(entity)
 
     new_version: str | None = None
     inline_after_update: InlineResult | None = None

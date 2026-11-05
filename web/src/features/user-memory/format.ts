@@ -1,10 +1,12 @@
 import type { MemoryRow, WriteMode } from './api'
+import { pluralWord } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export function budgetLine(active: MemoryRow[]): string {
   const chars = active.reduce((sum, row) => sum + row.content.length, 0)
-  const noun = active.length === 1 ? 'note' : 'notes'
+  const noun = pluralWord(active.length, 'note')
   return (
-    `${active.length} ${noun} · ${chars.toLocaleString('en')} of 24 000 characters used. ` +
+    `${active.length} ${noun} · ${formatNumber(chars)} of 24 000 characters used. ` +
     'When the limit is reached, notes that no longer fit stop being loaded.'
   )
 }

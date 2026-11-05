@@ -22,6 +22,7 @@ import { actsAsWords, reachLine, reachWords, type ReachAccess } from '../agents-
 import { adminAgentStatus, agentName } from './columns'
 import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -45,16 +46,15 @@ export function reachSummary(row: AdminAgentRow): ReactNode {
   if (reach.kind === 'all') return `Everything ${owner} can reach`
   const open = OPEN_AREAS.filter(([field]) => reach[field] === 'all').map(([, label]) => label)
   const parts: string[] = []
-  const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   const lead = open.length > 0 ? 'Also attached' : null
   if (reach.knowledge_names.length > 0)
     parts.push(`${lead ?? 'Knowledge'}: ${reach.knowledge_names.join(', ')}`)
   else if (reach.knowledge > 0)
-    parts.push(counted(reach.knowledge, 'knowledge source', 'knowledge sources'))
+    parts.push(pluralize(reach.knowledge, 'knowledge source', 'knowledge sources'))
   if (reach.plugin_names.length > 0)
     parts.push(`${lead ?? 'Skills and connections'}: ${reach.plugin_names.join(', ')}`)
   else if (reach.plugins > 0)
-    parts.push(counted(reach.plugins, 'skill or connection', 'skills and connections'))
+    parts.push(pluralize(reach.plugins, 'skill or connection', 'skills and connections'))
   const everything =
     open.length > 0
       ? `All of ${owner}’s ${open.length < 2 ? open.join('') : `${open.slice(0, -1).join(', ')} and ${open[open.length - 1]}`}`
@@ -367,7 +367,7 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       }
       footer={
         <ButtonInline asChild variant="link">
-          <a href="/admin/access">Change who can use it on Access</a>
+          <AppLink href="/admin/access">Change who can use it on Access</AppLink>
         </ButtonInline>
       }
     >

@@ -72,6 +72,7 @@ _COLUMNS: Sequence[str] = (
     "stream_complete",
     "response_truncated",
     "error_reason",
+    "route_hop",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment
@@ -235,8 +236,10 @@ class LlmCallsPgRepository:
         """
         clauses: list[str] = [
             "(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)",
-            "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
-            f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))",
+            (
+                "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
+                f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))"
+            ),
         ]
         params: dict[str, Any] = {
             "limit": limit,
@@ -344,7 +347,9 @@ class LlmCallsPgRepository:
             "COALESCE(model_response, model_requested) AS model, "
             "COUNT(*) AS calls, "
             "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok' AND route_hop = 'fallback') AS ok_fallback_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(SUM(cost_usd) FILTER (WHERE route_hop = 'fallback'), 0) AS fallback_cost_usd, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -371,7 +376,9 @@ class LlmCallsPgRepository:
                     "purpose": r["purpose"],
                     "calls": 0,
                     "ok_calls": 0,
+                    "fallbacks": 0,
                     "cost_usd": 0.0,
+                    "fallback_cost_usd": 0.0,
                     "max_input_tokens": 0,
                     "format_failures": 0,
                     "models": [],
@@ -380,7 +387,9 @@ class LlmCallsPgRepository:
             )
             entry["calls"] += int(r["calls"])
             entry["ok_calls"] += int(r["ok_calls"])
+            entry["fallbacks"] += int(r["ok_fallback_calls"])
             entry["cost_usd"] += float(r["cost_usd"])
+            entry["fallback_cost_usd"] += float(r["fallback_cost_usd"])
             entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
             entry["format_failures"] += int(r["format_failures"])
             if r["model"] is not None and r["model"] not in entry["models"]:
@@ -392,6 +401,7 @@ class LlmCallsPgRepository:
                     {
                         "model": requested,
                         "ok_calls": 0,
+                        "ok_fallback_calls": 0,
                         "input_tokens": 0,
                         "output_tokens": 0,
                         "cache_read_tokens": 0,
@@ -401,9 +411,11 @@ class LlmCallsPgRepository:
                         "ok_cache_read_tokens": 0,
                         "ok_cache_creation_tokens": 0,
                         "cost_usd": 0.0,
+                        "fallback_cost_usd": 0.0,
                     },
                 )
                 bucket["ok_calls"] += int(r["ok_calls"])
+                bucket["ok_fallback_calls"] += int(r["ok_fallback_calls"])
                 bucket["input_tokens"] += int(r["input_tokens"])
                 bucket["output_tokens"] += int(r["output_tokens"])
                 bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
@@ -411,10 +423,53 @@ class LlmCallsPgRepository:
                 for kind in ("input", "output", "cache_read", "cache_creation"):
                     bucket[f"ok_{kind}_tokens"] += int(r[f"ok_{kind}_tokens"])
                 bucket["cost_usd"] += float(r["cost_usd"])
+                bucket["fallback_cost_usd"] += float(r["fallback_cost_usd"])
         for entry in folded.values():
             entry["models"].sort()
             entry["by_model"] = list(entry.pop("_by_model").values())
         return list(folded.values())
+
+    def token_mix(
+        self, *, workload: str, since: datetime | None, long_prompt_tokens: int | None
+    ) -> list[dict[str, Any]]:
+        clauses = ["workload = :workload"]
+        params: dict[str, Any] = {"workload": workload}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        long_prompt = "FALSE"
+        if long_prompt_tokens is not None:
+            long_prompt = "input_tokens + cache_read_tokens + cache_creation_tokens > :long_prompt_tokens"
+            params["long_prompt_tokens"] = long_prompt_tokens
+        batch = (
+            "COALESCE(CASE WHEN jsonb_typeof(priced_as->'batch_multiplier') = 'number' "
+            "THEN (priced_as->>'batch_multiplier')::numeric END, 1) < 1"
+        )
+        filters = {
+            "": "TRUE",
+            "long_prompt_": long_prompt,
+            "batch_": batch,
+            "batch_long_prompt_": f"({batch}) AND ({long_prompt})",
+        }
+        sums = ", ".join(
+            f"COALESCE(SUM({column}) FILTER (WHERE {condition}), 0) AS {prefix}{column}"
+            for prefix, condition in filters.items()
+            for column in _TOKEN_COLUMNS
+        )
+        sql = (
+            f"SELECT {_ROUTE_PURPOSE} AS purpose, COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            f"COALESCE(SUM(cost_usd), 0) AS cost_usd, {sums} "
+            f"FROM llm_calls WHERE {' AND '.join(clauses)} GROUP BY 1 ORDER BY 1"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                key: value if key == "purpose" else float(value) if key == "cost_usd" else int(value)
+                for key, value in row.items()
+            }
+            for row in rows
+        ]
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears
@@ -495,6 +550,29 @@ class LlmCallsPgRepository:
         with self._engine.connect() as own:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
+
+    def run_totals(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
+        stmt = sa.text(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost_usd FROM llm_calls "
+            "WHERE workload = :workload AND created_at >= :since AND purpose = :purpose AND job_id = :run_id"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"workload": workload, "purpose": purpose, "run_id": run_id, "since": since}).one()
+        return {"calls": int(row.calls), "cost_usd": float(row.cost_usd)}
+
+    def mean_cost_usd_per_subject_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime
+    ) -> float | None:
+        stmt = sa.text(
+            "SELECT SUM(cost_usd) / NULLIF(COUNT(DISTINCT subject_id), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND subject_id IS NOT NULL"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                stmt, {"workload": workload, "purposes": list(purposes), "since": since}
+            ).scalar()
+        return float(value) if value is not None else None
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
         stmt = sa.text(

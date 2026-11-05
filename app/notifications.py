@@ -46,6 +46,9 @@ _REASONS: dict[str, str] = {
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
+    "collaborative_session_invitation": "You were invited to a Collaborative Session",
+    "collaborative_session_message": "Another member's session wrote to your member session",
+    "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
@@ -59,11 +62,13 @@ _REASONS: dict[str, str] = {
     "agent_question": "An agent you can run asked you a question",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
+    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
     "issue_participant": "You take part in this report",
+    "issue_awaiting_reply": "Your report waits for your reply",
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
@@ -98,6 +103,8 @@ _REASONS: dict[str, str] = {
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "collaborative_session_question",
+        "collaborative_session_invitation",
         "artifact_access_request",
         "agent_schedule_attention",
         "agent_task_failed",
@@ -115,6 +122,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "metric_owner",
         "memory_curator",
         "issue_responder",
+        "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
     }
 )
@@ -170,7 +178,12 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
+    if (
+        parts.scheme not in ("https", "http")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
     origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
     return url if origin in _agnes_origins() else None

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
@@ -218,7 +219,7 @@ function ManagedSourceConnection({
       note={
         <p>
           Change the {spec.where.label.toLowerCase()} or key, or add another {spec.title}{' '}
-          connection, on the <a href="/admin/data-sources">Data sources page</a>.
+          connection, on the <AppLink href="/admin/data-sources">Data sources page</AppLink>.
         </p>
       }
       test={{
@@ -247,9 +248,22 @@ function DataSourceConnections({
     queryKey: SOURCE_CONNECTIONS_QUERY_KEY,
     queryFn: client.sourceConnections,
   })
-  if (!secrets.data) return <Loading failed={secrets.isError} what="the data source keys" />
+  if (!secrets.data)
+    return (
+      <Loading
+        failed={secrets.isError}
+        what="the data source keys"
+        onRetry={() => void secrets.refetch()}
+      />
+    )
   if (!connections.data)
-    return <Loading failed={connections.isError} what="the data source connections" />
+    return (
+      <Loading
+        failed={connections.isError}
+        what="the data source connections"
+        onRetry={() => void connections.refetch()}
+      />
+    )
   const chosen = text(valueOf(data, 'data_source.type'))
   const main = SOURCES.find((s) => s.id === chosen)
   const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES
@@ -284,7 +298,7 @@ function DataSourceConnections({
       })}
       <p className="settings__hint connection">
         Keys for Snowflake, Databricks and Google Workspace are on the{' '}
-        <a href="/admin/datasource-credentials">data source credentials page</a>.
+        <AppLink href="/admin/datasource-credentials">data source credentials page</AppLink>.
       </p>
     </div>
   )

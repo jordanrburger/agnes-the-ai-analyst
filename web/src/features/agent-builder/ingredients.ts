@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import type { KnowledgeSource } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export type PassthroughTool = components['schemas']['PassthroughToolDTO']
 export type WalletAccess = components['schemas']['AccessView']
@@ -272,14 +273,10 @@ export function toolsHealthLine(health: ToolsHealth): string | null {
   const parts: string[] = []
   if (unavailable)
     parts.push(
-      unavailable === 1
-        ? "1 tool isn't available to you"
-        : `${unavailable} tools aren't available to you`,
+      pluralize(unavailable, "tool isn't available to you", "tools aren't available to you"),
     )
   if (health.tools_limited)
-    parts.push(
-      `${health.tools_limited} ${health.tools_limited === 1 ? 'tool is' : 'tools are'} limited`,
-    )
+    parts.push(`${pluralize(health.tools_limited, 'tool is', 'tools are')} limited`)
   if (health.tools_hidden_unavailable)
     parts.push(`${health.tools_hidden_unavailable} more unavailable`)
   return parts.length ? parts.join('; ') : null

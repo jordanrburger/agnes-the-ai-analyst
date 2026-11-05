@@ -3,6 +3,7 @@ import { Clock } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import type { PageError } from '../../bootstrap'
 import { AppLink } from '../../patterns/AppLink'
+import { useCopy } from '../../patterns/useCopy'
 import { StateView, type ViewState } from '../../patterns/StateView'
 
 const STATE: Record<PageError['tone'], ViewState> = {
@@ -112,21 +113,13 @@ export function ErrorPage({ error }: { error: PageError }) {
 }
 
 function CopyRequest({ kind, name }: { kind: string; name: string }) {
-  const [copied, setCopied] = useState(false)
+  const { copy: copyRequest, copied } = useCopy(2200)
   const [revealed, setRevealed] = useState(false)
   const text = `Hi! Could you share the "${name}" ${kind} with me in Agnes? I hit its page but it isn’t granted to any of my groups yet.`
   const copy = () => {
-    if (!navigator.clipboard?.writeText) {
-      setRevealed(true)
-      return
-    }
-    navigator.clipboard.writeText(text).then(
-      () => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 2200)
-      },
-      () => setRevealed(true),
-    )
+    void copyRequest(text, { failed: null }).then((done) => {
+      if (!done) setRevealed(true)
+    })
   }
   return (
     <>

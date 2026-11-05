@@ -880,9 +880,9 @@ def test_artifacts_page_data_reads_the_instance_settings(
 ) -> None:
     from app import instance_config
     from app.auth.dependencies import get_current_user
-    from src.artifacts import collections
+    from src.artifacts import spaces
 
-    monkeypatch.setattr(collections, "reader_enabled", lambda: reader_on)
+    monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
@@ -893,7 +893,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from app.api import page_data
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
-        "collection_reader_enabled": reader_on,
+        "space_reader_enabled": reader_on,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -907,7 +907,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200
-    assert response.json()["collection_reader_enabled"] is reader_on
+    assert response.json()["space_reader_enabled"] is reader_on
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
@@ -936,7 +936,7 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     from app.api import page_data
     from app.web import page_flags
 
-    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda request=None: switch_on)
     monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
@@ -948,7 +948,8 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True}
+    monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
+    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "guided_add": False}
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 
@@ -1049,6 +1050,7 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
     monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     app = FastAPI()
     app.include_router(spa.build_spa_router(routes))
@@ -1057,6 +1059,7 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     return TestClient(app)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     r = shell_app.get("/admin/widgets")
     assert r.status_code == 200
@@ -1070,6 +1073,7 @@ def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     assert "web_csrf=" in r.headers.get("set-cookie", "")
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1517,6 +1521,7 @@ def _forced_mcp_tool_grants_route() -> SpaRoute:
     return dataclasses.replace(route, spa=True)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     route = _forced_mcp_tool_grants_route()
     assert route.entity == "mcp_tool"
@@ -1542,7 +1547,7 @@ def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: py
 def test_route_entry_carries_the_resolved_detail_back(
     monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
 ) -> None:
-    import app.web.route_helpers as route_helpers
+    from app.web import route_helpers
 
     monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
     detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
@@ -1552,6 +1557,7 @@ def test_route_entry_carries_the_resolved_detail_back(
     assert "detail_back" not in by_path["/me"]
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1567,6 +1573,7 @@ def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     assert '{% if spa_sheet %}class="page-sheet"{% endif %}' in real
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     routes = [spa.SpaRoute(path="/wide", spa=True, title="Wide", chrome="app", admin=False, full_width=True)]
     client = _shell_client(tmp_path, monkeypatch, routes)
@@ -1576,6 +1583,7 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "{% if spa_full_width %}container--full{% endif %}" in real
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_an_app_screen_route_marks_the_body_and_the_stylesheet_strips_the_page_chrome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

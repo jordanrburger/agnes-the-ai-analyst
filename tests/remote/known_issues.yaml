@@ -2,18 +2,6 @@ test_chat_stream.py::test_long_answer_turn_completes:
   issue: keboola/agnes-the-ai-analyst#3222
   note: long streamed chat answers are cut at about 1.5k chars with engine_error
   match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
-test_content_store.py::test_upload_keeps_private_item_owner_only[plugin]:
-  issue: TEAG-775
-  note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
-test_content_store.py::test_bundle_roundtrip_matches_upload[plugin]:
-  issue: TEAG-775
-  note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
-test_content_store.py::test_archive_delete[plugin]:
-  issue: TEAG-775
-  note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
-  match: "POST /entities must create the plugin; .*status=422 detail='validation_failed' issues=\\['plugin_manifest_invalid_name'\\]"
 test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test
@@ -46,32 +34,3 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
-test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
-  issue: TEAG-716
-  note: agnes whoami reports a revoked token as expired instead of rejected
-  match: "whoami must report a revoked token as rejected, got error='credential_expired'"
-test_findings.py::test_whats_new_links_resolve:
-  issue: TEAG-541
-  note: What's new links to documentation pages that answer 404
-  match: 'W2B-18: /whats-new links to \d+ missing same-origin page'
-ui/test_pages.py::test_no_console_errors[chromium-768-agent_builder]: &teag521_console
-  issue: TEAG-521
-  note: the agents pages request /api/chat/agents/<ref>/conversation twice and log two 404s
-  match: "UI: 2 console/page error\\(s\\): \\['Failed to load resource: the server responded with a status of 404[^']*', 'Failed to load resource: the server responded with a status of 404[^']*'\\]"
-ui/test_pages.py::test_no_console_errors[chromium-1440-agent_builder]: *teag521_console
-ui/test_pages.py::test_no_console_errors[chromium-1440-agents]: *teag521_console
-ui/test_pages.py::test_no_console_errors[webkit-768-agent_builder]: *teag521_console
-ui/test_pages.py::test_no_console_errors[webkit-1440-agent_builder]: *teag521_console
-ui/test_pages.py::test_no_console_errors[webkit-1440-agents]: *teag521_console
-ui/test_pages.py::test_no_failed_requests[chromium-768-agent_builder]: &teag521_requests
-  issue: TEAG-521
-  note: the agents pages request /api/chat/agents/<ref>/conversation twice and log two 404s
-  match: "UI: 2 failed request\\(s\\): \\['/api/chat/agents/[^']+/conversation status=404', '/api/chat/agents/[^']+/conversation status=404'\\]"
-ui/test_pages.py::test_no_failed_requests[chromium-1440-agent_builder]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[chromium-1440-agents]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[firefox-768-agent_builder]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[firefox-1440-agent_builder]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[firefox-1440-agents]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[webkit-768-agent_builder]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[webkit-1440-agent_builder]: *teag521_requests
-ui/test_pages.py::test_no_failed_requests[webkit-1440-agents]: *teag521_requests
