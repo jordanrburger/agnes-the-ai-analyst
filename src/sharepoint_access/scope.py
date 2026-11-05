@@ -81,6 +81,35 @@ def edges_at_nodes(
     return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
 
 
+def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None = None) -> Sql:
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {"edge_type": edge_type}
+    if src_id:
+        clauses.append("e.src = :pin_src_id")
+        params["pin_src_id"] = src_id
+    if dst_id:
+        clauses.append("e.dst = :pin_dst_id")
+        params["pin_dst_id"] = dst_id
+    return Sql(f"SELECT e.id FROM edges e WHERE {' AND '.join(clauses)}", params)
+
+
+def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    if src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return Sql(
+        "SELECT e.id, e.src, e.dst FROM edge_visible v JOIN edges e ON e.id = v.subject_id"
+        f" JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst {where}",
+        params,
+    )
+
+
 class LazyFlag:
     def __init__(self, resolve: Callable[[], bool]) -> None:
         self._resolve = resolve
@@ -692,6 +721,65 @@ class ReadScope:
             f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
             f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
             merge_params(membership, audience),
+        )
+
+    def node_visible(self, expr: str) -> Sql:
+        vis = self.claim_visible("rc")
+        relevant = (
+            f"(SELECT rc0.corpus_id, rc0.audience, rc0.corpus_file_id FROM claims rc0 WHERE rc0.fact_id = {expr} "
+            "UNION ALL "
+            "SELECT rc1.corpus_id, rc1.audience, rc1.corpus_file_id FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
+            f"WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
+            "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
+            "AND co1.verdict IN ('wrong', 'restricted')))"
+        )
+        if self.all_evidence:
+            has_vis = (
+                f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
+            )
+        else:
+            has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
+        revealed = self.revealed_with_evidence(
+            "EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
+            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed')",
+            f"rv.fact_id = {expr}",
+        )
+        return Sql(
+            "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
+            f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
+            f"AND ({revealed} OR {has_vis}))",
+            dict(vis.params),
+        )
+
+    def visible_nodes_of_type(self, node_type_bind: str) -> Sql:
+        visible = self.node_visible("f.id")
+        return Sql(f"SELECT f.id AS unit FROM nodes f WHERE f.type = :{node_type_bind} AND {visible}", visible.params)
+
+    def attribute_claims(self, *, kind: str, subjects: str, attr_bind: str, period_clause: str) -> Sql:
+        column = "fact_id" if kind == "fact" else "edge_id"
+        vis = self.claim_visible("c")
+        best_variant = self.best_variant("c")
+        revealed_or = self.revealed_or(
+            f"c.{column} IN (SELECT subject_id FROM corrections WHERE subject_kind = '{kind}' AND verdict = 'revealed')",
+            "c",
+        )
+        return Sql(
+            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val"
+            f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
+            f" WHERE jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'{period_clause}"
+            f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
+            merge_params(vis, best_variant),
+        )
+
+    def readable_alias_names(self, expr: str) -> Sql:
+        readable = self.alias_visible(
+            "fa",
+            "fa.fact_id IN (SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed')",
+        )
+        return Sql(
+            f"(SELECT jsonb_agg(fa.natural_key ORDER BY fa.natural_key) FROM node_aliases fa"
+            f" WHERE fa.fact_id = {expr} AND {readable})",
+            readable.params,
         )
 
     def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool, candidates: str | None = None) -> Sql:

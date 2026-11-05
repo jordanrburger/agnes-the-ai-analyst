@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import itertools
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+
+from src.sharepoint_access.graph_aggregate import AggregateSpec, AttributeRef, GroupBy, Period, RangeFilter
+from src.sharepoint_access.scope import ReadScope
+
+pytestmark = pytest.mark.pg_only
+
+COL_A = "col_a"
+COL_B = "col_b"
+
+
+def _scope(*collections: str) -> ReadScope:
+    return ReadScope(
+        principal=None, reader=None, sp_enforced=False, bypass=False, known_readable=frozenset(collections)
+    )
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, pg_engine_at_head):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    from src.repositories.graph_pg import GraphPgRepository
+
+    return GraphPgRepository(db_pg.get_engine())
+
+
+@pytest.fixture
+def seed(repo, pg_engine_at_head):
+    from src.repositories import corpus_files_repo
+
+    files: dict[str, str] = {}
+    quotes = itertools.count()
+    with pg_engine_at_head.begin() as conn:
+        for corpus in (COL_A, COL_B):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO file_corpora (id, name, slug, created_by) VALUES (:id, :id, :id, 'fixture') "
+                    "ON CONFLICT DO NOTHING"
+                ),
+                {"id": corpus},
+            )
+    for corpus in (COL_A, COL_B):
+        files[corpus] = corpus_files_repo().add(
+            corpus_id=corpus,
+            filename=f"{corpus}.md",
+            sha256=f"sha-{corpus}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=f"/blobs/{corpus}.md",
+        )
+
+    def node(node_type: str, corpus: str | None = COL_A, **attrs) -> str:
+        node_id = repo.create_node(type=node_type)
+        if corpus:
+            claim(corpus, node_id, **attrs)
+        return node_id
+
+    def claim(corpus: str, node_id: str, **attrs) -> None:
+        repo.add_claim(
+            fact_id=node_id,
+            corpus_file_id=files[corpus],
+            corpus_id=corpus,
+            file_sha256=f"sha-{corpus}",
+            quote=f"q{next(quotes)}",
+            attrs=attrs or None,
+        )
+
+    def edge(src: str, dst: str, edge_type: str = "uses", corpus: str = COL_A, **attrs) -> str:
+        edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
+        repo.add_claim(
+            edge_id=edge_id,
+            corpus_file_id=files[corpus],
+            corpus_id=corpus,
+            file_sha256=f"sha-{corpus}",
+            quote=f"q{next(quotes)}",
+            attrs=attrs or None,
+        )
+        return edge_id
+
+    return SimpleNamespace(node=node, claim=claim, edge=edge)
+
+
+def test_two_documents_that_disagree_leave_the_fact_out_as_conflicted(repo, seed):
+    agreed = seed.node("client", revenue=100)
+    seed.claim(COL_B, agreed, revenue=100.0)
+    seed.node("client", revenue=300)
+    disputed = seed.node("client", revenue=500)
+    seed.claim(COL_B, disputed, revenue=700)
+
+    answer = repo.aggregate(_scope(COL_A, COL_B), AggregateSpec(metric="sum", node_type="client", attribute="revenue"))
+
+    assert answer["value"] == 400
+    assert (answer["counted"], answer["conflicted"], answer["unparsed"]) == (2, 1, 0)
+    assert disputed not in {row["id"] for row in answer["rows"]}
+
+
+def test_a_named_period_filters_first_and_takes_one_value_per_fact(repo, seed):
+    both_years = seed.node("client", ratio=5, fiscal_year="2023")
+    seed.claim(COL_A, both_years, ratio=9, fiscal_year="2024")
+    seed.node("client", ratio=7, fiscal_year="2023")
+    seed.node("client", ratio=11, fiscal_year="FY23")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(metric="avg", node_type="client", attribute="ratio", period=Period("fiscal_year", "2023")),
+    )
+
+    assert answer["value"] == 6
+    assert (answer["counted"], answer["conflicted"], answer["no_value"]) == (2, 0, 1)
+
+
+def test_no_period_named_makes_a_fact_with_two_periods_conflicted(repo, seed):
+    both_years = seed.node("client", ratio=5, fiscal_year="2023")
+    seed.claim(COL_A, both_years, ratio=9, fiscal_year="2024")
+    seed.node("client", ratio=7, fiscal_year="2023")
+
+    answer = repo.aggregate(_scope(COL_A), AggregateSpec(metric="avg", node_type="client", attribute="ratio"))
+
+    assert answer["value"] == 7
+    assert (answer["counted"], answer["conflicted"]) == (1, 1)
+
+
+@pytest.mark.parametrize("text", ["$90,000", "90,000", "90k", "1e5", " 90 ", "NaN"])
+def test_values_that_are_not_plain_numbers_are_counted_as_unparsed(repo, seed, text):
+    seed.node("client", cost=text)
+    seed.node("client", cost="90000")
+    seed.node("client", cost=10000)
+
+    answer = repo.aggregate(_scope(COL_A), AggregateSpec(metric="sum", node_type="client", attribute="cost"))
+
+    assert answer["value"] == 100000
+    assert (answer["counted"], answer["unparsed"]) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    "metric,expected", [("count", 4), ("sum", 21), ("avg", 5.25), ("median", 4), ("min", 1), ("max", 12)]
+)
+def test_every_metric_over_one_type(repo, seed, metric, expected):
+    for value in (1, 3, 5, 11):
+        seed.node("client", revenue=value + (1 if value == 11 else 0))
+
+    spec = AggregateSpec(metric=metric, node_type="client", attribute=None if metric == "count" else "revenue")
+    assert repo.aggregate(_scope(COL_A), spec)["value"] == expected
+
+
+def test_range_filter_and_group_by_carry_their_own_counts(repo, seed):
+    seed.node("client", revenue=100, industry="energy")
+    seed.node("client", revenue=200, industry="energy")
+    seed.node("client", revenue=50, industry="energy")
+    seed.node("client", revenue=300, industry="retail")
+    seed.node("client", revenue="$400", industry="retail")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(
+            metric="sum",
+            node_type="client",
+            attribute="revenue",
+            filters=(RangeFilter(AttributeRef("revenue"), "gte", 100),),
+            group_by=GroupBy(attribute=AttributeRef("industry")),
+        ),
+    )
+
+    groups = {group["group"]: group for group in answer["groups"]}
+    assert groups["energy"]["value"] == 300
+    assert groups["retail"]["value"] == 300
+    assert groups["retail"]["unparsed"] == 1
+    assert answer["value"] == 600
+    assert answer["group_count"] == 2
+
+
+def test_one_hop_counts_units_and_aggregates_an_endpoint_attribute(repo, seed):
+    tool = seed.node("tool")
+    other = seed.node("tool")
+    first = seed.node("client", employees=10)
+    second = seed.node("client", employees=20)
+    seed.edge(first, tool, annual_cost=5)
+    seed.edge(second, tool, annual_cost=7)
+    seed.edge(first, other, annual_cost=9)
+
+    base = {"edge_type": "uses", "src_type": "client", "dst_type": "tool"}
+    scope = _scope(COL_A)
+    assert repo.aggregate(scope, AggregateSpec(metric="count", of="edge", **base))["value"] == 3
+    assert repo.aggregate(scope, AggregateSpec(metric="count", of="src", **base))["value"] == 2
+    assert (
+        repo.aggregate(scope, AggregateSpec(metric="avg", of="src", attribute="employees", dst_id=tool, **base))[
+            "value"
+        ]
+        == 15
+    )
+    assert repo.aggregate(scope, AggregateSpec(metric="sum", of="edge", attribute="annual_cost", **base))["value"] == 21
+    grouped = repo.aggregate(
+        scope,
+        AggregateSpec(metric="sum", of="edge", attribute="annual_cost", group_by=GroupBy(node="dst"), **base),
+    )
+    assert {group["group"]: group["value"] for group in grouped["groups"]} == {tool: 12, other: 9}
+
+
+def test_rows_page_in_a_stable_order_to_the_same_total(repo, seed):
+    expected = sorted(seed.node("client", revenue=index) for index in range(7))
+    seen: list[str] = []
+    after = None
+    while True:
+        answer = repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(metric="sum", node_type="client", attribute="revenue", limit=3, rows_after=after),
+        )
+        assert answer["value"] == 21
+        seen.extend(row["id"] for row in answer["rows"])
+        after = answer["next_rows_after"]
+        if after is None:
+            break
+    assert seen == expected
