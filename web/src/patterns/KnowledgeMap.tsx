@@ -508,6 +508,7 @@ function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
       const next = new Set(previous)
       if (next.has(key)) next.delete(key)
       else if (next.size < groups.length - 1) next.add(key)
+      else next.clear()
       return next
     })
   const only = (key: string) =>

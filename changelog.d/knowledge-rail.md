@@ -32,6 +32,9 @@
   memory.
 
 ### Changed
+- **Map legends stay still.** Clicking a type hides or shows it; Only sits in its own space and appears on hover
+  without shifting the other types (always visible on touch screens); hiding the last visible type shows them all
+  again.
 - **Settings and other pages with a side menu centre their content.** The side menu sits next to the main menu and the
   page is centred in the space beside it instead of hugging the left.
 - **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.

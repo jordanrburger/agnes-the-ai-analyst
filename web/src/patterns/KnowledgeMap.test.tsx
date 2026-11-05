@@ -65,7 +65,7 @@ describe('KnowledgeMap bare', () => {
     expect(within(legend).getByRole('button', { name: /22\s*Decisions/ })).toBeInTheDocument()
   })
 
-  it('leaves a type with no nodes out of the legend, so hiding types cannot empty the map', () => {
+  it('leaves a type with no nodes out of the legend, and hiding the last type shows them all again', () => {
     const nodes = NODES.filter((node) => node.group !== 'artifact')
     const groups = [GROUPS[0]!, { ...GROUPS[1]!, count: 0 }, GROUPS[2]!]
     render(
@@ -76,8 +76,9 @@ describe('KnowledgeMap bare', () => {
     const centre = within(legend).getByRole('button', { name: /This artifact/ })
     const decisions = within(legend).getByRole('button', { name: /Decisions/ })
     fireEvent.click(centre)
-    fireEvent.click(decisions)
     expect(centre).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(decisions)
+    expect(centre).toHaveAttribute('aria-pressed', 'true')
     expect(decisions).toHaveAttribute('aria-pressed', 'true')
   })
 })
