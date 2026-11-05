@@ -224,9 +224,11 @@ class _Builder:
         spec = self.spec
         if spec.node_type:
             self.params["ag_node_type"] = spec.node_type
-            nodes = self.scope.visible_nodes_of_type("ag_node_type")
-            self.params.update(nodes.params)
-            self.ctes.append(f"population AS MATERIALIZED ({nodes})")
+            candidates = self.scope.nodes_of_type_candidates("ag_node_type")
+            visible = self.scope.node_visible("x.id")
+            self.params.update(merge_params(candidates, visible))
+            self.ctes.append(f"typed_nodes AS MATERIALIZED ({candidates})")
+            self.ctes.append(f"population AS MATERIALIZED (SELECT x.id AS unit FROM typed_nodes x WHERE {visible})")
             return
         gate = edge_gate(
             self.scope,

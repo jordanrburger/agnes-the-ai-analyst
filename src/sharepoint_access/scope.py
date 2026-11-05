@@ -751,9 +751,44 @@ class ReadScope:
             dict(vis.params),
         )
 
-    def visible_nodes_of_type(self, node_type_bind: str) -> Sql:
-        visible = self.node_visible("f.id")
-        return Sql(f"SELECT f.id AS unit FROM nodes f WHERE f.type = :{node_type_bind} AND {visible}", visible.params)
+    def node_candidates(self) -> Sql | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        reads = self._anchor_reads
+        rule = self.claim_visible("nc")
+        params: dict[str, Any] = {
+            **rule.params,
+            "rs_readable": sorted(readable),
+            "rs_anchor_all": sorted(reads.all_collections),
+        }
+        parts = [
+            "SELECT fact_id AS id FROM node_collection_membership"
+            " WHERE (corpus_id = ANY(:rs_readable) OR corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT unnest(ARRAY[e.src, e.dst]) FROM edge_collection_membership em JOIN edges e ON e.id = em.edge_id"
+            " WHERE (em.corpus_id = ANY(:rs_readable) OR em.corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT unnest(ARRAY[nc.fact_id, e.src, e.dst]) FROM claims nc LEFT JOIN edges e ON e.id = nc.edge_id"
+            f" WHERE {rule} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'",
+        ]
+        if reads.file_ids:
+            params["rs_anchor_files"] = sorted(reads.file_ids)
+            parts.append(
+                "SELECT unnest(ARRAY[nc.fact_id, e.src, e.dst]) FROM claims nc LEFT JOIN edges e ON e.id = nc.edge_id"
+                " WHERE nc.corpus_file_id = ANY(:rs_anchor_files)"
+            )
+        return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) nc_ids WHERE id IS NOT NULL", params)
+
+    def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
+        candidates = self.node_candidates()
+        if candidates is None:
+            return Sql(f"SELECT f.id FROM nodes f WHERE f.type = :{node_type_bind}")
+        return Sql(
+            f"SELECT f.id FROM nodes f JOIN ({candidates}) cand ON cand.id = f.id WHERE f.type = :{node_type_bind}",
+            candidates.params,
+        )
 
     def attribute_claims(self, *, kind: str, subjects: str, attr_bind: str, period_clause: str) -> Sql:
         column = "fact_id" if kind == "fact" else "edge_id"

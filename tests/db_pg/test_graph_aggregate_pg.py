@@ -242,3 +242,39 @@ def test_a_ratio_takes_both_values_from_the_named_period(repo, seed):
 
     assert answer["value"] == 0.2
     assert (answer["counted"], answer["unparsed"]) == (2, 1)
+
+
+def test_a_node_visible_only_through_an_edge_counts_like_it_does_in_search(repo, seed):
+    endpoint_only = seed.node("tool", corpus=None)
+    client = seed.node("client")
+    seed.edge(client, endpoint_only)
+    hidden = seed.node("tool", corpus=COL_B)
+    seed.edge(seed.node("client", corpus=COL_B), hidden, corpus=COL_B)
+
+    scope = _scope(COL_A)
+    answer = repo.aggregate(scope, AggregateSpec(metric="count", node_type="tool"))
+
+    assert {row["id"] for row in answer["rows"]} == {endpoint_only}
+    assert {subject["id"] for subject in repo.search(scope, type="tool")["subjects"]} == {endpoint_only}
+
+
+def test_withheld_and_revealed_subjects_follow_the_row_reads(repo, seed, pg_engine_at_head):
+    shown = seed.node("client", corpus=COL_A, revenue=1)
+    withheld = seed.node("client", corpus=COL_A, revenue=2)
+    revealed = seed.node("client", corpus=COL_B, revenue=4)
+    with pg_engine_at_head.begin() as conn:
+        for subject, verdict in ((withheld, "wrong"), (revealed, "revealed")):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corrections (subject_kind, subject_id, natural_keys, verdict, reason, decided_by) "
+                    "VALUES ('fact', :subject, '[]'::jsonb, :verdict, 'test', 'fixture')"
+                ),
+                {"subject": subject, "verdict": verdict},
+            )
+
+    scope = _scope(COL_A)
+    answer = repo.aggregate(scope, AggregateSpec(metric="sum", node_type="client", attribute="revenue"))
+    rows = {subject["id"] for subject in repo.search(scope, type="client")["subjects"]}
+
+    assert {row["id"] for row in answer["rows"]} == rows == {shown, revealed}
+    assert answer["value"] == 5
