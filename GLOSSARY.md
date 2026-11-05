@@ -1715,7 +1715,7 @@ The responder that takes every issue report nobody else does: when triage is uns
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
-A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked. A relink lifts the release.
+A support tracker key an issue report has let go of, when support declined the report or a coordinator or an admin withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder they picked. A relink lifts the release.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
 
 **Responder Queue**:

@@ -315,6 +315,20 @@ Your laptop copy is company data. Keep it on a managed device, and delete
 snapshots you no longer need (`agnes snapshot drop <name>`). To see how much
 space the local data uses, run `agnes disk-info`.
 
+## Issue reports
+
+An issue report you file from the web carries the page you were on, the chat
+you were in, your {{ brand }} version, your browser and its language, your
+window size, recent errors from the page, and a screenshot unless you turn it
+off. How to file one is in
+[Reporting a problem](/documentation/reporting-a-problem).
+
+Your admins, the team that answers the report and the people added to it see
+all of it. If it goes to a support team, they get it too, with your email
+address. If your admins post new reports to a chat channel, everyone in it
+sees the title, the start of your text and your email address; on Google Chat
+they can also open the screenshot without signing in for 30 days.
+
 ## What the people who run the instance can see
 
 Someone operates the server {{ brand }} runs on: your organization when it
