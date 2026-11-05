@@ -1364,7 +1364,7 @@
     },
     "features/admin-session-analysis/taxonomy.tsx": {
       "kind": "debt",
-      "count": 1,
+      "count": 3,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/admin-tables/CacheWarmup.tsx": {
@@ -1410,9 +1410,8 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/agents-list/NewAgentGallery.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+      "kind": "not-a-page",
+      "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
     },
     "features/agents-list/TopicTree.tsx": {
       "kind": "debt",
@@ -1436,7 +1435,7 @@
     },
     "features/artifact-detail/PagesSection.tsx": {
       "kind": "debt",
-      "count": 1,
+      "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/artifact-detail/PeopleGrants.tsx": {
@@ -1464,14 +1463,12 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/artifacts-filters/SearchBox.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+      "kind": "url-backed",
+      "reason": "Holds only the debounced draft of the search; the committed value goes to the URL through the page."
     },
     "features/artifacts-filters/TagsField.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+      "kind": "not-a-page",
+      "reason": "A search inside the tag picker popover; it ends when the choice is made."
     },
     "features/chat/AgentPicker.tsx": {
       "kind": "not-a-page",
@@ -1549,7 +1546,7 @@
     },
     "features/mcp-source-builder/SourceForm.tsx": {
       "kind": "debt",
-      "count": 1,
+      "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/mcp-sources/ConnectSteps.tsx": {
@@ -1577,8 +1574,9 @@
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
     "features/wallet/allowances/AllowancesPanel.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/wallet/mandates/MandateFilters.tsx": {
       "kind": "debt",

@@ -7,7 +7,8 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-state-in-url'
-const DEBT_CEILING = 80
+const NOT_DEBT = new Set(['not-a-page', 'url-backed'])
+const DEBT_CEILING = 82
 
 interface Exemption {
   kind: string
@@ -55,9 +56,16 @@ export function searchInComponentState(source: string): Finding[] {
     return ts.forEachChild(node, fed)
   }
   const reported = new Map<string, number>()
+  const scopeOf = (node: ts.Node): number => {
+    for (let up: ts.Node | undefined = node.parent; up; up = up.parent)
+      if (ts.isFunctionLike(up) && !ts.isArrowFunction(up)) return up.getStart(sf)
+    return 0
+  }
   const report = (setter: string | undefined, node: ts.Node) => {
-    if (!setter || reported.has(setter)) return
-    reported.set(setter, sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
+    if (!setter) return
+    const key = `${setter}@${scopeOf(node)}`
+    if (reported.has(key)) return
+    reported.set(key, sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
   }
   const visit = (node: ts.Node): void => {
     const search =
@@ -145,6 +153,18 @@ function Other() { const [q, setQ] = useState('') }`
     expect(searchInComponentState(source).map((f) => f.line)).toEqual([3, 5])
   })
 
+  it('counts the same setter name in two components as two searches', () => {
+    const source = `function A() {
+  const [term, setTerm] = useState('')
+  return <ListSearch count={1} noun={n} value={term} onChange={setTerm} />
+}
+function B() {
+  const [term, setTerm] = useState('')
+  return <ListSearch count={1} noun={n} value={term} onChange={setTerm} />
+}`
+    expect(searchInComponentState(source).map((f) => f.line)).toEqual([3, 7])
+  })
+
   it('flags a search control or a search setter handed to another component', () => {
     const source = `function Page() {
   const [term, setTerm] = useState('')
@@ -171,7 +191,7 @@ describe('list-state-in-url: web/src routes and features', () => {
   it('a list search lives in the URL, or the file is debt', () => {
     const listed = exemptions()
     const missing = [...offendingFiles()].flatMap(([file, hits]) =>
-      listed[file]?.kind === 'not-a-page' || hits.length <= (listed[file]?.count ?? 0)
+      NOT_DEBT.has(listed[file]?.kind ?? '') || hits.length <= (listed[file]?.count ?? 0)
         ? []
         : [
             `${file}: ${hits.map((h) => `${h.what} at line ${h.line}`).join(', ')}. Keep the term in the route's search params (validateSearch + navigate with replace), so reload, Back and a copied link return to the same list — see docs/ux-principles/${PRINCIPLE}.md.`,
@@ -185,7 +205,7 @@ describe('list-state-in-url: web/src routes and features', () => {
     const stale = Object.entries(exemptions()).flatMap(([file, entry]) => {
       const left = offending.get(file)?.length ?? 0
       if (left === 0) return [`${file}: nothing left to exempt — remove its exemption`]
-      if (entry.kind === 'not-a-page') return []
+      if (NOT_DEBT.has(entry.kind)) return []
       return left < (entry.count ?? 0)
         ? [`${file}: only ${left} left — lower its count to ${left}`]
         : []
@@ -195,11 +215,11 @@ describe('list-state-in-url: web/src routes and features', () => {
 
   it('every exemption is debt with a count and a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>
-      ((entry.kind === 'debt' && (entry.count ?? 0) > 0) || entry.kind === 'not-a-page') &&
+      ((entry.kind === 'debt' && (entry.count ?? 0) > 0) || NOT_DEBT.has(entry.kind)) &&
       entry.reason.trim().length > 10
         ? []
         : [
-            `${file}: needs kind "debt" with a count above zero, or "not-a-page", and a reason of more than ten characters`,
+            `${file}: needs kind "debt" with a count above zero, or "not-a-page" / "url-backed", and a reason of more than ten characters`,
           ],
     )
     expect(bad).toEqual([])
