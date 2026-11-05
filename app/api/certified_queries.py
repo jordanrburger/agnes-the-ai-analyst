@@ -1,5 +1,6 @@
 import base64
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -160,6 +161,15 @@ class CertifiedQueryList(BaseModel):
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _validated_title(title: str) -> str:
+    title = title.strip()
+    if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in title):
+        raise _coded(
+            400, "certified_query_title_empty", "a certified query needs a title with at least one visible character"
+        )
+    return title
 
 
 def _execution_failed(message: str, category: str | None) -> CategorizedHTTPException:
@@ -526,6 +536,7 @@ def create_certified_query(
     and are accepted only where a value stands; every one must be declared in
     `parameters` and every declared parameter must be used.
     """
+    title = _validated_title(body.title)
     if not SLUG_RE.match(body.slug) or _HEX_ID.match(body.slug):
         raise _coded(422, "invalid_slug", "slug must be lowercase letters, digits, '-' or '_' and not look like an id")
     reach = _Reach(user, conn)
@@ -533,7 +544,7 @@ def create_certified_query(
     try:
         row = certified_queries_repo().create(
             slug=body.slug,
-            title=body.title,
+            title=title,
             question=body.question,
             sql=body.sql,
             parameters=[s.as_dict() for s in specs],
@@ -576,6 +587,8 @@ def update_certified_query(
     query = _load_managed(query_id, user, reach)
     sent = body.model_fields_set
     fields: dict[str, Any] = {k: getattr(body, k) for k in ("title", "question") if k in sent and getattr(body, k)}
+    if body.title is not None:
+        fields["title"] = _validated_title(body.title)
     sql = body.sql if "sql" in sent and body.sql else query["sql"]
     parameters = body.parameters if "parameters" in sent and body.parameters is not None else query["parameters"]
     metric_id = body.metric_id if "metric_id" in sent else query.get("metric_id")
