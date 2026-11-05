@@ -204,6 +204,9 @@ POSTURE: dict[str, str] = {
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
+    "POST /api/admin/graph/merges/apply": "graph.merge.apply",
+    "POST /api/admin/graph/merges/{merge_id}/undo": "graph.split",
+    "POST /api/admin/graph/nodes/{node_id}/separate": "graph.node.separate",
     "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
     "POST /api/admin/graph/records/remove": "graph.records.remove",
     # -- app.api.admin_session_analysis --
@@ -818,6 +821,8 @@ POSTURE: dict[str, str] = {
     "POST /api/kai/tickets": "kai.tickets_issue",
     # -- app.api.keboola_login_projects ----------------------------------------
     "POST /api/auth/keboola/projects": "keboola.projects_import",
+    "POST /api/knowledge/reports": "knowledge_report.sent",
+    "POST /api/knowledge/reports/{report_id}/resolution": "knowledge_report.resolved",
     # -- app.api.knowledge_digests ---------------------------------------------
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
@@ -1433,6 +1438,7 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/graph/merges": "graph.merge.list",
     "GET /api/agnes-features": "exempt:static",
     "GET /api/agnes-features/news": "exempt:static",
     "GET /api/agnes-features/{slug}": "exempt:static",
@@ -2239,6 +2245,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
+    "GET /api/decisions/people": "exempt:ui_support",
     "GET /api/decisions": "decision.browse",
     "GET /api/decisions/{decision_id}": "decision.browse",
     "GET /api/decision-requests": "decision_request.browse",
@@ -2354,6 +2361,11 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.stack_views --
     "GET /api/data-packages/{slug}": "exempt:ui_support",
     "GET /api/data-packages/{slug}/detail": "exempt:ui_support",
+    "GET /api/knowledge/definition-usage": "exempt:ui_support",
+    "GET /api/knowledge/memory-items": "memory.items_browse",
+    "GET /api/knowledge/topics": "exempt:ui_support",
+    "GET /api/knowledge/reports/route": "exempt:ui_support",
+    "GET /api/knowledge/reports/open": "exempt:ui_support",
     "GET /api/memory/domains/{slug}": "exempt:ui_support",
     "GET /api/memory/overview": "exempt:ui_support",
     # -- app.api.store --
@@ -2575,6 +2587,17 @@ READ_POSTURE: dict[str, str] = {
     "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
+    "GET /knowledge": "exempt:ui_support",
+    "GET /knowledge/all": "exempt:ui_support",
+    "GET /knowledge/decisions": "exempt:ui_support",
+    "GET /knowledge/definitions": "exempt:ui_support",
+    "GET /knowledge/definitions/{_splat:path}": "exempt:ui_support",
+    "GET /knowledge/map": "exempt:ui_support",
+    "GET /knowledge/memory": "exempt:ui_support",
+    "GET /knowledge/review": "exempt:ui_support",
+    "GET /knowledge/subjects/{subject}": "exempt:ui_support",
+    "GET /knowledge/topics": "exempt:ui_support",
+    "GET /knowledge/topics/{topic}": "exempt:ui_support",
     "GET /plugins": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
     # incident) — reads the same entity-facet vocabulary the index's own

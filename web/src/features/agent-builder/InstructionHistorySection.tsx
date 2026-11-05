@@ -136,7 +136,9 @@ export function InstructionHistorySection({
         {typeof text === 'string' ? (
           <CodeBlock code={text} label="Instructions in this version" wrap />
         ) : (
-          <p className="tw:m-0 tw:truncate tw:text-sm">{previewLine(revision)}</p>
+          <p className="tw:m-0 tw:truncate tw:text-sm" title={previewLine(revision)}>
+            {previewLine(revision)}
+          </p>
         )}
       </BuilderItem>
     )

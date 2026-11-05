@@ -805,6 +805,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge",
+        purpose="rollout",
+        introduced="2026-10-29",
+        issue=5316,
+        config_keys=("features", "knowledge_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
+            "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
+            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+        ),
+    ),
+    Switch(
         name="agents_inbox_next",
         purpose="rollout",
         introduced="2026-10-22",
@@ -4172,6 +4191,25 @@ SWITCHES: tuple[Switch, ...] = (
             "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
             "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
             "page renders the server rail exactly as before. Read on every request."
+        ),
+    ),
+    Switch(
+        name="graph_merge_tools",
+        purpose="rollout",
+        issue=6288,
+        introduced="2026-11-02",
+        config_keys=("features", "graph_merge_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin tools for repairing the Knowledge Graph by hand: apply a reviewed list of duplicate Node merges, "
+            "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
+            "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
+            "the routes answer 404; past merges stay recorded. Postgres only."
         ),
     ),
     Switch(

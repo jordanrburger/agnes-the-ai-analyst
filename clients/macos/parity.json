@@ -1434,6 +1434,28 @@
       "evidence": "The web rail shows Decisions when can_company_decisions is on; Models/RailLayout.swift has no row for it"
     },
     {
+      "id": "knowledge",
+      "title": "Knowledge",
+      "current": "missing",
+      "intent": "browser",
+      "sources": {
+        "routes": [
+          "knowledge",
+          "knowledge.decisions",
+          "knowledge.definitions",
+          "knowledge.memory"
+        ],
+        "rail": [
+          "nav-knowledge",
+          "/knowledge"
+        ],
+        "switches": [
+          "knowledge"
+        ]
+      },
+      "evidence": "The web rail shows Knowledge when the knowledge switch is on; Models/RailLayout.swift has no row for it"
+    },
+    {
       "id": "apps",
       "title": "Data apps",
       "current": "browser",
@@ -2273,6 +2295,13 @@
       "origin": "seed audit at c6d88c5129f1",
       "disposition": "open",
       "note": "No Decisions row in the desktop rail; a browser row like Apps and Wallet would match the web."
+    },
+    {
+      "id": "knowledge.rail_row_missing",
+      "feature": "knowledge",
+      "origin": "knowledge switch rollout",
+      "disposition": "open",
+      "note": "No Knowledge row in the desktop rail; a browser row like Apps and Wallet would match the web."
     },
     {
       "id": "channels.new_since_missing",

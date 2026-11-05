@@ -9002,6 +9002,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "knowledge_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_enabled", False),
+            "hint": (
+                "Knowledge in the menu: definitions, decisions and company memory in one place, with "
+                "the Library slimmed to data and files. OFF by default: nothing changes."
+            ),
+        },
         "agents_inbox_next_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
@@ -9190,6 +9198,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "graph_merge_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_merge_tools", False),
+            "hint": (
+                "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
+                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "personal_memory_capture": {

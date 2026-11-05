@@ -2320,6 +2320,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
         "control": "toggle",
     },
+    "features.knowledge_enabled": {
+        "label": "Knowledge page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
+        "control": "toggle",
+    },
     "features.agents_inbox_next_enabled": {
         "label": "Resolve in Inbox",
         "area": "look",
@@ -4417,6 +4425,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Chat can keep notes about a person, with their approval, and use them next time.",
         "control": "toggle",
         "essential": 9,
+    },
+    "features.graph_merge_tools": {
+        "label": "Knowledge Graph merge tools",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
+        "control": "toggle",
     },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",

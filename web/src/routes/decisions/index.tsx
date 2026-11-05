@@ -86,7 +86,7 @@ function DecisionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Knowledge',
+        eyebrow: 'Brain',
         title: 'Decisions',
         subtitle: 'What the organization has decided. Every agent follows the binding ones.',
       }}

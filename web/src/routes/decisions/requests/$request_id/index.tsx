@@ -14,50 +14,86 @@ import {
   requestStatusBadge,
   type DecisionRequest,
 } from '../../../../features/decisions/requests'
-import { improvementApi } from '../../../../features/improvement/api'
+import { knowledgeStatus } from '../../../../features/knowledge/KnowledgeStatus'
+import { NO_AREA, requestMark } from '../../../../features/knowledge/decisionGroups'
+import { OpenReports } from '../../../../features/knowledge/OpenReports'
+import { askAboutDecisionItem, requestWaiting } from '../../../../features/knowledge/DecisionBody'
+import { pageActions, ReportFooter, WaitingOnYou } from '../../../../features/knowledge/panelParts'
+import { useReportOrAsk } from '../../../../features/knowledge/ReportOrAsk'
+import { knowledgeOn, useKnowledgeBack } from '../../../../features/knowledge/tabs'
 
 export const Route = createFileRoute('/decisions/requests/$request_id/')({
   component: DecisionRequestRoute,
 })
 
 function DecisionRequestRoute() {
-  const { api } = Route.useRouteContext()
+  const requestsBack = useKnowledgeBack('decisions', REQUESTS_PATH, 'Decision requests')
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
-  const memory = useMemo(() => improvementApi(api), [api])
   const { request_id: requestId } = Route.useParams()
 
   const query = useQuery({
     queryKey: ['decision-requests', 'detail', requestId],
     queryFn: () => client.detail(requestId),
   })
-  const domains = useQuery({ queryKey: ['memory', 'domains'], queryFn: () => memory.domains() })
-  const names = new Map((domains.data ?? []).map((d) => [d.id, d.name]))
-  const actions = useRequestActions(client, query.data)
+  const actions = useRequestActions(client, query.data, { userId: bootstrap.user.id })
+  const report = useReportOrAsk(api)
+  const reportable = knowledgeOn(bootstrap)
 
   return (
     <DetailPage<DecisionRequest>
       query={query}
       header={(row) => ({
-        eyebrow: 'Decision request',
+        eyebrow: reportable ? undefined : 'Decision request',
         title: row.question,
-        back: { href: REQUESTS_PATH, label: 'Decision requests' },
-        status: requestStatusBadge(row),
-        primaryAction: actions.primaryAction,
-        secondaryAction: actions.secondaryAction,
-        menu: actions.menu,
+        back: requestsBack,
+        subtitle: reportable ? (row.domain_name ?? NO_AREA) : undefined,
+        status: reportable
+          ? knowledgeStatus(requestMark(row, true, bootstrap.user.id))
+          : requestStatusBadge(row),
+        ...pageActions({
+          primary: actions.primaryAction,
+          menu: actions.menu,
+          onAsk: () => askAboutDecisionItem('request', row.question),
+          report: reportable ? report.open : undefined,
+          target: { type: 'decision_request', id: row.id, name: row.question },
+          link: window.location.href,
+        }),
       })}
-      notes={(row) => <RequestNotes row={row} />}
-      sections={(row) => [{ id: 'context', title: 'Context', body: <QuestionSection row={row} /> }]}
+      notes={(row) => (
+        <>
+          {reportable ? (
+            <OpenReports
+              api={api}
+              target={{ type: 'decision_request', id: row.id, name: row.question }}
+            />
+          ) : null}
+          {reportable && requestWaiting(row, bootstrap.user.id) ? (
+            <WaitingOnYou>{requestWaiting(row, bootstrap.user.id)}</WaitingOnYou>
+          ) : null}
+          <RequestNotes row={row} />
+        </>
+      )}
+      sections={(row) => [
+        {
+          id: 'context',
+          title: 'Context',
+          body: (
+            <>
+              <QuestionSection row={row} />
+              <ReportFooter
+                report={reportable ? report.open : undefined}
+                target={{ type: 'decision_request', id: row.id, name: row.question }}
+              />
+            </>
+          ),
+        },
+      ]}
       aside={(row) => [
         {
-          id: 'facts',
-          title: 'About this request',
-          body: (
-            <RequestFacts
-              row={row}
-              domainName={row.domain_id ? (names.get(row.domain_id) ?? null) : null}
-            />
-          ),
+          id: 'details',
+          title: 'Details',
+          body: <RequestFacts row={row} viewerId={bootstrap.user.id} />,
         },
       ]}
       loading="Loading decision request"
@@ -67,6 +103,7 @@ function DecisionRequestRoute() {
       }
     >
       {actions.dialog}
+      {report.dialog}
     </DetailPage>
   )
 }

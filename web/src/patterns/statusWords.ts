@@ -12,6 +12,7 @@ export type StatusTone =
   | 'draft'
   | 'unpublished'
   | 'unavailable'
+  | 'waiting'
 
 export type StatusColor = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
 
@@ -29,6 +30,7 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
   draft: 'Draft',
   unpublished: 'Unpublished changes',
   unavailable: 'Unavailable',
+  waiting: 'Waiting',
 }
 
 export const NEEDS_OWNER_WORD = 'Needs owner'
@@ -53,6 +55,7 @@ export const STATUS_COLOR: Record<StatusTone, StatusColor> = {
   draft: 'neutral',
   unpublished: 'neutral',
   unavailable: 'neutral',
+  waiting: 'info',
 }
 
 export const SETTLED_TONES: ReadonlySet<StatusTone> = new Set(['ready', 'scheduled', 'stopped'])

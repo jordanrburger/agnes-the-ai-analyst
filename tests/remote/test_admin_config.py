@@ -140,6 +140,10 @@ class SweptFlag:
 
 SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
+    "knowledge": SweptFlag(
+        ("features", "knowledge_enabled"),
+        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+    ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -426,6 +430,7 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
+    "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
