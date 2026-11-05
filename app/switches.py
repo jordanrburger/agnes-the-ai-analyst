@@ -3491,6 +3491,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="better_search",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-03",
+        config_keys=("features", "better_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Better artifact search: match any query word instead of all, snippets from the current version. "
+            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
+            "and falls back to word matching when the model is unavailable."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,
@@ -3577,6 +3595,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_settings_redesign",
+        purpose="rollout",
+        issue=5318,
+        introduced="2026-10-31",
+        config_keys=("features", "artifact_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Focused artifact settings with explicit saves and direct sharing. Final marks a completed creation "
+            "phase while content, pages and Spaces remain editable. An opt-in final webhook can notify "
+            "downstream processes of the current published version. Off preserves the existing layout and Final "
+            "content protection. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -3633,6 +3670,29 @@ SWITCHES: tuple[Switch, ...] = (
             "within a size budget that lists what it left out and how to read it. Later knowledge-space "
             "features ship behind the same switch. Off: the route answers `404 "
             "artifact_knowledge_spaces_disabled` and the MCP tool is hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="confluence_import",
+        purpose="rollout",
+        issue=6640,
+        introduced="2026-11-05",
+        config_keys=("features", "confluence_import"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Confluence import with the page tree, original dates and Origin. The page tree lets an "
+            "artifact's pages sit under one another: moving a page (`POST /api/artifacts/{id}/pages/{page}/move`, "
+            "MCP `artifact_page_move`, `agnes artifact page move`) and creating a page under a parent. Off: move "
+            "and create-with-parent answer `404 confluence_import_disabled`, the page list keeps its flat order, "
+            "and an archive that needs the `page_tree` or `original_dates` capability is refused. Original dates: with it on, an imported artifact "
+            "lists, sorts and shows its source dates; off, the system dates. Origin: with it on the Artifacts list filters by "
+            "where an artifact came from; off, an explicit `origin` answers `404 confluence_import_disabled`. Stored trees are kept and every "
+            "response stays complete. Requires artifact_knowledge_spaces for pages. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -4414,7 +4474,7 @@ SWITCHES: tuple[Switch, ...] = (
             "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
             "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
             "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
-            "every graph read an admin makes loses its fast path, and corrections and ingest reports narrow to what "
+            "most graph reads an admin makes lose their fast path, and corrections and ingest reports narrow to what "
             "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
         ),

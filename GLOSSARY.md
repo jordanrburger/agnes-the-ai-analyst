@@ -352,7 +352,33 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 ## Artifacts
 
 **Artifact Page**:
-A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of a Space.
+A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page can sit under another Page of the same Artifact, which forms the page tree under the Home Page. A Page is not an independently shared member of a Space.
+
+**Origin**:
+Where an Artifact came from, fixed when it is created and never changed: a person, an agent, or an outside system whose content was imported (Confluence, Notion). It travels with the Artifact through an export and import, and the Artifacts list can be narrowed to one Origin. Not a data Source, and not the Artifact's `imported_from` claim about an earlier Agnes export.
+_Avoid_: Source (a Source is a data connection), provenance, creator
+
+**Backlink**:
+A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
+_Avoid_: Incoming reference, referrer
+
+**Section**:
+A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read or replaced on its own, which publishes a new full revision of the Page. A Page written in HTML has no Sections.
+_Avoid_: Block, chunk, fragment
+
+**Revision properties**:
+A small flat map of an author's own fields attached to one revision of an Artifact home page or Page, such as a kind, a language or tags. They are replaced as a whole with each revision and describe it; they grant no access and do not change lifecycle, approval or search. Not the Attributes of a Knowledge Graph Entity.
+_Avoid_: metadata (unqualified), front matter, Attribute
+
+**Draft Artifact**:
+An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
+
+**Final Artifact**:
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space.
+
+**Artifact reader experience**:
+How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
+_Avoid_: Reader permissions (when only display choices are meant)
 
 **Space**:
 A thematic published place with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a Space without changing its identity, document history or sharing. An Artifact, including another Space, may belong to several Spaces; membership grants no access to their contents. In Czech, Prostor.
@@ -380,6 +406,22 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 The second host an instance serves Artifacts from (`artifacts.<domain>`), where every reader link opens. It has its own sign-in and its own, stricter security rules, and none of the app's navigation; the app's own pages live on the main host.
 _Avoid_: Hub, artifacts domain, share host
 
+**Visit**:
+One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
+_Avoid_: Session, pageview, read (for this record)
+
+**Active time**:
+The seconds of a Visit while the tab was visible and the reader's last input was recent. An estimate reported by the reader's browser, so a signal rather than proof.
+_Avoid_: Reading time, time on page, dwell time
+
+**Scroll depth**:
+The furthest position a Visit reached in a document, as a percentage of its height. A position, not proof that everything before it was read; a presentation or a document with several scrolling blocks is not measurable.
+_Avoid_: Read percentage, completion
+
+**UTM label**:
+The standard `utm_*` parameters on a public Artifact link, naming the channel it was sent through. Anyone can edit one and a forwarded link carries the same label, so it never identifies a person.
+_Avoid_: Tracking link, personal link, recipient
+
 **Current version**:
 The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version.
 _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI keep `head_version`)
@@ -387,6 +429,14 @@ _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI
 **Artifact comment**:
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
+
+**Asset**:
+An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
+_Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
+
+**Media conversion**:
+An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
+_Avoid_: Media migration, extraction, optimize (for the action)
 
 **Page (Artifact kind)**:
 An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
@@ -545,7 +595,7 @@ One version of an agent's own instructions, the text every person who uses the a
 _Avoid_: Prompt version, system prompt change, prompt history
 
 **Working copy**:
-A person's private draft of a Markdown Artifact in the web editor: new, or taken from the Markdown source of an Artifact they can edit. Only its owner can read it; it is saved as they type with a revision count and becomes an Artifact version only when they publish it. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
+A person's private draft of a Markdown Artifact, or of one Markdown Artifact Page, in the web editor: new, or taken from the Markdown source of an Artifact or page they can edit. A person holds at most one per page. Only its owner can read it; it is saved as they type with a revision count and becomes a version of that Artifact or page only when they publish it. A new document that is not published yet can hold **draft pages**, each its own working copy; publishing the document publishes the document and its pages together, and discarding the document discards the pages that were not published. When the page is trashed or Pages are switched off, it stays readable and deletable but cannot be saved or published. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
 
 **Editor assistant**:
@@ -555,6 +605,10 @@ _Avoid_: Copilot, AI writer, autocomplete
 **Page settings**:
 The heading font, body font and width of a Markdown Artifact, chosen with **Page** in the web editor and kept in the document's header (`agnes: font`, `agnes: width`). **Default** is Inter. A published version carries the fonts it uses, so it never changes. Not a design system, which stays provenance for a Markdown document.
 _Avoid_: Theme, style, layout
+
+**Semantic search**:
+Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
+_Avoid_: Vector search, AI search, smart search
 
 ## Apps
 

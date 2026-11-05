@@ -743,7 +743,10 @@ export function AddTileDialog({
         </div>
       </section>
     ) : null
-  const metricsSpan = Math.max(Math.min(pinnable.length, GALLERY_COLUMNS), 1)
+  const metricsSpan =
+    unpinnable.length > 0
+      ? GALLERY_COLUMNS
+      : Math.max(Math.min(pinnable.length, GALLERY_COLUMNS), 1)
   const metricsGroup =
     metrics.length > 0 ? (
       <section className="metric-gallery__group" aria-label={METRICS_GROUP} data-span={metricsSpan}>
@@ -753,7 +756,7 @@ export function AddTileDialog({
             className="metric-gallery__cards"
             role="group"
             aria-label={METRICS_GROUP}
-            data-count={metricsSpan}
+            data-count={unpinnable.length > 0 ? GALLERY_COLUMNS : metricsSpan}
           >
             {pinnable.map((m) => (
               <MetricCard

@@ -276,6 +276,7 @@ class ReaderContext:
     #: reader) — for the few decisions that need the full row, e.g. the
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
+    asset_binding: dict | None = None
 
     @property
     def share_id(self) -> str:
@@ -1433,6 +1434,10 @@ def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
     return token, ttl_s
 
 
+def binding_holds(binding: dict, subject: str) -> bool:
+    return _binding_holds({"bnd": binding}, subject)
+
+
 def _binding_holds(claims: dict, subject: str) -> bool:
     """Whether the credential a data token was minted under is still live.
 
@@ -1581,6 +1586,7 @@ __all__ = [
     "ReaderChallenge",
     "ReaderContext",
     "account_usable",
+    "binding_holds",
     "charge_password_attempt",
     "code_binding_user",
     "cookie_name",

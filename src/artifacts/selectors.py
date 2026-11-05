@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+from html.parser import HTMLParser
 import re
 from dataclasses import dataclass
 
@@ -432,6 +433,48 @@ def anchorable_text_of_html(html: str) -> str:
     return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
+_VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"})
+_HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
+        self.in_head = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "head":
+            self.in_head = True
+        elif self.in_head and tag not in _HEAD_TAGS:
+            self.in_head = False
+        if tag in self.depth:
+            self.depth[tag] += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "head":
+            self.in_head = False
+        if tag in self.depth and self.depth[tag]:
+            self.depth[tag] -= 1
+
+    def handle_data(self, data: str) -> None:
+        if any(self.depth.values()):
+            return
+        if self.in_head:
+            if not data.strip():
+                return
+            self.in_head = False
+        self.parts.append(data)
+
+
+def visible_text_of_html(html: str) -> str:
+    parser = _VisibleText()
+    parser.feed(html)
+    parser.close()
+    return _normalize("".join(parser.parts))
+
+
 def _squash(value: str) -> str:
     return "".join((value or "").split())
 
@@ -441,3 +484,56 @@ def anchor_present(selector: Selector, text: str) -> bool:
     if not needle:
         return False
     return needle in _squash(text)
+
+
+MAX_LOCATE_OCCURRENCES = 64
+
+
+def _shared_suffix(left: str, right: str) -> int:
+    count = 0
+    for a, b in zip(reversed(left), reversed(right), strict=False):
+        if a != b:
+            break
+        count += 1
+    return count
+
+
+def _shared_prefix(left: str, right: str) -> int:
+    count = 0
+    for a, b in zip(left, right, strict=False):
+        if a != b:
+            break
+        count += 1
+    return count
+
+
+def locate(selector: Selector, text: str, *, squashed: bool = False) -> str:
+    needle = _squash(selector.exact)
+    if not needle:
+        return "missing"
+    haystack = text if squashed else _squash(text)
+    first = haystack.find(needle)
+    if first == -1:
+        return "missing"
+    starts = [first]
+    at = haystack.find(needle, first + 1)
+    while at != -1 and len(starts) <= MAX_LOCATE_OCCURRENCES:
+        starts.append(at)
+        at = haystack.find(needle, at + 1)
+    if len(starts) == 1:
+        return "found"
+    if len(starts) > MAX_LOCATE_OCCURRENCES:
+        return "ambiguous"
+    before = _squash(selector.prefix)
+    after = _squash(selector.suffix)
+    scores = [
+        _shared_suffix(before, haystack[max(0, start - len(before)) : start])
+        + _shared_prefix(after, haystack[start + len(needle) : start + len(needle) + len(after)])
+        for start in starts
+    ]
+    best = max(scores)
+    return "found" if best > 0 and scores.count(best) == 1 else "ambiguous"
+
+
+def squash_text(text: str) -> str:
+    return _squash(text)

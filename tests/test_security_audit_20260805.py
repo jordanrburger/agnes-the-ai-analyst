@@ -434,6 +434,30 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
     ),
     (
+        r'src/artifacts/builder\.py:\d+:.*f\'data-agnes-n="\{nonce\}"\'',
+        "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',
+        "artifact page-link marker: an html.escape(quote=True) title in an HTML attribute, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/asset_delivery\.py:\d+:.*return f\'"\{sha256\}"\'',
+        "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=',
+        "asset Content-Disposition header: a quoted file name, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/pages\.py:\d+:.*data-head="\{int\(',
+        "page revision marker: an int in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/builder\.py:\d+:.*(agnes-media-player|aria-label="\{label\}")',
+        "artifact media player markup: HTML attributes of an audio or video tag, not a SQL identifier",
+    ),
+    (
         r'src/artifacts/diagram_svg\.py:\d+:.*f\' \{key\}="\{_escape_attribute\(value\)\}"\'',
         "diagram SVG serializer: an allowlisted XML attribute name with its escaped value, not a SQL identifier",
     ),

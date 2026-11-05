@@ -1609,6 +1609,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/artifact-detail/SharingEditor.tsx": {
+      "kind": "not-a-page",
+      "reason": "The people filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
+    },
     "features/artifact-detail/SpaceCuration.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1622,6 +1626,18 @@
     "features/artifact-editor/DesignSystemPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
+    },
+    "features/artifact-editor/EditorDialogs.tsx": {
+      "kind": "not-a-page",
+      "reason": "The page filter sits inside the link dialog of the editor, which has no list URL of its own."
+    },
+    "features/artifact-editor/PageNavigator.tsx": {
+      "kind": "not-a-page",
+      "reason": "The page filter sits in the editor side panel; the editor route holds one working copy, not a list."
+    },
+    "features/artifact-editor/SpaceContext.tsx": {
+      "kind": "not-a-page",
+      "reason": "The member and part filters sit in the editor side panel; the editor route holds one working copy, not a list."
     },
     "features/artifact-editor/WorkingCopiesSection.tsx": {
       "kind": "debt",
@@ -1867,7 +1883,7 @@
     },
     "features/artifacts-filters/columns.tsx": {
       "kind": "debt",
-      "count": 2,
+      "count": 1,
       "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
     },
     "features/artifacts-filters/DesignSystems.tsx": {
@@ -1894,6 +1910,48 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
+    }
+  },
+  "field-errors-at-the-field": {
+    "features/admin-agents/decisions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/admin-tables/PolicyPreview.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/artifact-detail/CommentsSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/artifact-detail/SummarySection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/chat/collab/useCollabMenu.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/decisions/actions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
+    },
+    "features/workflows/WebhookTriggerSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
     }
   }
 }

@@ -1654,14 +1654,14 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
         ArtifactsService.validate_reply_input(body=" ")
     with pytest.raises(InvalidContent):
         ArtifactsService.validate_version_input(
-            title="t", note="n" * 501, summary=None, keywords=None, content={"markdown": "m"}
+            title="t", note="n" * 501, summary=None, keywords=None, content={"markdown": "m"}, media=None
         )
     with pytest.raises(InvalidContent):
         ArtifactsService.validate_version_input(
-            title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}
+            title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}, media=None
         )
     checked = ArtifactsService.validate_version_input(
-        title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
+        title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}, media=None
     )
     assert {k: checked[k] for k in ("summary", "keywords", "queries")} == {
         "summary": "S",
@@ -1681,9 +1681,17 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
             require_head=True,
             base_version=1,
             latest_version=2,
+            media=None,
         )
     ArtifactsService.validate_version_input(
-        title=None, note=None, summary=None, keywords=None, content={"markdown": "m"}, base_version=1, latest_version=2
+        title=None,
+        note=None,
+        summary=None,
+        keywords=None,
+        content={"markdown": "m"},
+        base_version=1,
+        latest_version=2,
+        media=None,
     )
     with pytest.raises(InvalidQueries):
         ArtifactsService.validate_version_input(
@@ -1693,6 +1701,7 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
             keywords=None,
             content={"markdown": "m"},
             queries=[{"name": "bad", "sql": "SELECT * FROM read_csv('x')"}],
+            media=None,
         )
 
 

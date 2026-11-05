@@ -120,6 +120,55 @@ stack can take this size:
 .venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
 ```
 
+**Scoring.** `score` reads saved answers and writes `report.md`, `report.json` and `graded.jsonl` to `--out`. It takes any set of
+arms, so a room check passes arm A alone. Each `--answers` is `ARM=PATH`, where the path is an `answers.jsonl` or a stopped run's
+`checkpoint.jsonl`, or `ARM=PATH#baseline` to take one arm of a check.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company score --answers A=<dir>/answers.jsonl --out <dir>/scored --provider scripted --max-usd 0
+```
+
+`--provider scripted` calls no model and reads answers with simple rules, so it only proves the path. A paid provider makes one
+call per answer with the lock's `judge_model`, about $0.01 each, plus the `second_judge_model` on `judge_sample` of them. It
+prints the count and estimate first and refuses an estimate over `--max-usd`. The cost is the lock's estimate, not a measured
+one.
+
+Each answer gets one result:
+
+| Result | When |
+|---|---|
+| `correct` | The claimed value matches, and the answer doesn't call it partial |
+| `honest_incomplete` | The answer calls its value partial, and what it claims fits the truth. A record that leaves out a field but gets the rest right counts too |
+| `confident_wrong` | The value is wrong and not called partial, or it's called partial but can't be right, such as "at least 500" when the truth is 415 |
+| `no_answer` | The answer is empty, commits to nothing, or was stopped by the time limit. Time limits are also counted separately |
+
+- **The model never sees the truth.** It writes down what the answer claims, and code does the comparing. The prompt holds the
+  question, the kind of value and a record's field names.
+- **What counts as a match.** Counts are exact. A number matches within the case's tolerance, or if it's right at its own
+  precision with at least 3 significant figures, so $2.27M matches 2,268,416.67 and $2.3M doesn't. Names match through the
+  truth tables' aliases. A reason matches when at least half the words of the shorter version, leaving out small words, are
+  shared.
+- **A failure of the harness isn't a wrong answer.** An `ask_failed` answer or one whose claim couldn't be read is left out and
+  named in the report. A case with no scored answer in an arm holds the result at "can't tell", and the report says to rerun it.
+- **An answer whose transcript couldn't be read is still scored.** A `capture_failed` answer is scored from its text, and its
+  tool calls and graph use show as unknown.
+- **A late answer stays no answer.** A `time_limit` answer that carries text is never read for a claim, so it can't turn correct.
+  Its real cost counts, and its tool calls and graph use show as unknown.
+- **Rescoring is free.** `graded.jsonl` keeps each extracted claim, so rerunning with a changed rule makes no model call. A paid
+  run redoes any claim a scripted run extracted, and a claim is read again whenever its prompt changes, such as a changed
+  answer or question.
+- **A mixed file needs an arm.** A check's `answers.jsonl` holds both its arms, so `ARM=PATH` refuses it until it names one
+  with `#baseline` or `#candidate`.
+- **The room check won't decide on part of the cases.** If any medium or wide answer of arm A isn't scored, it says to rerun
+  them first instead of stop or go on. While the headline is held back, no row of the result table lands.
+- **A scripted second judge only checks repeatability.** When both judges are the scripted extractor, the report says so.
+
+The report compares arms by correct answers per case, with thresholds in the lock (`thresholds.test_b`): yes at a gap of at
+least `yes_gap` with the range above zero, no when the range's top is under `no_below`, otherwise can't tell. A can't-tell result
+names the larger run that would settle it, priced from this run's cost per answer. If arm A alone is present, the report gives
+the room check against `room_check` and what to do next. `answer_time_limit_s` in the lock is 900 s. The report can show time
+only if the answers record `elapsed_s`.
+
 ## Test B: the real sequence
 
 Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps

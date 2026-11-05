@@ -52,6 +52,8 @@ SUPER_ADMIN_SECRET_ROUTES: list[tuple[str, str]] = [
     ("DELETE", "/api/admin/support-secrets/{name}"),
     ("PUT", "/api/admin/voice-secrets/{name}"),
     ("DELETE", "/api/admin/voice-secrets/{name}"),
+    ("PUT", "/api/admin/search/api-key"),
+    ("DELETE", "/api/admin/search/api-key"),
     ("PUT", "/api/admin/push-secrets/{environment}"),
     ("DELETE", "/api/admin/push-secrets/{environment}"),
     ("PUT", "/api/admin/wallet/key"),
@@ -92,6 +94,7 @@ ADMIN_READ_ROUTES: list[str] = [
     "/api/admin/jira-secrets",
     "/api/admin/support-secrets",
     "/api/admin/voice-secrets",
+    "/api/admin/search/api-key",
     "/api/admin/push-secrets",
     "/api/admin/wallet/secrets",
     "/api/admin/observability/otlp-headers",
@@ -137,6 +140,27 @@ def _root() -> dict:
     if users_repo().get_by_id(ROOT["id"]) is None:
         users_repo().create(id=ROOT["id"], email=ROOT["email"], name="Root")
     return _auth(ROOT["id"], ROOT["email"])
+
+
+@pytest.fixture(autouse=True)
+def _better_search_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
+
+
+def test_search_key_routes_are_absent_while_better_search_is_off(seeded_app, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "better_search" else real(name))
+    client = seeded_app["client"]
+    stored_before = _vault_names()
+    for method in ("GET", "PUT", "DELETE"):
+        answered = client.request(method, "/api/admin/search/api-key", json={"value": "s3cret-value"}, headers=ADMIN)
+        assert answered.status_code == 404, answered.text
+    assert _vault_names() == stored_before
 
 
 def _url(path: str) -> str:
