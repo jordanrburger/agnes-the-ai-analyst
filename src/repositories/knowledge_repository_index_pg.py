@@ -311,8 +311,8 @@ class KnowledgeRepositoryIndexPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT user_id FROM knowledge_repository_files "
-                    "WHERE label->>'classifier_version' IS DISTINCT FROM :v ORDER BY user_id LIMIT :limit"
+                    "SELECT user_id FROM (SELECT DISTINCT user_id FROM knowledge_repository_files "
+                    "WHERE label->>'classifier_version' IS DISTINCT FROM :v) AS stale ORDER BY random() LIMIT :limit"
                 ),
                 {"v": str(classifier_version), "limit": limit},
             ).all()
