@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -37,12 +38,12 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
     id: 'table',
     header: 'Table',
     cell: (row) => (
-      <a
+      <AppLink
         href="/admin/tables"
         className="tw:font-semibold tw:text-foreground tw:no-underline tw:hover:underline"
       >
         {row.id}
-      </a>
+      </AppLink>
     ),
   },
   {

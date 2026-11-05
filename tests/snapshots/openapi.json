@@ -120629,6 +120629,18 @@
               }
             ],
             "title": "Name"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "url channels: a new receiver, checked like a new channel's. The channel keeps its id, its watches and its signing secret. A channel with an auth header needs auth_header (again, or null) in the same request (409 auth_header_reentry_required).",
+            "title": "Url"
           }
         },
         "title": "WatchChannelUpdate",
@@ -195752,7 +195764,7 @@
         ]
       },
       "patch": {
-        "description": "Rename, retune, switch a channel on/off or make it your default\n(``channel_id`` may be its name).",
+        "description": "Rename, retune, point a URL channel at a new receiver, switch a channel\non/off or make it your default (``channel_id`` may be its name). A new URL\nstarts a fresh delivery record (failure streak, last status) and is refused\nwith ``409 watch_channel_edit_disabled`` while the ``watch_channel_edit``\nswitch is off.",
         "operationId": "update_watch_channel_api_me_artifact_watch_channels__channel_id__patch",
         "parameters": [
           {

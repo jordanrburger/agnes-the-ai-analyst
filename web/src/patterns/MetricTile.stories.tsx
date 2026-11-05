@@ -126,7 +126,7 @@ export const Grid: Story = {
         label="Add a number"
         actions={[
           { label: 'Pick one', onClick: () => undefined },
-          { label: 'Ask Agnes to build one', onClick: () => undefined, ask: true },
+          { label: 'Ask Agnes', onClick: () => undefined, ask: true },
         ]}
       />
     </MetricTileGrid>

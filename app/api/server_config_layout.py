@@ -5265,6 +5265,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
     },
+    "features.watch_channel_edit": {
+        "label": "Let people edit their watch channels",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "My watches offers Edit on each channel, and a URL channel can move to a new receiver URL without "
+        "being removed and added back to every artifact. Off by default.",
+    },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",
         "area": "server",

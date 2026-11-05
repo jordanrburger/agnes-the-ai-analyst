@@ -1310,6 +1310,12 @@ def get_mutation_success_toast_enabled() -> bool:
     return bool(switch_value("mutation_success_toast"))
 
 
+def get_watch_channel_edit_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("watch_channel_edit"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
@@ -891,9 +892,12 @@ export function ArtifactsFiltersPage({
           description: (
             <span>
               New versions and comments go to your default notification channel.{' '}
-              <a href={WATCHES_PATH} style={{ color: 'inherit', textDecoration: 'underline' }}>
+              <AppLink
+                href={WATCHES_PATH}
+                style={{ color: 'inherit', textDecoration: 'underline' }}
+              >
                 Change
-              </a>
+              </AppLink>
             </span>
           ),
           action: { label: 'Undo', onClick: () => watch.mutate({ ...row, i_watch: true }) },
@@ -1843,11 +1847,11 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
         {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
-      </a>
+      </AppLink>
     </Button>
   )
   const examplesBusy = importExamples.isPending || importWorkedExamples.isPending
@@ -2243,9 +2247,9 @@ export function ArtifactsFiltersPage({
             {needsChannel && (
               <p className="tw:mb-3 tw:text-sm">
                 To watch an artifact, first choose where notifications go on your{' '}
-                <a href={WATCHES_PATH} style={{ color: T.link }}>
+                <AppLink href={WATCHES_PATH} style={{ color: T.link }}>
                   watches page
-                </a>
+                </AppLink>
                 .
               </p>
             )}
@@ -2339,12 +2343,12 @@ export function ArtifactsFiltersPage({
                     {isDefault
                       ? 'Later watches go to the same place.'
                       : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
-                    <a
+                    <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
                       My watches
-                    </a>
+                    </AppLink>
                   </span>
                 ),
               })

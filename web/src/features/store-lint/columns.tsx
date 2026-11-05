@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { Column } from '../../patterns'
 import type { LintFinding } from './types'
 
@@ -35,9 +36,9 @@ export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
         <div className="lint-rule">{f.rule_id}</div>
         <div className="lint-msg">{f.message}</div>
         {f.doc_url && (
-          <a className="lint-doc" href={f.doc_url}>
+          <AppLink className="lint-doc" href={f.doc_url}>
             Guideline →
-          </a>
+          </AppLink>
         )}
       </div>
     ),

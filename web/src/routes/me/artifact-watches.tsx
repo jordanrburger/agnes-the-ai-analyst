@@ -49,6 +49,8 @@ function ArtifactWatchesRoute() {
     retry: false,
   })
   const agentNames = useQuery({ queryKey: AGENT_NAMES_KEY, queryFn: api.agentNames, retry: false })
+  const canEdit = bootstrap.switches?.watch_channel_edit === true
+  const refreshAgents = async () => (await agents.refetch()).data ?? []
 
   useEffect(() => {
     document.title = `My watches — ${bootstrap.instance.brand || bootstrap.instance.name}`
@@ -90,6 +92,18 @@ function ArtifactWatchesRoute() {
               agentNames={agentNames.data ?? {}}
               agentsAvailable={data.agent_runs_available !== false}
               onChanged={refresh}
+              edit={
+                canEdit
+                  ? {
+                      api: channelApi,
+                      channels: data.data,
+                      surfaces: data.surface_status,
+                      agents: agents.data,
+                      agentsFailed: agents.isError,
+                      refreshAgents,
+                    }
+                  : undefined
+              }
             />
           ),
         },
@@ -121,7 +135,7 @@ function ArtifactWatchesRoute() {
               surfaces={data.surface_status}
               agents={agents.data}
               agentsFailed={agents.isError}
-              refreshAgents={async () => (await agents.refetch()).data ?? []}
+              refreshAgents={refreshAgents}
               onCreated={refresh}
             />
           ),

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
@@ -295,9 +296,9 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   )}
                   {ready && (
                     <Button size="small" variant="secondary" asChild>
-                      <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
+                      <AppLink href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
                         Try a real sign-in ↗
-                      </a>
+                      </AppLink>
                     </Button>
                   )}
                   <Button

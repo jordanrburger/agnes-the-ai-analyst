@@ -1,3 +1,4 @@
+import { AppLink } from '../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
@@ -32,7 +33,8 @@ function SetupAdvancedRoute() {
       layout="cards"
       footer={() => (
         <>
-          Just getting started? The <a href="/setup">setup guide</a> covers the first hour.
+          Just getting started? The <AppLink href="/setup">setup guide</AppLink> covers the first
+          hour.
         </>
       )}
       loading="Loading the advanced setup guide…"

@@ -703,7 +703,7 @@ class ClientSessionsPgRepository:
             sa.text(
                 "update client_sessions set last_received_at = greatest(last_received_at, :now), "
                 "revision = revision + :bump, "
-                "events = (select count(*) from client_session_events where part = :p and session_id = :sid), "
+                "events = events + :delta, "
                 "first_event_at = (select min(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "last_event_at = (select max(occurred_at) from client_session_events "
@@ -718,6 +718,7 @@ class ClientSessionsPgRepository:
             {
                 "now": now,
                 "bump": 1 if changed else 0,
+                "delta": inserted - removed,
                 "rebuild": rebuild,
                 "p": part,
                 "sid": sid,

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
@@ -205,7 +206,7 @@ function AdminOntologyRoute() {
                 Reload
               </Link>
             ) : failure.database ? (
-              <a href="/admin/database">Open Database</a>
+              <AppLink href="/admin/database">Open Database</AppLink>
             ) : undefined
           }
         />

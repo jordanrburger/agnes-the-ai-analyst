@@ -8183,6 +8183,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "process and worker runs a release with the cancellation core."
             ),
         },
+        "watch_channel_edit": {
+            "kind": "bool",
+            "default": _flag_default("features", "watch_channel_edit", False),
+            "hint": (
+                "Watch channel editing: My watches offers Edit on each channel, and a URL channel's receiver "
+                "URL can change while it keeps its id, watches and signing secret. OFF hides Edit and answers "
+                "409 watch_channel_edit_disabled to a new URL."
+            ),
+        },
         "report_actions_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "report_actions_enabled", False),

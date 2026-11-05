@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -115,9 +116,9 @@ export function PurchasesPanel({
           <div className="tw:flex tw:items-center tw:gap-2">
             {assist}
             <Button asChild variant="secondary" size="small">
-              <a href={purchasesCsvUrl(search)} download>
+              <AppLink href={purchasesCsvUrl(search)} download>
                 Download CSV
-              </a>
+              </AppLink>
             </Button>
           </div>
         }

@@ -132,7 +132,7 @@ def test_agent_channel_needs_agent_profiles(env, monkeypatch, pg_engine):
 
 def test_agent_channel_needs_an_agent_the_user_may_run(env, pg_engine):
     import src.artifacts.watches as w
-    from src.artifacts.errors import NotFound
+    from src.artifacts.errors import InvalidContent, NotFound
 
     theirs = _agent(pg_engine, owner=OTHER, slug="theirs")
     with pytest.raises(NotFound):
@@ -140,6 +140,8 @@ def test_agent_channel_needs_an_agent_the_user_may_run(env, pg_engine):
     _agent(pg_engine)
     made = w.create_channel(READER, name="bot", target_kind="agent", agent="policy-bot", instruction="Assess it.")
     assert made["agent_slug"] == "policy-bot" and made["deliver_to"] == "agnes" and made["digest_minutes"] == 15
+    with pytest.raises(InvalidContent):
+        w.update_channel(READER, "bot", url="https://example.com/hook")
 
 
 def test_telegram_is_offered_only_when_linked(env, monkeypatch, pg_engine):
