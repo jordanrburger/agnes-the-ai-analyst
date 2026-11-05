@@ -188,7 +188,9 @@ def test_nobody_else_receives_anything(shared_world):
         "admin not named": {"headers": _bearer(w.tokens.admin)},
         "admin session not named": {"headers": _bearer(w.tokens.admin_session)},
         "paused admin not named": {"cookies": {"access_token": w.tokens.admin_session, ELEVATION_COOKIE: PAUSED}},
-        "view-as of a person in scope": {"cookies": {"access_token": w.tokens.admin_session, VIEW_AS_COOKIE: view_as_named}},
+        "view-as of a person in scope": {
+            "cookies": {"access_token": w.tokens.admin_session, VIEW_AS_COOKIE: view_as_named}
+        },
         "agent token": {"headers": _bearer(w.tokens.agent)},
     }
     for name, kwargs in callers.items():
@@ -302,7 +304,9 @@ def test_a_role_group_never_admits_and_a_named_admin_reads_as_a_person(shared_wo
 
 def test_org_scope_admits_nobody(shared_world):
     w = shared_world
-    head = _commit(w.work, {".scout-state/privacy-policy.json": _policy([]).replace('"scope": []', '"scope": "org"')}, "org")
+    head = _commit(
+        w.work, {".scout-state/privacy-policy.json": _policy([]).replace('"scope": []', '"scope": "org"')}, "org"
+    )
     assert b"ok refs/heads/main" in _push(w, w.tokens.owner, w.head, head).content
     _index_owner()
     _assert_receives_nothing(_surfaces(w, headers=_bearer(w.readers.max)))
@@ -357,8 +361,12 @@ def test_an_unknown_owner_and_one_who_shares_nothing_answer_alike(shared_world):
     assert unknown.status_code == nothing.status_code == 404
     assert unknown.json() == nothing.json()
     assert unknown.json()["detail"]["code"] == "owner_not_found"
-    unshared = w.client.get("/api/v1/me/shared-knowledge/analyst@test.com/files/knowledge-base/people/sam.md", headers=headers)
-    missing = w.client.get("/api/v1/me/shared-knowledge/analyst@test.com/files/knowledge-base/people/none.md", headers=headers)
+    unshared = w.client.get(
+        "/api/v1/me/shared-knowledge/analyst@test.com/files/knowledge-base/people/sam.md", headers=headers
+    )
+    missing = w.client.get(
+        "/api/v1/me/shared-knowledge/analyst@test.com/files/knowledge-base/people/none.md", headers=headers
+    )
     assert unshared.status_code == missing.status_code == 404 and unshared.json() == missing.json()
 
 
@@ -373,7 +381,9 @@ def test_the_audit_records_paths_and_never_the_query(shared_world):
     w.client.get(f"/api/v1/me/shared-knowledge/analyst@test.com/files/{PLAN}", headers=headers)
     with get_engine().connect() as conn:
         rows = conn.execute(
-            sa.text("SELECT action, params FROM audit_log WHERE action LIKE 'knowledge_repository.shared_%' ORDER BY timestamp")
+            sa.text(
+                "SELECT action, params FROM audit_log WHERE action LIKE 'knowledge_repository.shared_%' ORDER BY timestamp"
+            )
         ).all()
     by_action = {row[0]: (row[1] if isinstance(row[1], dict) else json.loads(row[1])) for row in rows}
     assert SHARED_WORD not in json.dumps(by_action)
@@ -425,7 +435,7 @@ def test_an_owner_who_left_the_rollout_group_shares_nothing(shared_world):
 
 
 def test_a_note_with_a_value_yaml_cannot_build_does_not_break_the_index(shared_world):
-    from src.knowledge_repository.privacy import parse_frontmatter, Unparseable
+    from src.knowledge_repository.privacy import Unparseable, parse_frontmatter
 
     with pytest.raises(Unparseable):
         parse_frontmatter("---\ndate: 2026-13-45\n---\n")
@@ -442,6 +452,34 @@ def test_a_note_with_a_value_yaml_cannot_build_does_not_break_the_index(shared_w
         headers=_bearer(shared_world.tokens.owner),
     )
     assert owner_read.status_code == 200
+
+
+def test_a_repository_labelled_by_an_earlier_classifier_shares_without_a_new_push(shared_world, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.knowledge_repository import shared
+    from src.repositories import knowledge_repository_index_repo
+
+    with knowledge_repository_index_repo()._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE knowledge_repository_files SET federation_scope = 'none', "
+                "label = jsonb_set(jsonb_set(label, '{classifier_version}', '2'), '{federation_scope}', '[]')"
+            )
+        )
+    queued: list[str] = []
+    monkeypatch.setattr(shared, "enqueue", queued.append)
+    monkeypatch.setattr(shared, "_stale_labels_cleared", False)
+    search = {"params": {"q": SHARED_WORD}, "headers": _bearer(shared_world.readers.max)}
+
+    assert shared_world.client.get("/api/v1/me/shared-knowledge/search", **search).json()["results"] == []
+    assert queued == ["analyst1"]
+
+    assert _index_owner()["status"] == "indexed"
+    results = shared_world.client.get("/api/v1/me/shared-knowledge/search", **search).json()["results"]
+    assert PLAN in {hit["path"] for hit in results}
+    assert queued == ["analyst1"] and shared._stale_labels_cleared is True
+    assert _index_owner()["status"] == "current"
 
 
 def test_the_shared_gate_refuses_a_channel_or_co_session_principal_on_its_own(shared_world):

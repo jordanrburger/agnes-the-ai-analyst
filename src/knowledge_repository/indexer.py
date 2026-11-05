@@ -218,7 +218,8 @@ def index_once(user_id: str) -> dict[str, Any]:
         index.clear(user_id)
         repositories.set_indexed_sha(user_id, None)
         return {"status": "empty"}
-    if head == state["indexed_sha"]:
+    stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
+    if head == state["indexed_sha"] and not stale:
         return {"status": "current", "head_sha": head}
     blobs = storage.tree_blobs(user_id, head)
     policy, policy_sha = _policy(user_id, blobs)
@@ -247,7 +248,6 @@ def index_once(user_id: str) -> dict[str, Any]:
     for path in changed:
         sha, size = wanted[path]
         _index_file(index, user_id, path, sha, head, size, policy)
-    stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
     if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved or stale:
         untouched = [p for p in wanted if p not in changed]
         relabels: dict[str, dict[str, Any]] = {}

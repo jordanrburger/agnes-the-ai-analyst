@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, settings, storage
-from src.knowledge_repository.indexer import ensure_current, link_key
+from src.knowledge_repository.indexer import enqueue, ensure_current, link_key
 from src.knowledge_repository.reader import RepositoryReader
 from src.knowledge_repository.search import (
     MAX_K,
@@ -29,6 +29,7 @@ ORIGIN = "shared_knowledge"
 OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
+_stale_labels_cleared = False
 
 _MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
 _HTML_ATTR = re.compile(
@@ -469,6 +470,16 @@ def _named_view(reader_user_id: str, owner: str, session_id: str | None) -> _Own
     return view
 
 
+def _refresh_stale_labels(directory: RepositoryReader) -> None:
+    global _stale_labels_cleared
+    if _stale_labels_cleared:
+        return
+    owners = _index().owners_with_stale_labels(reader=directory, classifier_version=privacy.CLASSIFIER_VERSION)
+    _stale_labels_cleared = not owners
+    for owner_id in owners:
+        enqueue(owner_id)
+
+
 def _all_views(reader_user_id: str, session_id: str | None) -> list[_OwnerView]:
     from src.repositories import users_repo
 
@@ -476,6 +487,7 @@ def _all_views(reader_user_id: str, session_id: str | None) -> list[_OwnerView]:
     if not principals:
         return []
     directory = RepositoryReader.shared_directory(reader_user_id, principals)
+    _refresh_stale_labels(directory)
     views: list[_OwnerView] = []
     for owner_id in _index().shared_owner_ids(reader=directory):
         row = users_repo().get_by_id(owner_id)
@@ -490,6 +502,7 @@ def has_shared_notes(reader_user_id: str) -> bool:
     if not principals:
         return False
     directory = RepositoryReader.shared_directory(reader_user_id, principals)
+    _refresh_stale_labels(directory)
     for owner_id in _index().shared_owner_ids(reader=directory):
         reader = RepositoryReader.shared(reader_user_id, owner_id)
         if reader.principals and _index().all_paths(reader=reader):
@@ -671,7 +684,8 @@ def search_shared(
     pending = False
     for view in views:
         repository = _repository_row(view.owner_id)
-        pending = pending or not ensure_current(view.owner_id, repository)
+        owner_current = ensure_current(view.owner_id, repository)
+        pending = pending or not owner_current
         found, level = _search_view(view, query, prefix, k)
         ranked.extend((score, chunk, view) for score, chunk in found)
         if found and _CONFIDENCE_ORDER.get(level, 0) > _CONFIDENCE_ORDER.get(confidence, 0):

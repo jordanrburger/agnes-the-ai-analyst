@@ -306,6 +306,18 @@ class KnowledgeRepositoryIndexPgRepository:
             ).all()
         return [row.user_id for row in rows]
 
+    def owners_with_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> list[str]:
+        reader.require_shared_directory()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT user_id FROM knowledge_repository_files "
+                    "WHERE label->>'classifier_version' IS DISTINCT FROM :v ORDER BY user_id"
+                ),
+                {"v": str(classifier_version)},
+            ).all()
+        return [row.user_id for row in rows]
+
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
         user_id = reader.require_indexer()
         with self._engine.connect() as conn:
