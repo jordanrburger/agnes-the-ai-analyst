@@ -39,6 +39,7 @@ import {
 } from './api'
 import { UsageCard } from './UsageCard'
 import { MetricCard } from './MetricCard'
+import { UnpinnableMetrics } from './UnpinnableMetrics'
 import { useSeen } from './useSeen'
 import {
   METRICS_GROUP,
@@ -46,13 +47,14 @@ import {
   metricHref,
   metricSearchText,
   metricWhyQuestion,
+  unpinnableReason,
 } from './metricTiles'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { AskToTrack, trackPrompt } from './AskToTrack'
 import { askInChat } from './HomeAsk'
 import { NoNumbersYet } from './NoNumbersYet'
-import { tileQuery } from './livePins'
+import { metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
   failureFix,
@@ -644,6 +646,21 @@ export function AddTileDialog({
   const metrics = (catalog.data?.metrics ?? []).filter((m) =>
     matchesAllTerms(metricSearchText(m), term),
   )
+  const metricValues = useQueries({
+    queries: metrics.map((m) => ({
+      queryKey: metricTileKey(m.metric_id),
+      queryFn: () => client.metricData(m.metric_id),
+      enabled: false,
+    })),
+  })
+  const reasons = metrics.map((m, index) =>
+    metricPressed(m) ? null : unpinnableReason(metricValues[index]?.data),
+  )
+  const pinnable = metrics.filter((_, index) => reasons[index] === null)
+  const unpinnable = metrics.flatMap((metric, index) => {
+    const reason = reasons[index]
+    return reason === null || reason === undefined ? [] : [{ metric, reason }]
+  })
   const usage = (catalog.data?.usage ?? []).filter((u) =>
     matchesAllTerms([USAGE_GROUP, u.label, u.description], term),
   )
@@ -724,32 +741,36 @@ export function AddTileDialog({
         </div>
       </section>
     ) : null
+  const metricsSpan = Math.max(Math.min(pinnable.length, GALLERY_COLUMNS), 1)
   const metricsGroup =
     metrics.length > 0 ? (
       <section
         className="metric-gallery__group"
         aria-label={METRICS_GROUP}
-        data-span={Math.min(metrics.length, GALLERY_COLUMNS)}
+        data-span={metricsSpan}
       >
         <h3 className="metric-gallery__heading">{METRICS_GROUP}</h3>
-        <div
-          className="metric-gallery__cards"
-          role="group"
-          aria-label={METRICS_GROUP}
-          data-count={Math.min(metrics.length, GALLERY_COLUMNS)}
-        >
-          {metrics.map((m) => (
-            <MetricCard
-              key={m.metric_id}
-              client={client}
-              candidate={m}
-              pressed={metricPressed(m)}
-              busy={metricBusy(m)}
-              disabled={atLimit}
-              onToggle={() => toggleMetric(m)}
-            />
-          ))}
-        </div>
+        {pinnable.length > 0 && (
+          <div
+            className="metric-gallery__cards"
+            role="group"
+            aria-label={METRICS_GROUP}
+            data-count={metricsSpan}
+          >
+            {pinnable.map((m) => (
+              <MetricCard
+                key={m.metric_id}
+                client={client}
+                candidate={m}
+                pressed={metricPressed(m)}
+                busy={metricBusy(m)}
+                disabled={atLimit}
+                onToggle={() => toggleMetric(m)}
+              />
+            ))}
+          </div>
+        )}
+        {unpinnable.length > 0 && <UnpinnableMetrics items={unpinnable} />}
       </section>
     ) : null
   const searchLabel =
