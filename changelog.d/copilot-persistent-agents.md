@@ -27,6 +27,7 @@
 - Instance settings include the Copilot model tiers, background budget and scheduled-result delivery controls.
 - New conversations no longer get stuck after their first message when background work is enabled.
 - Copilot sandbox startup can reuse the exact preinstalled CLI package after checking its installed files, including in login shells, while retaining offline installation for older or mismatched images.
+- CLI package verification checks each trusted directory once per invocation while continuing to validate every installed file and its content hash.
 - Sandbox image updates refresh their host build helpers and verify their private base image before application publication.
 - Copilot can start automatic history maintenance earlier using the logical model's pricing threshold and actual session metadata, while preserving its context limits.
 - Fresh Copilot conversations can reopen during preparation before their first question without losing the native session.

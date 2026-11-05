@@ -206,6 +206,7 @@ def verify_installed(expected: str, *, marker: Path = MARKER, owner: int = 0, pr
             ):
                 return False
         consumed = 0
+        checked_directories = set()
         seen = set()
         rows = list(csv.reader(io.StringIO(record.read_text())))
         if not rows or len(rows) > MAX_FILES:
@@ -225,12 +226,15 @@ def verify_installed(expected: str, *, marker: Path = MARKER, owner: int = 0, pr
             if ".." in relative.parts and resolved != executable:
                 return False
             for parent in (path, *path.parents):
+                if parent != path and parent in checked_directories:
+                    break
                 if parent.is_symlink():
                     return False
                 if parent != path:
                     directory = parent.lstat()
                     if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != owner or directory.st_mode & 0o022:
                         return False
+                    checked_directories.add(parent)
                 if parent == prefix:
                     break
             information = regular(resolved, maximum=MAX_BYTES, owner=owner)

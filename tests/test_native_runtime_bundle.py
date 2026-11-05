@@ -204,6 +204,7 @@ def test_cli_build_input_selects_exact_wheel_and_changes_with_same_version_bytes
         "configuration",
         "interpreter",
         "writable_prefix",
+        "writable_after_verification",
     ],
 )
 def test_cli_installed_identity_verifies_package_content_and_falls_back(tmp_path, monkeypatch, change):
@@ -301,6 +302,9 @@ def test_cli_installed_identity_verifies_package_content_and_falls_back(tmp_path
         (scripts / "python").write_bytes(b"different interpreter")
     elif change == "writable_prefix":
         purelib.chmod(0o777)
+    elif change == "writable_after_verification":
+        assert module.verify_installed(expected, marker=marker, owner=os.getuid(), prefix=prefix) is True
+        (purelib / "cli").chmod(0o777)
     assert module.verify_installed(expected, marker=marker, owner=os.getuid() + (change == "owner"), prefix=prefix) is (
         change == "none"
     )
