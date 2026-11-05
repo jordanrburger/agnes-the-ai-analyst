@@ -33,6 +33,7 @@ class El {
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }
   fire(n) { (this.listeners[n] || []).forEach((f) => f({ stopPropagation() {}, preventDefault() {}, target: this })); }
+  click() { if (!this.disabled) this.fire('click'); }
   find(pred) { for (const c of this.children) { if (pred(c)) return c; const d = c.find(pred); if (d) return d; } return null; }
   remove() {}
   focus() { this.focused += 1; }
@@ -70,9 +71,18 @@ function chord(init) {
 }
 window.setTimeout = () => 0;
 window.setInterval = () => 0;
-let stored = [];
+let stored = global.SEED || [];
+const posts = [];
+function keyOn(node, init) {
+  const evt = { key: 'Enter', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: node, ...init };
+  (node.listeners.keydown || []).forEach((f) => f(evt));
+  (windowListeners.keydown || []).forEach((f) => f(evt));
+  return evt;
+}
 global.fetch = (url, init) => {
   const method = (init && init.method) || 'GET';
+  if (method === 'POST') posts.push(url);
   let body = '{}';
   if (method === 'GET' && url.endsWith('/versions')) body = JSON.stringify({ head_version: 3 });
   else if (method === 'GET' && url.endsWith('/comments')) body = JSON.stringify({ threads: stored, may_comment: true });
@@ -123,9 +133,9 @@ def _node() -> str:
     return node
 
 
-def _review(body: str, flow: bool = False) -> dict:
+def _review(body: str, flow: bool = False, seed: list | None = None) -> dict:
     flag = "script.setAttribute('data-comment-flow', '1');\n" if flow else ""
-    script = _REVIEW_HARNESS + flag + REVIEW_JS.read_text() + "\n(async () => {\n" + body + "\n})();\n"
+    script = f"global.SEED = {json.dumps(seed or [])};\n" + _REVIEW_HARNESS + flag + REVIEW_JS.read_text() + "\n(async () => {\n" + body + "\n})();\n"
     out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
@@ -399,8 +409,8 @@ def test_helper_reports_the_selected_text_up_to_the_copy_limit():
     assert result == {"short": "brave", "exact": "brave", "longLength": 100000, "longExact": "brave"}
 
 
-def _flow_desktop(body: str, flow: bool = True) -> dict:
-    return _review("mobile = false;\nawait settle();\n" + body, flow=flow)
+def _flow_desktop(body: str, flow: bool = True, seed: list | None = None) -> dict:
+    return _review("mobile = false;\nawait settle();\n" + body, flow=flow, seed=seed)
 
 
 def test_copy_shortcut_copies_the_selected_passage():
@@ -591,3 +601,147 @@ def test_closing_the_composer_forgets_the_passage_for_the_shortcut():
         """
     )
     assert result == {"prevented": False, "copied": []}
+
+
+def test_cmd_enter_posts_a_comment():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'one';
+        keyOn(nodes['rv-comment'], {});
+        await settle();
+        const afterMeta = posts.length;
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'two';
+        keyOn(nodes['rv-comment'], { metaKey: false, ctrlKey: true });
+        await settle();
+        const plain = keyOn(nodes['rv-comment'], { metaKey: false });
+        nodes['rv-doc-comment'].value = 'doc';
+        keyOn(nodes['rv-doc-comment'], {});
+        await settle();
+        console.log(JSON.stringify({ afterMeta, total: posts.length, plain: plain.defaultPrevented }));
+        """
+    )
+    assert result == {"afterMeta": 1, "total": 3, "plain": False}
+
+
+def test_cmd_enter_posts_a_reply():
+    thread = {"id": "t1", "kind": "document", "status": "open", "body": "hi", "author": {"id": "u", "name": "U"},
+              "created_at": "2026-01-01T00:00:00Z", "replies": [], "version_number": 3}
+    result = _flow_desktop(
+        """
+        const box = nodes['rv-threads'].find((c) => c.tagName === 'TEXTAREA');
+        box.hidden = false;
+        box.value = 'a reply';
+        keyOn(box, {});
+        keyOn(box, {});
+        await settle();
+        console.log(JSON.stringify({ posts: posts.filter((u) => u.endsWith('/replies')).length }));
+        """,
+        seed=[thread],
+    )
+    assert result == {"posts": 1}
+
+
+def test_cmd_enter_with_mentions_open_posts():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'hello @a';
+        const box = nodes['rv-comment'];
+        const evt = keyOn(box, {});
+        await settle();
+        console.log(JSON.stringify({ posts: posts.length }));
+        """
+    )
+    assert result == {"posts": 1}
+
+
+def test_cmd_enter_twice_posts_once():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'once';
+        keyOn(nodes['rv-comment'], {});
+        keyOn(nodes['rv-comment'], {});
+        nodes['rv-doc-comment'].value = 'doc once';
+        keyOn(nodes['rv-doc-comment'], {});
+        keyOn(nodes['rv-doc-comment'], {});
+        await settle();
+        console.log(JSON.stringify({ posts: posts.length }));
+        """
+    )
+    assert result == {"posts": 2}
+
+
+def test_cmd_enter_does_nothing_with_the_flow_off():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'x';
+        keyOn(nodes['rv-comment'], {});
+        await settle();
+        console.log(JSON.stringify({ posts: posts.length }));
+        """,
+        flow=False,
+    )
+    assert result == {"posts": 0}
+
+
+def test_escape_closes_an_empty_composer():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        const open = !nodes['rv-composer'].hidden;
+        keyOn(nodes['rv-comment'], { key: 'Escape', metaKey: false });
+        console.log(JSON.stringify({ open, closed: nodes['rv-composer'].hidden }));
+        """
+    )
+    assert result == {"open": True, "closed": True}
+
+
+def test_escape_keeps_a_written_comment():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        nodes['rv-comment'].value = 'precious words';
+        keyOn(nodes['rv-comment'], { key: 'Escape', metaKey: false });
+        console.log(JSON.stringify({ open: !nodes['rv-composer'].hidden, text: nodes['rv-comment'].value }));
+        """
+    )
+    assert result == {"open": True, "text": "precious words"}
+
+
+def test_escape_with_mentions_open_only_closes_them():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        const box = nodes['rv-comment'];
+        box.listeners.keydown.unshift((e) => { e.preventDefault(); });
+        const evt = keyOn(box, { key: 'Escape', metaKey: false });
+        console.log(JSON.stringify({ open: !nodes['rv-composer'].hidden, prevented: evt.defaultPrevented }));
+        """
+    )
+    assert result == {"open": True, "prevented": True}
+
+
+def test_escape_still_dismisses_the_mobile_view_and_keeps_the_draft():
+    result = _review(
+        """
+        await settle();
+        nodes['rv-maction'].fire('click');
+        nodes['rv-doc-comment'].value = 'draft';
+        const before = view();
+        keyOn(nodes['rv-doc-comment'], { key: 'Escape', metaKey: false });
+        console.log(JSON.stringify({ before, after: view(), text: nodes['rv-doc-comment'].value }));
+        """,
+        flow=True,
+    )
+    assert result == {"before": "composing-document", "after": "reading", "text": "draft"}
+
+
+def test_review_page_ships_the_send_hint_only_with_the_flow_on():
+    on = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True, comment_flow=True)
+    off = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True)
+    assert on.count("rv-keyhint") == 2
+    assert "rv-keyhint" not in off
