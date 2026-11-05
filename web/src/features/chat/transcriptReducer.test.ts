@@ -254,13 +254,13 @@ describe('transcript reducer', () => {
     expect(notices(state)).toHaveLength(0)
   })
 
-  it('keeps the restart notice when an idle chat restarts and the server gives up', () => {
+  it('clears the restart notice when an idle chat restarts and the server gives up', () => {
     const state = run([
       frame({ type: 'ready', turn_in_flight: false }),
       frame({ type: 'error', kind: 'server_restarting', auto_respawn: true }),
       frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
     ])
-    expect(notices(state).map((n) => n.id)).toEqual(['restarting'])
+    expect(notices(state)).toHaveLength(0)
   })
 
   it('reports a failed answer when the sandbox stops while a question is being sent', () => {

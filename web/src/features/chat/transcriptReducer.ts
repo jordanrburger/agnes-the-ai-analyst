@@ -589,7 +589,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       companionClosed: frame.reason ?? '',
     }
   }
-  if (isIdleCrash(state, kind)) return state
+  if (isIdleCrash(state, kind)) return { ...state, items: withoutRestartNotice(state.items) }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -603,9 +603,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     retryAfterSeconds: frame.retry_after_seconds,
   })
   const restarting = kind === 'server_restarting'
-  const base = delivered.filter(
-    (it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID),
-  )
+  const base = withoutRestartNotice(delivered)
   const items = notice(
     { ...state, items: base },
     {
@@ -850,6 +848,9 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
+  items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))
 
 const answerUnderway = (state: TranscriptState) =>
   state.turnInFlight || hasSending(state) || state.restartInterruptedTurn
