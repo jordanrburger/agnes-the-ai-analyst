@@ -2186,6 +2186,17 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     remove. Replacing the header does not re-enable a disabled channel;
     `active: true` does. An agent channel refuses one (`422
     invalid_auth_header`). The channels page lists the header name only.
+    With the `watch_channel_edit` switch on, `PATCH {url}` moves the channel
+    to a new receiver, checked like a new channel's URL (`400
+    invalid_content` when refused). The channel keeps its id, its watches and
+    its signing secret, so every artifact it carries follows and a receiver
+    that verifies `x-agnes-signature` needs no change. A new URL clears the
+    failure streak and the last delivery status, which described the old
+    receiver; it does not resume a paused channel. The auth header is sealed
+    to its URL, so a channel that has one takes `auth_header` (again, or
+    `null`) in the same request (`409 auth_header_reentry_required`
+    otherwise). An agent channel refuses `url` (`400 invalid_content`).
+    Switch off: `409 watch_channel_edit_disabled`.
 - A **watch** routes one artifact into one channel for a subset of the change
   kinds (`version`, `comment`, and for the owner and Editors `read` and
   `expiry`; default `version`). One watch per
@@ -2256,7 +2267,7 @@ Surfaces: the **Watch this artifact** section on a shared artifact's page
 (pick a channel or make one inline, choose new versions and/or comments), the
 **Watch** toggle and **Watching** filter on the artifacts list, the owner's
 **Webhooks** section (*Send to: my agent*), the **My watches** page
-(`/me/artifact-watches` — channels with Test / Make default / Pause / Remove,
+(`/me/artifact-watches` — channels with Test / Make default / Pause / Remove, a ⋯ menu that adds Edit while `watch_channel_edit` is on,
 and every watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
 `/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
 `docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
@@ -5658,7 +5669,7 @@ agnes artifact webhook add <id> --url https://example.com/hook --events version,
 agnes artifact webhook remove <id> <webhook_id>
 agnes artifact channel add "Policy watcher" --agent my-assistant --instruction-file brief.md [--deliver-to telegram] [--digest-minutes 60]
 agnes artifact channel add hook --url https://example.com/hook      # prints the signing secret once
-agnes artifact channel list | update <name> [--inactive|--active] | test <name> | remove <name>
+agnes artifact channel list | update <name> [--inactive|--active] [--url URL] | test <name> | remove <name>
 agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
 agnes artifact watch remove <id|link> <watch_id>

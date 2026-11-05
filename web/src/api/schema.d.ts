@@ -23146,8 +23146,11 @@ export interface paths {
         head?: never;
         /**
          * Update Watch Channel
-         * @description Rename, retune, switch a channel on/off or make it your default
-         *     (``channel_id`` may be its name).
+         * @description Rename, retune, point a URL channel at a new receiver, switch a channel
+         *     on/off or make it your default (``channel_id`` may be its name). A new URL
+         *     starts a fresh delivery record (failure streak, last status) and is refused
+         *     with ``409 watch_channel_edit_disabled`` while the ``watch_channel_edit``
+         *     switch is off.
          */
         patch: operations["update_watch_channel_api_me_artifact_watch_channels__channel_id__patch"];
         trace?: never;
@@ -77272,6 +77275,11 @@ export interface components {
             is_default?: boolean | null;
             /** Name */
             name?: string | null;
+            /**
+             * Url
+             * @description url channels: a new receiver, checked like a new channel's. The channel keeps its id, its watches and its signing secret. A channel with an auth header needs auth_header (again, or null) in the same request (409 auth_header_reentry_required).
+             */
+            url?: string | null;
         };
         /** WatchChannelsResponse */
         WatchChannelsResponse: {

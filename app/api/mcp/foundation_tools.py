@@ -14505,6 +14505,7 @@ def register_foundation_tools(
     async def artifact_watch_channel_update(
         channel: str,
         name: str | None = None,
+        url: str | None = None,
         instruction: str | None = None,
         deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
         digest_minutes: int | None = None,
@@ -14513,12 +14514,19 @@ def register_foundation_tools(
         header_value: str | None = None,
         clear_header: bool = False,
     ) -> dict:
-        """Rename, retune or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
+        """Rename, retune, move to a new URL or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
 
         Args:
             channel:        The channel's name or id.
             name, instruction, deliver_to, digest_minutes: as in
                              ``artifact_watch_channel_add``; omit to keep.
+            url:            url channels only: a new receiver. The channel
+                             keeps its id, its watches and its signing secret.
+                             A channel with a request header needs
+                             ``header_name`` / ``header_value`` or
+                             ``clear_header`` with it (the header is bound to
+                             the URL). ``409 watch_channel_edit_disabled``
+                             while the instance has channel editing off.
             active:         ``false`` pauses it; ``true`` resumes it and
                              clears a failure streak that disabled it.
             header_name, header_value: url channels only: replace the request
@@ -14535,6 +14543,7 @@ def register_foundation_tools(
             k: v
             for k, v in {
                 "name": name,
+                "url": url,
                 "instruction": instruction,
                 "deliver_to": deliver_to,
                 "digest_minutes": digest_minutes,

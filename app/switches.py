@@ -2705,6 +2705,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="watch_channel_edit",
+        purpose="rollout",
+        issue=6612,
+        introduced="2026-11-05",
+        config_keys=("features", "watch_channel_edit"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit a watch channel: My watches gets an Edit action per channel (name, digest, auth header, "
+            "and the receiver URL of a URL channel), and PATCH /api/me/artifact-watch-channels/{id}, "
+            "`agnes artifact channel update --url` and MCP `artifact_watch_channel_update` accept a new URL. "
+            "The channel keeps its id, watches and signing secret. Off: no Edit action, and a new URL "
+            "answers `409 watch_channel_edit_disabled`; the other channel updates work as before."
+        ),
+    ),
+    Switch(
         name="personal_artifact_agent",
         purpose="rollout",
         introduced="2026-10-13",

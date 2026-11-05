@@ -1188,6 +1188,16 @@ replace or remove it later, use the command line (`agnes artifact channel add`
 and `agnes artifact channel update`, with `--header-stdin` so the value stays
 out of your shell history) or ask your agent.
 
+When your admin has turned on channel editing, **Edit** in a channel's ⋯ menu
+on the watches page changes its name, how often it sends, its auth header and, for a
+URL channel, the receiver URL; for an agent channel, what the agent does and
+where its answer goes. Every artifact that uses the channel follows the change,
+so a new URL needs no re-watching, and the signing secret stays the same. The
+auth header is tied to the URL it was set for, so when you change the URL of a
+channel that has one, enter the header again or remove it. After a URL change,
+**Send test** checks the new receiver. On the command line:
+`agnes artifact channel update NAME --url URL`.
+
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, or the
 artifact is about to expire. Enter the receiver URL, pick the events and select
