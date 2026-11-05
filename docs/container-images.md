@@ -89,7 +89,7 @@ description records the approval, and the copy follows this procedure:
 
 | Image | Source | Private copy | Approved by, date | Replaced by automation when |
 |---|---|---|---|---|
-| — | | | | |
+| `data-app-python-js:1.6.2_python-3.13_node-24` | `us-central1-docker.pkg.dev/keboola-prod-artifacts/data-apps/data-app-python-js@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | `europe-west1-docker.pkg.dev/kids-ai-data-analysis/agnes-sidecars/data-app-python-js:1.6.2_python-3.13_node-24@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | Renat Magadiev, 2026-11-05 | The runtime publisher mirrors new versions into this registry |
 
 ## References that still break the rule
 

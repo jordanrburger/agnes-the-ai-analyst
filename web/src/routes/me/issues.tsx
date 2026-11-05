@@ -286,8 +286,8 @@ function MyIssuesRoute() {
             <>
               <p>You haven&rsquo;t reported anything yet.</p>
               <p>
-                Click <strong>Report a problem</strong> above, in the rail, or in your account menu
-                to file one.
+                Click <strong>Report a problem</strong> on this page, or in the Help menu, to file
+                one.
               </p>
             </>
           ),

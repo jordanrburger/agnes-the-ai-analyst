@@ -294,8 +294,8 @@ connectors and group membership. To get a quick answer:
 ## Tips
 
 - If your instance has issue reports turned on, see
-  [Reporting a problem](/documentation/reporting-a-problem) to send a problem
-  to support and follow it up.
+  [Reporting a problem](/documentation/reporting-a-problem) to report a
+  problem and follow it up.
 - Search this documentation from the terminal with `agnes docs list <term>`
   (a search can be up to 2,000 characters long), or just ask {{ brand }}
   "How do I…?". It reads these same pages.

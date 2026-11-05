@@ -691,9 +691,9 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     cfg = _alembic_config(str(pg_under_app.url))
     command.upgrade(cfg, "0463_agent_exchanges")
     script = ScriptDirectory.from_config(cfg)
-    branch_revisions = ["0464_ops_turn_outcomes", "0470_chat_early_admission"]
+    branch_revisions = ["0464_ops_turn_outcomes", "0471_chat_early_admission"]
     if stranded == "0466_copilot_background_runs":
-        branch_revisions.append("0471_copilot_background_runs")
+        branch_revisions.append("0472_copilot_background_runs")
     with pg_under_app.begin() as conn:
         context = MigrationContext.configure(conn, environment_context=EnvironmentContext(cfg, script))
         with Operations.context(context):

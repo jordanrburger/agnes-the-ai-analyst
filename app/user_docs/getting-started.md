@@ -211,7 +211,8 @@ Your account menu (your name or picture) holds your personal pages:
 Your password is changed from **Change password** on Settings › Profile,
 shown only for an account that signs in with a password. Your artifact
 watches are on Settings › Notifications (**Manage watches**). **My
-reports**, the problems you reported, is in the Help menu.
+reports**, your issue reports and the ones shared with you, is in the Help
+menu.
 
 The menu also has a **Theme** switch: light, dark, or the system setting.
 Until you pick one, {{ brand }} follows your operating system, so a computer
