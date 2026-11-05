@@ -927,8 +927,9 @@ sweep skips both kinds, the writer refuses them, the readers answer nothing and 
 stored but hidden, which also ends an admin's fast path until they are deleted. The sweep reads
 `SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
 inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it
-restores them. A plugin folder or Store folder that is missing or unreadable keeps what it had
-and counts as an error. A marketplace sync runs the sweep for `skill` after it finishes; a failure or a
+restores them. A plugin folder or Store folder that is missing or unreadable, or a `SKILL.md` over
+`MAX_SKILL_BYTES` (1 MB, because each table and metric name is searched across the text), keeps what it
+had and counts as an error. A marketplace sync runs the sweep for `skill` after it finishes; a failure or a
 running sweep leaves it to the hourly one. An item is written by the sweep once it is active, and nothing
 is written at capture. Retiring an item hides it at once, through the reader. `retire_item` and `decide` then
 delete its anchor after their commit; a decision request that resolves a conflict decides inside its own

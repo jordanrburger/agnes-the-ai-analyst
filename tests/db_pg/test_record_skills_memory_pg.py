@@ -720,23 +720,26 @@ def test_with_the_route_on_and_this_switch_off_nothing_is_written_and_admins_kee
         _anchors().ensure_source_anchor(kind="skill", source_id="flea/x", name="x name", source_hash="h")
 
 
-def test_an_unreadable_store_skill_keeps_its_links_and_a_long_one_keeps_late_mentions(repo, monkeypatch):
+def test_an_unreadable_or_oversized_store_skill_keeps_its_links_and_reports_an_error(repo):
     _on()
     _table("gold_orders")
     _table("late_table")
-    store = _store_skill(body="Reads gold_orders.")
-    long = _store_skill(body=f"{'x ' * 600_000}Reads late_table.")
+    broken = _store_skill(body="Reads gold_orders.")
+    grown = _store_skill(body="Also reads gold_orders.")
+    late = _store_skill(body=f"{'x ' * 450_000}Reads late_table.")
     _sweep()
-    node = _node("skill", f"flea/{store}")
-    assert repo.edges(_scope(READER), edge_type="mentions", src_id=node)["edges"]
-    late = repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{long}"))
-    assert late["edges"][0]["dst"] == _node("table", "late_table")
+    for entity in (broken, grown):
+        assert repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{entity}"))["edges"]
+    found = repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{late}"))
+    assert found["edges"][0]["dst"] == _node("table", "late_table")
 
-    def unreadable(_path):
-        raise OSError("unreadable")
+    broken_md = _data_dir() / "store" / broken / "plugin" / "skills" / "s" / "SKILL.md"
+    broken_md.unlink()
+    broken_md.symlink_to(broken_md.parent / "missing.md")
+    grown_md = _data_dir() / "store" / grown / "plugin" / "skills" / "s" / "SKILL.md"
+    grown_md.write_text(f"---\nname: s\n---\n{'x ' * 600_000}\n")
 
-    (_data_dir() / "store" / store / "plugin" / "skills" / "s" / "SKILL.md").write_text("---\nname: s\n---\nNo table.\n")
-    monkeypatch.setattr("src.plugin_components.read_skill_md", unreadable)
     report = _sweep(kinds=("skill",))["skill"]
-    assert report["status"] == "partial" and report["errors"] >= 1 and report["deleted"] == 0
-    assert repo.edges(_scope(READER), edge_type="mentions", src_id=node)["edges"]
+    assert report["status"] == "partial" and report["errors"] == 2 and report["deleted"] == 0
+    for entity in (broken, grown):
+        assert repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{entity}"))["edges"]

@@ -37,7 +37,8 @@ wherever it appears. A name that is also an ordinary word, such as `order`, coun
 written as code (`` `order` `` or `order.total_amount`), or when a memory item lists it among its
 entities, so a skill saying "in this order" is not linked to your `order` table. A skill that
 uses such a name only in plain prose is not linked. {{ brand }} reads a skill's `SKILL.md`, not
-its other files.
+its other files, and a `SKILL.md` over 1 MB is not searched: it keeps what it had, and the sweep
+reports it as an error.
 
 Only names enter the graph: a table's name, a metric's display name, an artifact's title
 and a skill's name. A memory item also adds its statement, which its readers already

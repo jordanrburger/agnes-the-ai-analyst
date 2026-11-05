@@ -33,6 +33,7 @@ MAX_DELETE_SHARE = 0.25
 MIN_DELETE_ALLOWANCE = 5
 RECONCILE_LOCK_ID = 0x4752_4543
 MIN_NAME_LENGTH = 2
+MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
 _LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
@@ -178,6 +179,8 @@ def _mention_index() -> MentionIndex:
 
 
 def _read_skill_text(skill_md: Path) -> str:
+    if skill_md.stat().st_size > MAX_SKILL_BYTES:
+        raise OSError(f"{skill_md.name} is over {MAX_SKILL_BYTES} bytes; not scanned for mentions")
     return skill_md.read_text(encoding="utf-8", errors="replace")
 
 
