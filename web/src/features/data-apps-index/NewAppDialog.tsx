@@ -2,7 +2,7 @@ import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { apiErrorCode, humanError } from '../../api/errorMessages'
+import { placeErrors } from '../../api/errorMessages'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -87,9 +87,12 @@ export function NewAppDialog({
     reset()
     onClose()
   }
-  const slugProblem =
-    create.isError &&
-    ['slug_exists', 'invalid_slug', 'reserved_slug'].includes(apiErrorCode(create.error) ?? '')
+  const server = placeErrors(create.error, {
+    name: ['invalid_name'],
+    slug: ['slug_exists', 'invalid_slug', 'reserved_slug'],
+    external_url: ['external_url_required', 'invalid_external_url'],
+    description: [],
+  })
   const slugValid = SLUG_PATTERN.test(slug)
   const ready = name.trim() !== '' && slugValid && (!linked || isHttpUrl(url.trim()))
 
@@ -103,7 +106,7 @@ export function NewAppDialog({
           : 'Creates an empty app with its own git repository. Push your code to it, then deploy.'
       }
       initialFocusId="new-app-name"
-      error={create.isError && !slugProblem ? humanError(create.error) : undefined}
+      error={server.rest}
       onDismiss={dismiss}
       actions={
         <>
@@ -130,7 +133,7 @@ export function NewAppDialog({
         </>
       }
     >
-      <FormGroup>
+      <FormGroup state={server.at('name') ? 'error' : 'default'}>
         <Label htmlFor="new-app-name">Name</Label>
         <TextInput
           id="new-app-name"
@@ -141,8 +144,9 @@ export function NewAppDialog({
             if (!slugEdited) setSlug(slugFromName(next))
           }}
         />
+        {server.at('name') && <FormGroup.Error role="alert">{server.at('name')}</FormGroup.Error>}
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={server.at('slug') ? 'error' : 'default'}>
         <Label htmlFor="new-app-slug">Slug</Label>
         <TextInput
           id="new-app-slug"
@@ -158,10 +162,10 @@ export function NewAppDialog({
             Use 2 to 40 lowercase letters, digits and hyphens, not starting or ending with a hyphen.
           </FormGroup.Error>
         )}
-        {slugProblem && <FormGroup.Error role="alert">{humanError(create.error)}</FormGroup.Error>}
+        {server.at('slug') && <FormGroup.Error role="alert">{server.at('slug')}</FormGroup.Error>}
       </FormGroup>
       {linked && (
-        <FormGroup>
+        <FormGroup state={server.at('external_url') ? 'error' : 'default'}>
           <Label htmlFor="new-app-url">Address</Label>
           <TextInput
             id="new-app-url"
@@ -172,9 +176,12 @@ export function NewAppDialog({
           {url !== '' && !isHttpUrl(url.trim()) && (
             <FormGroup.Error>Enter a full http(s) address.</FormGroup.Error>
           )}
+          {server.at('external_url') && (
+            <FormGroup.Error role="alert">{server.at('external_url')}</FormGroup.Error>
+          )}
         </FormGroup>
       )}
-      <FormGroup>
+      <FormGroup state={server.at('description') ? 'error' : 'default'}>
         <Label htmlFor="new-app-description">Description</Label>
         <TextInput
           id="new-app-description"
@@ -182,6 +189,9 @@ export function NewAppDialog({
           placeholder="What the app is for"
           onValueChange={setDescription}
         />
+        {server.at('description') && (
+          <FormGroup.Error role="alert">{server.at('description')}</FormGroup.Error>
+        )}
       </FormGroup>
     </DialogShell>
   )
