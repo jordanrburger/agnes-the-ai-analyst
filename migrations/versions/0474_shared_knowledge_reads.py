@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = "0473_shared_knowledge_reads"
-down_revision = "0472_channel_shared_context"
+revision = "0474_shared_knowledge_reads"
+down_revision = "0473_home_pin_metric_kind"
 branch_labels = None
 depends_on = None
 

@@ -2262,6 +2262,15 @@ FIELDS: dict[str, _Field] = {
         "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
         "control": "toggle",
     },
+    "features.home_semantic_metric_numbers": {
+        "label": "Metrics on Home",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
+        "each computed with the person's own access. Needs Home and Artifacts on.",
+        "control": "toggle",
+    },
     "features.new_look": {
         "label": "New look",
         "area": "look",
@@ -2523,6 +2532,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
         "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
+    "features.admin_apps_status_marks": {
+        "label": "Show app states as status marks",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Admin -> Apps shows an app's state with the shared status marks; a running app stays "
+        "unmarked so the ones that need attention stand out. Off by default.",
         "control": "toggle",
     },
     "features.mutation_success_toast": {

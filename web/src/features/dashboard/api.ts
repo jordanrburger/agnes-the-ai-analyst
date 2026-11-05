@@ -14,6 +14,7 @@ export type HomePinList = components['schemas']['HomePinList']
 export type TileCandidate = components['schemas']['TileCandidate']
 export type TileCandidateList = components['schemas']['TileCandidateList']
 export type UsageCandidate = components['schemas']['UsageCandidate']
+export type MetricCandidate = components['schemas']['MetricCandidate']
 export type TileData = components['schemas']['ArtifactQueryResult']
 export type ScheduleRun = components['schemas']['ScheduleRunOut']
 export type InboxItem = components['schemas']['NotificationItem']
@@ -63,7 +64,7 @@ export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
 
 const NO_PINS: HomePinList = { pins: [], limit: 0 }
 
-const NO_CANDIDATES: TileCandidateList = { candidates: [], usage: [] }
+const NO_CANDIDATES: TileCandidateList = { candidates: [], usage: [], metrics: [] }
 
 export const isFeatureOff = (error: unknown) => apiErrorCode(error) === 'artifacts_disabled'
 
@@ -165,14 +166,19 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
     },
     pinUsage: (key: string): Promise<HomePin> =>
       unwrap(api.POST('/api/me/home/pins/usage', { body: { key } })),
-    repin: (pin: HomePin): Promise<HomePin> =>
-      pin.kind === 'usage'
-        ? unwrap(api.POST('/api/me/home/pins/usage', { body: { key: pin.query_name } }))
-        : unwrap(
-            api.POST('/api/me/home/pins', {
-              body: { artifact_id: pin.artifact_id, query_name: pin.query_name },
-            }),
-          ),
+    pinMetric: (metricId: string): Promise<HomePin> =>
+      unwrap(api.POST('/api/me/home/pins/metric', { body: { metric_id: metricId } })),
+    repin: (pin: HomePin): Promise<HomePin> => {
+      if (pin.kind === 'usage')
+        return unwrap(api.POST('/api/me/home/pins/usage', { body: { key: pin.query_name } }))
+      if (pin.kind === 'metric')
+        return unwrap(api.POST('/api/me/home/pins/metric', { body: { metric_id: pin.query_name } }))
+      return unwrap(
+        api.POST('/api/me/home/pins', {
+          body: { artifact_id: pin.artifact_id, query_name: pin.query_name },
+        }),
+      )
+    },
     unpin: (pinId: string) =>
       unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
     reorder: (ids: string[]): Promise<HomePinList> =>
@@ -181,6 +187,10 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
       artifacts(() => unwrap(api.GET('/api/me/home/tile-candidates')), NO_CANDIDATES),
     usageData: (key: string): Promise<TileData> =>
       unwrap(api.GET('/api/me/home/usage/{key}', { params: { path: { key } } })),
+    metricData: (metricId: string): Promise<TileData> =>
+      unwrap(
+        api.GET('/api/me/home/metrics/{metric_id}', { params: { path: { metric_id: metricId } } }),
+      ),
     tileData: (artifactId: string, name: string): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {

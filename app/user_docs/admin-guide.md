@@ -441,7 +441,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (for every
+owns it, with its state (with **Show app states as status marks** on, a running
+app shows no mark and only apps that are deploying, sleeping, stopped or failed
+carry one), when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
 its owner switched on usage tracking) and whose data it reads. When **Count opens
 of artifacts and apps** is on, **Apps** in the Activity menu shows opens,

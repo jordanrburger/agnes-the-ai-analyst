@@ -8733,6 +8733,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
+        "admin_apps_status_marks": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_apps_status_marks", False),
+            "hint": (
+                "Admin -> Apps shows app states with the shared status marks; a running app stays "
+                "unmarked. OFF: the coloured state badges."
+            ),
+        },
         "mutation_success_toast": {
             "kind": "bool",
             "default": _flag_default("features", "mutation_success_toast", False),
@@ -8934,6 +8942,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
                 "(questions asked, agent runs finished, active people) that need no artifact. "
                 "Admins can also pin the instance-wide ones. Needs Home on."
+            ),
+        },
+        "home_semantic_metric_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "hint": (
+                "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
+                "may read, and a pinned one shows as a live number computed with their access. "
+                "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
         "library_knowledge_map": {
