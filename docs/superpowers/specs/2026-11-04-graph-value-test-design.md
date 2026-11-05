@@ -1,6 +1,6 @@
 # Does the graph help? Redesign of Test B
 
-Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has been built or run.
+Status: accepted by Jordan on 5 November 2026. The harness is built and proved on free data, and there's no paid result yet.
 
 ## Where it stands
 
@@ -8,7 +8,7 @@ Status: draft for Jordan's decision, updated 5 November 2026. Nothing here has b
 |---|---|
 | Design | Checked against the code on 5 Nov, which changed the bar and the build cost. All three rulings accepted on 5 Nov |
 | Stage 0, build the test | In progress: [#6655](https://github.com/keboola/agnes-the-ai-analyst/pull/6655) (the company) and [#6653](https://github.com/keboola/agnes-the-ai-analyst/pull/6653) (safe stops) and [#6660](https://github.com/keboola/agnes-the-ai-analyst/pull/6660) (scoring) are drafts. Free-stack runs are still going |
-| Stage 1, build the graph | Free run proved. The extraction run waits on Jordan's OK on its exact command |
+| Stage 1, build the graph | Free run proved. The extraction is running, on Jordan's OK of 5 Nov |
 | Stage 2, room check | Not started; needs its own OK |
 | Stages 3 and 4, the comparison | Not started; each needs its own OK. Arm C waits on ticket 14 |
 | Stage 5, a real instance | Not approved |
