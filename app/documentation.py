@@ -306,8 +306,15 @@ def _gate_graph_source_anchors() -> bool:
     return bool(switch_value("graph_source_anchors"))
 
 
+def _gate_semantic_drafter_access() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_drafter_access"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
+    "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
