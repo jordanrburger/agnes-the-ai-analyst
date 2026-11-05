@@ -50,15 +50,15 @@ admins, or through triage to your teams and coordinators.
 
 | Where | Who | What it shows |
 | --- | --- | --- |
-| [My reports](/me/issues) | everyone | Your own reports. **Shared with me**: reports you were added to. **Assigned to my teams**: the reports your team holds, or the coordinators if you are one. |
+| [My reports](/me/issues) | everyone | Your own reports. [Shared with me](/me/issues?scope=shared): reports you were added to. [Assigned to my teams](/me/issues?scope=assigned): the reports your team holds, or the coordinators if you are one. |
 | [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team. |
 | [Issue reports](/admin/issues) | admins | Every report, its conversation, its status and who holds it. |
-| Issue triage, opened from Issue reports | admins | How each team is doing, and every move between teams. |
+| [Issue triage](/admin/issues/triage), opened from [Issue reports](/admin/issues) | admins | How each team is doing, and every move between teams. |
 
 **Shared with me** needs participants on, and **Assigned to my teams** needs
 triage and team queues on (see [Decisions](#decisions)).
 
-Issue triage shows how many open reports each team holds and how long the
+[Issue triage](/admin/issues/triage) shows how many open reports each team holds and how long the
 oldest has waited, the reports still waiting for triage, and how often triage
 was unsure or failed over the last 7 days, or since the rubric was last
 saved. Its **Responder history** shows,
@@ -66,10 +66,11 @@ for a period you pick, what each team and the support team received, passed
 on, declined or had withdrawn, and resolved, and each move with who made it
 and when.
 
-A reply from the support team lands in the report's conversation, on My
-reports for the reporter and on Issue reports for admins. With withdrawing
-on, coordinators also see the reports the support team holds, under
-**Assigned to my teams**, and can reply to them.
+A reply from the support team lands in the report's conversation, on
+[My reports](/me/issues) for the reporter and on
+[Issue reports](/admin/issues) for admins. With withdrawing on, coordinators
+also see the reports the support team holds, under
+[Assigned to my teams](/me/issues?scope=assigned), and can reply to them.
 
 ## Reports the support team holds
 
@@ -89,7 +90,8 @@ command line:
 ## Decisions
 
 Each decision is a switch in [Instance settings](/admin/server-config),
-under Integrations › Advanced › Support unless the table says otherwise. We
+under [Integrations › Advanced › Support](/admin/server-config/integrations#setting-features-issue-triage)
+unless the table says otherwise. We
 recommend all of them on except failure reports, which is your call. Say
 which you want off, if any.
 
@@ -101,7 +103,7 @@ which you want off, if any.
 | **Duplicates**: mark a report a duplicate of another | **Mark issue reports as duplicates** (`issue_duplicates`) | Duplicates are resolved by hand. | Triage, team queues and participants |
 | **Quiet admin queue**: leave reports the support team holds out of the admins' Needs you | **Leave reports sent to the support tracker out of Needs you** (`admin_queue_skips_linked_reports`) | Admins get a Needs you item for every open report, including the ones the support team holds. | The support team |
 | **Waiting on reporter**: mark a report as waiting on its reporter | **Mark issue reports as waiting on the reporter** (`issue_awaiting_reporter`) | Only the support team sets a report to waiting. | For teams: team queues |
-| **Failure reports**: file a report on its own when the same tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under Knowledge & memory › Advanced › Session analysis | Only people file reports. | Session analysis on |
+| **Failure reports**: file a report on its own when the same tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
 
 With the support team, your operator also turns on three more switches once
 the support team's side handles them; they are not a decision for you:
@@ -213,7 +215,8 @@ is on, such a report also never goes to the support team.
 
 Admins work any report with `agnes admin issue list`, `show`, `reply`,
 `resolve`, `await-reporter` and `unlink`. `agnes admin issue triage-health`
-and `agnes admin issue triage-history` show what the Issue triage page shows.
+and `agnes admin issue triage-history` show what the
+[Issue triage](/admin/issues/triage) page shows.
 
 A team answers the reports assigned to it with `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue await-reporter`, `agnes issue reassign`
@@ -243,7 +246,7 @@ in [Admin guide: people, groups and access](/documentation/admin-access).
 
 ## Tips
 
-- For the first week, watch Issue triage. Many unsure picks mean a team's
+- For the first week, watch [Issue triage](/admin/issues/triage). Many unsure picks mean a team's
   description is too vague: rewrite it and save the rubric again.
 - Name the team that does take a kind of report in every "does not take"
   line. Triage then has somewhere to send it other than the coordinators.
