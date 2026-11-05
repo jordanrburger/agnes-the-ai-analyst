@@ -1,5 +1,5 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { Button } from '@keboola/design'
+import { Button, FileUpload } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -19,6 +19,8 @@ type OktaTest = components['schemas']['OktaTestResult']
 type OktaBinding = components['schemas']['OktaBinding']
 type EntraStatus = components['schemas']['EntraSourceStatus']
 type EntraTest = components['schemas']['EntraTestResult']
+type GoogleStatus = components['schemas']['GoogleSourceStatus']
+type GoogleTest = components['schemas']['GoogleTestResult']
 type AdminGroupReport = components['schemas']['AdminGroupReport']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
@@ -1224,6 +1226,357 @@ function EntraConnection({ api }: { api: ApiClient }) {
   )
 }
 
+const GOOGLE_ID = 'card-google-group-source-section'
+const GOOGLE_TITLE = 'Google group sync'
+const GOOGLE_ABOUT =
+  "Read each person's Google Workspace groups in the background, so someone removed from a group loses the access it gave within 15 minutes. Works with a service account key or, on Google Cloud, without one."
+const GOOGLE_KEY = ['server-config', 'google-group-source']
+const GOOGLE_KEY_ACCEPT = { 'application/json': ['.json'] }
+
+function describeGoogleTest(t: GoogleTest): { ok: boolean; text: string } {
+  if (!t.ok)
+    return { ok: false, text: t.hint || 'Google did not accept the test. Check the settings.' }
+  const n = t.groups.length
+  let text = `${t.login} is in ${pluralize(n, 'group')}.`
+  const skipped = t.groups.filter((g) => !g.matches_prefix).length
+  if (skipped) text += ` ${skipped} would be skipped by the prefix.`
+  if (t.would_deny_sign_in)
+    text += ' No group matches the prefix, so this person would be refused at sign-in.'
+  const admin = t.admin_group
+  if (admin) {
+    if (admin.error_code) text += ` The admin group ${admin.email} cannot be read: ${admin.hint}`
+    else {
+      const who = admin.in_groups ? `${t.login} is in it` : `${t.login} is not in it`
+      text += ` Admin group ${admin.email}: ${who}${admin.in_groups && !admin.matches_prefix ? ', but its name does not match the prefix' : ''}.`
+    }
+  }
+  return { ok: !(admin && admin.error_code), text }
+}
+
+function GoogleConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: GOOGLE_KEY,
+    queryFn: () => unwrap(api.GET('/api/admin/group-sources/google')),
+    retry: false,
+  })
+  const [msg, setMsg] = useState<Msg>(null)
+  const [asking, setAsking] = useState<'off' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (query.isError && query.error instanceof ApiError && query.error.status === 404) return null
+  if (query.isError && isPostgresOnly(query.error))
+    return <CalmCard id={GOOGLE_ID} title={GOOGLE_TITLE} about={GOOGLE_ABOUT} />
+  const s: GoogleStatus | undefined = query.data
+  if (!s) {
+    return query.isError ? (
+      <p className="settings__error" role="alert">
+        Couldn't load Google group sync. Reload the page to try again.
+      </p>
+    ) : (
+      <StateView state="loading" message="Loading Google group sync…" />
+    )
+  }
+
+  const env = s.environment
+  const shown = {
+    subject: s.subject || (env.active ? env.subject : ''),
+    sa_email: s.sa_email || (env.active ? env.sa_email : ''),
+    group_prefix: s.group_prefix || (env.active ? env.group_prefix : ''),
+    admin_group: s.admin_group || (env.active ? env.admin_group : ''),
+  }
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const ready = !!shown.subject
+
+  const saveConfig = async (patch: Partial<typeof shown>): Promise<string> => {
+    const body = { ...shown, ...patch }
+    if (!body.subject.trim()) throw new Error('Enter the Workspace admin email first.')
+    try {
+      await unwrap(api.PUT('/api/admin/group-sources/google/config', { body }))
+    } catch (err) {
+      throw new Error(plain(err), { cause: err })
+    }
+    await refresh()
+    return 'Saved.'
+  }
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      setMsg({ ok: true, text: await action() })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const turnOn = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/google/state', { body: { enabled: true } }),
+      )
+      await refresh()
+      if (!r.enabled) {
+        throw new Error(
+          r.test
+            ? `Not switched on: ${describeGoogleTest(r.test).text}`
+            : 'Not switched on. Run the test to see why.',
+        )
+      }
+      return 'Switched on. Groups are read from Google every 15 minutes.'
+    })
+
+  const turnOff = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/google/state', { body: { enabled: false } }),
+      )
+      await refresh()
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Google removed.`
+    })
+
+  const uploadKey = (file: File) =>
+    run(async () => {
+      const value = await file.text()
+      try {
+        await unwrap(
+          api.PUT('/api/admin/group-sources/google/service-account-key', { body: { value } }),
+        )
+      } catch (err) {
+        throw new Error(plain(err), { cause: err })
+      }
+      await refresh()
+      return 'Key saved. Run the test to check it.'
+    })
+
+  const copyRequest = () =>
+    run(async () => {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
+        throw new Error('The request could not be copied.')
+      return 'Request copied. Send it to your Google Workspace admin.'
+    })
+
+  let status: { tone: ConnectionTone; text: string }
+  if (s.enabled && s.last_failure_outcome)
+    status = { tone: 'bad', text: 'Last group refresh failed' }
+  else if (s.enabled) status = { tone: 'ok', text: s.managed ? 'On' : 'On (environment variables)' }
+  else if (shown.subject || s.key_present) status = { tone: 'off', text: 'Ready, switched off' }
+  else status = { tone: 'off', text: 'Not set up' }
+
+  const noteLines = [
+    !s.vault_ready && 'No service account key can be stored: ' + NO_VAULT,
+    !s.managed &&
+      env.active &&
+      'These settings come from environment variables on the server. Saving here changes nothing until you switch group sync on here; then these settings replace the environment variables.',
+    !shown.subject &&
+      'Start by sending the request to your Google Workspace admin, then enter the admin email they send back.',
+    ready && !s.enabled && 'Next: run the test, then switch group sync on.',
+    !s.enabled &&
+      s.google_memberships > 0 &&
+      `${s.google_memberships} memberships that came from Google remain. Removing them clears them out.`,
+    !s.key_present &&
+      s.vault_ready &&
+      'No key is stored. On Google Cloud, group sync can run without one; elsewhere upload the service account key file.',
+  ].filter(Boolean) as string[]
+
+  const facts: { label: string; value: ReactNode }[] = [
+    {
+      label: 'Service account key',
+      value: s.key_present ? (s.key_client_email ?? 'Stored') : 'None (keyless)',
+    },
+    { label: 'Synced people', value: String(s.synced_users) },
+  ]
+  if (s.last_failure_outcome)
+    facts.push({
+      label: 'Last failure',
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
+    })
+  else if (s.last_success_at)
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+
+  const offBody = `${pluralize(s.google_memberships, 'group membership')} that came from Google ${pluralWord(s.google_memberships, 'is', 'are')} removed. The groups and the access they grant stay. The group name prefix no longer limits who can sign in with Google.`
+
+  return (
+    <TrackedConnectionCard
+      id={GOOGLE_ID}
+      ready={ready}
+      title={GOOGLE_TITLE}
+      about={GOOGLE_ABOUT}
+      status={status}
+      facts={facts}
+      note={
+        <WriteControls>
+          {noteLines.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          {s.vault_ready && (
+            <FileUpload
+              accept={GOOGLE_KEY_ACCEPT}
+              maxFiles={1}
+              multiple={false}
+              disabled={busy}
+              onFilesChange={(files) => {
+                const file = files[0]
+                if (file) void uploadKey(file)
+              }}
+            >
+              <FileUpload.DropZone inputId="google-key-file" />
+            </FileUpload>
+          )}
+          <Actions>
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void copyRequest()}
+            >
+              Copy request for your Google Workspace admin
+            </Button>
+            {!(s.managed && s.enabled) && (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                disabledReason={ready ? undefined : 'Enter the Workspace admin email.'}
+                onClick={() => void turnOn()}
+              >
+                {s.enabled
+                  ? 'Use these settings instead of the environment'
+                  : 'Switch group sync on'}
+              </Button>
+            )}
+            {s.enabled && (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Switch group sync off…
+              </Button>
+            )}
+            {!s.enabled && s.google_memberships > 0 && (
+              <Button
+                size="small"
+                variant="inline"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Remove Google memberships…
+              </Button>
+            )}
+          </Actions>
+          <Message msg={msg} />
+          <ConfirmAction
+            open={asking === 'off'}
+            title="Switch group sync off?"
+            body={offBody}
+            confirmLabel="Switch off"
+            busyLabel="Switching off…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void turnOff()}
+          />
+        </WriteControls>
+      }
+      fields={[
+        {
+          label: 'Workspace admin email',
+          value: shown.subject,
+          placeholder: 'admin@example.com',
+          hint: 'A Workspace admin who may read directory groups; the service account acts as this person. Changing it switches group sync off.',
+          onSave: (v) => saveConfig({ subject: v }),
+        },
+        {
+          label: 'Service account email',
+          value: shown.sa_email,
+          placeholder: 'agnes@project.iam.gserviceaccount.com',
+          hint: 'Optional. Only used without a key, on Google Cloud.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ sa_email: v }),
+        },
+        {
+          label: 'Group name prefix',
+          value: shown.group_prefix,
+          placeholder: 'agnes-',
+          hint: 'Optional. Only groups whose email starts with this are copied, and only people in at least one such group can sign in with Google.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Admin group',
+          value: shown.admin_group,
+          placeholder: 'agnes-admins@example.com',
+          hint: 'Optional. Members of this Google group (by its email) get the Admin role; removing them from it removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
+        },
+      ]}
+      keyField={
+        !s.vault_ready
+          ? undefined
+          : {
+              label: 'Service account key (JSON)',
+              stored: s.key_present,
+              statusText: s.key_present
+                ? `Stored for ${s.key_client_email ?? 'a service account'}`
+                : undefined,
+              multiline: true,
+              placeholder: s.key_present
+                ? 'Paste a new key file to replace it'
+                : 'Or paste the key file contents',
+              onSave: async (value) => {
+                try {
+                  await unwrap(
+                    api.PUT('/api/admin/group-sources/google/service-account-key', {
+                      body: { value },
+                    }),
+                  )
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Saved. Testing it now…'
+              },
+              onRemove: async () => {
+                try {
+                  await unwrap(api.DELETE('/api/admin/group-sources/google/service-account-key'))
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Key removed. Group sync now runs without a key, which only works on Google Cloud.'
+              },
+              removeNote:
+                'Group sync falls back to running without a key, which only works on Google Cloud. It stays switched on.',
+            }
+      }
+      test={{
+        label: 'Test with my login',
+        blockedReason: ready ? undefined : 'Enter the Workspace admin email first.',
+        run: async () => {
+          try {
+            return describeGoogleTest(
+              await unwrap(api.POST('/api/admin/group-sources/google/test', { body: {} })),
+            )
+          } catch (err) {
+            return { ok: false, text: plain(err) }
+          }
+        },
+      }}
+    />
+  )
+}
+
 export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',
@@ -1239,5 +1592,10 @@ export const signOnModules: ConnectionModule[] = [
     area: 'access',
     replaces: ['entra-group-source-section'],
     render: ({ api }) => <EntraConnection api={api} />,
+  },
+  {
+    area: 'access',
+    replaces: ['google-group-source-section'],
+    render: ({ api }) => <GoogleConnection api={api} />,
   },
 ]
