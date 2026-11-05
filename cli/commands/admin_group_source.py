@@ -508,7 +508,7 @@ def google_configure(
 def google_set_key(
     file: str = typer.Option("-", "--file", help="Service-account JSON key file; '-' reads standard input"),
 ) -> None:
-    """Store or rotate the service-account key (read from a file or stdin, never the command line)."""
+    """Store or rotate the service-account key, read from a file or stdin."""
     if file == "-":
         import sys
 
@@ -524,7 +524,7 @@ def google_set_key(
 
 @google_app.command("clear-key")
 def google_clear_key(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
-    """Remove the stored key; the source falls back to the keyless path on GCP and stays as it is."""
+    """Remove the stored key; the source falls back to keyless GCP auth."""
     if not yes:
         typer.confirm("Remove the service-account key? Without one the source needs a GCP service account.", abort=True)
     resp = api_delete(f"{GOOGLE_BASE}/service-account-key")

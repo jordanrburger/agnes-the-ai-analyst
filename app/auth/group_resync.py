@@ -36,7 +36,6 @@ background path is a no-op and the self-heal keeps its in-process cooldown.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -360,8 +359,15 @@ def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetim
     On Postgres the write is refused (returns ``False``) when a snapshot whose
     fetch started later is already applied — last fetch wins, whichever of the
     four callers wrote it. ``fetch_started_at is None`` only on DuckDB, where
-    it is the plain replace it always was.
+    it is the plain replace it always was. Refused as well once an admin has
+    turned the managed source off, so a fetch in flight at that moment cannot
+    write memberships back after the purge.
     """
+    from app.auth.group_sources import google_config
+
+    cfg = google_config.load()
+    if cfg.managed and not cfg.enabled:
+        return False
     if fetch_started_at is None:
         from src.repositories import user_group_members_repo
 

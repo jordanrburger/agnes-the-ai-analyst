@@ -186,7 +186,7 @@ def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
     if google_config.switch_on():
         try:
             key = google_config.service_account_key()
-        except Exception as e:  # noqa: BLE001 - fail-soft by design
+        except Exception as e:  # noqa: BLE001
             logger.warning("Service-account key unavailable: %s", e)
             return FetchOutcome()
 
@@ -391,7 +391,7 @@ def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool 
                 result.applied = True
             else:
                 result.superseded = True
-        except Exception as e:  # noqa: BLE001 - fail-soft by design
+        except Exception as e:  # noqa: BLE001
             logger.warning("Group clear failed for %s: %s", email, e)
             result.soft_failed = True
         return result
