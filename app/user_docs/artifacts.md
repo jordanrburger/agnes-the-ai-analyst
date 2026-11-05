@@ -1261,7 +1261,8 @@ built in and from the Store, each with a link to its guide.
 The public design-system gallery on the reader host shows the most recently
 updated systems first, up to 200 at a time. Select **Next page** to browse
 older systems. A system edited while you browse moves to the first page;
-start again from the gallery if you need to see those changes.
+start again from the gallery if you need to see those changes. If a later
+page has no more systems, select **Back to the gallery** to start again.
 
 #### Saving a view
 

@@ -2052,7 +2052,9 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "", next_url: str | None = None) -> str:
+def design_systems_page(
+    rows: list[dict], *, base_url: str = "", next_url: str | None = None, is_continuation: bool = False
+) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -2103,6 +2105,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "", next_url: str |
         else '<p class="note">No design system is registered on this instance yet. '
         "An owner registers one with <code>POST /api/design-systems</code>.</p>"
     )
+    if not cards and is_continuation:
+        listing = '<p class="note">No more design systems. <a href="/ds">Back to the gallery</a>.</p>'
     why = "".join(
         [
             _card(

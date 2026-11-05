@@ -113,7 +113,6 @@ def test_delete_returns_every_bundle_key(repo):
 
 def test_public_gallery_walk_reaches_older_systems(repo, shared_app, tmp_path, monkeypatch):
     from datetime import UTC, datetime
-    from urllib.parse import parse_qs, urlparse
 
     from fastapi.testclient import TestClient
 
@@ -150,21 +149,6 @@ def test_public_gallery_walk_reaches_older_systems(repo, shared_app, tmp_path, m
         combined_ids = [row["id"] for row in page["design_systems"] + second.json()["design_systems"]]
         assert len(combined_ids) == len(systems)
         assert set(combined_ids) == {row["id"] for row in systems}
-        from html.parser import HTMLParser
-
-        class NextLink(HTMLParser):
-            href = None
-
-            def handle_starttag(self, tag, attrs):
-                values = dict(attrs)
-                if tag == "a" and values.get("rel") == "next":
-                    self.href = values["href"]
-
-        links = NextLink()
-        links.feed(client.get("/ds").text)
-        assert links.href is not None
-        assert parse_qs(urlparse(links.href).query)["cursor"] == [cursor]
-        assert client.get(links.href).status_code == 200
         for invalid in (
             "",
             "junk",

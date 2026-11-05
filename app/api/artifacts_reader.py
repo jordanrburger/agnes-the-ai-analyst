@@ -4944,7 +4944,11 @@ def design_systems(format: str = "html", cursor: str | None = None) -> Response:
         response: Response = JSONResponse({"design_systems": rows, "next_cursor": next_cursor})
     else:
         next_url = f"/ds?{urlencode({'cursor': next_cursor})}" if next_cursor else None
-        response = HTMLResponse(pages.design_systems_page(rows, base_url=_host_origin(), next_url=next_url))
+        response = HTMLResponse(
+            pages.design_systems_page(
+                rows, base_url=_host_origin(), next_url=next_url, is_continuation=after is not None
+            )
+        )
     apply_chrome_headers(response)
     return response
 
