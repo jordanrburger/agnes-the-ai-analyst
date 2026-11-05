@@ -70,6 +70,7 @@ conn = duckdb.connect(str(db)); conn.execute("CREATE TABLE t AS SELECT * FROM ra
 
 import cli.main
 from cli.mcp import server as S
+from src.semantic.cache_render import render_semantic_cache
 
 out = {
     "query_local": S.query_local("SELECT COUNT(*) AS n FROM t;")["rows"],

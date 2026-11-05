@@ -3936,7 +3936,7 @@ SWITCHES: tuple[Switch, ...] = (
             "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
             "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
             "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
-            "`503` with `Retry-After: 1` while the inbox holds more than 512 MiB of unprocessed batches, or when the "
+            "`503` with `Retry-After: 1` while the inbox holds more than its limit (512 MiB by default, `session_telemetry.inbox_limit_mib`) of unprocessed batches, or when the "
             "database does not answer in time. "
             "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "

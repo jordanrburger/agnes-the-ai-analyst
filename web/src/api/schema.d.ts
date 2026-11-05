@@ -21325,7 +21325,8 @@ export interface paths {
          *     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
          *     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
          *     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-         *     both with relink off,
+         *     both with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
+         *     where nobody holds it),
          *     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
          */
         post: operations["reassign_issue_api_issues__issue_id__reassign_post"];
@@ -55549,6 +55550,11 @@ export interface components {
             author_id?: string | null;
             /** Author Kind */
             author_kind: string;
+            /**
+             * Author Team
+             * @description The responder team a staff reply was written for, when the report had one; null otherwise.
+             */
+            author_team?: string | null;
             /** Body */
             body: string;
             /**
@@ -67036,7 +67042,7 @@ export interface components {
         };
         /**
          * RubricBody
-         * @description The rubric an admin saves.
+         * @description The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.
          */
         RubricBody: {
             /**

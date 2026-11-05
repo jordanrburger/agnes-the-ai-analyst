@@ -4,7 +4,8 @@
     "0466_artifact_space_rename",
     "0467_home_pin_kind",
     "0468_data_app_user_tags",
-    "0469_llm_calls_route_hop"
+    "0469_llm_calls_route_hop",
+    "0470_issue_comment_author_team"
   ],
-  "stamp": "0470_chat_early_admission"
+  "stamp": "0471_chat_early_admission"
 }

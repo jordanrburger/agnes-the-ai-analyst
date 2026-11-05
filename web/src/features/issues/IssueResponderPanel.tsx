@@ -15,7 +15,7 @@ const MOVE_LABELS: Record<string, string> = {
   triage_unsure: 'Triage was unsure and gave it to',
   triage_failed: 'Triage failed and gave it to',
   reassign: 'Reassigned to',
-  decline: 'Support declined it, back to',
+  decline: 'Declined by support, back to',
   withdraw: 'Withdrawn from support to',
 }
 
@@ -37,7 +37,7 @@ export const MOVE_KIND_LABELS: Record<string, string> = {
   triage_unsure: 'Triage was unsure',
   triage_failed: 'Triage failed',
   reassign: 'Reassigned',
-  decline: 'Support declined it',
+  decline: 'Declined by support',
   withdraw: 'Withdrawn from support',
   duplicate: 'Marked a duplicate',
   duplicate_received: 'A duplicate tracked here',
