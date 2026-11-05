@@ -50,6 +50,7 @@ import {
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
 import { askInChat } from './HomeAsk'
+import { NoNumbersYet } from './NoNumbersYet'
 import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
@@ -509,11 +510,6 @@ export function addTileActions({
   }
 }
 
-const noNumbersMessage = (brand: string, canAsk: boolean) =>
-  `Numbers come from artifacts with live data, and none you can open has it yet. ${
-    canAsk ? `Ask ${brand} to build one above, or ask` : 'Ask'
-  } an artifact’s owner or editor to turn on live data in its Data panel.`
-
 export function AddTileDialog({
   open,
   client,
@@ -530,6 +526,7 @@ export function AddTileDialog({
   onTrack?: (text: string) => void
 }) {
   const queryClient = useQueryClient()
+  const guided = !!client.features.guidedAdd
   const [term, setTerm] = useState('')
   const [handing, setHanding] = useState<string | null>(null)
   const [rank, setRank] = useState<Map<string, number> | null>(null)
@@ -661,7 +658,11 @@ export function AddTileDialog({
           </span>
         }
         title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
-        sub="Describe it and it gets built with live data you can pin here"
+        sub={
+          guided
+            ? `Say what you want to follow and ${brand} sets it up for you`
+            : 'Describe it and it gets built with live data you can pin here'
+        }
         onClick={() => {
           setHanding(trackPrompt(subject))
           onClose()
@@ -755,7 +756,9 @@ export function AddTileDialog({
       body={
         atLimit
           ? `Home holds ${limit} numbers. Unpin one to add another.`
-          : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
+          : guided && none
+            ? 'Keep the numbers you check every day on Home. Each person sees them with their own access.'
+            : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
       }
       actions={
         <>
@@ -783,14 +786,7 @@ export function AddTileDialog({
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : none ? (
-          <StateView
-            state="empty"
-            title="No numbers to pin yet"
-            message={noNumbersMessage(brand, Boolean(track))}
-            action={
-              <AppLink href="/documentation/artifacts#live-data">How live data works</AppLink>
-            }
-          />
+          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(track)} />
         ) : groups.length === 0 && !usageGroup && !metricsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
