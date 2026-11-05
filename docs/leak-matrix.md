@@ -80,7 +80,7 @@ For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
 `GET /api/memory/received`) and compares the answer with
 `GET /api/graph/{id}/claims`. A source refused with anything but a 404 on the
 subject is a `LEAK`; a readable source whose subject 404s is `WRONGLY_DENIED`.
-`GET /api/memory/received` takes a person's session only, so a persona on a token reports a `GAP` for memory.
+`GET /api/memory/received` refuses an agent's or a service account's credential, so such a persona reports a `GAP` for memory.
 A plugin's detail route lets an admin through without a grant and the graph does not, so an ungranted admin
 reports `WRONGLY_DENIED` on a plugin skill: run this check as a non-admin.
 

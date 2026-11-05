@@ -7607,7 +7607,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
+                "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
             ),

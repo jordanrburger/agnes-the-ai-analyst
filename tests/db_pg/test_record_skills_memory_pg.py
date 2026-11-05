@@ -534,3 +534,52 @@ def test_a_common_word_metric_needs_backticks_and_entities_match_exactly():
     assert not index.in_text("Track churn and mrr.churn here.")
     assert index.in_text("Track `churn` here.")
     assert {e.dst_id for e in index.in_entities(["churn", "order.arr", "Order", "ARR"])} == {"m1", "t1"}
+
+
+def test_a_marketplace_sync_sweeps_skills_only_after_it_succeeds(repo, monkeypatch):
+    import src.marketplace as marketplace
+    from src.repositories import marketplace_registry_repo
+
+    _on()
+    source = _plugin()
+    assert marketplace_registry_repo().get("mk") is not None
+    monkeypatch.setattr(marketplace, "_sync_spec", lambda _spec: {"commit": "abc", "manifest_dir": None})
+    monkeypatch.setattr(marketplace, "_refresh_plugin_cache", lambda *_a, **_k: 1)
+    marketplace.sync_one("mk")
+    assert _anchored("skill") == {source}
+
+    def failing(_spec):
+        raise RuntimeError("clone failed")
+
+    other = _plugin(name="other", skill="people-guide")
+    monkeypatch.setattr(marketplace, "_sync_spec", failing)
+    with pytest.raises(RuntimeError):
+        marketplace.sync_one("mk")
+    assert _anchored("skill") == {source}
+    assert other not in _anchored("skill")
+
+
+def test_a_decided_retire_and_a_resolved_conflict_remove_the_records_after_commit(repo):
+    from src.corporate_memory.review import decide
+    from src.repositories import improvement_proposals_repo
+
+    _on()
+    for item_id in ("mem_keep", "mem_retire", "mem_loser"):
+        _item(item_id, statement=f"Fact {item_id}.", title=f"Title {item_id}")
+    _sweep()
+    assert _anchored("memory") == {"mem_keep", "mem_retire", "mem_loser"}
+
+    payload = {"statement": "Fact mem_keep.", "title": "Title mem_keep", "scope": "all", "domain_ids": []}
+    proposals = improvement_proposals_repo()
+    retire = proposals.create(action="retire", subject="s", target_id="mem_retire", payload=payload)
+    decide(retire["id"], decision="approve", actor_id=ADMIN)
+    assert _anchored("memory") == {"mem_keep", "mem_loser"}
+
+    conflict = proposals.create(
+        action="resolve_conflict",
+        subject="s",
+        target_id="mem_keep",
+        payload={**payload, "conflict_item_ids": ["mem_keep", "mem_loser"]},
+    )
+    decide(conflict["id"], decision="approve", actor_id=ADMIN)
+    assert _anchored("memory") == {"mem_keep"}

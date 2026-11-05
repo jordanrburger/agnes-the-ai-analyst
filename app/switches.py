@@ -4252,7 +4252,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Graph claims evidenced by a Source Record (an artifact, a table or a metric) instead of a Document: on every "
+            "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."

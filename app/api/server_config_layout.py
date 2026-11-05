@@ -1876,7 +1876,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
         "control": "toggle",

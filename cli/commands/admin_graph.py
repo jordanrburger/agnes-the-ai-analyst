@@ -62,7 +62,7 @@ def stats_rebuild(
         typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
-records_app = typer.Typer(help="Fill the Knowledge Graph from tables, metrics and artifacts.")
+records_app = typer.Typer(help="Fill the Knowledge Graph from Source Records.")
 admin_graph_app.add_typer(records_app, name="records")
 
 
