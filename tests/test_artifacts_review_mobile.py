@@ -69,10 +69,11 @@ function chord(init) {
   (windowListeners.keydown || []).forEach((f) => f(evt));
   return evt;
 }
-window.setTimeout = () => 0;
+window.setTimeout = (f, ms) => { if (ms === 200) Promise.resolve().then(f); return 0; };
 window.setInterval = () => 0;
 let stored = global.SEED || [];
 const posts = [];
+const bodies = [];
 function keyOn(node, init) {
   const evt = { key: 'Enter', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: node, ...init };
@@ -82,7 +83,10 @@ function keyOn(node, init) {
 }
 global.fetch = (url, init) => {
   const method = (init && init.method) || 'GET';
-  if (method === 'POST') posts.push(url);
+  if (method === 'POST') { posts.push(url); bodies.push(init.body); }
+  if (method === 'GET' && url.includes('/comments/mentionable')) {
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ data: [{ user_id: 'u2', name: 'Alice', email: 'alice@example.com' }] })) });
+  }
   let body = '{}';
   if (method === 'GET' && url.endsWith('/versions')) body = JSON.stringify({ head_version: 3 });
   else if (method === 'GET' && url.endsWith('/comments')) body = JSON.stringify({ threads: stored, may_comment: true });
@@ -643,18 +647,33 @@ def test_cmd_enter_posts_a_reply():
     assert result == {"posts": 1}
 
 
+_OPEN_MENTIONS = """
+        frameSays({ type: 'pub-select', exact: 'passage' });
+        const box = nodes['rv-comment'];
+        const popup = { removed: 0, remove() { this.removed += 1; } };
+        let inserted = 0;
+        box.parentNode = { insertBefore(node) { inserted += 1; node.remove = () => { popup.removed += 1; }; } };
+        box.value = 'hello @a';
+        box.selectionStart = box.selectionEnd = 8;
+        box.fire('input');
+        await settle();
+"""
+
+
 def test_cmd_enter_with_mentions_open_posts():
     result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'passage' });
-        nodes['rv-comment'].value = 'hello @a';
-        const box = nodes['rv-comment'];
-        const evt = keyOn(box, {});
+        _OPEN_MENTIONS
+        + """
+        const opened = inserted;
+        keyOn(box, {});
         await settle();
-        console.log(JSON.stringify({ posts: posts.length }));
+        console.log(JSON.stringify({ opened, closed: popup.removed, posts: posts.length,
+          text: box.value, sent: JSON.parse(bodies[0]) }));
         """
     )
-    assert result == {"posts": 1}
+    assert result["opened"] == 1 and result["closed"] == 1 and result["posts"] == 1
+    assert result["text"] == "hello @a"
+    assert result["sent"]["body"] == "hello @a" and result["sent"]["mentions"] == []
 
 
 def test_cmd_enter_twice_posts_once():
@@ -714,15 +733,15 @@ def test_escape_keeps_a_written_comment():
 
 def test_escape_with_mentions_open_only_closes_them():
     result = _flow_desktop(
-        """
-        frameSays({ type: 'pub-select', exact: 'passage' });
-        const box = nodes['rv-comment'];
-        box.listeners.keydown.unshift((e) => { e.preventDefault(); });
+        _OPEN_MENTIONS
+        + """
+        const opened = inserted;
         const evt = keyOn(box, { key: 'Escape', metaKey: false });
-        console.log(JSON.stringify({ open: !nodes['rv-composer'].hidden, prevented: evt.defaultPrevented }));
+        console.log(JSON.stringify({ opened, closed: popup.removed, prevented: evt.defaultPrevented,
+          open: !nodes['rv-composer'].hidden, text: box.value }));
         """
     )
-    assert result == {"open": True, "prevented": True}
+    assert result == {"opened": 1, "closed": 1, "prevented": True, "open": True, "text": "hello @a"}
 
 
 def test_escape_still_dismisses_the_mobile_view_and_keeps_the_draft():
