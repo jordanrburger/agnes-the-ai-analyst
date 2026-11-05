@@ -353,7 +353,17 @@ def fixed_app(routing_app):
 
 @pytest.mark.parametrize(
     "boundary",
-    ["current", "ordinary", "default", "main", "disabled", "pinned", "deleted_queued", "deleted_active", "gateway"],
+    [
+        "current",
+        "ordinary",
+        "default",
+        "main",
+        "disabled",
+        "pinned",
+        "deleted_queued",
+        "deleted_active",
+        pytest.param("gateway", id="TEAG-1411-gateway-second-turn-update"),
+    ],
 )
 def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fixed_app, monkeypatch, boundary):
     from app.auth import jwt
@@ -383,7 +393,11 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
             import shutil
             from pathlib import Path
 
-            from app.chat.copilot_gateway_authority import GatewayForegroundAuthority, scope_for_authority
+            from app.chat.copilot_gateway_authority import (
+                GatewayForegroundAuthority,
+                authority_from_ticket,
+                scope_for_authority,
+            )
             from app.chat.workdir import session_dir_for
 
             settings["features"]["copilot_gateway_foreground"] = True
@@ -490,10 +504,96 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
             )
             assert late.status_code == 409
             if boundary == "gateway":
+                from app.chat.copilot_background_runs import resolve_parent
+                from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
                 binding = copilot_background_runs_repo().get_for_job(admitted["job_id"])
                 assert binding["parent_executor_kind"] == "gateway"
                 assert (binding["sandbox_id"], binding["runner_pid"]) == (reference, 42)
                 assert binding["limits"]["model"] == "claude-opus-5-5"
+                assert (
+                    jobs_repo().claim_next(kinds=["agent_run"], worker_id="gateway-worker")["id"] == admitted["job_id"]
+                )
+                child = chat_session_repo().create_session(
+                    user_email=parent.user_email, surface=Surface.API, agent_id=parent.agent_id
+                )
+                copilot_background_runs_repo().bind_session(admitted["job_id"], child.id)
+                assert chat_turns_repo().record_done(
+                    parent.id,
+                    "route-turn",
+                    "route-gateway",
+                    1,
+                    evidence="verified",
+                    evidence_source="run_end",
+                    failure_reason=None,
+                )
+                assert (
+                    chat_turns_repo()
+                    .reserve_turn(parent.id, "update-turn", "route-gateway", 1, reference, parent.user_email, 120)
+                    .status
+                    == "ok"
+                )
+                assert chat_turns_repo().mark_delivered(parent.id, "update-turn", "route-gateway", 1)
+                publish_executing_turn(parent.id, "update-turn")
+                publish_turn(
+                    parent.id,
+                    TurnRecord(
+                        turn_id="update-turn",
+                        trace_id=None,
+                        span_id=None,
+                        started_at=datetime.now(UTC).isoformat(),
+                        user_id="route-owner",
+                        agent_id="route-agent",
+                        surface=Surface.WEB.value,
+                        workload="chat",
+                    ),
+                )
+                actor = dataclasses.replace(actor, turn_id="update-turn")
+                update_ticket = ticket_repo().mint(parent.id, scope_for_authority(actor))
+                updated = await client.post(
+                    background_path,
+                    json={
+                        "operation": "update",
+                        "goal": "Use only US sales and convert at 25 CZK per USD.",
+                        "invocation_id": "gateway-update-1",
+                        "expected_turn_id": actor.turn_id,
+                    },
+                    headers={"authorization": "Bearer " + update_ticket, "x-agnes-gateway-turn": actor.turn_id},
+                )
+                assert updated.status_code == 200, updated.text
+                assert (updated.json()["state"], updated.json()["phase"], updated.json()["run_id"]) == (
+                    "requested",
+                    "running",
+                    admitted["run_id"],
+                )
+                retained = copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"]
+                assert len(retained) == 1 and retained[0]["parent_turn_id"] == actor.turn_id
+                resolved = ticket_repo().resolve(update_ticket)
+                actor = authority_from_ticket(resolved)
+                authority, _ = resolve_parent(resolved, actor.turn_id)
+                stale_scopes = ["main"] + [
+                    scope_for_authority(stale)
+                    for stale in (
+                        dataclasses.replace(actor, turn_id="route-turn"),
+                        dataclasses.replace(actor, actor_user_id="other-user"),
+                        dataclasses.replace(actor, agent_id="other-agent"),
+                        dataclasses.replace(actor, owner_gateway="other-gateway"),
+                        dataclasses.replace(actor, owner_generation=2),
+                        dataclasses.replace(actor, executor_ref="copilot-gateway:" + "e" * 32),
+                        dataclasses.replace(actor, runner_pid=43),
+                        dataclasses.replace(actor, context_fingerprint="stale-context"),
+                    )
+                ]
+                for index, scope in enumerate(stale_scopes):
+                    stale_ticket = ticket_repo().mint(parent.id, scope)
+                    with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+                        copilot_background_runs_repo().add_update(
+                            authority,
+                            "refused-update-" + str(index),
+                            "This must not change the running task.",
+                            authorize_ticket=lambda token=stale_ticket: ticket_repo().resolve(token),
+                        )
+                    assert copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"] == retained
                 return
             if boundary == "deleted_queued":
                 from app.chat.copilot_background_runs import job_binding

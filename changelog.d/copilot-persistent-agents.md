@@ -23,6 +23,8 @@
 
 ### Fixed
 
+- A later message can update an active background task from an experimental Copilot foreground executor, while stale or mismatched conversation credentials remain refused.
+
 - Owners can read the status of newly started background tasks.
 - Background run cards show Stop whenever the selected harness supports cancelling that run, including when older standalone switches are off.
 - Instance settings include the Copilot model tiers, background budget and scheduled-result delivery controls.

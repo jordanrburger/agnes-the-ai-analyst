@@ -421,7 +421,39 @@ class CopilotBackgroundRunsPgRepository:
             lock_root_on(conn, authority["parent_session_id"])
             if authorize_ticket is not None:
                 ticket = authorize_ticket()
-                if ticket.get("session_id") != authority["parent_session_id"] or ticket.get("scope") != "main":
+                if authority.get("parent_executor_kind", "native") == "gateway":
+                    from fastapi import HTTPException
+
+                    from app.chat.copilot_gateway_authority import authorize_gateway
+
+                    try:
+                        actor = authorize_gateway(ticket, expected_turn_id=authority["parent_turn_id"])
+                    except HTTPException as exc:
+                        raise BackgroundRunRefused("background_parent_inactive") from exc
+                    if (
+                        actor.session_id,
+                        actor.turn_id,
+                        actor.actor_user_id,
+                        actor.agent_id,
+                        actor.executor_ref,
+                        actor.runner_pid,
+                        actor.owner_gateway,
+                        actor.owner_generation,
+                    ) != tuple(
+                        authority[key]
+                        for key in (
+                            "parent_session_id",
+                            "parent_turn_id",
+                            "actor_user_id",
+                            "agent_id",
+                            "sandbox_id",
+                            "runner_pid",
+                            "owner_gateway",
+                            "owner_generation",
+                        )
+                    ):
+                        raise BackgroundRunRefused("background_parent_inactive")
+                elif ticket.get("session_id") != authority["parent_session_id"] or ticket.get("scope") != "main":
                     raise BackgroundRunRefused("background_parent_inactive")
             _parent_on(conn, authority, admission=True)
             row = (
