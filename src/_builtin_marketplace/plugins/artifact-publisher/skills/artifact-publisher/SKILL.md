@@ -63,7 +63,7 @@ artifact. Search first:
 searches every artifact you can read (title, owner, your labels, the current
 summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
-`tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
+`tag=`, `status=`, `has_live_data=True`, `origin=` (person, agent, confluence, notion; needs the Confluence import on), page with `limit`/`offset`.
 
 Where the instance ranks search by meaning (the answer says
 `search_mode: "semantic"`), ask in the user's own words, in any language:

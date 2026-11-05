@@ -1601,6 +1601,26 @@ Admins), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
+Every artifact has an **Origin**, written at creation and never changed:
+`agent` when an agent created it, else `person`; an import of an archive keeps
+the archive's value (`confluence`, `notion`). The column is `artifacts.origin`
+(`text NOT NULL DEFAULT 'person'`, a lowercase slug, no enum, so a new origin
+needs no migration); the migration backfilled `agent` for rows with a
+creating agent. It is written whatever the `confluence_import` switch says.
+`origin` (`GET /api/artifacts?origin=<value>`, also on `/facets`,
+`agnes artifact list --origin`, MCP `artifact_list(origin=…)`) is one more
+filter in the shared `_list_view_where`, so the list, the facets, the owner
+suggestions and both search candidate sets agree and honour access. It is
+behind the rollout switch `confluence_import`: while off, an explicit `origin`
+answers `404 confluence_import_disabled`, `GET /api/artifacts/facets` omits
+`origins` and the page has no Origin filter. With it on, `origins` counts each
+origin over the other active filters and ignores the `origin` selection, so
+the menu keeps every value. The web list sends `origin` to the server (it is
+part of the query and cache keys) because the list is paged. A ZIP export of a
+non-`person` artifact writes `artifact.origin` and the required capability
+`origin`; an archive with it is refused with `422 unsupported_content` while
+the switch is off, and a `person` archive carries neither.
+
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
 <user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
 `owner_user_id` filter — not to be confused with `q`, which only ORs an

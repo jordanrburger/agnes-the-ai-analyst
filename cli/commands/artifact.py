@@ -700,6 +700,9 @@ def list_artifacts(
         "--reports",
         help="Only reports: artifacts whose current version has a query bound to an approved metric or certified query",
     ),
+    origin: str | None = typer.Option(
+        None, "--origin", help="Only artifacts of this origin: person | agent | confluence | notion"
+    ),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
     ),
@@ -754,6 +757,8 @@ def list_artifacts(
         params["watching"] = True
     if reports:
         params["report"] = True
+    if origin:
+        params["origin"] = origin
     if exclude_trashed:
         params["include_trashed"] = False
     resp = api_get(_BASE, params=params)
@@ -782,10 +787,12 @@ def list_artifacts(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or keyword or owner or status or live or agent or made_by_agents or watching or reports:
+        if (
+            query or tag or keyword or owner or status or live or agent or made_by_agents or watching or reports or origin
+        ):
             typer.echo(
                 "No artifacts match. Drop the search term or a filter (--tag, --keyword, --owner, --status, "
-                "--live, --agent, --made-by-agents, --watching, --reports) to see more."
+                "--live, --agent, --made-by-agents, --watching, --reports, --origin) to see more."
             )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
@@ -855,9 +862,10 @@ def facets(
     made_by_agents: bool = typer.Option(False, "--made-by-agents", help="Only your artifacts made by your agents"),
     watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
     reports: bool = typer.Option(False, "--reports", help="Only reports, as on `artifact list`"),
+    origin: str | None = typer.Option(None, "--origin", help="Only artifacts of this origin, as on `artifact list`"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Count artifacts by status, topic, person, agent and label.
+    """Count artifacts by status, topic, person, agent, label and origin.
 
     Counts behind the artifacts list sidebar: statuses, topics, people,
     agents and your labels, over the rows `artifact list` would return with
@@ -882,6 +890,8 @@ def facets(
         params["watching"] = True
     if reports:
         params["report"] = True
+    if origin:
+        params["origin"] = origin
     resp = api_get(f"{_BASE}/facets", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -896,6 +906,7 @@ def facets(
         ("Tags", body.get("topics") or [], "topic"),
         ("People", body.get("owners") or [], "name"),
         ("Agents", body.get("agents") or [], "name"),
+        ("Origins", body.get("origins") or [], "origin"),
         ("My labels", body.get("my_labels") or [], "tag"),
     )
     for title, rows, key in groups:

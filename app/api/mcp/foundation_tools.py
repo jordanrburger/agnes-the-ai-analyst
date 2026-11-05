@@ -12935,6 +12935,7 @@ def register_foundation_tools(
         made_by_agents: bool = False,
         watching: bool = False,
         report: bool = False,
+        origin: str | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -12984,6 +12985,10 @@ def register_foundation_tools(
                     version holds at least one query bound to an approved
                     metric or a certified query. Ignored while metric
                     governance is off.
+            origin: Only artifacts of this origin: ``"person"``, ``"agent"``,
+                    ``"confluence"`` or ``"notion"``. Answers
+                    ``confluence_import_disabled`` while the Confluence
+                    import is off. Omit for all.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
@@ -13026,6 +13031,8 @@ def register_foundation_tools(
             params["watching"] = True
         if report:
             params["report"] = True
+        if origin:
+            params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -13045,17 +13052,20 @@ def register_foundation_tools(
         has_live_data: bool | None = None,
         include_trashed: bool = True,
         report: bool = False,
+        origin: str | None = None,
     ) -> dict:
         """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
 
         Takes the same filters as ``artifact_list`` and counts exactly the
         rows that list would return (the ``status`` counts ignore the
         ``status`` filter so every state shows at once). ``report=True``
-        counts only reports, as on ``artifact_list``.
+        counts only reports, as on ``artifact_list``. ``origin`` filters as
+        there; ``origins`` counts every origin and ignores it.
 
         Returns ``{"status": {"draft", "final", "trashed"}, "topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
         "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
+        "origins": [{"origin", "count"}] (absent while the import is off),
         "my_labels": [{"tag", "count"}] | null, "total"}``. Topics are the
         current versions' keywords, top 20. Mirrors
         ``GET /api/artifacts/facets`` and ``agnes artifact facets``.
@@ -13078,6 +13088,8 @@ def register_foundation_tools(
             params["include_trashed"] = False
         if report:
             params["report"] = True
+        if origin:
+            params["origin"] = origin
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

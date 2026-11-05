@@ -41,7 +41,7 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates", "origin"})
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
     "image/png": "png",
@@ -374,10 +374,14 @@ class ArtifactEntry(_Model):
     original_created_at: AwareDatetime | None = None
     original_updated_at: AwareDatetime | None = None
     last_edited_at: AwareDatetime | None = None
+    origin: str = Field(default="person", pattern=r"^[a-z][a-z0-9_]{0,31}$")
 
     @model_serializer(mode="wrap")
     def _omit_empty_dates(self, handler: Any) -> Any:
-        return _drop_none(handler(self), DATE_FIELDS)
+        data = _drop_none(handler(self), DATE_FIELDS)
+        if isinstance(data, dict) and data.get("origin") == "person":
+            data.pop("origin", None)
+        return data
 
 
 class Manifest(_Model):
@@ -996,6 +1000,11 @@ def _check_original_dates(manifest: Manifest) -> None:
             raise _inconsistent("the home page takes the artifact's dates")
 
 
+def _check_origin(manifest: Manifest) -> None:
+    if (manifest.artifact.origin != "person") != ("origin" in manifest.required_capabilities):
+        raise _inconsistent("the archive's origin does not match its declared origin capability")
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
@@ -1025,6 +1034,7 @@ def check_consistency(manifest: Manifest) -> None:
         numbers[revision.page_id].add(revision.number)
     _check_page_tree(manifest, pages, numbers)
     _check_original_dates(manifest)
+    _check_origin(manifest)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files
