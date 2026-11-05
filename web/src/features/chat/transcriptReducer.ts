@@ -1182,7 +1182,7 @@ export const transcriptReducer = (
         ...state,
         turnInFlight: true,
         items: [
-          ...closeOpenAssistant(state.items),
+          ...(state.turnInFlight ? state.items : closeOpenAssistant(state.items)),
           messageItem({
             id: `local-${action.clientMsgId}`,
             role: 'user',

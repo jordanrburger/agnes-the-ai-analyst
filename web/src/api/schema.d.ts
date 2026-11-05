@@ -45695,6 +45695,8 @@ export interface components {
             agent_conversations: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
+            /** Merge Follow Ups */
+            merge_follow_ups: boolean;
             /** Pin To Home */
             pin_to_home: boolean;
             /** Stream Block Sealing */

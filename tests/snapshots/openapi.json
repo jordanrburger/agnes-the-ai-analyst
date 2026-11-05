@@ -27945,6 +27945,10 @@
           "media_upload": {
             "$ref": "#/components/schemas/MediaUpload"
           },
+          "merge_follow_ups": {
+            "title": "Merge Follow Ups",
+            "type": "boolean"
+          },
           "pin_to_home": {
             "title": "Pin To Home",
             "type": "boolean"
@@ -27972,7 +27976,8 @@
           "media_upload",
           "pin_to_home",
           "voice",
-          "stream_block_sealing"
+          "stream_block_sealing",
+          "merge_follow_ups"
         ],
         "title": "ChatPageData",
         "type": "object"
