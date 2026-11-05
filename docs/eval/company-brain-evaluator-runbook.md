@@ -49,6 +49,68 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 Neither stack turns the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
 other benches keep their graph-off stack.
 
+## The wide company
+
+The redesign of Test B ([`2026-11-04-graph-value-test-design.md`](../superpowers/specs/2026-11-04-graph-value-test-design.md))
+runs on a larger company than the fixture above: about 5,000 documents with a median of about 2,000 characters, the same 12
+users and 4 groups, and 40 cases. Nothing here calls a model.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate
+.venv/bin/python -m scripts.eval.wide_company check
+```
+
+**What's committed.** `scripts/eval/wide_company/` holds the generator. `tests/fixtures/eval/outfitters_wide/` holds
+`protocol.lock`, which names the seed and the sha256 of each generated file, plus `cases.yaml` and `shapes.yaml`. The documents, the
+truth tables and each case's evidence are under `generated/`, which git ignores. `generate` rebuilds them byte for byte from
+the seed in about 10 seconds, and `verify_lock` refuses anything that differs. A generator change that moves any output moves
+the lock, so it's a new lock version in the same PR. Generate before any run on a fresh checkout.
+
+**Truth first.** `world.py` makes the tables, and the documents are written from them. Answers come from the tables through
+`shapes.py`, never from a document or a graph.
+
+**The mess, all recorded in the tables:**
+
+- one entity written several ways, including SKUs and suppliers that changed name
+- superseded values: supplier tiers that change, and contract amendments that replace a yearly cost
+- the same fact in several documents, through meeting notes
+- drafts beside finals, with different figures. A draft never counts as a source
+- money in different formats, and values in tables
+- values that need a period, in documents dated in another year
+- a material trialled and not adopted, named in a product's spec sheet
+
+**Cases.** `cases.py` picks them from the tables by seed, before any graph exists:
+
+| Tier | Documents needed | Cases |
+|---|---|---|
+| Narrow | 1 or 2 | 10 |
+| Medium | 5 to 20 | 15 |
+| Wide | 50 or more | 15 |
+
+Each case records its shape, tier, documents needed, asker and exact answer, and whether ticket 14's slice 1 covers the
+shape. Documents needed comes from a greedy cover of the facts the question depends on, over final documents the asker can
+read, so it's an upper bound on the minimum. A list answer stays at 100 items or fewer. Where an asker can read less than the whole company, the
+answer is theirs and `company_answer` holds the larger one, so giving that answer means something leaked.
+
+**The check.** `check` verifies the lock and then fails on any of these:
+
+- A case's answer or facts differ from the truth tables, or its tier doesn't fit its documents.
+- A fact isn't stated on one line of a document that names it, with its subject and value in a recognised written form. This
+  reads the document files, for all facts, not only the ones cases use.
+- A case's facts aren't stated in its own source documents, or its asker can't read a source.
+- A document states a fact for an audience its readers aren't in.
+- A kind of mess is missing, the count or median length is off, or a shape has no case.
+
+**The ontology.** `build-company` sends a sample of about 200 training documents (`ontology_sample` in `split.json`) and the
+question shapes in `shapes.yaml`, never the cases. A fixture without a sample still sends its whole training half.
+
+**On a stack.** `prove` uploads and indexes every document on the stub stack, then times search. It's the check that the
+stack can take this size:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
+```
+
 ## Test B: the real sequence
 
 Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps

@@ -33,6 +33,7 @@ PROVIDERS = ("anthropic", "vertex", PROVIDER_SCRIPTED)
 COLLECTION_PREFIX = "Outfitters documents"
 SKILL_FILE = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "ontology-building" / "SKILL.md"
 UPLOAD_BATCH = 50
+FILE_PAGE = 200
 IDENTITY_SEARCH_LIMIT = 100
 INDEX_TIMEOUT_S = 300.0
 ONTOLOGY_MAX_TOKENS = 6000
@@ -97,6 +98,8 @@ class Fixture:
     heldout_documents: frozenset[str]
     train_facts: frozenset[str]
     heldout_facts: frozenset[str]
+    ontology_sample: frozenset[str] = frozenset()
+    question_shapes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,7 @@ def load_fixture(lock: Lock) -> Fixture:
             )
         )
     split = json.loads(lock.file("split").read_text(encoding="utf-8"))
+    shapes = yaml.safe_load(lock.file("shapes").read_text(encoding="utf-8")) if "shapes" in pinned else []
     return Fixture(
         documents=tuple(documents),
         facts=tuple(load_jsonl(lock.file("facts"))),
@@ -149,6 +153,8 @@ def load_fixture(lock: Lock) -> Fixture:
         heldout_documents=frozenset(split["heldout"]["documents"]),
         train_facts=frozenset(split["train"]["facts"]),
         heldout_facts=frozenset(split["heldout"]["facts"]),
+        ontology_sample=frozenset(split.get("ontology_sample") or ()),
+        question_shapes=tuple(str(row["question_shape"]) for row in shapes),
     )
 
 
@@ -157,6 +163,13 @@ def training_documents(fixture: Fixture) -> list[Document]:
     if overlap:
         raise BuildRefused(f"split.json puts documents in both halves: {', '.join(sorted(overlap))}")
     return [d for d in fixture.documents if d.id in fixture.train_documents]
+
+
+def ontology_documents(fixture: Fixture) -> list[Document]:
+    train = training_documents(fixture)
+    if not fixture.ontology_sample:
+        return train
+    return [d for d in train if d.id in fixture.ontology_sample]
 
 
 def heldout_only_names(fixture: Fixture) -> list[str]:
@@ -175,11 +188,15 @@ def heldout_leaks(ontology_text: str, fixture: Fixture) -> list[str]:
     return [name for name in heldout_only_names(fixture) if re.search(rf"\b{re.escape(normalise_text(name))}\b", text)]
 
 
-def ontology_prompt(documents: Sequence[Document]) -> tuple[str, str]:
+def ontology_prompt(documents: Sequence[Document], shapes: Sequence[str] = ()) -> tuple[str, str]:
     skill = SKILL_FILE.read_text(encoding="utf-8")
     body = skill.split("---", 2)[2].strip() if skill.startswith("---") else skill
     blocks = [f"<<<DOCUMENT {d.name}>>>\n{d.text.strip()}\n<<<END DOCUMENT>>>" for d in documents]
-    return body, ONTOLOGY_INSTRUCTIONS + "\n" + "\n\n".join(blocks)
+    asked = ""
+    if shapes:
+        lines = "\n".join(f"- {shape}" for shape in shapes)
+        asked = f"The kinds of question people ask of these documents:\n{lines}\n\n"
+    return body, ONTOLOGY_INSTRUCTIONS + "\n" + asked + "\n\n".join(blocks)
 
 
 def parse_ontology(text: str) -> dict[str, Any]:
@@ -417,6 +434,16 @@ def upload_documents(driver: Driver, fixture: Fixture, collections: Mapping[str,
             driver.admin.request("POST", f"/api/collections/{collection_id}/files", files=files, data=data, timeout=300)
 
 
+def _collection_files(driver: Driver, collection_id: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    while True:
+        params = {"limit": FILE_PAGE, "offset": len(rows)}
+        body = driver.call("GET", f"/api/collections/{collection_id}/files", params=params)
+        rows += body["files"]
+        if not body["files"] or len(rows) >= int(body.get("total") or 0):
+            return rows
+
+
 def await_indexed(
     driver: Driver,
     fixture: Fixture,
@@ -430,7 +457,7 @@ def await_indexed(
         waiting: list[str] = []
         for audience, collection_id in collections.items():
             wanted = {d.name for d in fixture.documents if d.audience == audience}
-            rows = driver.call("GET", f"/api/collections/{collection_id}/files", params={"limit": 500})["files"]
+            rows = _collection_files(driver, collection_id)
             status = {str(r.get("path") or r.get("filename")): str(r.get("processing_status")) for r in rows}
             failed = sorted(n for n in wanted if status.get(n) in FAILED_STATUSES)
             if failed:
@@ -786,7 +813,7 @@ def author_ontology(
             )
         budget.settle("ontology", 0.0, float(authored.get("cost_usd") or 0.0))
         return text
-    system, user = ontology_prompt(training_documents(fixture))
+    system, user = ontology_prompt(ontology_documents(fixture), fixture.question_shapes)
     estimate = budget.reserve("ontology")
     cost = estimate
     try:
@@ -926,10 +953,10 @@ def build_company(
         raise BuildRefused(f"provider {request.provider!r} is not one of {', '.join(PROVIDERS)}")
     extraction_model, ontology_model, estimate = build_settings(lock)
     fixture = load_fixture(lock)
-    train = training_documents(fixture)
+    train = ontology_documents(fixture)
     scripted = request.provider == PROVIDER_SCRIPTED
     driver, _ = connect(request.base_url, request.instance_dir)
-    system, user = ontology_prompt(train)
+    system, user = ontology_prompt(train, fixture.question_shapes)
     from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT
 
     longest = max(len(d.text) for d in fixture.documents)
