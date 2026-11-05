@@ -661,6 +661,7 @@ from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
+from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -4160,6 +4161,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
+    app.include_router(admin_route_compare_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)

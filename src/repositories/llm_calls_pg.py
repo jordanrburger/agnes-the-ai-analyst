@@ -551,6 +551,15 @@ class LlmCallsPgRepository:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
+    def run_totals(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
+        stmt = sa.text(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost_usd FROM llm_calls "
+            "WHERE workload = :workload AND created_at >= :since AND purpose = :purpose AND job_id = :run_id"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"workload": workload, "purpose": purpose, "run_id": run_id, "since": since}).one()
+        return {"calls": int(row.calls), "cost_usd": float(row.cost_usd)}
+
     def mean_cost_usd_per_subject_since(
         self, *, workload: str, purposes: Sequence[str], since: datetime
     ) -> float | None:

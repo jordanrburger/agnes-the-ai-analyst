@@ -64,6 +64,7 @@ work — that is worse than not having the flag.
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (`--scope auto` with the

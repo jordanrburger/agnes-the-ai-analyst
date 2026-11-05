@@ -1654,6 +1654,8 @@ window, use `GET /export`.
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
+- /api/admin/telemetry/route-compare
+- /api/admin/telemetry/route-compare/{job_id}
 - /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
 - /api/admin/telemetry/web-journeys
@@ -1709,6 +1711,35 @@ window, use `GET /export`.
   `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
   `404 llm_model_routing_disabled` while the switch is off, mirrored by
   `agnes admin telemetry llm-route-preview`.
+
+  `POST /api/admin/telemetry/route-compare` compares one purpose's stored
+  answers with the same purpose on another model, before routing it there.
+  Body: `purpose` (`session_facets`), `model`, `sample` (1 to 500, default 50)
+  and `confirm` (default `false`). Without `confirm` it answers 200 with the
+  estimate and `started: false`, and makes no model call. With `confirm: true`
+  it queues a `route-compare` job and answers 202 with `job_id`, `deduped`
+  (`true` when the same purpose, model and sample is already queued or
+  running) and the estimate. The `estimate` carries `stored`, `comparable`,
+  `skipped`, `billed_models` (the models the run calls: the candidate only),
+  `recorded_calls_30d`, `recorded_cost_30d_usd`, `recorded_per_call_usd`,
+  `estimated_per_call_usd`, `estimated_cost_usd`, `unpriced` and `notes`.
+  `422 unknown_purpose` for any purpose other than `session_facets`;
+  `409 nothing_to_compare` when `confirm` is
+  set and no stored answer can be compared; `422` for a `sample` outside 1 to
+  500. Super admin only, Postgres-backed only, `404 llm_model_routing_disabled`
+  while the switch is off. The job is never retried, and `POST /api/jobs`
+  refuses its kind. Its calls are recorded in the LLM ledger under the
+  purpose's workload with purpose `shadow_compare`, pinned to `model`.
+  `GET /api/admin/telemetry/route-compare/{job_id}` reads the run: `status`
+  (`queued`, `running`, `done`, `failed`), `purpose`, `model`, `sample`, the
+  timestamps, `error` and, once done, `result`: `compared`, `skipped` by
+  reason, `stored_models`, `fields` (`agreed`, `compared` and `agreement` per
+  compared field), `disagreements` (`count`, and the `id` of each record with
+  the `fields` that differed), and `cost` (the run's measured cost on the
+  candidate, what the purpose recorded in the last 30 days, and
+  `projected_30d_usd`). It holds no conversation text. `404
+  route_compare_run_not_found` for an id that is not a comparison run. Both
+  are mirrored by `agnes admin telemetry route-compare`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,

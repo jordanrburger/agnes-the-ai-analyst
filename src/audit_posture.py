@@ -432,6 +432,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
     "POST /api/admin/telemetry/reprocess": "usage.reprocess",
+    "POST /api/admin/telemetry/route-compare": "usage.route_compare",
     # -- app.api.admin_user_sessions --------------------------------------------
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
@@ -1773,6 +1774,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/llm-routes/preview": "usage.llm_routes",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
     "GET /api/admin/telemetry/shadow-runs": "usage.shadow_runs",
+    "GET /api/admin/telemetry/route-compare/{job_id}": "usage.route_compare_result",
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
     # aggregate like chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/next-actions": "usage.next_actions",
@@ -2950,6 +2952,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/ingest",
         "GET /api/admin/telemetry/kpis",
         "GET /api/admin/telemetry/query",
+        "GET /api/admin/telemetry/route-compare/{job_id}",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/quiet",
@@ -3180,6 +3183,7 @@ JOB_POSTURE: dict[str, str] = {
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
     "skill-draft": "job.run",
+    "route-compare": "job.run",
     "corpus-chunks-embed": "job.run",
     "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
