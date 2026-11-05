@@ -274,9 +274,10 @@ def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
 
         tokens = AccessTokenRepository(conn)
     else:
+        from src.db_pg import get_engine
         from src.repositories.access_tokens_pg import AccessTokenPgRepository
 
-        tokens = AccessTokenPgRepository(repo._engine)
+        tokens = AccessTokenPgRepository(get_engine())
     _make_user(repo)
     _make_user(repo, id="user-2", email="other@example.com")
     tokens.create(id="t-live", user_id="user-1", name="live", token_hash="h1", prefix="p1")
