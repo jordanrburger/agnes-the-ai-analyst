@@ -618,7 +618,13 @@ function seen(ctx: RowContext, property: Property): boolean {
   return ctx.show ? ctx.show(property) : true
 }
 
-function EditedCell({ row, at = row.effective_updated_at ?? row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
+function EditedCell({
+  row,
+  at = row.effective_updated_at ?? row.updated_at,
+}: {
+  row: ArtifactRowData
+  at?: string | null
+}) {
   const lookNext = useLookNext()
   const { label, title } = dateText(at, undefined, lookNext)
   return (

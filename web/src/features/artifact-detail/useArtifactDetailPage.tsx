@@ -828,8 +828,18 @@ export function useArtifactDetailPage(
                       'No end date'
                     ),
                   },
-                  { label: 'Created', value: <Timestamp value={artifact.effective_created_at ?? artifact.created_at} /> },
-                  { label: 'Updated', value: <Timestamp value={artifact.effective_updated_at ?? artifact.updated_at} /> },
+                  {
+                    label: 'Created',
+                    value: (
+                      <Timestamp value={artifact.effective_created_at ?? artifact.created_at} />
+                    ),
+                  },
+                  {
+                    label: 'Updated',
+                    value: (
+                      <Timestamp value={artifact.effective_updated_at ?? artifact.updated_at} />
+                    ),
+                  },
                 ]}
               />
             ),

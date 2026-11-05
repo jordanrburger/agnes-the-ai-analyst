@@ -40884,8 +40884,18 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /**
+             * Effective Created At
+             * @description original_created_at when the import switch is on and it is set, else created_at.
+             */
+            effective_created_at?: string | null;
             /** Effective Expiry Reminder Days */
             effective_expiry_reminder_days?: number | null;
+            /**
+             * Effective Updated At
+             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
+             */
+            effective_updated_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -40915,20 +40925,23 @@ export interface components {
             /** Id */
             id: string;
             /**
-             * Effective Created At
-             * @description original_created_at when the import switch is on and it is set, else created_at.
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
              */
-            effective_created_at?: string | null;
-            /**
-             * Effective Updated At
-             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
-             */
-            effective_updated_at?: string | null;
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
             /**
              * Last Edited At
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
             /**
              * Original Created At
              * @description When an imported artifact was first created at its source; absent for one made here.
@@ -40939,19 +40952,6 @@ export interface components {
              * @description When an imported artifact last changed at its source; absent for one made here.
              */
             original_updated_at?: string | null;
-            /**
-             * Imported From
-             * @description Where an imported artifact came from; absent for one made here.
-             */
-            imported_from?: {
-                [key: string]: unknown;
-            } | null;
-            /** Instance Audience */
-            instance_audience?: string | null;
-            /** Meta Url */
-            meta_url?: string | null;
-            /** Next Version */
-            next_version?: number | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Password Active */
@@ -41665,8 +41665,18 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /**
+             * Effective Created At
+             * @description original_created_at when the import switch is on and it is set, else created_at.
+             */
+            effective_created_at?: string | null;
             /** Effective Expiry Reminder Days */
             effective_expiry_reminder_days?: number | null;
+            /**
+             * Effective Updated At
+             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
+             */
+            effective_updated_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -41703,31 +41713,6 @@ export interface components {
             /** Id */
             id: string;
             /**
-             * Effective Created At
-             * @description original_created_at when the import switch is on and it is set, else created_at.
-             */
-            effective_created_at?: string | null;
-            /**
-             * Effective Updated At
-             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
-             */
-            effective_updated_at?: string | null;
-            /**
-             * Last Edited At
-             * @description The last real publish after an import; absent until one happens.
-             */
-            last_edited_at?: string | null;
-            /**
-             * Original Created At
-             * @description When an imported artifact was first created at its source; absent for one made here.
-             */
-            original_created_at?: string | null;
-            /**
-             * Original Updated At
-             * @description When an imported artifact last changed at its source; absent for one made here.
-             */
-            original_updated_at?: string | null;
-            /**
              * Imported From
              * @description Where an imported artifact came from; absent for one made here.
              */
@@ -41736,6 +41721,11 @@ export interface components {
             } | null;
             /** Instance Audience */
             instance_audience?: string | null;
+            /**
+             * Last Edited At
+             * @description The last real publish after an import; absent until one happens.
+             */
+            last_edited_at?: string | null;
             /** Meta Url */
             meta_url?: string | null;
             /** My Tags */
@@ -41750,6 +41740,16 @@ export interface components {
             opens_total?: number | null;
             /** Opens Unique */
             opens_unique?: number | null;
+            /**
+             * Original Created At
+             * @description When an imported artifact was first created at its source; absent for one made here.
+             */
+            original_created_at?: string | null;
+            /**
+             * Original Updated At
+             * @description When an imported artifact last changed at its source; absent for one made here.
+             */
+            original_updated_at?: string | null;
             /** Owner Email */
             owner_email?: string | null;
             /** Owner Name */
@@ -41902,8 +41902,18 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /**
+             * Effective Created At
+             * @description original_created_at when the import switch is on and it is set, else created_at.
+             */
+            effective_created_at?: string | null;
             /** Effective Expiry Reminder Days */
             effective_expiry_reminder_days?: number | null;
+            /**
+             * Effective Updated At
+             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
+             */
+            effective_updated_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -41927,20 +41937,23 @@ export interface components {
             /** Id */
             id: string;
             /**
-             * Effective Created At
-             * @description original_created_at when the import switch is on and it is set, else created_at.
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
              */
-            effective_created_at?: string | null;
-            /**
-             * Effective Updated At
-             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
-             */
-            effective_updated_at?: string | null;
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
             /**
              * Last Edited At
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
             /**
              * Original Created At
              * @description When an imported artifact was first created at its source; absent for one made here.
@@ -41951,19 +41964,6 @@ export interface components {
              * @description When an imported artifact last changed at its source; absent for one made here.
              */
             original_updated_at?: string | null;
-            /**
-             * Imported From
-             * @description Where an imported artifact came from; absent for one made here.
-             */
-            imported_from?: {
-                [key: string]: unknown;
-            } | null;
-            /** Instance Audience */
-            instance_audience?: string | null;
-            /** Meta Url */
-            meta_url?: string | null;
-            /** Next Version */
-            next_version?: number | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Password Active */
@@ -42065,6 +42065,11 @@ export interface components {
             head_content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             /** @description The design system the head version was written with; null when it has none. */
             head_design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /**
+             * Imported First
+             * @default false
+             */
+            imported_first: boolean;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */
@@ -42079,11 +42084,6 @@ export interface components {
              * @default false
              */
             knowledge_spaces_enabled: boolean;
-            /**
-             * Imported First
-             * @default false
-             */
-            imported_first?: boolean;
             /**
              * Level
              * @enum {string}
@@ -64113,18 +64113,12 @@ export interface components {
         PageItem: {
             /** Artifact Id */
             artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Effective Created At */
             effective_created_at?: string | null;
             /** Effective Updated At */
             effective_updated_at?: string | null;
-            /** Last Edited At */
-            last_edited_at?: string | null;
-            /** Original Created At */
-            original_created_at?: string | null;
-            /** Original Updated At */
-            original_updated_at?: string | null;
-            /** Canonical Id */
-            canonical_id?: string | null;
             /** Head Pinned */
             head_pinned?: boolean | null;
             /** Head Version */
@@ -64135,8 +64129,14 @@ export interface components {
             keywords?: string[];
             /** Kind */
             kind?: ("home" | "page") | null;
+            /** Last Edited At */
+            last_edited_at?: string | null;
             /** Latest Version */
             latest_version?: number | null;
+            /** Original Created At */
+            original_created_at?: string | null;
+            /** Original Updated At */
+            original_updated_at?: string | null;
             /** Parent Page Id */
             parent_page_id?: string | null;
             /**
