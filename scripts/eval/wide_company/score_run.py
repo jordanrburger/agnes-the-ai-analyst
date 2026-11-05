@@ -15,6 +15,7 @@ from scripts.eval.wide_company.scoring import (
     GRADED_FILE,
     PROVIDER_SCRIPTED,
     GradedStore,
+    MixedArms,
     NameIndex,
     ScoreSettings,
     extractor_for,
@@ -60,7 +61,10 @@ def _load_all(sources: Sequence[str], case_ids: set[str]) -> list[dict[str, Any]
         arm, path, source_arm = _parse_source(source)
         if not path.exists():
             raise ScoreRefused(f"{path} doesn't exist")
-        loaded = load_answers(path, arm, source_arm=source_arm)
+        try:
+            loaded = load_answers(path, arm, source_arm=source_arm)
+        except MixedArms as exc:
+            raise ScoreRefused(str(exc)) from exc
         if not loaded:
             raise ScoreRefused(f"{path} holds no answers for arm {arm}")
         answers += loaded
@@ -81,7 +85,7 @@ def run_score(request: ScoreRequest) -> dict[str, Any]:
     store = GradedStore.open(request.out / GRADED_FILE)
     scripted = request.provider == PROVIDER_SCRIPTED
     extracted_by = PROVIDER_SCRIPTED if scripted else settings.judge_model
-    first, second, estimate = planned_calls(answers, store, settings, extracted_by)
+    first, second, estimate = planned_calls(answers, by_id, store, settings, extracted_by)
     cost = 0.0 if scripted else estimate
     print(
         f"score: command=`{request.command}` answers={len(answers)} extraction_calls={first} second_judge_calls={second} "

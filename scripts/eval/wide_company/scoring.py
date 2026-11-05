@@ -232,7 +232,8 @@ def _compare(answer: Mapping[str, Any], extraction: Extraction, names: NameIndex
     if kind == "count":
         return claimed == truth, claimed <= truth, f"said {claimed:g}, truth {truth:g}"
     exact = abs(claimed - truth) <= float(answer["tolerance"]) or within_rounding(claimed, truth)
-    return exact, True, f"said {claimed:g}, truth {truth:g}"
+    possible = exact or claimed <= truth + float(answer["tolerance"])
+    return exact, possible, f"said {claimed:g}, truth {truth:g}"
 
 
 def classify(case: Mapping[str, Any], extraction: Extraction, names: NameIndex) -> Scored:
@@ -333,28 +334,35 @@ def extract(extractor: ScoreExtractor, case: Mapping[str, Any], answer_text: str
     return None
 
 
+class MixedArms(ValueError):
+    pass
+
+
 def load_answers(path: Path, arm: str, *, source_arm: str | None = None) -> list[dict[str, Any]]:
-    rows: dict[tuple[str, int], dict[str, Any]] = {}
+    rows: dict[tuple[str, str, int], dict[str, Any]] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         row = json.loads(line)
         kind = row.get("type")
         if kind == "update":
-            source, case_id, run_index = row["key"]
-            if source_arm in (None, source) and (str(case_id), int(run_index)) in rows:
-                rows[(str(case_id), int(run_index))].update(row["fields"])
+            key = (str(row["key"][0]), str(row["key"][1]), int(row["key"][2]))
+            if key in rows:
+                rows[key].update(row["fields"])
             continue
         if kind not in (None, "answer"):
             continue
         fields = row["fields"] if kind == "answer" else row
-        if source_arm in (None, fields.get("arm")):
-            rows[(str(fields["case_id"]), int(fields["run_index"]))] = {**fields, "arm": arm}
-    return list(rows.values())
+        rows[(str(fields.get("arm")), str(fields["case_id"]), int(fields["run_index"]))] = dict(fields)
+    sources = sorted({key[0] for key in rows})
+    if source_arm is None and len(sources) > 1:
+        raise MixedArms(f"{path} holds arms {', '.join(sources)}; name one, such as {arm}={path}#{sources[0]}")
+    return [{**fields, "arm": arm} for key, fields in rows.items() if source_arm in (None, key[0])]
 
 
-def answer_hash(answer_text: str) -> str:
-    return hashlib.sha256(answer_text.encode("utf-8")).hexdigest()
+def prompt_hash(case: Mapping[str, Any], answer_text: str) -> str:
+    text = f"{SCORE_SYSTEM}\n{json.dumps(SCORE_SCHEMA, sort_keys=True)}\n{score_prompt(case, answer_text)}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def row_key(row: Mapping[str, Any]) -> str:
@@ -417,8 +425,10 @@ def _needs_call(answer: Mapping[str, Any]) -> bool:
     return bool(str(answer.get("answer") or "").strip())
 
 
-def _reusable(prior: Mapping[str, Any] | None, answer: Mapping[str, Any], extracted_by: str) -> bool:
-    if prior is None or prior.get("answer_sha256") != answer_hash(str(answer.get("answer") or "")):
+def _reusable(
+    prior: Mapping[str, Any] | None, answer: Mapping[str, Any], case: Mapping[str, Any], extracted_by: str
+) -> bool:
+    if prior is None or prior.get("prompt_sha256") != prompt_hash(case, str(answer.get("answer") or "")):
         return False
     if prior.get("extracted_by") == PROVIDER_SCRIPTED and extracted_by != PROVIDER_SCRIPTED:
         return False
@@ -466,21 +476,33 @@ def _tool_facts(answer: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def second_sample(rows: Iterable[Mapping[str, Any]], settings: ScoreSettings) -> list[str]:
-    keys = sorted(row_key(r) for r in rows if r.get("extraction"))
-    if not keys:
+def second_sample(answers: Iterable[Mapping[str, Any]], settings: ScoreSettings) -> list[str]:
+    keys = sorted(row_key(a) for a in answers if _needs_call(a))
+    if not keys or settings.second_judge_model is None:
         return []
     size = max(1, round(len(keys) * settings.judge_sample))
     return sorted(random.Random(settings.seed).sample(keys, min(size, len(keys))))
 
 
+def _second_reusable(
+    prior: Mapping[str, Any] | None, answer: Mapping[str, Any], case: Mapping[str, Any], extracted_by: str
+) -> bool:
+    return _reusable(prior, answer, case, extracted_by) and bool((prior or {}).get("second_extraction"))
+
+
 def planned_calls(
-    answers: Sequence[Mapping[str, Any]], store: GradedStore, settings: ScoreSettings, extracted_by: str
+    answers: Sequence[Mapping[str, Any]],
+    cases: Mapping[str, Mapping[str, Any]],
+    store: GradedStore,
+    settings: ScoreSettings,
+    extracted_by: str,
 ) -> tuple[int, int, float]:
-    first = sum(_needs_call(a) and not _reusable(store.rows.get(row_key(a)), a, extracted_by) for a in answers)
-    readable = sum(_needs_call(a) for a in answers)
-    second = max(1, round(readable * settings.judge_sample)) if readable and settings.second_judge_model else 0
-    second = max(0, second - sum(1 for r in store.rows.values() if r.get("second_extraction")))
+    def reusable(answer: Mapping[str, Any], check: Any) -> bool:
+        return check(store.rows.get(row_key(answer)), answer, cases[str(answer["case_id"])], extracted_by)
+
+    first = sum(_needs_call(a) and not reusable(a, _reusable) for a in answers)
+    by_key = {row_key(a): a for a in answers}
+    second = sum(not reusable(by_key[key], _second_reusable) for key in second_sample(answers, settings))
     cost = first * settings.call_cost(settings.judge_model)
     if settings.second_judge_model:
         cost += second * settings.call_cost(settings.second_judge_model)
@@ -520,15 +542,16 @@ def grade(
         key = row_key(answer)
         case = cases[str(answer["case_id"])]
         prior = store.rows.get(key)
-        if _reusable(prior, answer, extracted_by):
+        if _reusable(prior, answer, case, extracted_by):
             raw = (prior or {}).get("extraction")
             extraction = Extraction.from_row(raw) if raw else None
             extracted_by_now = (prior or {}).get("extracted_by")
             second_raw = (prior or {}).get("second_extraction")
+            second_by = (prior or {}).get("second_extracted_by")
         else:
             extraction = extract(extractor, case, texts[key]) if _needs_call(answer) else None
             extracted_by_now = extracted_by
-            second_raw = None
+            second_raw = second_by = None
         row = {
             "arm": answer["arm"],
             "case_id": answer["case_id"],
@@ -536,9 +559,10 @@ def grade(
             "tier": case["tier"],
             "shape": case["shape"],
             "covered_by_slice_1": case["covered_by_slice_1"],
-            "answer_sha256": answer_hash(texts[key]),
+            "prompt_sha256": prompt_hash(case, texts[key]),
             "extraction": extraction.to_row() if extraction else None,
             "second_extraction": second_raw,
+            "second_extracted_by": second_by,
             **_outcome(answer, case, extraction, names),
             "extracted_by": extracted_by_now if extraction else None,
             **{k: answer.get(k) for k in ("cost_usd", "elapsed_s", "session_id", "model")},
@@ -549,12 +573,13 @@ def grade(
         out[key] = row
     if second_extractor is None:
         return list(out.values())
-    for key in second_sample(out.values(), settings):
+    for key in second_sample(answers, settings):
         row = out[key]
-        if not row.get("second_extraction"):
+        if row.get("extraction") and not row.get("second_extraction"):
             second = extract(second_extractor, cases[str(row["case_id"])], texts[key])
             if second is not None:
                 row["second_extraction"] = second.to_row()
+                row["second_extracted_by"] = extracted_by
                 store.put(row)
     return list(out.values())
 
@@ -563,6 +588,7 @@ def score_agreement(
     rows: Iterable[Mapping[str, Any]], cases: Mapping[str, Mapping[str, Any]], names: NameIndex
 ) -> dict[str, Any]:
     outcome: Counter[str] = Counter()
+    scripted: list[bool] = []
     for row in rows:
         second = row.get("second_extraction")
         if not second or not row.get("extraction"):
@@ -571,6 +597,14 @@ def score_agreement(
         first_result = classify(case, Extraction.from_row(row["extraction"]), names).result
         second_result = classify(case, Extraction.from_row(second), names).result
         outcome["agree" if first_result == second_result else "differ"] += 1
+        scripted.append(
+            row.get("extracted_by") == PROVIDER_SCRIPTED and row.get("second_extracted_by") == PROVIDER_SCRIPTED
+        )
     checked = sum(outcome.values())
     share = round(outcome["agree"] / checked, 4) if checked else None
-    return {"checked": checked, "agree": outcome["agree"], "share": share}
+    return {
+        "checked": checked,
+        "agree": outcome["agree"],
+        "share": share,
+        "repeatability_only": bool(scripted) and all(scripted),
+    }

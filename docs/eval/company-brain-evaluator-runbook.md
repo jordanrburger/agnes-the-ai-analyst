@@ -154,7 +154,13 @@ Each answer gets one result:
 - **A late answer stays no answer.** A `time_limit` answer that carries text is never read for a claim, so it can't turn correct.
   Its real cost counts, and its tool calls and graph use show as unknown.
 - **Rescoring is free.** `graded.jsonl` keeps each extracted claim, so rerunning with a changed rule makes no model call. A paid
-  run redoes any claim a scripted run extracted, and a changed answer is read again.
+  run redoes any claim a scripted run extracted, and a claim is read again whenever its prompt changes, such as a changed
+  answer or question.
+- **A mixed file needs an arm.** A check's `answers.jsonl` holds both its arms, so `ARM=PATH` refuses it until it names one
+  with `#baseline` or `#candidate`.
+- **The room check won't decide on part of the cases.** If any medium or wide answer of arm A isn't scored, it says to rerun
+  them first instead of stop or go on. While the headline is held back, no row of the result table lands.
+- **A scripted second judge only checks repeatability.** When both judges are the scripted extractor, the report says so.
 
 The report compares arms by correct answers per case, with thresholds in the lock (`thresholds.test_b`): yes at a gap of at
 least `yes_gap` with the range above zero, no when the range's top is under `no_below`, otherwise can't tell. A can't-tell result

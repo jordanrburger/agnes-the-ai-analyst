@@ -23,6 +23,8 @@ RESAMPLES = 2000
 WITHIN_S = 300.0
 Z_95 = 1.96
 LEVEL_GAP = 0.15
+STOP, GO_ON, RERUN_FIRST = "stop", "go_on", "rerun_first"
+HELD_BACK = "held back with the headline"
 TRUE, FALSE, UNCLEAR, ABSENT = "true", "false", "unclear", "absent"
 STAGE_3_ANSWERS = 40
 TOO_LARGE_CASES = 100
@@ -196,13 +198,18 @@ def _room_check(rows: Sequence[Mapping[str, Any]], bar: Bar) -> dict[str, Any] |
     stats = arm_stats(picked)
     share = stats["correct_share"]
     per_answer = stats["cost_usd"] / stats["answers"] if stats["answers"] else 0.0
+    not_counted = stats["harness_failed"] + stats["unscored"]
+    if not_counted or share is None:
+        decision = RERUN_FIRST
+    else:
+        decision = STOP if share >= bar.room_check else GO_ON
     return {
         "share": share,
         "correct": stats[CORRECT],
         "scored": stats["scored"],
-        "not_counted": stats["harness_failed"] + stats["unscored"],
+        "not_counted": not_counted,
         "line": bar.room_check,
-        "stops": share is not None and share >= bar.room_check,
+        "decision": decision,
         "cost_per_answer": round(per_answer, 4),
         "stage_3_cost": round(per_answer * STAGE_3_ANSWERS, 2),
     }
@@ -350,6 +357,10 @@ def build_report(
         "thresholds": {"yes_gap": bar.yes_gap, "no_below": bar.no_below},
     }
     report["headline"] = _headline(report, bar, rows)
+    if report["headline"].get("blocks"):
+        for row in report["results"]:
+            if row["lands"] != "can't read yet":
+                row["lands"] = HELD_BACK
     return report
 
 
@@ -398,7 +409,12 @@ def _summary_lines(report: Mapping[str, Any]) -> list[str]:
             f"**Room check: the no-graph agent got {_pct(room['share'])} right on the medium and wide cases, "
             f"against a {_pct(room['line'])} line.**"
         )
-        if room["stops"]:
+        if room["decision"] == RERUN_FIRST:
+            lines.append(
+                f"Rerun first. {room['not_counted']} medium or wide answers couldn't be scored, so this share covers "
+                "only part of the cases and can't say whether to stop or go on."
+            )
+        elif room["decision"] == STOP:
             lines.append(
                 "Stop here. These questions don't leave enough room to show a gap, so make the company bigger or the "
                 "questions harder before paying for anything else."
@@ -409,8 +425,6 @@ def _summary_lines(report: Mapping[str, Any]) -> list[str]:
                 f"{_usd(room['stage_3_cost'])} at this run's {_usd(room['cost_per_answer'])} per answer. It needs its "
                 "own OK."
             )
-        if room["not_counted"]:
-            lines.append(f"{room['not_counted']} answers couldn't be scored and aren't in that share, so rerun them.")
         share = report["agreement"].get("share")
         if share is None or share < report["agreement_bar"]:
             lines.append(f"The second judge agreed on {_pct(share)} of what it checked, so check the scoring first.")
@@ -575,7 +589,15 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## How far to trust this",
         "",
-        f"- **Second judge:** agreed on {agreement['agree']} of {agreement['checked']} answers it checked ({_pct(agreement['share'])}), against a {_pct(report['agreement_bar'])} bar.",
+        f"- **Second judge{', repeatability only' if agreement.get('repeatability_only') else ''}:** agreed on "
+        f"{agreement['agree']} of {agreement['checked']} answers it checked ({_pct(agreement['share'])}), against a "
+        f"{_pct(report['agreement_bar'])} bar."
+        + (
+            " Both judges were the scripted extractor, so this shows the rules give the same result twice, not that "
+            "an independent reader agrees."
+            if agreement.get("repeatability_only")
+            else ""
+        ),
         f"- **Not scored:** {not_counted} answers, from a harness failure or an unreadable claim. They aren't counted as wrong.",
         f"- **Cost:** {_usd(report['answer_cost_usd'])} for answers and an estimated {_usd(report['score_cost_usd'])} for scoring.",
         "- **Scope:** generated company, this agent and this model. A result here can decide what we build and fund next, not how the graph does on a customer's documents.",
