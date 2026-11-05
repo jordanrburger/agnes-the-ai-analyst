@@ -352,6 +352,10 @@ def prune_excluded_evidence(
     }
     engine = get_engine()
     if dry_run:
+        from connectors.sharepoint.facts_extraction import load_state
+
+        for connection_id in sorted(feeding):
+            load_state(connection_id)
         with engine.connect() as conn:
             summary.update(count_excluded(conn, selection))
         return summary

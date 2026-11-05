@@ -1364,7 +1364,9 @@ another copy is not, and that copy is indexed or already extracted, its claims a
 would lose that evidence for good: the kept copy's ledger entry stays `done`,
 later passes skip it, and `reset-no-claims` does not pick it up. So the prune
 leaves such a file in place on purpose and reports it as `files_kept_for_copy`
-and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
+and `claims_kept_for_copy`, in a dry run and on the final call. Both read the
+facts ledger from Postgres, and a dry run first imports a connection's legacy
+ledger file there, as the real run does, so the two count the same. These facts can
 keep citing the excluded path, and a re-extraction of the kept copy after a model
 or prompt change lands on the excluded file again. Once every copy is excluded,
 or the kept copy is gone or was never extracted and is not indexed, the next
