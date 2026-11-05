@@ -11,14 +11,16 @@ const PROVIDERS = [
 
 function renderLoginPage(error: string | null) {
   render(
-    <LoginPage
-      instanceName="Acme"
-      operator=""
-      logoSvg=""
-      hiddenFeatures={[]}
-      providers={PROVIDERS}
-      error={error}
-    />,
+    <main>
+      <LoginPage
+        instanceName="Acme"
+        operator=""
+        logoSvg=""
+        hiddenFeatures={[]}
+        providers={PROVIDERS}
+        error={error}
+      />
+    </main>,
   )
 }
 
@@ -27,6 +29,12 @@ describe('LoginPage', () => {
     const error = 'provider list failed'
     renderLoginPage(error)
     expect(screen.getByRole('alert')).toHaveTextContent(error)
+  })
+
+  it('adds no main landmark inside the shell main and has one h1', () => {
+    renderLoginPage(null)
+    expect(screen.getAllByRole('main')).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 
   it('shows no alert without an error', () => {

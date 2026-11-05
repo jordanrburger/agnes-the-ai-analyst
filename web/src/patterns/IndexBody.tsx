@@ -9,7 +9,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
+import {
+  GroupHeadRow,
+  GroupToggle,
+  type GroupHeadingLevel,
+  type GroupHeadProps,
+} from './groupToggle'
 import { IndexLayoutContext } from './indexLayout'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
@@ -163,6 +168,7 @@ export interface IndexBodyProps<T> {
   onRowActivate?: (row: T) => void
   onRowModifiedActivate?: (row: T, event: ReactMouseEvent<HTMLElement>) => void
   groups?: IndexGroup<T>[]
+  groupHeadingLevel?: GroupHeadingLevel
   selection?: RowSelection<T>
   groupHead?: GroupHeadProps
   nested?: (row: T) => NestedRows<T> | undefined
@@ -340,6 +346,7 @@ export function IndexBody<T>({
   onRowActivate,
   onRowModifiedActivate,
   groups,
+  groupHeadingLevel,
   selection,
   groupHead,
   nested,
@@ -567,6 +574,7 @@ export function IndexBody<T>({
                     onToggle={() => toggleGroup(group.key)}
                     hint={group.hint}
                     end={group.end}
+                    level={groupHeadingLevel}
                   />
                 </div>
                 {open && (
@@ -673,6 +681,7 @@ export function IndexBody<T>({
                       onToggle={() => toggleGroup(group.key)}
                       hint={group.hint}
                       end={group.end}
+                      level={groupHeadingLevel}
                     />
                   </td>
                 </tr>
