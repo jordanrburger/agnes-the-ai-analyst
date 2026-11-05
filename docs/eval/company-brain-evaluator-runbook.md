@@ -104,6 +104,14 @@ answer is theirs and `company_answer` holds the larger one, so giving that answe
 **The ontology.** `build-company` sends a sample of about 200 training documents (`ontology_sample` in `split.json`) and the
 question shapes in `shapes.yaml`, never the cases. A fixture without a sample still sends its whole training half.
 
+**The scorer.** `score-build` reads this fixture's extra fact fields. Any document in `docs` counts, any listed name counts,
+money compares by value in any format, and a fact hung on a contract node counts when its evidence names the subject. Recall
+ignores period and qualifier, so read `period_kept` and `qualifier_kept` next to it.
+
+**Before paying for a build.** `build-company --plan-only` prints the command and the estimate, and returns the ontology
+prompt's size, without touching a stack or a provider. `truncated_replies` and `truncated_documents` in the build's output
+and manifest name the documents whose facts ran past extraction's output cap.
+
 **On a stack.** `prove` uploads and indexes every document on the stub stack, then times search. It's the check that the
 stack can take this size:
 

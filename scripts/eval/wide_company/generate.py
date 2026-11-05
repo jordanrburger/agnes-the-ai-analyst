@@ -16,7 +16,7 @@ from scripts.eval.checks import judge_prompt_sha256
 from scripts.eval.corpus_helpers.vocab import slugify
 from scripts.eval.lock import Lock, write_lock
 from scripts.eval.wide_company.cases import TIERS, select_cases
-from scripts.eval.wide_company.documents import Rendered, render_documents
+from scripts.eval.wide_company.documents import Rendered, entity_terms, render_documents, value_forms
 from scripts.eval.wide_company.shapes import LIST_CAP, SHAPES
 from scripts.eval.wide_company.world import SEED, World, build_world, write_truth
 
@@ -68,6 +68,10 @@ def _fact_rows(world: World, documents: Sequence[Rendered]) -> list[dict[str, An
                 "valid_from": fact.valid_from,
                 "qualifier": fact.qualifier,
                 "value": fact.value,
+                "value_forms": [] if fact.object else value_forms(fact),
+                "subject_aliases": entity_terms(world, fact.subject),
+                "object_aliases": entity_terms(world, fact.object) if fact.object else [],
+                "qualifier_aliases": entity_terms(world, fact.qualifier) if fact.qualifier else [],
             }
         )
     return rows

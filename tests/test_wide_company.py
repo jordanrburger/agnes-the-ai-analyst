@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from scripts.eval.company_build import _collection_files
+from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, write_lock
 from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
 from scripts.eval.wide_company.generate import write_fixture
@@ -54,3 +55,45 @@ def test_collection_files_reads_every_page() -> None:
         return {"files": page, "total": len(rows)}
 
     assert _collection_files(SimpleNamespace(call=call), "c") == rows  # type: ignore[arg-type]
+
+
+COST_FACT = {
+    "id": "yearly_cost/a",
+    "relation": "yearly_cost",
+    "subject": "supplier:ash-textiles",
+    "subject_name": "Ash Textiles Ltd",
+    "subject_aliases": ["Ash Textiles Ltd", "Ash Textiles", "Ash Textiles Limited"],
+    "object": "value:1234500",
+    "object_name": "$1,234,500",
+    "value": 1234500,
+    "value_forms": ["$1,234,500", "USD 1,234,500", "$1.2345M"],
+    "doc": "d1",
+    "docs": ["d1", "d2"],
+    "period": "2023",
+}
+
+
+def _node(node_id: str, value: str, quote: str = "") -> dict[str, Any]:
+    return {"id": node_id, "type": "t", "attrs": {"cost": value}, "evidence": [{"quote": quote}]}
+
+
+@pytest.mark.parametrize(
+    ("row", "found"),
+    [
+        ({"doc_id": "d2", "nodes": [_node("supplier:ash-textiles-limited", "USD 1.2345 million")]}, True),
+        ({"doc_id": "d1", "nodes": [_node("supplier:ash-textiles", "1234500")]}, True),
+        (
+            {
+                "doc_id": "d1",
+                "edges": [{"src": "supplier:ash-textiles", "type": "supplies", "dst": "m:x", "attrs": {"cost": "$1234.5k"}}],
+            },
+            True,
+        ),
+        ({"doc_id": "d1", "nodes": [_node("contract:c1", "$1,234,500", "Ash Textiles charges $1,234,500")]}, True),
+        ({"doc_id": "d1", "nodes": [_node("supplier:ash-textiles", "$11,234,500")]}, False),
+        ({"doc_id": "d1", "nodes": [_node("supplier:other", "$1,234,500", "Other charges $1,234,500")]}, False),
+        ({"doc_id": "d3", "nodes": [_node("supplier:ash-textiles", "$1,234,500")]}, False),
+    ],
+)
+def test_scorer_reads_this_fixtures_facts(row: dict[str, Any], found: bool) -> None:
+    assert score_extraction([COST_FACT], [row])["facts_found"] == int(found)
