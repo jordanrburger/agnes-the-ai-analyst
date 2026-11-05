@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 MANIFEST = ".agnes-managed.json"
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 @dataclass
@@ -33,17 +35,22 @@ def _digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def _wanted(marketplace: Path) -> dict[str, Path]:
+def _wanted(marketplace: Path) -> tuple[dict[str, Path], list[str]]:
     root = marketplace.resolve()
     owners: dict[str, list[Path]] = {}
     for skill_file in sorted(marketplace.glob("plugins/*/skills/*/SKILL.md")):
         if skill_file.resolve().is_relative_to(root):
             owners.setdefault(skill_file.parent.name, []).append(skill_file.parent)
-    return {
-        (name if len(folders) == 1 else f"{name}-{folder.parent.parent.name}"): folder
-        for name, folders in owners.items()
-        for folder in folders
-    }
+    wanted: dict[str, Path] = {}
+    dropped: list[str] = []
+    for name, folders in owners.items():
+        for folder in folders:
+            slug = name if len(folders) == 1 else f"{name}-{folder.parent.parent.name}"
+            if slug in wanted or not _SAFE_NAME.fullmatch(slug):
+                dropped.append(slug)
+            else:
+                wanted[slug] = folder
+    return wanted, dropped
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -61,12 +68,15 @@ def sync_skills(marketplace: Path, library: Path) -> SyncResult:
     result = SyncResult()
     manifest = library / MANIFEST
     try:
-        previous = json.loads(manifest.read_text(encoding="utf-8"))
+        stored = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        previous = {}
+        stored = {}
+    previous = {k: v for k, v in stored.items() if _SAFE_NAME.fullmatch(k)} if isinstance(stored, dict) else {}
     library.mkdir(parents=True, exist_ok=True)
     current: dict[str, str] = {}
-    for slug, source in _wanted(marketplace).items():
+    wanted, dropped = _wanted(marketplace)
+    result.skipped.extend(dropped)
+    for slug, source in wanted.items():
         target = library / slug
         if slug not in previous and target.exists():
             result.skipped.append(slug)

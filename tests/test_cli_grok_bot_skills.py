@@ -50,13 +50,14 @@ def test_a_skill_folder_agnes_did_not_write_is_left_alone(tmp_path):
 
 def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):
     market, library = tmp_path / "market", tmp_path / "workflows"
-    _marketplace(market, {"alpha": {"report": "a"}, "beta": {"report": "b"}})
-    sync_skills(market, library)
+    _marketplace(market, {"alpha": {"report": "a", "report-beta": "taken"}, "beta": {"report": "b"}})
+    result = sync_skills(market, library)
     assert (library / "report-alpha" / "SKILL.md").read_text(encoding="utf-8") == "a"
     assert (library / "report-beta" / "SKILL.md").read_text(encoding="utf-8") == "b"
+    assert result.skipped == ["report-beta"]
 
 
-def test_a_symlink_in_a_skill_is_never_followed(tmp_path):
+def test_nothing_outside_the_clone_or_the_bot_folder_is_read_or_deleted(tmp_path):
     market, library = tmp_path / "market", tmp_path / "workflows"
     _marketplace(market, {"data": {"query": "ok"}})
     secret = tmp_path / "secret.txt"
@@ -66,7 +67,12 @@ def test_a_symlink_in_a_skill_is_never_followed(tmp_path):
     (outside / "elsewhere").mkdir(parents=True)
     (outside / "elsewhere" / "SKILL.md").write_text("outside", encoding="utf-8")
     (market / "plugins" / "data" / "skills" / "elsewhere").symlink_to(outside / "elsewhere")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    library.mkdir()
+    (library / MANIFEST).write_text(json.dumps({"../victim": "x"}), encoding="utf-8")
     sync_skills(market, library)
+    assert victim.is_dir()
     assert not (library / "elsewhere").exists()
     assert (library / "query" / "SKILL.md").exists()
     assert not (library / "query" / "leak.txt").exists()
