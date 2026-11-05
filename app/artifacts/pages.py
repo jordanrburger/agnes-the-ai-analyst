@@ -1171,7 +1171,8 @@ def reader_menu_script_tag(
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
     if open_comments is not None:
-        attrs += f' data-open-comments="{html.escape(str(int(open_comments)), quote=True)}"'
+        count = str(int(open_comments))
+        attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
     return attrs + "></script>"
 
 
