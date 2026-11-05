@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -123,13 +124,16 @@ class OtlpInboxPgRepository:
             )
 
     def delete_claimed_in(self, conn: Connection, row: InboxRow) -> bool:
-        return (
-            conn.execute(
-                sa.text("delete from otlp_inbox where id = :id and claim_token = :token and state = 'pending'"),
-                {"id": row.id, "token": row.claim_token},
-            ).rowcount
-            == 1
-        )
+        return self.delete_claimed_many_in(conn, [row]) == 1
+
+    def delete_claimed_many_in(self, conn: Connection, rows: Sequence[InboxRow]) -> int:
+        return conn.execute(
+            sa.text(
+                "delete from otlp_inbox i using unnest(cast(:ids as bigint[]), cast(:tokens as text[])) as c(id, token) "
+                "where i.id = c.id and i.claim_token = c.token and i.state = 'pending'"
+            ),
+            {"ids": [row.id for row in rows], "tokens": [row.claim_token for row in rows]},
+        ).rowcount
 
     def discard(self, row: InboxRow) -> bool:
         with self._engine.begin() as conn:

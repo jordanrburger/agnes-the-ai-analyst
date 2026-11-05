@@ -940,6 +940,10 @@ telemetry inbox.
 - Turning the switch off sends requests back to processing while the client
   waits; batches still in the inbox are processed anyway, so nothing is
   left behind.
+- With the `otlp_grouped_drain` switch also on, the background worker
+  processes up to 32 waiting batches at a time instead of one, so it keeps up
+  with many more clients. The sessions it stores are the same; a group that
+  fails is processed one batch at a time.
 
 ### People whose telemetry went quiet
 

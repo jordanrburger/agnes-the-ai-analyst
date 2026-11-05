@@ -589,3 +589,56 @@ def test_a_shared_token_batch_resolves_its_owner_on_one_connection(otlp_client, 
     assert result.changed_sessions and peak[0] == 1
     owner = client_sessions_repo().get(result.changed_sessions[0])["owner_user_id"]
     assert owner == users_repo().get_by_email_ci("analyst@test.com")["id"]
+
+
+def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app import switches
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo, users_repo
+
+    users_repo().create_service_account(id="svc-group", email="svc-group@test.com", name="Svc")
+    shared = mint_pat("svc-group", "svc-group@test.com", CreateTokenRequest(name="svc", expires_in_days=30)).token
+    grouped = {"on": False}
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name == "otlp_grouped_drain" and grouped["on"] or real(name)
+    )
+    repo = client_sessions_repo()
+
+    def send(prefix):
+        for token, session, prompt, attrs in (
+            (telemetry_token, "a", "first", None),
+            (telemetry_token, "a", "second", {"prompt.id": f"{prefix}-a-p2"}),
+            (telemetry_token, "a", "again", None),
+            (shared, "s", "hi", {"user.email": "analyst@test.com"}),
+            (telemetry_token, "p", "secret", None),
+        ):
+            body = claude_prompt_batch(f"{prefix}-{session}", prompt, attrs=attrs)
+            assert _post(otlp_client, "logs", body, token).status_code == 200
+        assert repo.mark_private(f"{prefix}-p", "analyst1") is not None
+
+    def stored(prefix):
+        sessions = {suffix: repo.find("claude_code", f"{prefix}-{suffix}") for suffix in ("a", "s", "p")}
+        return [
+            (
+                _shape(f"{prefix}-{suffix}"),
+                session["events"],
+                session["owner_source"],
+                session["first_event_at"],
+                session["last_event_at"],
+            )
+            for suffix, session in sessions.items()
+        ]
+
+    send("one")
+    while otlp_inbox_drain.drain_once():
+        pass
+    batches_one = _count(pg_engine, "telemetry_batches")
+    grouped["on"] = True
+    send("group")
+    assert otlp_inbox_drain.drain_once() == 5
+    assert _inbox(pg_engine) == []
+    assert stored("group") == stored("one")
+    assert _count(pg_engine, "telemetry_batches") - batches_one == batches_one

@@ -2944,6 +2944,15 @@ FIELDS: dict[str, _Field] = {
         "database never makes Agnes refuse or lose a batch. Off by default.",
         "control": "toggle",
     },
+    "features.otlp_grouped_drain": {
+        "label": "Process stored telemetry in groups",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
+        "keeps up with many more clients. The stored sessions are the same. Off by default.",
+        "control": "toggle",
+    },
     "features.table_retirement": {
         "label": "Retired tables",
         "area": "data",

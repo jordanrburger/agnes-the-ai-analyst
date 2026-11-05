@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy.engine import Connection
 
 from src.repositories import client_sessions_repo
-from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+from src.repositories.client_sessions_pg import GroupEntry, Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
+from src.session_telemetry.events import SessionEvent
 from src.session_telemetry.otlp import decode_logs, decode_traces
 from src.session_telemetry.ownership import SessionClaims, claims_from_logs, claims_from_spans, resolve_owner
 
@@ -144,3 +146,154 @@ def ingest(
         if settle is not None:
             settle(conn)
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)
+
+
+@dataclass(frozen=True)
+class PreparedBatch:
+    signal: str
+    body: bytes
+    token_user: dict
+    token_id: str | None
+    received_at: datetime
+    folder: str | None
+    events: tuple[SessionEvent, ...]
+    claims: Mapping[tuple[str, str], SessionClaims]
+
+
+@dataclass(frozen=True)
+class GroupResult:
+    changed_sessions: tuple[str, ...]
+    conflicts: tuple[int, ...]
+
+
+def prepare_batch(
+    signal: str,
+    body: bytes,
+    *,
+    token_user: dict,
+    token_id: str | None,
+    received_at: datetime | None = None,
+    folder: str | None = None,
+) -> PreparedBatch:
+    if signal not in SIGNALS:
+        raise ValueError(f"unknown signal {signal!r}")
+    events, claims = ([], {}) if signal == "metrics" else _decode(signal, body)
+    at = (received_at or datetime.now(UTC)).astimezone(UTC)
+    return PreparedBatch(signal, body, token_user, token_id, at, folder, tuple(events), claims)
+
+
+def ingest_group(batches: Sequence[PreparedBatch], settle: Callable[[Connection], None]) -> GroupResult:
+    repo = client_sessions_repo()
+    work = [index for index, batch in enumerate(batches) if batch.events]
+    days = {batches[index].received_at.date(): batches[index].received_at for index in work}
+    for at in {(at.year, at.month): at for at in days.values()}.values():
+        repo.ensure_month(at)
+    for at in days.values():
+        repo.ensure_day(at)
+    conflicts = [0] * len(batches)
+    changed: list[str] = []
+    with repo.engine.begin() as conn:
+        conn.exec_driver_sql("set local synchronous_commit = off")
+        conn.exec_driver_sql("set local lock_timeout = '60s'")
+        if work:
+            changed = _append_group(repo, conn, batches, work, conflicts)
+        settle(conn)
+    return GroupResult(tuple(changed), tuple(conflicts))
+
+
+def _append_group(
+    repo: Any, conn: Connection, batches: Sequence[PreparedBatch], work: Sequence[int], conflicts: list[int]
+) -> list[str]:
+    plans = []
+    for index in work:
+        by_session: dict[tuple[str, str], list[SessionEvent]] = defaultdict(list)
+        for event in batches[index].events:
+            by_session[(event.client, event.client_session_id)].append(event)
+        plans.append((index, by_session, sorted({*by_session, *batches[index].claims})))
+    repo.lock_private_marks_in(conn, sorted({sid for _, _, keys in plans for _, sid in keys}))
+    identities = _group_identities(repo, conn, batches, plans)
+    users_by_email: dict[str, dict | None] = {}
+    users_by_id: dict[str, dict | None] = {}
+
+    def user_by_email(email: str) -> dict | None:
+        if email not in users_by_email:
+            users_by_email[email] = repo.user_by_email_in(conn, email)
+        return users_by_email[email]
+
+    def user_by_id(user_id: str) -> dict | None:
+        if user_id not in users_by_id:
+            users_by_id[user_id] = repo.user_by_id_in(conn, user_id)
+        return users_by_id[user_id]
+
+    entries: list[GroupEntry] = []
+    spans = []
+    for index, by_session, keys in plans:
+        batch = batches[index]
+        shared = is_service_account(batch.token_user)
+        start = len(entries)
+        for key in keys:
+            claim = batch.claims.get(key) or _no_claim(key)
+            identity_id, assigned = identities[claim.identity] if shared and claim.identity else (None, None)
+            resolved = resolve_owner(
+                batch.token_user,
+                claim,
+                user_by_email=user_by_email,
+                user_by_id=user_by_id,
+                assigned_user_id=assigned,
+            )
+            entries.append(
+                GroupEntry(
+                    client=key[0],
+                    client_session_id=key[1],
+                    events=tuple(by_session.get(key, ())),
+                    owner=Owner(resolved.user_id, resolved.source, identity_id)
+                    if resolved.user_id or identity_id
+                    else None,
+                    claimant=resolved.user_id,
+                    os_type=claim.os_type,
+                    folder=None if shared else batch.folder,
+                    received_at=batch.received_at,
+                )
+            )
+        spans.append((index, start, len(entries)))
+    outcomes, changed = repo.append_group_in(conn, entries)
+    stored = []
+    for index, start, end in spans:
+        mine = outcomes[start:end]
+        conflicts[index] = sum(outcome.conflict for outcome in mine)
+        if any(outcome.private or outcome.session_id is None for outcome in mine):
+            continue
+        batch = batches[index]
+        stored.append(
+            {
+                "received_at": batch.received_at,
+                "signal": batch.signal,
+                "token_id": batch.token_id,
+                "owner_user_id": None if is_service_account(batch.token_user) else batch.token_user["id"],
+                "body": batch.body,
+                "session_refs": [outcome.session_id for outcome in mine if outcome.session_id],
+            }
+        )
+    repo.insert_batches_in(conn, stored)
+    return changed
+
+
+def _group_identities(
+    repo: Any,
+    conn: Connection,
+    batches: Sequence[PreparedBatch],
+    plans: Sequence[tuple[int, Mapping[tuple[str, str], list[SessionEvent]], list[tuple[str, str]]]],
+) -> dict[Any, tuple[str, str | None]]:
+    first_seen: dict[Any, datetime] = {}
+    for index, _, keys in plans:
+        batch = batches[index]
+        if not is_service_account(batch.token_user):
+            continue
+        for key in keys:
+            claim = batch.claims.get(key)
+            if claim is not None and claim.identity:
+                first_seen.setdefault(claim.identity, batch.received_at)
+    return {
+        identity: repo.upsert_identity_in(conn, identity, first_seen[identity])
+        for identity in sorted(first_seen, key=lambda i: (i.kind, i.value))
+    }
