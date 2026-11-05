@@ -112,6 +112,68 @@ def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
     )
 
 
+def edge_page(
+    scope: ReadScope,
+    edge_type: str,
+    node_pin: Sql | None,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+) -> Sql:
+    if node_pin is None and scope.sp_active and _type_first_edges():
+        return _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
+    visible = gate(node_pin)
+    src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {}
+    if src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
+    return Sql(
+        f"WITH {visible} "
+        "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
+        "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
+        "FROM edge_visible v JOIN edges e ON e.id = v.subject_id "
+        "JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
+        f"WHERE {' AND '.join(clauses)} AND {src_ok} AND {dst_ok} "
+        "ORDER BY e.id LIMIT :limit_plus_one",
+        {**merge_params(visible, src_ok, dst_ok), **params},
+    )
+
+
+def _type_first_edges() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_type_first_edges"))
+
+
+def _type_first_edge_page(
+    scope: ReadScope,
+    edge_type: str,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+) -> Sql:
+    visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
+    selected = gated_edges_select(src_type, dst_type)
+    src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
+    return Sql(
+        f"WITH {visible}, gated AS MATERIALIZED ({selected}) "
+        "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
+        "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
+        "FROM (SELECT * FROM gated ORDER BY id OFFSET 0) g "
+        "JOIN edges e ON e.id = g.id JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
+        f"WHERE e.type = :edge_type AND {src_ok} AND {dst_ok} "
+        "ORDER BY g.id LIMIT :limit_plus_one",
+        merge_params(visible, selected, src_ok, dst_ok),
+    )
+
+
 class LazyFlag:
     def __init__(self, resolve: Callable[[], bool]) -> None:
         self._resolve = resolve

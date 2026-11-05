@@ -2040,6 +2040,17 @@ FIELDS: dict[str, _Field] = {
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.type_first_edges": {
+        "label": "Read one relationship type from its own edges",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "While SharePoint permissions are read per document, a list of one relationship type starts from that "
+        "type's own edges. The answers are the same. It keeps the list within the time limit when a person can see "
+        "only a few of a large type's relationships, and makes it a few seconds slower when they can see most of them. "
+        "Off, lists run as before.",
+        "control": "toggle",
+    },
     "graph.exact_answers": {
         "label": "Exact answers from the graph",
         "area": "knowledge",

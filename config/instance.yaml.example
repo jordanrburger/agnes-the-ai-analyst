@@ -1559,6 +1559,7 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
   exact_answers: false
+  type_first_edges: false
   aggregate_max_concurrent: 4
 
 
