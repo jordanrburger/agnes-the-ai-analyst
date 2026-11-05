@@ -1510,6 +1510,9 @@ def _page_create(ctx: _Ctx) -> None:
     _page_content(ctx)
     _page_metadata(ctx)
     ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
+    parent = ctx.get("parent_page_id")
+    if parent is not None:
+        ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
 
 
 def _page_publish(ctx: _Ctx) -> None:
@@ -1564,6 +1567,9 @@ def _page_move(ctx: _Ctx) -> None:
     _page_target(ctx, "move a page")
     parent = ctx.get("parent_page_id")
     ctx.fact("New parent page", "Top level" if parent in (None, "home") else _str(parent))
+    position = ctx.get("position")
+    if position is not None:
+        ctx.fact("Position among siblings", _str(position))
     ctx.note("Only the page's place in the tree changes; its identity, content and version history stay.")
 
 
