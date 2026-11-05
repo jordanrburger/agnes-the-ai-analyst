@@ -36,6 +36,7 @@ interface ToolbarProps {
   lockedReason?: string
   onLink: () => void
   onImage: () => void
+  mediaLabel?: boolean
   onFormula: (kind: 'inline' | 'block') => void
 }
 
@@ -106,7 +107,7 @@ function Tool({
   )
 }
 
-export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula }: ToolbarProps) {
+export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula, mediaLabel }: ToolbarProps) {
   const on = useActive(editor)
   const run = () => editor.chain().focus()
   const breakLabel = mode === 'slides' ? 'Page break' : 'Divider'
@@ -307,7 +308,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula
             Table
           </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={onImage}>
-            <ImageIcon aria-hidden size={14} /> Image
+            <ImageIcon aria-hidden size={14} /> {mediaLabel ? 'Image, video or audio' : 'Image'}
           </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={() => onFormula('inline')}>
             Formula (in text)

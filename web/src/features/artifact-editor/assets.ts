@@ -14,6 +14,8 @@ const MEDIA_TYPES: Record<string, MediaKind> = {
   'audio/ogg': 'audio',
 }
 
+export const MEDIA_ACCEPT_TYPES: readonly string[] = [...IMAGE_TYPES, ...Object.keys(MEDIA_TYPES)]
+
 export class AssetUploadError extends Error {
   constructor(
     message: string,
