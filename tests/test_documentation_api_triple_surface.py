@@ -447,6 +447,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/graph/search": ("facts search", "graph_search"),
     "/api/graph/neighbors": ("facts neighbors", "graph_neighbors"),
     "/api/graph/edges": ("facts edges", "graph_edges"),
+    "/api/graph/aggregate": ("facts aggregate", "graph_aggregate"),
     "/api/graph/{subject_id}/claims": ("facts claims", "graph_claims"),
     # Owner-scoped sharing (TCRD-291) — was _EXEMPT (a web-only affordance on
     # /library) until `agnes app share` / `data_app_share_get` / `data_app_share`

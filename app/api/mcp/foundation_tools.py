@@ -39,6 +39,7 @@ from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
+    compact_aggregate_result,
     compact_graph_result,
     compact_listing,
     compact_nested_lists,
@@ -1014,6 +1015,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "graph_neighbors",
     "graph_claims",
     "graph_edges",
+    "graph_aggregate",
     "schema",
     "describe",
     "query",
@@ -1704,7 +1706,15 @@ async def _graph_marked(
 
 
 GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
-    {"graph_search", "graph_type_map", "graph_facets", "graph_neighbors", "graph_claims", "graph_edges"}
+    {
+        "graph_search",
+        "graph_type_map",
+        "graph_facets",
+        "graph_neighbors",
+        "graph_claims",
+        "graph_edges",
+        "graph_aggregate",
+    }
 )
 
 
@@ -1973,6 +1983,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
+    (frozenset({"graph_aggregate"}), "graph", "exact_answers", "", False),
     (
         frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES,
         "knowledge_repository",
@@ -6092,6 +6103,114 @@ def register_foundation_tools(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
                 "`graph_claims(subject_id=...)` for one edge's full evidence."
             ),
+            finalize=protect_graph_content,
+        )
+
+    @tool(read_only=True)
+    async def graph_aggregate(
+        metric: Annotated[str, Field(pattern="^(count|sum|avg|median|min|max)$")],
+        type: str | None = None,
+        edge_type: str | None = None,
+        src_type: str | None = None,
+        dst_type: str | None = None,
+        src_id: str | None = None,
+        dst_id: str | None = None,
+        of: Annotated[str | None, Field(pattern="^(node|src|dst|edge)$")] = None,
+        attribute: str | None = None,
+        divided_by: str | None = None,
+        period: dict | None = None,
+        filters: list[dict] | None = None,
+        group_by: dict | None = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        rows_after: str | None = None,
+        groups_after: str | None = None,
+    ) -> dict:
+        """The exact count, sum, average, median, minimum or maximum over one
+        node type (`type`) or one relationship type (`edge_type`), in ONE call.
+        Use it for "how many", "how much in total" and "what's the average",
+        where `graph_search` and `graph_edges` only list up to 100 rows.
+
+        `value` is exact over what YOU can read, not the company's true number;
+        say so when you report it. `counted` is how many subjects are in it.
+        Report these next to the number, because they were left out of it:
+        - `conflicted`: two different values for one subject, or several
+          periods with none named. Name a `period` and retry.
+        - `unparsed`: not a plain number, such as `$90,000`. Never guessed at.
+        - `no_value`: no value for that attribute in that period.
+        A subject with one value in several documents counts once.
+
+        With `edge_type`, `of` says what's counted: `edge`, or the distinct
+        `src` or `dst` nodes. `attribute` is read from that same thing. Pin one
+        end with `src_id`/`dst_id` when the question names a node; it's much
+        faster than a whole type.
+
+        The number and its counts always arrive. `rows` and `groups` are pages:
+        `rows_truncated` or `groups_truncated` means there are more, and
+        `next_rows_after` / `next_groups_after` fetch them. A list of thousands
+        of rows isn't a job for this tool: report the number and the first page,
+        and point to `agnes graph aggregate` for the rest. `graph_aggregate_busy`
+        means retry in a few seconds; a timeout means nothing was computed.
+
+        Args:
+            metric: count, sum, avg, median, min or max.
+            type: One node type, from `graph_type_map`.
+            edge_type: One relationship type, from `graph_type_map`.
+            src_type: Only edges whose source has this type.
+            dst_type: Only edges whose destination has this type.
+            src_id: Only edges out of this node id.
+            dst_id: Only edges into this node id.
+            of: What to count: node, or edge, src or dst with `edge_type`.
+            attribute: The attribute to calculate over. `count` takes none.
+            divided_by: Second attribute, for a per-subject ratio.
+            period: `{"attribute": "fiscal_year", "value": "2023"}`, exact text
+                match on a claim's own attribute, not its document date.
+            filters: Up to 5 of `{"attribute", "on", "op", "value", "period"?}`.
+                `on` is node, src, dst or edge; `op` is eq, gt, gte, lt or lte.
+            group_by: `{"attribute", "on", "period"?}` or `{"node": "src"|"dst"}`.
+            limit: Rows and groups per page.
+            rows_after: `next_rows_after` from the last answer.
+            groups_after: `next_groups_after` from the last answer.
+
+        Returns ``{"metric", "value", "counted", "conflicted", "unparsed",
+        "no_value", "exact_over", "scope_note", "rows", "rows_truncated",
+        "next_rows_after"}``, plus ``"group_count", "groups", "groups_truncated",
+        "next_groups_after"`` with `group_by`. Mirrors
+        `POST /api/graph/aggregate` and `agnes graph aggregate`.
+        """
+        from app.auth.access import require_graph_enabled
+        from src.repositories import graph_repo
+        from src.repositories.graph_pg import GraphQueryTimeout
+        from src.sharepoint_access import graph_aggregate as aggregate_read
+
+        require_graph_enabled()
+        if not aggregate_read.enabled():
+            raise ValueError("Exact answers aren't turned on for this instance. An admin can turn them on.")
+        scope = _graph_scope(headers_fn)
+        request = {
+            "metric": metric,
+            "type": type,
+            "edge_type": edge_type,
+            "src_type": src_type,
+            "dst_type": dst_type,
+            "src_id": src_id,
+            "dst_id": dst_id,
+            "of": of,
+            "attribute": attribute,
+            "divided_by": divided_by,
+            "period": period,
+            "filters": filters,
+            "group_by": group_by,
+            "limit": limit,
+            "rows_after": rows_after,
+            "groups_after": groups_after,
+        }
+        try:
+            result = await asyncio.to_thread(graph_repo().aggregate, scope, aggregate_read.parse_spec(request))
+        except (GraphQueryTimeout, aggregate_read.AggregateBusy, aggregate_read.AggregateUnavailable) as exc:
+            raise ValueError(str(exc)) from None
+        return compact_aggregate_result(
+            {**result, "rows_after": rows_after, "groups_after": groups_after},
+            next_step="Use `next_rows_after` or `next_groups_after` for the next page, or lower `limit`.",
             finalize=protect_graph_content,
         )
 

@@ -61,6 +61,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
     LibraryReadTimeoutMisconfigured,
@@ -7618,6 +7619,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "exact_answers": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers", False),
+            "hint": (
+                "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
+                "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
+                "sharepoint.read_model is document."
+            ),
+        },
+        "aggregate_max_concurrent": {
+            "kind": "int",
+            "default": MAX_CONCURRENT_DEFAULT,
+            "hint": (
+                "How many exact-answer reads one server process runs at once. Past this a caller gets a busy answer "
+                "at once, with no queue. Each read holds one database connection for up to 20 seconds."
             ),
         },
         "library_read_timeout_s": {

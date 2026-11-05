@@ -33,6 +33,7 @@ path, which is worth knowing on its own.
 | `GET /api/graph/type-map` | whether ANY graph subject is visible to a persona declaring no readable collection |
 | `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
 | `GET /api/graph/facets` | the same question through the facet values of the subject's type |
+| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off) |
 | `GET /library/facets/{facet}` | the same question through the Library entity typeahead, matching the subject's name in the offered labels (`facet`, default: the subject's `type`) |
 | `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
 | `POST /api/graph/neighbors` | the same question through traversal |
@@ -133,6 +134,21 @@ to assert, so it is recorded as *not probed* instead, the same treatment an
 agent PAT gets on the analyst surfaces. A `GAP` on every run of every such
 instance would teach operators to skim past the one severity that exists to
 stop them doing that.
+
+### Exact answers
+
+`tests/db_pg/test_leak_matrix_facts_pg.py` holds the proof that an exact answer
+reveals nothing its caller couldn't read row by row, for a real non-admin:
+
+1. **Same as reading the rows.** Each answer equals the same calculation, in
+   Python, over what `search`, `edges` and `claims` give that persona.
+2. **Hidden rows change nothing.** Rows that persona can't read are added,
+   including a group of one and a contradicting value on a subject it can read,
+   and the whole answer stays identical while an admin's moves.
+3. **Limits don't depend on hidden rows.** Part 2 repeats with a small page, so
+   truncation flags and cursors reflect only the caller's own set. Timing isn't
+   covered by a test: it needs a graph of millions of rows, and hidden rows do
+   move it. The measure is in the PR that added this read.
 
 ## SharePoint profile
 

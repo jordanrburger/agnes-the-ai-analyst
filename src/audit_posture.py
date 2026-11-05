@@ -785,12 +785,14 @@ POSTURE: dict[str, str] = {
     # SAME handlers, so they carry the SAME audit posture. Removed with 0138.
     "DELETE /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
     "POST /api/admin/facts/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/facts/aggregate": "graph.aggregate",
     "POST /api/facts/edges": "graph.edges",
     "POST /api/facts/ingest": "graph.ingest",
     "POST /api/facts/neighbors": "graph.neighbors",
     "POST /api/facts/search": "graph.search",
     "PUT /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.upsert",
     "DELETE /api/graph/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
+    "POST /api/graph/aggregate": "graph.aggregate",
     "POST /api/graph/edges": "graph.edges",
     "POST /api/graph/ingest": "graph.ingest",
     "POST /api/graph/neighbors": "graph.neighbors",
@@ -3404,6 +3406,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "graph_facets": "mcp.tool_call",
     "graph_neighbors": "mcp.tool_call",
     "graph_edges": "mcp.tool_call",
+    "graph_aggregate": "mcp.tool_call",
     "graph_claims": "mcp.tool_call",
     "schema": "catalog.schema",
     "describe": "catalog.sample",  # calls schema then sample; sample is the substantive read

@@ -48,8 +48,11 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
 }
 
 FENCED_AGAINST_POSTGRES: dict[str, str] = {
-    name: "tests/db_pg/test_graph_mcp_pg.py::test_graph_tools_fence_document_text_and_stay_in_budget"
-    for name in ("graph_search", "graph_neighbors", "graph_edges", "graph_claims", "graph_facets")
+    **{
+        name: "tests/db_pg/test_graph_mcp_pg.py::test_graph_tools_fence_document_text_and_stay_in_budget"
+        for name in ("graph_search", "graph_neighbors", "graph_edges", "graph_claims", "graph_facets")
+    },
+    "graph_aggregate": "tests/db_pg/test_graph_mcp_output_budget_pg.py::test_graph_aggregate_number_survives_the_limit",
 }
 
 CLI_READS = [
@@ -64,6 +67,7 @@ CLI_READS = [
     ["graph", "facets"],
     ["graph", "neighbors", "f_1"],
     ["graph", "edges", "knows"],
+    ["graph", "aggregate", "count", "--type", "person"],
     ["graph", "claims", "f_1"],
 ]
 
@@ -124,6 +128,15 @@ _GRAPH = {
     "types": [{"type": PLANTED, "count": 1}],
     "edge_types": [{"type": PLANTED, "count": 1}],
     "total": 1,
+    "metric": "count",
+    "value": 1,
+    "counted": 1,
+    "conflicted": 0,
+    "unparsed": 0,
+    "no_value": 0,
+    "scope_note": "note",
+    "rows": [{"id": "f_1", "aliases": [PLANTED], "group": PLANTED}],
+    "groups": [{"group": PLANTED, "value": 1, "counted": 1, "conflicted": 0, "unparsed": 0, "no_value": 0}],
 }
 
 

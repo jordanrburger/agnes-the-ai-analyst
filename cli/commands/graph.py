@@ -14,6 +14,7 @@ says why.
 from __future__ import annotations
 
 import json as json_lib
+import re
 from typing import Any, List, Optional
 
 import typer
@@ -448,6 +449,127 @@ def facts_edges(
             f"(truncated: {', '.join(hit)} — narrow with --src-type/--dst-type/--src/--dst, or lower --claims)",
             err=True,
         )
+
+
+_FILTER_RE = re.compile(r"^(?:(node|src|dst|edge)\.)?([^<>=@.]+)(>=|<=|>|<|=)([^@]*)(?:@([^=]+)=(.+))?$")
+_FILTER_OPS = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt", "=": "eq"}
+
+
+def _parse_period(raw: str) -> dict:
+    attribute, separator, value = raw.partition("=")
+    if not separator or not attribute or not value:
+        raise typer.BadParameter(f"a period must be attribute=value, got {raw!r}")
+    return {"attribute": attribute, "value": value}
+
+
+def _parse_aggregate_filter(raw: str) -> dict:
+    match = _FILTER_RE.match(raw)
+    if match is None:
+        raise typer.BadParameter(f"--filter must look like src.revenue>=100 or status=active, got {raw!r}")
+    on, attribute, op, value, period_attribute, period_value = match.groups()
+    try:
+        parsed: Any = json_lib.loads(value)
+    except (json_lib.JSONDecodeError, ValueError):
+        parsed = value
+    item: dict = {"attribute": attribute, "op": _FILTER_OPS[op], "value": parsed}
+    if on:
+        item["on"] = on
+    if period_attribute:
+        item["period"] = {"attribute": period_attribute, "value": period_value}
+    return item
+
+
+def _parse_group_by(raw: str) -> dict:
+    if raw in ("src", "dst"):
+        return {"node": raw}
+    on, separator, attribute = raw.partition(".")
+    return {"attribute": attribute, "on": on} if separator else {"attribute": raw}
+
+
+@graph_app.command("aggregate")
+def facts_aggregate(
+    metric: str = typer.Argument(..., help="count, sum, avg, median, min or max"),
+    node_type: str = typer.Option("", "--type", help="One node type, from `agnes graph type-map`"),
+    edge_type: str = typer.Option("", "--edge-type", help="One relationship type, from `agnes graph type-map`"),
+    src_type: str = typer.Option("", "--src-type", help="Only edges whose source has this type"),
+    dst_type: str = typer.Option("", "--dst-type", help="Only edges whose destination has this type"),
+    src_id: str = typer.Option("", "--src", help="Only edges out of this node id"),
+    dst_id: str = typer.Option("", "--dst", help="Only edges into this node id"),
+    of: str = typer.Option("", "--of", help="What to count with --edge-type: edge, src or dst"),
+    attribute: str = typer.Option("", "--attribute", help="The attribute to calculate over; count takes none"),
+    divided_by: str = typer.Option("", "--divided-by", help="Second attribute, for a per-subject ratio"),
+    period: str = typer.Option("", "--period", help="attribute=value, exact match, such as fiscal_year=2023"),
+    filter: List[str] = typer.Option(
+        [], "--filter", help="src.revenue>=100, status=active, or revenue>5@fiscal_year=2023 (repeatable)"
+    ),
+    group_by: str = typer.Option("", "--group-by", help="An attribute (src.industry), or an endpoint: src or dst"),
+    limit: int = typer.Option(50, "--limit", min=1, max=1000, help="Rows and groups per page (at most 1000)"),
+    rows_after: str = typer.Option("", "--rows-after", help="Next-rows cursor from the last answer"),
+    groups_after: str = typer.Option("", "--groups-after", help="Next-groups cursor from the last answer"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """The exact number over one node type or one relationship type, over
+    what YOU can read: not the company's true number.
+
+    Facts left out are counted next to it, never guessed at: `conflicted`
+    (two values for one subject, or several periods with none named),
+    `unparsed` (not a plain number, such as $90,000) and `no_value`. Rows and
+    groups come in pages; the number and its counts always arrive whole.
+    """
+    body: dict = {"metric": metric, "limit": limit}
+    optional = {
+        "type": node_type,
+        "edge_type": edge_type,
+        "src_type": src_type,
+        "dst_type": dst_type,
+        "src_id": src_id,
+        "dst_id": dst_id,
+        "of": of,
+        "attribute": attribute,
+        "divided_by": divided_by,
+        "rows_after": rows_after,
+        "groups_after": groups_after,
+    }
+    body.update({key: value for key, value in optional.items() if value})
+    if period:
+        body["period"] = _parse_period(period)
+    if filter:
+        body["filters"] = [_parse_aggregate_filter(raw) for raw in filter]
+    if group_by:
+        body["group_by"] = _parse_group_by(group_by)
+
+    resp = api_post("/api/graph/aggregate", json=body)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+
+    _echo_server_label()
+    data = resp.json()
+    if json:
+        _echo_marked_json(data)
+        return
+
+    typer.echo(f"{data['metric']}: {data['value']}")
+    typer.echo(
+        f"counted {data['counted']}, conflicted {data['conflicted']}, unparsed {data['unparsed']}, "
+        f"no value {data['no_value']}"
+    )
+    typer.echo(data["scope_note"], err=True)
+    lines: List[str] = []
+    for group in data.get("groups") or []:
+        lines.append(
+            f"{group.get('group')}: {group.get('value')} (counted {group['counted']}, "
+            f"conflicted {group['conflicted']}, unparsed {group['unparsed']}, no value {group['no_value']})"
+        )
+    for row in data.get("rows") or []:
+        name = ", ".join(row.get("aliases") or [])
+        lines.append("  ".join(str(part) for part in (row["id"], row.get("value", ""), row.get("group", ""), name)))
+    if lines:
+        _echo_fenced(lines)
+    if data.get("next_groups_after"):
+        typer.echo(f"(more groups: --groups-after {data['next_groups_after']})", err=True)
+    if data.get("next_rows_after"):
+        typer.echo(f"(more rows: --rows-after {data['next_rows_after']})", err=True)
 
 
 @graph_app.command("claims")

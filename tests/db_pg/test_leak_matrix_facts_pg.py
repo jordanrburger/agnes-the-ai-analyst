@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import statistics
 import sys
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -535,3 +538,327 @@ def test_the_reconcile_route_is_admin_only_and_needs_a_kind_for_a_large_delete(a
             sa.text("SELECT params FROM audit_log WHERE action = 'graph.records.reconcile' ORDER BY timestamp DESC")
         ).first()
     assert row is not None and "allow_large_delete" in str(row[0]) and "kinds" in str(row[0])
+
+
+@pytest.fixture
+def exact_world(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    import itertools
+    import os
+
+    from app.instance_config import reset_cache
+    from app.resource_types import ResourceType
+    from src.repositories import (
+        corpus_files_repo,
+        file_corpora_repo,
+        graph_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    overlay = state / "instance.yaml"
+    original = overlay.read_text() if overlay.exists() else None
+    overlay.write_text("graph:\n  enabled: true\n  exact_answers: true\n")
+    reset_cache()
+
+    repo = graph_repo()
+    quotes = itertools.count()
+    corpora, files = {}, {}
+    for name in ("open", "closed"):
+        corpora[name] = file_corpora_repo().create(
+            name=f"exact-{name}", slug=f"exact-{name}", description=None, created_by="admin1"
+        )
+        files[name] = corpus_files_repo().add(
+            corpus_id=corpora[name],
+            filename=f"{name}.md",
+            sha256=f"sha-{name}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=f"/blobs/{name}.md",
+        )
+
+    def claim(where: str, *, fact=None, edge=None, **attrs) -> None:
+        repo.add_claim(
+            fact_id=fact,
+            edge_id=edge,
+            corpus_file_id=files[where],
+            corpus_id=corpora[where],
+            file_sha256=f"sha-{where}",
+            quote=f"quote {next(quotes)}",
+            attrs=attrs or None,
+        )
+
+    def node(node_type: str, where: str | None = "open", **attrs) -> str:
+        node_id = repo.create_node(type=node_type)
+        if where:
+            claim(where, fact=node_id, **attrs)
+        return node_id
+
+    def edge(src: str, dst: str, where: str = "open", **attrs) -> str:
+        edge_id = repo.create_edge(src=src, type="uses", dst=dst)
+        claim(where, edge=edge_id, **attrs)
+        return edge_id
+
+    tool, other_tool = node("tool", price=10), node("tool", price=30)
+    clients = [
+        node("client", revenue=100, industry="energy", spend=5, fiscal_year="2023"),
+        node("client", revenue=200, industry="energy", spend=8, fiscal_year="2023"),
+        node("client", revenue=400, industry="retail", spend=9, fiscal_year="2024"),
+        node("client", revenue="$900", industry="retail"),
+        node("client", industry="retail"),
+    ]
+    disputed = node("client", revenue=1, industry="energy")
+    claim("open", fact=disputed, revenue=2)
+    edges = [
+        edge(clients[0], tool, annual_cost=50),
+        edge(clients[1], tool, annual_cost=70),
+        edge(clients[2], other_tool, annual_cost=90),
+        edge(disputed, tool),
+    ]
+
+    gid = user_groups_repo().ensure(name="exact-answer-readers", created_by="test")["id"]
+    user_group_members_repo().add_member("analyst1", gid, source="admin")
+    resource_grants_repo().ensure_grant(gid, ResourceType.COLLECTION.value, corpora["open"], assigned_by="admin1")
+
+    def add_hidden_rows() -> None:
+        lonely = node("client", where="closed", revenue=7_000, industry="only-hidden-here", spend=1, fiscal_year="2023")
+        claim("closed", fact=clients[0], revenue=123_456, fiscal_year="2023")
+        claim("closed", fact=tool, price=999)
+        claim("closed", edge=edges[0], annual_cost=5_000)
+        edge(clients[0], other_tool, where="closed", annual_cost=6_000)
+        edge(lonely, tool, where="closed", annual_cost=8_000)
+
+    yield SimpleNamespace(
+        http=seeded_app_both["client"],
+        analyst=seeded_app_both["analyst_token"],
+        admin=seeded_app_both["admin_token"],
+        tool=tool,
+        add_hidden_rows=add_hidden_rows,
+    )
+    if original is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(original)
+    reset_cache()
+
+
+def _exact(world, token, **request):
+    resp = world.http.post("/api/graph/aggregate", json=request, headers=_bearer(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _claim_attrs(world, token, subject_id):
+    resp = world.http.get(f"/api/graph/{subject_id}/claims?limit=200", headers=_bearer(token))
+    assert resp.status_code == 200, resp.text
+    return [claim.get("attrs") or {} for claim in resp.json()["claims"]]
+
+
+def _one_value(world, token, subject_id, attribute, period=None):
+    values = set()
+    for attrs in _claim_attrs(world, token, subject_id):
+        if attribute not in attrs or (period and str(attrs.get(period[0])) != period[1]):
+            continue
+        values.add(attrs[attribute])
+    if not values:
+        return "no_value", None
+    if len(values) > 1:
+        return "conflicted", None
+    value = next(iter(values))
+    return ("counted", value) if isinstance(value, (int, float)) else ("unparsed", value)
+
+
+def _calculate(metric, values):
+    if metric == "count":
+        return len(values)
+    if metric == "sum":
+        return sum(values)
+    if metric == "avg":
+        return sum(values) / len(values) if values else None
+    if metric == "median":
+        return statistics.median(values) if values else None
+    return {"min": min, "max": max}[metric](values) if values else None
+
+
+def _node_rows(world, token, node_type):
+    resp = world.http.post(
+        "/api/graph/search", json={"type": node_type, "limit": 100}, headers=_bearer(token)
+    )
+    assert resp.status_code == 200, resp.text
+    assert not resp.json()["limit_applied"]
+    return {subject["id"] for subject in resp.json()["subjects"]}
+
+
+def _edge_rows(world, token, **request):
+    resp = world.http.post("/api/graph/edges", json={"edge_type": "uses", **request}, headers=_bearer(token))
+    assert resp.status_code == 200, resp.text
+    assert not resp.json()["truncated"]["result"]
+    return resp.json()["edges"]
+
+
+def _assert_matches(answer, statuses, metric):
+    counts = Counter(status for status, _ in statuses.values())
+    values = [value for status, value in statuses.values() if status == "counted"]
+    assert answer["counted"] == counts["counted"]
+    assert answer["conflicted"] == counts["conflicted"]
+    assert answer["unparsed"] == counts["unparsed"]
+    assert answer["no_value"] == counts["no_value"]
+    assert answer["value"] == pytest.approx(_calculate(metric, values))
+    assert {row["id"] for row in answer["rows"]} == {
+        subject for subject, (status, _) in statuses.items() if status == "counted"
+    }
+
+
+@pytest.mark.parametrize("persona", ["analyst", "admin"])
+@pytest.mark.parametrize("metric", ["count", "sum", "avg", "median", "min", "max"])
+def test_exact_answer_equals_the_calculation_over_the_row_reads(exact_world, persona, metric):
+    world = exact_world
+    token = getattr(world, persona)
+    subjects = _node_rows(world, token, "client")
+    assert subjects
+
+    if metric == "count":
+        answer = _exact(world, token, metric="count", type="client")
+        assert answer["value"] == answer["counted"] == len(subjects)
+        assert {row["id"] for row in answer["rows"]} == subjects
+    else:
+        answer = _exact(world, token, metric=metric, type="client", attribute="revenue")
+        statuses = {subject: _one_value(world, token, subject, "revenue") for subject in subjects}
+        _assert_matches(answer, statuses, metric)
+
+    edges = _edge_rows(world, token, dst_id=world.tool)
+    units = {edge["src"] for edge in edges}
+    if metric == "count":
+        through = _exact(world, token, metric="count", edge_type="uses", of="src", dst_id=world.tool)
+        assert through["value"] == len(units)
+    else:
+        through = _exact(world, token, metric=metric, edge_type="uses", of="src", dst_id=world.tool, attribute="revenue")
+        _assert_matches(through, {unit: _one_value(world, token, unit, "revenue") for unit in units}, metric)
+        on_edges = _exact(world, token, metric=metric, edge_type="uses", of="edge", attribute="annual_cost")
+        all_edges = {edge["id"] for edge in _edge_rows(world, token)}
+        _assert_matches(on_edges, {e: _one_value(world, token, e, "annual_cost") for e in all_edges}, metric)
+
+
+def test_exact_answer_period_ratio_filter_and_group_equal_the_row_reads(exact_world):
+    world = exact_world
+    token = world.analyst
+    period = {"attribute": "fiscal_year", "value": "2023"}
+    subjects = _node_rows(world, token, "client")
+
+    spend = {s: _one_value(world, token, s, "spend", ("fiscal_year", "2023")) for s in subjects}
+    revenue = {s: _one_value(world, token, s, "revenue", ("fiscal_year", "2023")) for s in subjects}
+    ratios = [spend[s][1] / revenue[s][1] for s in subjects if spend[s][0] == "counted" and revenue[s][0] == "counted"]
+    ratio = _exact(
+        world, token, metric="avg", type="client", attribute="spend", divided_by="revenue", period=period
+    )
+    assert ratio["value"] == pytest.approx(sum(ratios) / len(ratios))
+
+    in_range = _exact(
+        world,
+        token,
+        metric="median",
+        type="client",
+        attribute="revenue",
+        filters=[{"attribute": "revenue", "op": "gte", "value": 150}],
+    )
+    plain = {s: _one_value(world, token, s, "revenue") for s in subjects}
+    wanted = [value for status, value in plain.values() if status == "counted" and value >= 150]
+    assert in_range["value"] == pytest.approx(statistics.median(wanted))
+
+    grouped = _exact(world, token, metric="sum", type="client", attribute="revenue", group_by={"attribute": "industry"})
+    totals: dict = {}
+    for subject in subjects:
+        industry = _one_value(world, token, subject, "industry")[1]
+        status, value = plain[subject]
+        if status == "counted":
+            totals[industry] = totals.get(industry, 0) + value
+    assert {group["group"]: group["value"] for group in grouped["groups"] if group["counted"]} == totals
+
+
+EXACT_QUERIES = [
+    {"metric": "count", "type": "client"},
+    {"metric": "sum", "type": "client", "attribute": "revenue"},
+    {"metric": "max", "type": "client", "attribute": "revenue"},
+    {"metric": "avg", "type": "client", "attribute": "spend", "divided_by": "revenue"},
+    {"metric": "sum", "type": "client", "attribute": "revenue", "group_by": {"attribute": "industry"}},
+    {"metric": "count", "type": "client", "group_by": {"attribute": "industry"}, "limit": 1},
+    {"metric": "count", "type": "client", "filters": [{"attribute": "revenue", "op": "gte", "value": 150}]},
+    {"metric": "count", "type": "client", "limit": 2},
+    {"metric": "count", "type": "tool"},
+    {"metric": "sum", "type": "tool", "attribute": "price"},
+    {"metric": "count", "edge_type": "uses", "of": "edge"},
+    {"metric": "count", "edge_type": "uses", "of": "src", "limit": 1},
+    {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost"},
+    {"metric": "count", "edge_type": "uses", "of": "src", "group_by": {"node": "dst"}},
+    {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost", "group_by": {"attribute": "price", "on": "dst"}},
+]
+
+
+def test_hidden_rows_change_nothing_in_an_exact_answer_including_its_limits(exact_world):
+    world = exact_world
+    before = [_exact(world, world.analyst, **query) for query in EXACT_QUERIES]
+    admin_before = [_exact(world, world.admin, **query) for query in EXACT_QUERIES]
+
+    world.add_hidden_rows()
+
+    assert [_exact(world, world.analyst, **query) for query in EXACT_QUERIES] == before
+    assert [_exact(world, world.admin, **query) for query in EXACT_QUERIES] != admin_before
+
+
+def test_an_outsider_reading_nothing_gets_zero_with_no_hint_of_hidden_rows(exact_world):
+    world = exact_world
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    gid = user_groups_repo().get_by_name("exact-answer-readers")["id"]
+    user_group_members_repo().remove_member("analyst1", gid)
+
+    for query in EXACT_QUERIES:
+        answer = _exact(world, world.analyst, **query)
+        assert answer["counted"] == answer["conflicted"] == answer["unparsed"] == answer["no_value"] == 0
+        assert answer["rows"] == [] and answer.get("groups", []) == []
+
+
+def test_an_exact_answer_says_it_is_exact_over_the_caller_and_is_off_by_default(exact_world, monkeypatch):
+    world = exact_world
+    answer = _exact(world, world.analyst, metric="count", type="client")
+    assert answer["exact_over"] == "caller_readable"
+    assert "caller can read" in answer["scope_note"]
+
+    from src.sharepoint_access import graph_aggregate
+
+    monkeypatch.setattr(graph_aggregate, "enabled", lambda: False)
+    resp = world.http.post(
+        "/api/graph/aggregate", json={"metric": "count", "type": "client"}, headers=_bearer(world.analyst)
+    )
+    assert resp.status_code == 404
+
+
+def test_past_the_concurrency_limit_the_answer_is_busy_with_no_number(exact_world, monkeypatch):
+    world = exact_world
+    from src.sharepoint_access import graph_aggregate
+
+    monkeypatch.setattr(graph_aggregate, "max_concurrent", lambda: 1)
+    with graph_aggregate._slot():
+        resp = world.http.post(
+            "/api/graph/aggregate", json={"metric": "count", "type": "client"}, headers=_bearer(world.analyst)
+        )
+    assert resp.status_code == 429
+    assert resp.headers["Retry-After"]
+    assert resp.json()["detail"]["reason"] == "graph_aggregate_busy"
+    assert "value" not in resp.json()
+
+
+def test_document_mode_refuses_rather_than_runs_unmeasured():
+    from src.sharepoint_access import graph_aggregate
+    from src.sharepoint_access.scope import ReadScope
+
+    scope = ReadScope(principal=None, reader=None, sp_enforced=True, bypass=False, known_readable=frozenset())
+    with pytest.raises(graph_aggregate.AggregateUnavailable):
+        graph_aggregate.read(
+            None, scope, graph_aggregate.AggregateSpec(metric="count", node_type="client"), edge_gate=None
+        )
+

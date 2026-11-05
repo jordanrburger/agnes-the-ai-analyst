@@ -7770,6 +7770,29 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
 `limit` on `graph_claims`.
 
+**Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
+`{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
+dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
+period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
+value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
+limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
+can read, computed in SQL over the same gate as `search` (one type) or `edges` (one
+hop), never a total filtered afterwards. One value per subject per period: the period is
+the caller's exact match on a claim attribute, not the document date. A subject with two
+values is left out and counted as `conflicted`, as is one with several periods when none
+is named; a value that isn't a plain number is left out and counted as `unparsed`; one
+with no value in the period is counted as `no_value`. Response `{metric, value, counted,
+conflicted, unparsed, no_value, exact_over: "caller_readable", scope_note, rows,
+rows_truncated, next_rows_after}`, plus `{group_count, groups, groups_truncated,
+next_groups_after}` with `group_by`, each group carrying its own counts. Rows and groups
+page with stable cursors, and every page recomputes the number. Errors: `404` while the
+switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
+`document`, `429 graph_aggregate_busy` with `Retry-After` past
+`graph.aggregate_max_concurrent` (read on every call, no queue), and `504
+graph_aggregate_timeout` at 20 s with no partial total. CLI: `agnes graph aggregate
+<metric>`. MCP: `graph_aggregate`, whose output limit can cut `rows` and `groups` but
+never the number or its counts.
+
 **Write surface** (build order step 4) — scheduler token or admin PAT, no
 CLI/MCP by design (a pipeline contract, not an analyst command). `ingest`
 is the §7.2 protocol: batch caps (≤500 documents, ≤5000 claims/request,
@@ -7890,6 +7913,7 @@ report-write failure never rolls back or fails the ingest itself (see
 counts and per-category error badges — an admin-only, UI-internal surface,
 not an analyst query (no CLI/MCP analogue).
 
+- /api/graph/aggregate
 - /api/graph/search
 - /api/graph/type-map
 - /api/graph/facets

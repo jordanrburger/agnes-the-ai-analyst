@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import math
 import threading
@@ -124,6 +126,60 @@ def validate(spec: AggregateSpec) -> None:
             raise ValueError(f"an attribute's `on` must be one of {', '.join(sides)} for this read")
     if not 1 <= spec.limit <= MAX_PAGE:
         raise ValueError(f"limit must be between 1 and {MAX_PAGE}")
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_exact_answers"))
+
+
+def _period(raw: Any) -> Period | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw.get("attribute") or raw.get("value") is None:
+        raise ValueError("a period names an `attribute` and a `value`")
+    return Period(str(raw["attribute"]), str(raw["value"]))
+
+
+def _reference(raw: dict[str, Any], default_on: str) -> AttributeRef:
+    if not raw.get("attribute"):
+        raise ValueError("name an `attribute`")
+    return AttributeRef(str(raw["attribute"]), str(raw.get("on") or default_on), _period(raw.get("period")))
+
+
+def parse_spec(payload: dict[str, Any]) -> AggregateSpec:
+    node_type = payload.get("type")
+    default_on = "node" if node_type else "edge"
+    filters = tuple(
+        RangeFilter(_reference(item, default_on), str(item.get("op") or ""), item.get("value"))
+        for item in payload.get("filters") or ()
+    )
+    raw_group = payload.get("group_by")
+    group_by = None
+    if raw_group is not None:
+        group_by = GroupBy(
+            attribute=_reference(raw_group, default_on) if raw_group.get("attribute") else None,
+            node=raw_group.get("node"),
+        )
+    return AggregateSpec(
+        metric=str(payload.get("metric") or ""),
+        node_type=node_type,
+        edge_type=payload.get("edge_type"),
+        src_type=payload.get("src_type"),
+        dst_type=payload.get("dst_type"),
+        src_id=payload.get("src_id"),
+        dst_id=payload.get("dst_id"),
+        of=str(payload.get("of") or default_on),
+        attribute=payload.get("attribute"),
+        divided_by=payload.get("divided_by"),
+        period=_period(payload.get("period")),
+        filters=filters,
+        group_by=group_by,
+        limit=int(payload.get("limit") or DEFAULT_PAGE),
+        rows_after=payload.get("rows_after"),
+        groups_after=payload.get("groups_after"),
+    )
 
 
 _slots_lock = threading.Lock()
@@ -325,11 +381,10 @@ class _Builder:
         )
         metric = _metric_sql(spec.metric)
         self.params["ag_page"] = spec.limit + 1
-        groups_after = spec.groups_after
-        self.params["ag_groups_after"] = groups_after
-        rows_after = _split_row_key(spec.rows_after)
-        self.params["ag_rows_after_unit"] = rows_after[0]
-        self.params["ag_rows_after_group"] = rows_after[1]
+        self.params["ag_groups_after"] = _decode_cursor(spec.groups_after) if spec.groups_after else None
+        unit_after, group_after = _decode_cursor(spec.rows_after) if spec.rows_after else (None, None)
+        self.params["ag_rows_after_unit"] = unit_after
+        self.params["ag_rows_after_group"] = group_after
         self.ctes.append(
             f"""group_stats AS (
                 SELECT grp,
@@ -396,18 +451,23 @@ def _metric_sql(metric: str) -> str:
     return f"{metric.upper()}(value) FILTER (WHERE {counted})"
 
 
-ROW_KEY_SEPARATOR = "\x1f"
+def _encode_cursor(value: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode()
 
 
-def row_key(row: dict[str, Any]) -> str:
-    return f"{row['id']}{ROW_KEY_SEPARATOR}{row.get('group') or ''}"
+def _decode_cursor(cursor: str) -> Any:
+    try:
+        return json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("that paging cursor isn't valid; use the one from the last answer") from exc
 
 
-def _split_row_key(key: str | None) -> tuple[str | None, str | None]:
-    if not key:
-        return None, None
-    unit, _, group = key.partition(ROW_KEY_SEPARATOR)
-    return unit, group
+def row_cursor(row: dict[str, Any]) -> str:
+    return _encode_cursor([row["id"], row.get("group") or ""])
+
+
+def group_cursor(group: dict[str, Any]) -> str:
+    return _encode_cursor(group.get("group") or "")
 
 
 def _number(text: str | None) -> int | float | str | None:
@@ -470,7 +530,7 @@ def _result(spec: AggregateSpec, row: Any) -> dict[str, Any]:
         "scope_note": SCOPE_NOTE,
         "rows": rows,
         "rows_truncated": more_rows,
-        "next_rows_after": row_key(rows[-1]) if more_rows and rows else None,
+        "next_rows_after": row_cursor(rows[-1]) if more_rows and rows else None,
     }
     if spec.group_by is not None:
         raw_groups = _decoded(row["groups"])
@@ -480,6 +540,6 @@ def _result(spec: AggregateSpec, row: Any) -> dict[str, Any]:
             group_count=int(row["group_count"]),
             groups=groups,
             groups_truncated=more_groups,
-            next_groups_after=(groups[-1]["group"] or "") if more_groups and groups else None,
+            next_groups_after=group_cursor(groups[-1]) if more_groups and groups else None,
         )
     return result

@@ -20320,6 +20320,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/graph/aggregate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Aggregate
+         * @description An exact number over what the caller can read, with the counts of what
+         *     was left out and a page of the rows behind it. Same posture as
+         *     :func:`facts_edges`: any authenticated caller, all of the gate in SQL
+         *     before any arithmetic. Answers ``404`` while ``graph.exact_answers`` is
+         *     off, ``409`` while the SharePoint read model is ``document``, ``429`` with
+         *     no queue past ``graph.aggregate_max_concurrent``, and ``504`` with no
+         *     partial total when the read can't finish in time.
+         */
+        post: operations["facts_aggregate_api_graph_aggregate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/graph/corrections": {
         parameters: {
             query?: never;
@@ -55325,6 +55351,71 @@ export interface components {
             resource_type: string;
             /** Scope */
             scope?: string | null;
+        };
+        /** GraphAggregateFilter */
+        GraphAggregateFilter: {
+            /** Attribute */
+            attribute: string;
+            /** On */
+            on?: string | null;
+            /** Op */
+            op: string;
+            period?: components["schemas"]["GraphAggregatePeriod"] | null;
+            /** Value */
+            value: unknown;
+        };
+        /** GraphAggregateGroupBy */
+        GraphAggregateGroupBy: {
+            /** Attribute */
+            attribute?: string | null;
+            /** Node */
+            node?: string | null;
+            /** On */
+            on?: string | null;
+            period?: components["schemas"]["GraphAggregatePeriod"] | null;
+        };
+        /** GraphAggregatePeriod */
+        GraphAggregatePeriod: {
+            /** Attribute */
+            attribute: string;
+            /** Value */
+            value: string;
+        };
+        /** GraphAggregateRequest */
+        GraphAggregateRequest: {
+            /** Attribute */
+            attribute?: string | null;
+            /** Divided By */
+            divided_by?: string | null;
+            /** Dst Id */
+            dst_id?: string | null;
+            /** Dst Type */
+            dst_type?: string | null;
+            /** Edge Type */
+            edge_type?: string | null;
+            /** Filters */
+            filters?: components["schemas"]["GraphAggregateFilter"][];
+            group_by?: components["schemas"]["GraphAggregateGroupBy"] | null;
+            /** Groups After */
+            groups_after?: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /** Metric */
+            metric: string;
+            /** Of */
+            of?: string | null;
+            period?: components["schemas"]["GraphAggregatePeriod"] | null;
+            /** Rows After */
+            rows_after?: string | null;
+            /** Src Id */
+            src_id?: string | null;
+            /** Src Type */
+            src_type?: string | null;
+            /** Type */
+            type?: string | null;
         };
         /** GraphCorrectionRequest */
         GraphCorrectionRequest: {
@@ -123816,6 +123907,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_aggregate_api_graph_aggregate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphAggregateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Not authenticated */
