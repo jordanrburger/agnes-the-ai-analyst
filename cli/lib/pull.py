@@ -2683,11 +2683,13 @@ def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
     listed = manifest.get("tables")
     stale: set[str] = set()
     for meta in list_snapshots(snapshots_dir):
-        source_table = getattr(meta, "policy_table_id", None) or meta.table_id
+        policy_table_id = meta.policy_table_id
+        source_table = policy_table_id or meta.table_id
         if source_table in current:
-            if meta.policy_fingerprint != current[source_table]:
-                stale.add(meta.name)
-        elif meta.policy_table_id and isinstance(listed, dict) and meta.policy_table_id not in listed:
+            is_stale = meta.policy_fingerprint != current[source_table]
+        else:
+            is_stale = bool(policy_table_id) and isinstance(listed, dict) and policy_table_id not in listed
+        if is_stale:
             stale.add(meta.name)
     return stale
 
