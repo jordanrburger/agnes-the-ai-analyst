@@ -3508,8 +3508,6 @@ class GraphPgRepository:
                 JOIN visible v ON v.subject_id = c.fact_id
                 WHERE {vis_claims}
             ),
-            labels AS (
-                SELECT fa.fact_id, MIN(fa.natural_key) AS label
             counted AS (
                 SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n
                 FROM visible v
@@ -3525,6 +3523,8 @@ class GraphPgRepository:
                 ) ranked
                 WHERE rk <= :limit_per_type
             ),
+            labels AS (
+                SELECT fa.fact_id, MIN(fa.natural_key) AS label
                 FROM node_aliases fa
                 WHERE fa.fact_id IN (SELECT subject_id FROM top)
                   AND {alias_readable}
