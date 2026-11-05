@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.responses import RedirectResponse
@@ -132,7 +132,7 @@ class _FakeOAuthClient:
 
     async def _userinfo(self, **kwargs):
         if self.userinfo_response is None:
-            raise httpx.ConnectError("userinfo endpoint unreachable")
+            raise httpx2.ConnectError("userinfo endpoint unreachable")
         return self.userinfo_response
 
 
@@ -721,6 +721,20 @@ def test_callback_okta_userinfo_cannot_verify_a_different_identity(sso_okta_pg, 
         assert r.headers["location"] == f"/login?error={expected_error}", answer
         assert "access_token" not in r.headers.get("set-cookie", "")
         assert fake.userinfo.await_count == expected_calls, answer
+
+
+def test_callback_okta_userinfo_transport_error_is_handled_not_swallowed(sso_okta_pg, monkeypatch, caplog):
+    client, _ = sso_okta_pg
+    with caplog.at_level(logging.ERROR, logger="app.auth.providers.sso"):
+        fake, r = _run_flow(
+            client, monkeypatch, userinfo=_okta_id_token_without_email_verified(), userinfo_response=None
+        )
+    assert r.headers["location"] == "/login?error=sso_oauth_failed"
+    assert "access_token" not in r.headers.get("set-cookie", "")
+    assert fake.userinfo.await_count == 1
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert "SSO userinfo request failed: ConnectError" in messages
+    assert not any("SSO OAuth callback failed" in m for m in messages)
 
 
 def test_callback_okta_second_login_is_a_subject_hit(sso_okta_pg, monkeypatch):
