@@ -1568,8 +1568,8 @@ def _page_move(ctx: _Ctx) -> None:
     parent = ctx.get("parent_page_id")
     ctx.fact("New parent page", "Top level" if parent in (None, "home") else _str(parent))
     position = ctx.get("position")
-    if position is not None:
-        ctx.fact("Position among siblings", _str(position))
+    if isinstance(position, int) and not isinstance(position, bool):
+        ctx.fact("Position among siblings", str(position))
     ctx.note("Only the page's place in the tree changes; its identity, content and version history stay.")
 
 
