@@ -718,3 +718,25 @@ def test_with_the_route_on_and_this_switch_off_nothing_is_written_and_admins_kee
     assert _scope(ADMIN).anchors.reads.every_kind_all is True
     with pytest.raises(SourceAnchorsDisabled):
         _anchors().ensure_source_anchor(kind="skill", source_id="flea/x", name="x name", source_hash="h")
+
+
+def test_an_unreadable_store_skill_keeps_its_links_and_a_long_one_keeps_late_mentions(repo, monkeypatch):
+    _on()
+    _table("gold_orders")
+    _table("late_table")
+    store = _store_skill(body="Reads gold_orders.")
+    long = _store_skill(body=f"{'x ' * 600_000}Reads late_table.")
+    _sweep()
+    node = _node("skill", f"flea/{store}")
+    assert repo.edges(_scope(READER), edge_type="mentions", src_id=node)["edges"]
+    late = repo.edges(_scope(READER), edge_type="mentions", src_id=_node("skill", f"flea/{long}"))
+    assert late["edges"][0]["dst"] == _node("table", "late_table")
+
+    def unreadable(_path):
+        raise OSError("unreadable")
+
+    (_data_dir() / "store" / store / "plugin" / "skills" / "s" / "SKILL.md").write_text("---\nname: s\n---\nNo table.\n")
+    monkeypatch.setattr("src.plugin_components.read_skill_md", unreadable)
+    report = _sweep(kinds=("skill",))["skill"]
+    assert report["status"] == "partial" and report["errors"] >= 1 and report["deleted"] == 0
+    assert repo.edges(_scope(READER), edge_type="mentions", src_id=node)["edges"]

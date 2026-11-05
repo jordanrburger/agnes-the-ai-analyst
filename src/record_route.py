@@ -33,7 +33,6 @@ MAX_DELETE_SHARE = 0.25
 MIN_DELETE_ALLOWANCE = 5
 RECONCILE_LOCK_ID = 0x4752_4543
 MIN_NAME_LENGTH = 2
-MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
 _LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
@@ -179,8 +178,7 @@ def _mention_index() -> MentionIndex:
 
 
 def _read_skill_text(skill_md: Path) -> str:
-    with skill_md.open("rb") as handle:
-        return handle.read(MAX_SKILL_BYTES).decode("utf-8", errors="replace")
+    return skill_md.read_text(encoding="utf-8", errors="replace")
 
 
 def _collect_plugin_skills(collected: Collected, index: MentionIndex) -> None:
@@ -241,7 +239,10 @@ def _collect_store_skills(collected: Collected, index: MentionIndex) -> None:
                 continue
             try:
                 contained = tree.resolve()
-                entries = plugin_skill_entries(tree)
+                unreadable: list[Path] = []
+                entries = plugin_skill_entries(tree, unreadable=unreadable)
+                if unreadable:
+                    raise OSError(f"{len(unreadable)} unreadable SKILL.md")
                 text = "\n".join(
                     _read_skill_text(skill_md)
                     for _name, _description, skill_md in entries
