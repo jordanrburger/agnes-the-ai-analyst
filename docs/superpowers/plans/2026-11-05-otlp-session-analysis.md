@@ -151,7 +151,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 *Proves:* the OTLP probes match the upload control.
 
 **Slice 2: a private mark always wins.** Exclude marked sessions from `analysis_candidates`. Re-check the mark in `analyse` before the facet upsert and before storing signals. Filter marks in `iter_text_facets`. Make a mark count only for the session's owner.
-Anything that reads a merged file must check the private mark first, because `mark_private` leaves the file on disk (slice 8 reads one).
+Anything that reads a merged file must check the private mark first, because `mark_private` leaves the file on disk.
 *Proves:* the mid-call probe leaves nothing; no paid call on a marked session; another person's mark hides nothing. Also closes the upload race.
 
 **Slice 3: a server-side scrub.** Move the JWT redactor from `cli/lib/transcript_redact.py` to shared code and apply it where telemetry events are built, in `make_event`, covering `content` and the `command` attribute.
@@ -175,16 +175,8 @@ Anything that reads a merged file must check the private mark first, because `ma
 **Slice 7: skip the paid repeat.** Record a hash of the rendered transcript in the `facets-store` ledger value, and skip extraction when a new revision renders the same text. Run only if slice 6's numbers and `llm_calls` show repeats are worth it.
 *Proves:* a merge that changes no text makes no call. Re-extraction on every new revision is deliberate, because a late event can add an earlier turn without moving `conversation_end`. A hash of the rendered text still catches that case.
 
-**Slice 8: a switch for OTLP analysis alone (decision 5).** Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default, read on each tick, with its Instance settings field. An upload is still analysed while it is off, and nothing is analysed twice.
-
-This is the design the off-switch session reports, approved by the Session analysis coordinator. Its code was not read for this plan, and the ledger marker is intended, not yet built or proven. The off-switch PR is the source of truth for this slice from here.
-
-- **While off, the store pass keeps running.** A telemetry-only session is skipped with no ledger row and no call, so it waits. A session with `has_file` is analysed from the file on disk under the file driver's cache rule, not `force=True`, and the store pass writes its `facets-store` ledger row. A merged session therefore does not wait.
-- **Back on.** A session is re-offered only if the store renders text the file lacks, for example telemetry that arrived after the upload. That row carries a marker in its ledger value. If the text matches, there is no second call. **Open for that PR:** a merged file can add earlier turns without moving `conversation_end`. The file driver's cache rule (`services/session_processors/facets.py:429`) can then skip them while off, and this back-on rule would not re-offer them, because the file holds the text. The design has to catch that case.
-- **Other skips.** A session its owner marked private is skipped without reading the file, because `mark_private` leaves the file on disk. A missing or retracted file is skipped with no ledger row.
-- **Re-extraction.** `POST /facets/analyst/{id}/reextract` answers 409 for any session with telemetry.
-
-*Proves:* off means no paid call for a telemetry-only session while an upload is still analysed; back on, waiting sessions resume with nothing lost, and a file analysed while off is not paid for again unless the store holds text the file lacks.
+**Slice 8: a switch for OTLP analysis alone (decision 5).** Add `session_analysis_telemetry_sessions`, an admin switch, on by default, that stops analysis of telemetry-only sessions. Its design and open cases are in the off-switch PR, on branch `claude/otlp-analysis-off-switch`.
+*Proves:* off means no paid call for a telemetry-only session while uploads are still analysed.
 
 **Not planned:**
 - subagent turns in facets;
