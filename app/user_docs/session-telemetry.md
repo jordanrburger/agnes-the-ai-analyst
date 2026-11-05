@@ -187,7 +187,10 @@ days), and every section covers the same minutes:
   stored could not be processed and wait in the telemetry inbox now (a failed
   batch is processed again after the next deploy and expires after seven
   days, and then no longer counts), **Close to the limit** when its slots
-  stay busy or the usage reports fall behind, and **Nothing refused**
+  stay busy, the usage reports fall behind, or stored batches pile up in the
+  telemetry inbox (half of its 512 MiB, or the oldest received over two
+  minutes ago; with store-first ingest on, the receiver refuses most requests
+  at the cap), and **Nothing refused**
   otherwise. A refused
   request is retried by the client, so refusing is not the same as losing
   data, and the page says that missing events are not measured yet. It never
