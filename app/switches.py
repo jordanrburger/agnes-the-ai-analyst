@@ -243,7 +243,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="semantic_drafter_access",
         purpose="rollout",
-        issue=6479,
+        issue=6583,
         introduced="2026-11-05",
         config_keys=("features", "semantic_drafter_access"),
         env_var="",
