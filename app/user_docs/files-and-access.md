@@ -77,8 +77,9 @@ Two more things can happen on top of this:
 - **Copies on computers** (automatic). When someone works with
   {{ brand }} through an AI agent on their own computer, the agent keeps a
   search copy of the collections that person can read. It refreshes the copy
-  in the background when a session starts, so nobody has to run anything;
-  very large collections are left out. When the person's access ends, the
+  in the background each time a session starts, so after the one-time setup
+  nobody has to run anything (in Codex, the person trusts the {{ brand }}
+  hooks once). Very large collections are left out. When the person's access ends, the
   next refresh removes the copy.
 
 A document's status in its collection tells you where it is: **Pending**,
@@ -120,27 +121,31 @@ the AI provider bills every call:
 
 | Step | Runs | What makes it cost more | Row in **LLM cost** |
 |---|---|---|---|
-| Transcribe images with AI | On by default | One call per image: uploaded, attached in a chat, inside a ZIP file or from SharePoint | `vision` |
-| Scan OCR for uploads | When an admin turns it on | One call per page of a scanned PDF, up to 50 pages by default | `ocr` |
+| Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
+| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default | `ocr` |
 | Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
-| Name detection by an AI model | When an operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
+| Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
 
 **Where an admin sees the cost.** Open [Telemetry](/admin/telemetry) and
-find the **LLM cost** section. It shows the AI cost by workload for the last
-day, 7 days, 30 days or all time. Image transcription is the `vision` row,
-separate from `chat`. From the command line, `agnes admin telemetry llm-cost`
-shows the same numbers.
+find the **LLM cost** section. It shows the AI cost for each feature that
+used AI (the **Workload** column) for the last 24 hours, 7 days, 30 days or
+all time. Image transcription is the row named `vision`, separate from
+`chat`. An image attached in a chat shows up in both: the chat reads it
+(`chat`), and its copy in the Library is transcribed (`vision`). From the
+command line, `agnes admin telemetry llm-cost` shows the same numbers.
 
 **Nothing caps image transcription.** No budget or spend limit stops it, so
 a ZIP file with hundreds of images, or a SharePoint folder full of photos
-and scans, is read image by image. Only facts extraction has a daily spend
-cap
+and scans, is read image by image. Of the steps above, only facts
+extraction can have a daily spend cap, and only after an admin turns it on
+and sets an amount
 ([Daily spend cap](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it)).
 Before you add many images, add a few, then check the `vision` row.
 
-**When image transcription is off,** new images stay **Pending** and cannot
-be found by search. Turning it on again does not read the waiting images by
-itself: re-ingest each one with
+**When image transcription is off,** new images stay **Pending** and search
+cannot find them. Turning it back on does not process them by itself, and
+the collection page has no button for a pending image. Someone with Editor
+access processes each one again: ask {{ brand }} to re-ingest it, or run
 `agnes collections reingest <collection id> <file id>`.
 
 ## What to index and what to leave out
