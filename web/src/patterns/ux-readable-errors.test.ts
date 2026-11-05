@@ -38,7 +38,8 @@ export function rawErrorTexts(source: string): number[] {
   const lines: number[] = []
   const visit = (node: ts.Node, shown: boolean): void => {
     let inside = shown
-    if (ts.isJsxElement(node) && SURFACES.has(node.openingElement.tagName.getText(sf))) inside = true
+    if (ts.isJsxElement(node) && SURFACES.has(node.openingElement.tagName.getText(sf)))
+      inside = true
     if (ts.isJsxSelfClosingElement(node) && SURFACES.has(node.tagName.getText(sf))) inside = true
     if (ts.isJsxAttribute(node)) {
       const name = node.name.getText(sf)
