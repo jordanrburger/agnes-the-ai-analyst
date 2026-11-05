@@ -695,3 +695,26 @@ def test_a_name_of_only_underscores_has_no_letter_or_digit():
     assert not is_usable_name("___")
     assert not is_usable_name("...")
     assert not is_usable_name("x")
+
+
+def test_with_the_route_on_and_this_switch_off_nothing_is_written_and_admins_keep_the_fast_path(repo):
+    from src.source_anchors import read_kind
+
+    _write_config(True, extra="  record_route: true\ncorporate_memory_v2:\n  enabled: true\n")
+    _table("gold_orders")
+    _plugin()
+    _store_skill()
+    _item("mem_off")
+    _grant_plugin(READER)
+
+    report = _sweep()
+    assert report["table"]["created"] == 1
+    assert report["skill"]["status"] == report["memory"]["status"] == "skipped"
+    with _engine().connect() as conn:
+        anchors = conn.execute(sa.text("SELECT id FROM file_corpora WHERE starts_with(id, 'anchor_')")).scalars().all()
+    assert set(anchors) == {"anchor_table"}
+    assert read_kind("skill", _user(READER)) == frozenset()
+    assert read_kind("memory", _user(READER)) == frozenset()
+    assert _scope(ADMIN).anchors.reads.every_kind_all is True
+    with pytest.raises(SourceAnchorsDisabled):
+        _anchors().ensure_source_anchor(kind="skill", source_id="flea/x", name="x name", source_hash="h")

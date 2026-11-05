@@ -9,4 +9,4 @@
 
 ### Fixed
 - **A Source Record whose name starts with punctuation, such as `[Draft] plan`, now gets a graph entity.** It was left out by a rule meant for quotes. A name that is one character or has no letter or digit is still left out.
-- **The Store listing and its owner filter no longer show a paused admin other people's hidden items,** matching the item's own page.
+- **The Store listing and its owner filter no longer show other people's hidden items to a paused admin or to an admin's narrowed token,** matching what the item's own page shows a paused admin. This applies whichever way `graph.record_skills_memory` is set.
