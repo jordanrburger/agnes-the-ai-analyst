@@ -5611,9 +5611,9 @@ def register_foundation_tools(
         cut flag is set these rows are all you can read, so calculate over
         them and say so. If one is set, narrow with `type`, `filters` or `q`
         until none is, and add slices only when they cover everything without
-        overlap; else answer "at least N" and say the total is unknown. `attrs`
-        hold one value per key, so a sum can miss other periods, and a
-        `conflicted` value has no single number.
+        overlap; else give a count as "at least N" and say a sum or average
+        can't be worked out. `attrs` hold one value per key, so a sum can miss
+        other periods, and a `conflicted` value has no single number.
 
         Facts have no local scope — this always runs server-side, filtered
         entirely to evidence YOU can read (design doc §5): a subject
@@ -5917,9 +5917,9 @@ def register_foundation_tools(
         these rows are all you can read, so calculate over them and say so. If
         one is set, narrow with `src_type`/`dst_type`/`src_id`/`dst_id` until
         none is, and add slices only when they cover everything without
-        overlap; else answer "at least N" and say the total is unknown. `attrs`
-        hold one value per key, so a sum can miss other periods, and a
-        `conflicted` value has no single number.
+        overlap; else give a count as "at least N" and say a sum or average
+        can't be worked out. `attrs` hold one value per key, so a sum can miss
+        other periods, and a `conflicted` value has no single number.
 
         Per root, `graph_neighbors` + `graph_claims` is one call per entity
         plus one per citation; this returns the same edges, both endpoints
