@@ -19,7 +19,6 @@ import {
   refreshAssistantChat,
   useAssistantTab,
 } from './assistantSlot'
-import { useRailHold } from '../agents-list/useRailHold'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { commentMarksKey, locateQuote } from './highlight'
@@ -327,7 +326,6 @@ export function LiveEditor({
     }),
   })
   const [pageOpen, setPageOpen] = useState(false)
-  useRailHold(true)
   useEffect(() => {
     const storage = (editor?.storage as unknown as { slashMenu?: SlashStorage } | undefined)
       ?.slashMenu
@@ -662,7 +660,11 @@ export function LiveEditor({
 
   const leave = () => {
     if (artifactId)
-      void navigate({ to: '/artifacts/$artifact_id', params: { artifact_id: artifactId } })
+      void navigate({
+        to: '/artifacts/$artifact_id',
+        params: { artifact_id: artifactId },
+        viewTransition: true,
+      })
     else void navigate({ to: '/artifacts' })
   }
 
@@ -905,7 +907,7 @@ export function LiveEditor({
         }}
       >
         {
-          <div style={{ overflowY: 'auto', minHeight: 0 }}>
+          <div style={{ overflowY: 'auto', minHeight: 0, viewTransitionName: 'artifact-page' }}>
             <div style={surfaceStyle(frontMatter)}>
               {mode === 'slides' && (
                 <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>

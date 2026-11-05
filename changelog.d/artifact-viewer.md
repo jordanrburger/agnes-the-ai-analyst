@@ -117,8 +117,9 @@
   passages are marked in the text; clicking a mark opens its comment. Selecting text and clicking the
   sparkle turns the formatting bar into Rewrite, Shorten, Make formal and Ask Agnes. A typed question or
   a diagram that fails offers Try again.
-  The web editor is minimal: the writing fills the screen, the app's navigation folds to icons while you edit,
-  and the formatting row is gone. Type / on any line (or press + on an empty one) for headings, lists,
+  The web editor is minimal: the writing fills the screen and the formatting row is gone. Edit and Back
+  move between the viewer and the editor smoothly: the bar stays, the document slides into place, and a
+  quick load no longer flashes a placeholder. Type / on any line (or press + on an empty one) for headings, lists,
   quotes, code, tables, images and dividers; inside a table it also adds or deletes rows and columns. An
   empty line says so. Selected text gets a bar with Turn into, the marks, Link (also Cmd/Ctrl+K) and Agnes;
   a table you're in gets its own bar. Undo, Redo and Page settings are quiet icons in the header, and

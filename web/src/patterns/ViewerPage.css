@@ -46,6 +46,7 @@ body:has(.view-as-banner) .viewer-page {
 }
 
 .viewer-page__canvas {
+  view-transition-name: artifact-page;
   position: relative;
   display: flex;
   flex: 1 1 auto;

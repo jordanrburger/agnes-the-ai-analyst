@@ -70,6 +70,22 @@
   max-width: calc(100% - 24px);
 }
 
+.artifact-frame[data-bare][data-state='loading'] .artifact-frame__cover {
+  animation:
+    artifact-frame-appear 240ms var(--ds-ease-standard, ease) 400ms both,
+    artifact-frame-breathe 1.6s var(--ds-ease-standard, ease) 640ms infinite alternate;
+}
+
+@keyframes artifact-frame-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes artifact-frame-breathe {
   from {
     opacity: 1;
@@ -85,7 +101,8 @@
     transition: none;
   }
 
-  .artifact-frame[data-state='loading'] .artifact-frame__cover {
+  .artifact-frame[data-state='loading'] .artifact-frame__cover,
+  .artifact-frame[data-bare][data-state='loading'] .artifact-frame__cover {
     animation: none;
   }
 }

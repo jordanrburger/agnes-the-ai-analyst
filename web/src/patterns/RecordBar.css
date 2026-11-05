@@ -1,5 +1,6 @@
 .record-bar {
   --record-bar-height: 48px;
+  view-transition-name: record-bar;
   display: flex;
   flex: none;
   align-items: center;
@@ -191,5 +192,28 @@
     flex-wrap: wrap;
     order: 1;
     padding-left: 36px;
+  }
+}
+
+::view-transition-group(record-bar),
+::view-transition-group(artifact-page) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(record-bar),
+::view-transition-new(record-bar),
+::view-transition-old(artifact-page),
+::view-transition-new(artifact-page) {
+  animation-duration: 180ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
   }
 }

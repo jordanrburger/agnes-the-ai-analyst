@@ -303,6 +303,7 @@ export function useArtifactViewer(
       void router.navigate({
         to: '/artifacts/edit/$working_copy_id',
         params: { working_copy_id: copy.id },
+        viewTransition: true,
       }),
     onError: (err) => toast.error(humanError(err)),
   })
