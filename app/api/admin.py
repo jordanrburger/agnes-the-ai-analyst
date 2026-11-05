@@ -8161,14 +8161,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
-        "chat_user_message_echo": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_message_echo", False),
-            "hint": (
-                "Show a question typed in one browser tab of a web chat to every other tab attached to the "
-                "same conversation. OFF shows it only in the tab that sent it until the conversation is reloaded."
-            ),
-        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
