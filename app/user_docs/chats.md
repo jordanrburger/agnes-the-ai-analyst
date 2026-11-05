@@ -16,7 +16,8 @@ or the kind of step it is preparing.
 
 When enabled, opening a new chat starts preparing it while you write. A subtle
 pulse around the message field shows preparation in progress. You can keep typing
-and send your question straight away.
+and send your question straight away. The field stays in place while available
+data and suggested questions load.
 
 When **Update current answer** appears while your agent is working, type a
 change and choose it to send the change into that answer. **Update requested**

@@ -96,7 +96,6 @@ import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
-import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
@@ -1626,16 +1625,7 @@ export const ChatPage = ({
                     />
                   )
                 }
-                composer={
-                  <>
-                    {landing.view.composerNote && (
-                      <div className="tw:flex tw:justify-center tw:pb-2">
-                        <ReachLineView line={landing.view.composerNote} />
-                      </div>
-                    )}
-                    {composer}
-                  </>
-                }
+                composer={composer}
                 starters={
                   <StarterList
                     row={landing.view.starters}
