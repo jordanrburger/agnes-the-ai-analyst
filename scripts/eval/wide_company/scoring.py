@@ -27,6 +27,7 @@ RESULTS = (CORRECT, INCOMPLETE, WRONG, NO_ANSWER)
 HARNESS_FAILED = "harness_failed"
 UNSCORED = "unscored"
 ERROR_TIME_LIMIT = "time_limit"
+ERROR_CAPTURE_FAILED = "capture_failed"
 PROVIDER_SCRIPTED = "scripted"
 SCORE_MAX_TOKENS = 4000
 SCORE_TIMEOUT_S = 120.0
@@ -410,7 +411,10 @@ class ScoreSettings:
 
 
 def _needs_call(answer: Mapping[str, Any]) -> bool:
-    return not answer.get("error") and bool(str(answer.get("answer") or "").strip())
+    kind = answer.get("error_kind")
+    if kind == ERROR_TIME_LIMIT or (answer.get("error") and kind != ERROR_CAPTURE_FAILED):
+        return False
+    return bool(str(answer.get("answer") or "").strip())
 
 
 def _reusable(prior: Mapping[str, Any] | None, answer: Mapping[str, Any], extracted_by: str) -> bool:
@@ -446,6 +450,8 @@ def _got_graph_result(result: Mapping[str, Any]) -> bool:
 
 
 def _tool_facts(answer: Mapping[str, Any]) -> dict[str, Any]:
+    if answer.get("error_kind") in (ERROR_CAPTURE_FAILED, ERROR_TIME_LIMIT):
+        return {"tool_call_count": None, "graph_called": None, "graph_got_result": None}
     calls = answer.get("tool_calls") or ()
     results = answer.get("tool_results") or ()
     graph_calls = (
@@ -485,9 +491,10 @@ def _outcome(
     answer: Mapping[str, Any], case: Mapping[str, Any], extraction: Extraction | None, names: NameIndex
 ) -> dict[str, Any]:
     error = answer.get("error")
-    if error and answer.get("error_kind") == ERROR_TIME_LIMIT:
+    kind = answer.get("error_kind")
+    if kind == ERROR_TIME_LIMIT:
         return {"result": NO_ANSWER, "timed_out": True, "detail": "stopped by the time limit", "saw_more": False}
-    if error:
+    if error and kind != ERROR_CAPTURE_FAILED:
         return {"result": HARNESS_FAILED, "timed_out": False, "detail": str(error)[:200], "saw_more": False}
     if not str(answer.get("answer") or "").strip():
         return {"result": NO_ANSWER, "timed_out": False, "detail": "the answer is empty", "saw_more": False}

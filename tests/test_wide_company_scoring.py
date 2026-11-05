@@ -133,6 +133,40 @@ def test_a_harness_failure_is_not_scored_and_holds_the_result_back(tmp_path: Pat
     assert report["headline"]["settling_run"]["cases"] > 29
 
 
+def test_a_capture_failed_answer_is_scored_from_its_text_with_its_tools_unknown(tmp_path: Path) -> None:
+    case_id = HEAD[0]
+    answers = answer_rows("A", set(HEAD), runs=1)
+    target = next(a for a in answers if a["case_id"] == case_id)
+    target.update({"error": "the transcript could not be read", "error_kind": "capture_failed", "cost_usd": 0.4})
+    rows = scored(answers, tmp_path)
+    row = next(r for r in rows if r["case_id"] == case_id)
+    assert row["result"] == CORRECT
+    assert (row["tool_call_count"], row["graph_called"], row["graph_got_result"]) == (None, None, None)
+    report = build_report(rows, CASES, LOCK.raw, {"checked": 5, "agree": 5, "share": 1.0}, 0.0)
+    assert report["tables"]["A"]["all"]["tools_unknown"] == 1
+    assert report["tables"]["A"]["all"]["harness_failed"] == 0
+
+
+def test_a_time_limit_answer_with_late_text_stays_no_answer_and_its_cost_counts(tmp_path: Path) -> None:
+    case = BY_ID[HEAD[0]]
+    late = {"error": "stopped at the limit", "error_kind": "time_limit", "answer": right_answer(case), "cost_usd": 0.9}
+    answers = [{"arm": "A", "case_id": case["id"], "run_index": 1, "session_id": "s1", **late}]
+    store = GradedStore.open(tmp_path / "graded.jsonl")
+    rows = grade(answers, BY_ID, NameIndex(), store, Exploding(), None, settings())
+    assert (rows[0]["result"], rows[0]["timed_out"], rows[0]["extraction"]) == (NO_ANSWER, True, None)
+    report = build_report(rows, CASES, LOCK.raw, {"checked": 0, "agree": 0, "share": None}, 0.0)
+    assert report["tables"]["A"]["all"]["cost_usd"] == 0.9
+
+
+def test_an_ask_failed_answer_with_text_stays_not_scored(tmp_path: Path) -> None:
+    case = BY_ID[HEAD[0]]
+    failed = {"error": "reset", "error_kind": "ask_failed", "answer": right_answer(case)}
+    answers = [{"arm": "A", "case_id": case["id"], "run_index": 1, **failed}]
+    store = GradedStore.open(tmp_path / "graded.jsonl")
+    rows = grade(answers, BY_ID, NameIndex(), store, Exploding(), None, settings())
+    assert (rows[0]["result"], rows[0]["extraction"]) == (HARNESS_FAILED, None)
+
+
 def test_rescoring_makes_no_model_call_and_a_paid_run_redoes_scripted_extractions(tmp_path: Path) -> None:
     answers = answer_rows("A", set(HEAD), runs=1)
     path = tmp_path / "graded.jsonl"

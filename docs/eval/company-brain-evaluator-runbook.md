@@ -149,6 +149,10 @@ Each answer gets one result:
   shared.
 - **A failure of the harness isn't a wrong answer.** An `ask_failed` answer or one whose claim couldn't be read is left out and
   named in the report. A case with no scored answer in an arm holds the result at "can't tell", and the report says to rerun it.
+- **An answer whose transcript couldn't be read is still scored.** A `capture_failed` answer is scored from its text, and its
+  tool calls and graph use show as unknown.
+- **A late answer stays no answer.** A `time_limit` answer that carries text is never read for a claim, so it can't turn correct.
+  Its real cost counts, and its tool calls and graph use show as unknown.
 - **Rescoring is free.** `graded.jsonl` keeps each extracted claim, so rerunning with a changed rule makes no model call. A paid
   run redoes any claim a scripted run extracted, and a changed answer is read again.
 

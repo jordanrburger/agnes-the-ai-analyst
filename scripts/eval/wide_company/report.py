@@ -65,6 +65,14 @@ def _points(value: float) -> str:
     return f"{value * 100:+.0f}"
 
 
+def _or_unknown(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:g}"
+
+
+def _unknown_note(count: int) -> str:
+    return f" ({count} unknown)" if count else ""
+
+
 def _usd(value: float | None) -> str:
     return "n/a" if value is None else f"${value:,.2f}"
 
@@ -78,7 +86,8 @@ def arm_stats(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     counts = {name: sum(r["result"] == name for r in scored) for name in RESULTS}
     cost = sum(float(r.get("cost_usd") or 0) for r in rows)
     times = [float(r["elapsed_s"]) for r in rows if r.get("elapsed_s") is not None]
-    calls = [int(r.get("tool_call_count") or 0) for r in scored]
+    known = [r for r in scored if r.get("tool_call_count") is not None]
+    calls = [int(r["tool_call_count"]) for r in known]
     return {
         "answers": len(rows),
         "scored": len(scored),
@@ -94,8 +103,10 @@ def arm_stats(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "timed": len(times),
         "within_5_min": sum(t <= WITHIN_S for t in times),
         "median_tool_calls": median(calls) if calls else None,
-        "called_graph": sum(bool(r.get("graph_called")) for r in scored),
-        "got_graph_result": sum(bool(r.get("graph_got_result")) for r in scored),
+        "tools_known": len(known),
+        "tools_unknown": len(scored) - len(known),
+        "called_graph": sum(bool(r.get("graph_called")) for r in known),
+        "got_graph_result": sum(bool(r.get("graph_got_result")) for r in known),
     }
 
 
@@ -147,7 +158,7 @@ def graph_use(rows: Sequence[Mapping[str, Any]], arms: Iterable[str], bar: Bar) 
     out: dict[str, Any] = {}
     for arm in arms:
         stats = arm_stats([r for r in rows if r["arm"] == arm])
-        share = stats["got_graph_result"] / stats["scored"] if stats["scored"] else None
+        share = stats["got_graph_result"] / stats["tools_known"] if stats["tools_known"] else None
         out[arm] = {"called": stats["called_graph"], "got_result": stats["got_graph_result"], "share": share}
     out["rarely_used"] = sorted(
         a for a in out if a in ("B", "C", "D") and (out[a]["share"] is None or out[a]["share"] < bar.graph_share)
@@ -458,8 +469,8 @@ def _arm_table(report: Mapping[str, Any]) -> list[str]:
             lines.append(
                 f"| {arm} | {tier} | {s['answers']} | {s[CORRECT]} ({_pct(s['correct_share'])}) | {s[INCOMPLETE]} | "
                 f"{s[WRONG]} | {s[NO_ANSWER]} ({s['timed_out']}) | {s['harness_failed'] + s['unscored']} | "
-                f"{_usd(s['cost_per_correct'])} | {seconds} | {within} | {s['median_tool_calls']} | "
-                f"{s['got_graph_result']} |"
+                f"{_usd(s['cost_per_correct'])} | {seconds} | {within} | {_or_unknown(s['median_tool_calls'])} | "
+                f"{s['got_graph_result']}{_unknown_note(s['tools_unknown'])} |"
             )
     return lines
 
