@@ -154,6 +154,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 
 **Slice 3: a server-side scrub.** Move the JWT redactor from `cli/lib/transcript_redact.py` to shared code and apply it where telemetry events are built, in `make_event`, covering `content` and the `command` attribute.
 *Proves:* the token is absent from events and the extractor prompt. Raw batches keep it for up to seven days (decision 3).
+*Reverses a stated scope line:* the 2026-10-03 ingest spec lists redacting secrets as out of scope, so this needs an explicit yes (decision 7).
 
 **Slice 4: small trust fixes.**
 - Confirm on a laptop what Claude Code and Codex send with prompt logging off, then treat that placeholder as no text.
@@ -170,7 +171,7 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 *Proves:* whether the concern in section 5 is real.
 
 **Slice 7: skip the paid repeat.** Record a hash of the rendered transcript in the `facets-store` ledger value, and skip extraction when a new revision renders the same text. Run only if slice 6's numbers and `llm_calls` show repeats are worth it.
-*Proves:* a merge that changes no text makes no call.
+*Proves:* a merge that changes no text makes no call. Re-extraction on every new revision is deliberate, because a late event can add an earlier turn without moving `conversation_end`. A hash of the rendered text still catches that case.
 
 **Not planned:**
 - subagent turns in facets;
@@ -180,8 +181,16 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 ### Coordination
 
 - **Zdeněk's OTLP work:** store-first (#5731) is merged. Draft #6639 changes `ingest_group`, `append_group_in` and the drain, with projection batching and inbox sharding next. No slice changes those code paths. Slice 3 sits in event building, before both drain paths; Zdeněk should still see it, because it changes what gets stored.
-- **Session analysis coordinator:** asked before starting, with no reply when this was written, so nothing here rests on its answer. Check with it before building: SA2-16 (#4416) is merged, and I found no open branch or PR on this topic.
+- **Session analysis coordinator:** reviewed the summary and slice list, reports no collision with its work, and did not re-verify the gaps in code. The only decision to analyse OTLP sessions was the approval of #4416. No ruling covered their privacy, and nobody has decided whether `session_content_export` applies to OTLP.
+- **Memory Coordinator:** owns `memory_signals` and the capture path. Tell it before building slice 2.
+- **#3305 (draft, idle):** edits `src/session_purge.py`, a likely textual overlap with slice 1 but not a design conflict.
 - **#6639's one-revision-per-group change:** safe for the ledger, which only compares revisions.
+
+### Rulings to keep intact
+
+- `user_stated_self` is never stored in `session_facets` or the capture ledger (#4482).
+- A purge deletes `('analyst', T)` rows only when the caller owns T, and spares a store session held for someone else (#4416). Slices 1 and 4 must keep this.
+- Failure issue reports carry only tool or category, counts and admin links, with no model text (#4483). No slice changes this.
 
 ### Code rules
 
@@ -203,4 +212,5 @@ Slices are in order and each lands alone. **None needs a migration**, so none ta
 3. **Is seven days of unscrubbed raw batches acceptable?** **Recommended:** yes for now, because no route reads them and they are short-lived. Scrubbing them means rewriting the body the design keeps "as received".
 4. **Should `user.email` claims feed organization memory?** **Recommended:** no. Facets yes, memory only from a token, an upload, an admin assignment or `agnes.user`.
 5. **Should admins get a switch for OTLP analysis alone?** Today `session_analysis.corpora` turns uploads and OTLP off together. **Recommended:** add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default. An off-by-default rollout switch would stop analysis that has been running since October, so this is a deliberate exception to the usual default.
-6. **Should slices 1-2 run for existing orphaned rows on every instance?** **Recommended:** yes, through the sweep. It deletes only rows whose source is gone.
+6. **Should slice 1's sweep run for existing orphaned rows on every instance?** **Recommended:** yes, through the sweep. It deletes only rows whose source is gone.
+7. **Should telemetry content be scrubbed for secrets at all?** The 2026-10-03 ingest spec left this out of scope, on the premise that uploads weren't scrubbed either, and they now are. **Recommended:** yes, slice 3.
