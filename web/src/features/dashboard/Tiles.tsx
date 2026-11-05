@@ -49,6 +49,7 @@ import {
 } from './metricTiles'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
+import { AskToTrack, trackPrompt } from './AskToTrack'
 import { askInChat } from './HomeAsk'
 import { NoNumbersYet } from './NoNumbersYet'
 import { tileQuery } from './livePins'
@@ -475,8 +476,6 @@ function openingRank(rows: TileCandidate[]): Map<string, number> {
   return new Map(order.map((c, index) => [candidateKey(c), index]))
 }
 
-const trackPrompt = (subject: string) => `Build a live number for my Home that tracks ${subject}`
-
 const pickHint = (usage: boolean, metrics: boolean) => {
   if (metrics) return 'Pin one of your metrics'
   return usage
@@ -517,6 +516,7 @@ export function AddTileDialog({
   onClose,
   brand,
   onTrack,
+  startAsking = false,
 }: {
   open: boolean
   client: Client
@@ -524,9 +524,14 @@ export function AddTileDialog({
   onClose: () => void
   brand: string
   onTrack?: (text: string) => void
+  startAsking?: boolean
 }) {
   const queryClient = useQueryClient()
   const guided = !!client.features.guidedAdd
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    setAsking(open && startAsking)
+  }, [open, startAsking])
   const [term, setTerm] = useState('')
   const [handing, setHanding] = useState<string | null>(null)
   const [rank, setRank] = useState<Map<string, number> | null>(null)
@@ -651,23 +656,33 @@ export function AddTileDialog({
   const subject = term.trim()
   const track =
     onTrack && !atLimit ? (
-      <ListRow
-        mark={
-          <span className="metric-gallery__ask" aria-hidden="true">
-            <Sparkles size={16} />
-          </span>
-        }
-        title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
-        sub={
-          guided
-            ? `Say what you want to follow and ${brand} sets it up for you`
-            : 'Describe it and it gets built with live data you can pin here'
-        }
-        onClick={() => {
-          setHanding(trackPrompt(subject))
-          onClose()
-        }}
-      />
+      guided && asking ? (
+        <AskToTrack brand={brand} initial={subject} onCancel={() => setAsking(false)} />
+      ) : (
+        <ListRow
+          mark={
+            <span className="metric-gallery__ask" aria-hidden="true">
+              <Sparkles size={16} />
+            </span>
+          }
+          title={
+            subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`
+          }
+          sub={
+            guided
+              ? `Say what you want to follow and ${brand} sets it up for you`
+              : 'Describe it and it gets built with live data you can pin here'
+          }
+          onClick={() => {
+            if (guided) {
+              setAsking(true)
+              return
+            }
+            setHanding(trackPrompt(subject))
+            onClose()
+          }}
+        />
+      )
     ) : null
   const fix = onTrack
     ? (prompt: string) => {
@@ -765,7 +780,7 @@ export function AddTileDialog({
           <span className="metric-gallery__count" aria-live="polite">
             {count} of {limit} on Home
           </span>
-          <Button variant="primary" onClick={onClose}>
+          <Button variant={guided && asking ? 'secondary' : 'primary'} onClick={onClose}>
             Done
           </Button>
         </>
@@ -875,6 +890,7 @@ export function Tiles({
 }) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [askFirst, setAskFirst] = useState(false)
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
     mutationKey: PIN_ORDER_KEY,
@@ -1133,7 +1149,15 @@ export function Tiles({
                     usage: !!offered.data?.usage,
                     metrics: !!offered.data?.metrics,
                     onPick: () => setAdding(true),
-                    onBuild: client.features.artifacts ? onTrack : undefined,
+                    onBuild:
+                      client.features.artifacts && onTrack
+                        ? client.features.guidedAdd
+                          ? () => {
+                              setAskFirst(true)
+                              setAdding(true)
+                            }
+                          : onTrack
+                        : undefined,
                   })}
                 />
               )}
@@ -1145,9 +1169,13 @@ export function Tiles({
         open={adding}
         client={client}
         full={list.length >= limit}
-        onClose={() => setAdding(false)}
+        onClose={() => {
+          setAdding(false)
+          setAskFirst(false)
+        }}
         brand={brand}
         onTrack={onTrack}
+        startAsking={askFirst}
       />
     </LandingSection>
   )
