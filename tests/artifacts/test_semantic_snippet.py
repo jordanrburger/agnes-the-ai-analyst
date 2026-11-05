@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+import pytest
+
 from src.artifacts.semantic_search import _best_section
 from src.artifacts.snippet_text import MAX_INPUT_CHARS, plain_markdown
 
@@ -24,17 +27,21 @@ def test_plain_markdown_strips_syntax_and_keeps_marks():
     assert plain_markdown(text) == f"Plan {S}Revenue{E} grew, see the {S}report{E} and code."
 
 
-def test_plain_markdown_only_syntax_is_empty():
-    assert plain_markdown("---\n## \n| --- | --- |\n```\n") == ""
+@pytest.mark.parametrize(
+    ("markdown", "plain"),
+    [
+        ("---\n## \n| --- | --- |\n```\n", ""),
+        ("intro\n```sql\nselect 1", "intro select 1"),
+    ],
+    ids=["only-syntax-is-empty", "unclosed-fence-keeps-code-text"],
+)
+def test_plain_markdown_drops_syntax_and_keeps_text(markdown, plain):
+    assert plain_markdown(markdown) == plain
 
 
 def test_plain_markdown_mark_inside_bold_and_link_text():
     assert plain_markdown(f"**a {S}b{E} c**") == f"a {S}b{E} c"
     assert plain_markdown(f"[{S}b{E}](u)") == f"{S}b{E}"
-
-
-def test_plain_markdown_unclosed_fence_keeps_code_text():
-    assert plain_markdown("intro\n```sql\nselect 1") == "intro select 1"
 
 
 def test_plain_markdown_table_rows_become_cells():

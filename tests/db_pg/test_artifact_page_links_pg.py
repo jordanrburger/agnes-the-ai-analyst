@@ -545,8 +545,7 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
         assert len(scheduled) == 1 and scheduled[0] is not None
         pending = _one("SELECT min(retry_at) FROM artifact_revision_link_scans WHERE NOT done")
         assert scheduled[0] == pending
-        wait = (pending - _one("SELECT now()")).total_seconds()
-        time.sleep(max(wait, 0) + 0.05)
+        _sql("UPDATE artifact_revision_link_scans SET retry_at = now() - interval '1 second' WHERE NOT done")
     assert runs == 5
     final = _sql(
         "SELECT done, unreadable, attempts FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 1",
@@ -835,6 +834,18 @@ def test_an_import_finalizes_its_page_revisions_without_deadlocking_against_an_a
     assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=copy) == 3
 
 
+def _blocked_on_a_lock(engine, seconds=10.0) -> bool:
+    give_up = time.monotonic() + seconds
+    while time.monotonic() < give_up:
+        with engine.connect() as conn:
+            if conn.execute(
+                sa.text("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
+            ).first():
+                return True
+        time.sleep(0.05)
+    return False
+
+
 def test_recording_links_takes_the_artifact_lock_before_any_page_lock(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
@@ -860,8 +871,7 @@ def test_recording_links_takes_the_artifact_lock_before_any_page_lock(state_back
         holder.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": aid})
         worker = threading.Thread(target=record)
         worker.start()
-        time.sleep(1)
-        assert worker.is_alive()
+        assert _blocked_on_a_lock(engine) and worker.is_alive()
         holder.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = :p"), {"p": page})
     worker.join(30)
     assert not errors and done == [True]

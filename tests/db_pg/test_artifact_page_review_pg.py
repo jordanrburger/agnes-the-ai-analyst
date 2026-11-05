@@ -191,10 +191,18 @@ def test_an_anchor_is_resolved_against_the_viewed_revision_and_the_original_stay
     assert _listed(client, world, 9).status_code == 404
 
 
-def test_a_repeated_quote_with_the_same_context_is_ambiguous_in_the_viewed_revision(client, world):
-    _publish(world, "<html><body><p>one apple here</p><p>one apple there</p></body></html>", 1)
-    assert _comment(client, world, version=2, exact="apple", prefix="one ").status_code == 201
-    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "ambiguous"
+@pytest.mark.parametrize(
+    ("html", "prefix", "state"),
+    [
+        ("<html><body><p>one apple here</p><p>one apple there</p></body></html>", "one ", "ambiguous"),
+        ("<html><body><p>red apple</p><p>green apple</p></body></html>", "green ", "found"),
+    ],
+    ids=["same-context-is-ambiguous", "distinct-context-is-found"],
+)
+def test_a_repeated_quote_resolves_by_its_context_in_the_viewed_revision(client, world, html, prefix, state):
+    _publish(world, html, 1)
+    assert _comment(client, world, version=2, exact="apple", prefix=prefix).status_code == 201
+    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == state
 
 
 def test_requests_after_access_is_revoked_answer_404(client, world, monkeypatch):
@@ -278,12 +286,6 @@ def test_page_comment_calls_follow_the_switches_and_the_threads_page(client, wor
         assert _comment(client, world, version=1, exact="bravo").status_code == 404
         reply = client.post(base + "/replies", headers=world["commenter"], json={"body": "x", "page_id": page})
         assert reply.status_code == 404
-
-
-def test_a_repeated_quote_with_distinct_context_is_found(client, world):
-    _publish(world, "<html><body><p>red apple</p><p>green apple</p></body></html>", 1)
-    assert _comment(client, world, version=2, exact="apple", prefix="green ").status_code == 201
-    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "found"
 
 
 def test_the_page_frame_carries_no_form_helper_even_when_form_responses_are_on(client, world):

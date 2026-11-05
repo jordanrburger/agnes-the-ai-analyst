@@ -25,18 +25,15 @@ def test_short_reply_is_unchanged():
     assert core.clip_reply("  Hotovo.  ") == "Hotovo."
 
 
-def test_long_reply_is_cut_at_a_sentence_end():
-    text = "První věta je tady. " * 60
+@pytest.mark.parametrize(
+    ("text", "ending"),
+    [("První věta je tady. " * 60, "tady.…"), ("neexistující " * 80, "neexistující…")],
+    ids=["sentence-end", "word-boundary"],
+)
+def test_long_reply_is_cut_at_a_sentence_end_or_a_word(text, ending):
     clipped = core.clip_reply(text)
     assert len(clipped) <= core.MAX_REPLY_CHARS
-    assert clipped.endswith("tady.…")
-
-
-def test_long_reply_without_sentence_ends_is_cut_at_a_word():
-    text = "neexistující " * 80
-    clipped = core.clip_reply(text)
-    assert len(clipped) <= core.MAX_REPLY_CHARS
-    assert clipped.endswith("neexistující…")
+    assert clipped.endswith(ending)
 
 
 def test_reply_without_any_boundary_is_hard_cut_to_the_limit():

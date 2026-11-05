@@ -67,6 +67,12 @@ def model_hosts(monkeypatch):
     search_models._shutdown()
 
 
+def _wait_until(condition, seconds=1.0):
+    give_up = time.monotonic() + seconds
+    while not condition() and time.monotonic() < give_up:
+        time.sleep(0.005)
+
+
 def test_a_model_that_never_finishes_its_headers_leaves_no_slot_taken_after_the_deadline(model_hosts):
     echo_url, stuck_url, accepted = model_hosts
     assert search_models._post(echo_url, {"input": ["warm"]}, time.monotonic() + 10) == {
@@ -81,9 +87,7 @@ def test_a_model_that_never_finishes_its_headers_leaves_no_slot_taken_after_the_
 
     assert time.monotonic() - started < 1.0
     assert accepted.is_set()
-    give_up = time.monotonic() + 1
-    while _free_slots() < search_models.MODEL_CALL_SLOTS and time.monotonic() < give_up:
-        time.sleep(0.005)
+    _wait_until(lambda: _free_slots() == search_models.MODEL_CALL_SLOTS)
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
     assert search_models._post(echo_url, {"input": ["after"]}, time.monotonic() + 10)["input"] == ["after"]
 

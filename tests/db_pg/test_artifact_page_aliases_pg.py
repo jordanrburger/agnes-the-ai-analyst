@@ -462,13 +462,26 @@ def test_a_legacy_page_id_replays_without_becoming_an_alias(
     assert _aliases(new) == {_home_id(a["id"]): _home_id(new)}
 
 
+def _waits_on_a_lock(engine, seconds=10.0) -> bool:
+    import time
+
+    give_up = time.monotonic() + seconds
+    while time.monotonic() < give_up:
+        with engine.connect() as conn:
+            if conn.execute(
+                sa.text("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
+            ).first():
+                return True
+        time.sleep(0.05)
+    return False
+
+
 def test_concurrent_alias_and_page_creation_with_the_same_id_cannot_both_commit(
     state_backend, seeded_app_both, monkeypatch, _artifacts_env
 ):
     if state_backend != "pg":
         pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
     _knowledge(monkeypatch, True)
-    import time
     from concurrent.futures import ThreadPoolExecutor
 
     from src.db_pg import get_engine
@@ -494,8 +507,7 @@ def test_concurrent_alias_and_page_creation_with_the_same_id_cannot_both_commit(
         with get_engine().begin() as holder:
             repo.add_aliases(holder, a["id"], a["page"], [clash])
             future = pool.submit(create)
-            time.sleep(0.5)
-            assert not future.done()
+            assert _waits_on_a_lock(get_engine()) and not future.done()
         result = future.result(timeout=20)
     finally:
         pool.shutdown(wait=True)

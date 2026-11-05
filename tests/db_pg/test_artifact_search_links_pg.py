@@ -542,21 +542,8 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     assert "best_section" not in body["data"][0]
 
 
-def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(
-    state_backend, seeded_app_both, monkeypatch, model_server
-):
-    _skip_unless_pg(state_backend)
+def _trickling_handler(served: list[bytes]):
     import time
-
-    from app import switches
-    from src.artifacts import search_models, semantic_search
-    from src.artifacts.search_models import EmbeddingsConfig
-    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
-
-    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    one = _create(c, me, "Notes", "The okapi budget was approved.")
-    _index()
-    served: list[bytes] = []
 
     def trickle(handler):
         handler.send_response(200)
@@ -571,7 +558,34 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(
         except OSError:
             pass
 
-    url, seen = model_server(trickle)
+    return trickle
+
+
+def _wait_for_every_model_slot(seconds=1.0) -> None:
+    import time
+
+    from src.artifacts import search_models
+
+    give_up = time.monotonic() + seconds
+    while _free_model_slots() < search_models.MODEL_CALL_SLOTS and time.monotonic() < give_up:
+        time.sleep(0.005)
+
+
+def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(
+    state_backend, seeded_app_both, monkeypatch, model_server
+):
+    _skip_unless_pg(state_backend)
+
+    from app import switches
+    from src.artifacts import search_models, semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _create(c, me, "Notes", "The okapi budget was approved.")
+    _index()
+    served: list[bytes] = []
+    url, seen = model_server(_trickling_handler(served))
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
     config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=900, batch=8)
@@ -586,9 +600,7 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert len(served) < 5
     assert seen[0]["accept_encoding"] == "identity"
-    give_up = time.monotonic() + 1
-    while _free_model_slots() < search_models.MODEL_CALL_SLOTS and time.monotonic() < give_up:
-        time.sleep(0.005)
+    _wait_for_every_model_slot()
     assert _free_model_slots() == search_models.MODEL_CALL_SLOTS
 
 

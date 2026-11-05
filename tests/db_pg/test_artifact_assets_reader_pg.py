@@ -462,6 +462,19 @@ def test_revoked_access_ends_tokens_before_they_expire(world, client):
     assert client.get(signed_in).status_code == 404
 
 
+def _waits_on_artifact_row_lock(world, seconds=10.0) -> bool:
+    give_up = time.monotonic() + seconds
+    while time.monotonic() < give_up:
+        if sql(
+            world,
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+            "AND query ILIKE '%FROM artifacts WHERE id%FOR UPDATE%'",
+        ):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_publish_and_gc_claim_serialize_on_the_artifact_row(world):
     artifact = world["make"]()
     aid = artifact["id"]
@@ -485,19 +498,7 @@ def test_publish_and_gc_claim_serialize_on_the_artifact_row(world):
     with world["engine"].begin() as conn:
         world["assets"].sync_holder(conn, aid, "revision", home_page_id(aid), 77, [sha], strict=True)
         thread.start()
-        waiting = False
-        for _ in range(200):
-            waiting = bool(
-                sql(
-                    world,
-                    "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-                    "AND query ILIKE '%FROM artifacts WHERE id%FOR UPDATE%'",
-                )
-            )
-            if waiting:
-                break
-            time.sleep(0.05)
-        assert waiting and thread.is_alive()
+        assert _waits_on_artifact_row_lock(world) and thread.is_alive()
     thread.join(15)
     assert outcome["claim"] is None
     row = asset_row(world, aid, sha)

@@ -104,6 +104,16 @@ def test_the_signed_address_is_dropped_from_access_log_lines():
     assert redact_secret_path("/p/share1/pages/ap_1?x=1") == "/p/share1/pages/ap_1?x=1"
 
 
+async def _until(condition, seconds=5.0):
+    import asyncio
+    import time
+
+    give_up = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < give_up, "the condition was not met before the deadline"
+        await asyncio.sleep(0.005)
+
+
 def test_a_read_in_flight_when_the_client_leaves_keeps_the_slot_until_it_finishes():
     import asyncio
     import threading
@@ -128,15 +138,13 @@ def test_a_read_in_flight_when_the_client_leaves_keeps_the_slot_until_it_finishe
         stream = _SlotStream(iterator, next(iterator), _Slot(semaphore))
         assert await stream.__anext__() == b"one"
         reading = asyncio.ensure_future(stream.__anext__())
-        while not started.is_set():
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
+        await _until(started.is_set)
         reading.cancel()
         await asyncio.gather(reading, return_exceptions=True)
         await stream.aclose()
         during = (semaphore._value, list(closed))
         release.set()
-        await asyncio.sleep(0.3)
+        await _until(lambda: semaphore._value == 1 and closed == [True])
         return during[0], during[1], semaphore._value, list(closed)
 
     held, closed_during, freed, closed_after = asyncio.run(scenario())
