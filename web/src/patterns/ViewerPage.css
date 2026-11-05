@@ -37,7 +37,8 @@ body:has(.view-as-banner) .viewer-page {
 
 .viewer-page__banners {
   flex: none;
-  padding: var(--space-3) var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--ds-surface);
 }
 
 .viewer-page__banners:empty {
