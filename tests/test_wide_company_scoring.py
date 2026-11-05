@@ -26,6 +26,7 @@ from scripts.eval.wide_company.scoring import (
     grade,
     load_answers,
     planned_calls,
+    row_key,
     score_agreement,
     score_prompt,
     second_sample,
@@ -219,6 +220,14 @@ def test_an_unreadable_first_claim_never_takes_a_second_judge_slot(tmp_path: Pat
     assert all(r["extraction"] for r in checked)
     assert len(checked) == second_size(len(readable), two_judges)
     assert len(checked) <= planned
+
+    smaller = ScoreSettings("claude-sonnet-5-5", "claude-opus-5-5", 0.05, 7, 2000, 600)
+    retried = grade(answers, BY_ID, NameIndex(), store, ScriptedScoreExtractor(), ScriptedScoreExtractor(), smaller)
+    sample = set(second_sample(answers, smaller, {row_key(r) for r in retried if r["extraction"]}))
+    agreement = score_agreement(retried, BY_ID, NameIndex())
+    assert agreement["checked"] == len(sample)
+    assert {row_key(r) for r in retried if r["in_second_sample"]} == sample
+    assert any(r["second_extraction"] and not r["in_second_sample"] for r in retried)
 
 
 def test_checkpoint_rows_load_like_answer_rows(tmp_path: Path) -> None:

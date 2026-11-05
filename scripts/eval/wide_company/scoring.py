@@ -570,6 +570,7 @@ def grade(
             "extraction": extraction.to_row() if extraction else None,
             "second_extraction": second_raw,
             "second_extracted_by": second_by,
+            "in_second_sample": bool((prior or {}).get("in_second_sample")) and second_raw is not None,
             **_outcome(answer, case, extraction, names),
             "extracted_by": extracted_by_now if extraction else None,
             **{k: answer.get(k) for k in ("cost_usd", "elapsed_s", "session_id", "model")},
@@ -578,17 +579,17 @@ def grade(
         if prior != row:
             store.put(row)
         out[key] = row
-    if second_extractor is None:
-        return list(out.values())
     readable = {key for key, row in out.items() if row.get("extraction")}
-    for key in second_sample(answers, settings, readable):
-        row = out[key]
-        if not row.get("second_extraction"):
+    sample = set(second_sample(answers, settings, readable)) if second_extractor is not None else set()
+    for key, row in out.items():
+        if key in sample and not row.get("second_extraction") and second_extractor is not None:
             second = extract(second_extractor, cases[str(row["case_id"])], texts[key])
             if second is not None:
                 row["second_extraction"] = second.to_row()
                 row["second_extracted_by"] = extracted_by
-                store.put(row)
+        row["in_second_sample"] = key in sample and row.get("second_extraction") is not None
+        if store.rows.get(key) != row:
+            store.put(row)
     return list(out.values())
 
 
@@ -599,7 +600,7 @@ def score_agreement(
     scripted: list[bool] = []
     for row in rows:
         second = row.get("second_extraction")
-        if not second or not row.get("extraction"):
+        if not second or not row.get("extraction") or not row.get("in_second_sample"):
             continue
         case = cases[str(row["case_id"])]
         first_result = classify(case, Extraction.from_row(row["extraction"]), names).result
