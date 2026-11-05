@@ -27,12 +27,6 @@ credential to the real read surfaces and records what actually comes back:
 * ``POST /api/graph/search``        whether a restricted subject's EXISTENCE
                                     is disclosed by a name lookup
 * ``GET  /api/graph/facets``        the same question through the facet values
-* ``POST /api/graph/edges``         the same question through a subject's
-                                    relationships, when it declares ``edge_type``
-* ``POST /api/graph/aggregate``     the same question through an exact answer's
-                                    rows, when ``graph.exact_answers`` is on, and
-                                    with ``edge_type`` whether its count agrees
-                                    with the edges the persona gets
 * ``GET  /api/graph/{id}/claims``   whether its findings are readable
 * ``POST /api/graph/neighbors``     the same question through traversal
 * ``GET  /api/v1/agents``           for an agent-PAT persona

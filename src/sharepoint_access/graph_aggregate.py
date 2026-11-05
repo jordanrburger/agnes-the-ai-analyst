@@ -381,10 +381,14 @@ class _Builder:
         )
         metric = _metric_sql(spec.metric)
         self.params["ag_page"] = spec.limit + 1
-        self.params["ag_groups_after"] = _decode_cursor(spec.groups_after) if spec.groups_after else None
-        unit_after, group_after = _decode_cursor(spec.rows_after) if spec.rows_after else (None, None)
+        group_after = _decode_cursor(spec.groups_after) if spec.groups_after else None
+        self.params["ag_groups_paged"] = spec.groups_after is not None
+        self.params["ag_groups_after_set"] = group_after is not None
+        self.params["ag_groups_after"] = group_after or ""
+        unit_after, row_group_after = _decode_cursor(spec.rows_after) if spec.rows_after else (None, None)
         self.params["ag_rows_after_unit"] = unit_after
-        self.params["ag_rows_after_group"] = group_after
+        self.params["ag_rows_after_group_set"] = row_group_after is not None
+        self.params["ag_rows_after_group"] = row_group_after or ""
         self.ctes.append(
             f"""group_stats AS (
                 SELECT grp,
@@ -399,8 +403,10 @@ class _Builder:
         self.ctes.append(
             """group_page AS (
                 SELECT * FROM group_stats
-                WHERE CAST(:ag_groups_after AS text) IS NULL OR COALESCE(grp, '') > CAST(:ag_groups_after AS text)
-                ORDER BY COALESCE(grp, '')
+                WHERE NOT CAST(:ag_groups_paged AS boolean)
+                   OR (grp IS NOT NULL, COALESCE(grp, ''))
+                      > (CAST(:ag_groups_after_set AS boolean), CAST(:ag_groups_after AS text))
+                ORDER BY grp IS NOT NULL, COALESCE(grp, '')
                 LIMIT :ag_page
             )"""
         )
@@ -410,8 +416,10 @@ class _Builder:
                 FROM facts
                 WHERE status = {_COUNTED}
                   AND (CAST(:ag_rows_after_unit AS text) IS NULL
-                       OR (unit, COALESCE(grp, '')) > (CAST(:ag_rows_after_unit AS text), COALESCE(CAST(:ag_rows_after_group AS text), '')))
-                ORDER BY unit, COALESCE(grp, '')
+                       OR (unit, grp IS NOT NULL, COALESCE(grp, ''))
+                          > (CAST(:ag_rows_after_unit AS text), CAST(:ag_rows_after_group_set AS boolean),
+                             CAST(:ag_rows_after_group AS text)))
+                ORDER BY unit, grp IS NOT NULL, COALESCE(grp, '')
                 LIMIT :ag_page
             )"""
         )
@@ -434,8 +442,8 @@ class _Builder:
               (SELECT COUNT(*) FROM units WHERE status = {_NO_VALUE}) AS no_value,
               (SELECT trim_scale(({metric})::numeric)::text FROM units) AS value,
               (SELECT COUNT(*) FROM group_stats) AS group_count,
-              (SELECT COALESCE(jsonb_agg({group_json} ORDER BY COALESCE(gp.grp, '')), '[]'::jsonb) FROM group_page gp) AS groups,
-              (SELECT COALESCE(jsonb_agg({row_json} ORDER BY rp.unit, COALESCE(rp.grp, '')), '[]'::jsonb) FROM row_page rp) AS rows
+              (SELECT COALESCE(jsonb_agg({group_json} ORDER BY gp.grp IS NOT NULL, COALESCE(gp.grp, '')), '[]'::jsonb) FROM group_page gp) AS groups,
+              (SELECT COALESCE(jsonb_agg({row_json} ORDER BY rp.unit, rp.grp IS NOT NULL, COALESCE(rp.grp, '')), '[]'::jsonb) FROM row_page rp) AS rows
             """
         )
 
@@ -463,11 +471,11 @@ def _decode_cursor(cursor: str) -> Any:
 
 
 def row_cursor(row: dict[str, Any]) -> str:
-    return _encode_cursor([row["id"], row.get("group") or ""])
+    return _encode_cursor([row["id"], row.get("group")])
 
 
 def group_cursor(group: dict[str, Any]) -> str:
-    return _encode_cursor(group.get("group") or "")
+    return _encode_cursor(group.get("group"))
 
 
 def _number(text: str | None) -> int | float | str | None:

@@ -1556,12 +1556,7 @@ graph:
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
-  # Exact answers over what each caller can read (`POST /api/graph/aggregate`,
-  # `agnes graph aggregate`, the `graph_aggregate` tool). Off by default, and
-  # refused while sharepoint.read_model is `document`.
   exact_answers: false
-  # How many of those reads one server process runs at once; past this a caller
-  # gets a busy answer at once, with no queue. Read on every call.
   aggregate_max_concurrent: 4
 
 

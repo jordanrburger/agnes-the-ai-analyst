@@ -320,3 +320,49 @@ def test_a_subject_whose_only_readable_edge_is_withheld_stays_hidden(repo, seed,
     assert (answer["counted"], answer["no_value"], answer["rows"]) == (0, 0, [])
     assert repo.search(reader, type="client")["subjects"] == []
 
+
+def test_a_missing_group_and_an_empty_group_both_survive_paging(repo, seed):
+    seed.node("client", label="")
+    seed.node("client", label="retail")
+    seed.node("client", revenue=1)
+
+    seen, after = [], None
+    for _ in range(4):
+        answer = repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(metric="count", node_type="client", group_by=GroupBy(attribute=AttributeRef("label")), limit=1, groups_after=after),
+        )
+        seen.extend(group["group"] for group in answer["groups"])
+        after = answer["next_groups_after"]
+        if after is None:
+            break
+    assert seen == [None, "", "retail"]
+    assert answer["group_count"] == 3
+
+
+def test_rows_of_one_unit_in_a_missing_and_an_empty_group_both_survive_paging(repo, seed):
+    tool = seed.node("tool", label="")
+    other = seed.node("tool")
+    client = seed.node("client")
+    seed.edge(client, tool)
+    seed.edge(client, other)
+
+    seen, after = [], None
+    for _ in range(4):
+        answer = repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(
+                metric="count",
+                edge_type="uses",
+                of="src",
+                group_by=GroupBy(attribute=AttributeRef("label", "dst")),
+                limit=1,
+                rows_after=after,
+            ),
+        )
+        seen.extend((row["id"], row.get("group")) for row in answer["rows"])
+        after = answer["next_rows_after"]
+        if after is None:
+            break
+    assert seen == [(client, None), (client, "")]
+

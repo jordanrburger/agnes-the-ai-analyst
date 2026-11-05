@@ -3197,7 +3197,6 @@ class GraphPgRepository:
         return rows[:limit], len(rows) > limit
 
     def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:
-        """Exact number over what ``scope`` can read; see :mod:`src.sharepoint_access.graph_aggregate`."""
         return graph_aggregate.read(self._engine, scope, spec, edge_gate=self._visible_edges_for_corpus_cte)
 
     def _subject_kind(self, conn, subject_id: str) -> Optional[str]:
