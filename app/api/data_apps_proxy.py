@@ -223,10 +223,10 @@ def _cookie_leaves_app_host(
         if key == "domain" and domain and (app_path is not None or domain != host):
             return True
         path = value.strip()
-        if app_path is not None and key == "path" and path.startswith("/"):
-            if path != app_path and not path.startswith(f"{app_path}/"):
+        if app_path is not None and key == "path":
+            if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
                 return True
-            explicit_path = True
+            explicit_path = path.startswith("/")
     return app_path is not None and not explicit_path and not default_path_in_app
 
 

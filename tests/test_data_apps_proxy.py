@@ -433,6 +433,8 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
         "bare=1; Path=/apps/s",
         "nopath=1",
         "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -465,7 +467,14 @@ def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake
 
     assert r.status_code == 200
     cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
-    assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s", "nopath=1", "relative=1; Path=x"]
+    assert cookies == [
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
+    ]
     for header in (
         "service-worker-allowed",
         "strict-transport-security",
