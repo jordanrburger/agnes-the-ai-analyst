@@ -1,0 +1,2 @@
+### Fixed
+- **The startup repair for a database stranded on a renumbered migration no longer boots with part of a migration missing.** When one object in a migration already existed, the repair skipped the rest of that migration. It now skips only that object and finishes the rest. After a repair the boot compares the schema with what the image expects and refuses to start until anything missing is added, naming what is missing.

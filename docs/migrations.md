@@ -438,13 +438,36 @@ revision(s)' DDL directly, then atomically re-stamps `alembic_version` to the
 map's target id (guarded by `WHERE version_num = <the stranded id>` plus a
 rowcount check), then falls through to the ordinary upgrade-to-head — so one
 boot cycle both repairs the gap and catches the database up to the image's
-real head. The repair tolerates a half-applied prior attempt (a crash
-between applying the DDL and re-stamping, or an operator having applied the
-same DDL by hand already): each listed revision runs its own DDL inside a
-savepoint, and a duplicate-object error is treated as "already done" rather
-than crashing the boot loop. `assert_pg_at_head()` — the check-only path used
-where `ensure_pg_at_head()` doesn't run — never applies this repair itself;
-it only names it.
+real head. `assert_pg_at_head()` — the check-only path used where
+`ensure_pg_at_head()` doesn't run — never applies this repair itself; it only
+names it.
+
+The repair tolerates objects that already exist, because an operator may have
+applied some of the DDL by hand or the stranded id's own revision may have
+created the same object. Each statement a listed revision issues through
+`alembic.op` runs in its own savepoint. A duplicate-object error skips that one
+statement and the rest of the revision still runs. Three things roll the whole
+repair back and refuse the boot, with the database still on the stranded id: any
+other error, a duplicate-object error from a statement the revision runs directly
+on `op.get_bind()`, and a data statement (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`,
+`MERGE`) after a skip in the same revision, because that backfill may already have
+run and running it twice can damage rows. After such a refusal, finish that
+revision by hand and re-stamp, as in the recipe below.
+
+A skip only proves that something of that name exists, and a revision guarded by
+its own catalog check (`if table exists: return`) stops without raising anything.
+So the re-stamp also sets a comment on `alembic_version`, in the same
+transaction, and once the database reaches head the boot compares it with the
+SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
+migration chain. Extra objects are ignored. Anything missing or different refuses
+the boot and is named in the error: tables, columns and their types, nullability
+and defaults, indexes, unique constraints and foreign keys. The comment stays
+until the comparison passes, so a crash, a failed upgrade or a refused boot is
+checked again on the next boot, and the fix is to add what the error lists, or
+restore a backup, and boot again. Check constraints, views, triggers, functions
+and sequences are not in the models, so for those the repair relies on the
+statement replay alone: a guarded revision that stops early can still leave one
+of them missing.
 
 **Generic manual recipe**, for a stranding this map does not (yet) cover, or
 for an operator who wants to apply the fix by hand instead of relying on the
