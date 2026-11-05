@@ -101,10 +101,7 @@
       else { applySystem(); bindSystem(true); }           // 'system'
     }
 
-    window.__agnesTheme = { current: current, apply: apply, lightTheme: lightTheme, key: KEY };
-    window.addEventListener('storage', function (e) {
-      if (e.key === KEY || e.key === null) apply(current(), false);
-    });
+    window.__agnesTheme = { current: current, apply: apply, lightTheme: lightTheme };
     apply(current(), false);                              // resolve pre-paint
   })();
 </script>

@@ -21,7 +21,6 @@ const SERVER_FRAME_TYPES = {
   assistant_message: true,
   done: true,
   cancelled: true,
-  turn_merged: true,
   cancel_result: true,
   confirmation_required: true,
   approval_request: true,
@@ -31,7 +30,6 @@ const SERVER_FRAME_TYPES = {
   question_answer_refused: true,
   turn_state: true,
   standing_instruction: true,
-  context_cleared: true,
 } satisfies Record<ServerFrame['type'], true>
 
 const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([

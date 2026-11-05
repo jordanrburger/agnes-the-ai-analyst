@@ -110,9 +110,6 @@ def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[
     return column_metadata
 
 
-_METADATA_FILE_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
-
-
 class KeboolaClient:
     """
     Wrapper for Keboola Storage API.
@@ -172,16 +169,9 @@ class KeboolaClient:
         """
         if self.metadata_cache_path.exists():
             try:
-                stat = self.metadata_cache_path.stat()
-                key = (str(self.metadata_cache_path), stat.st_mtime_ns, stat.st_size)
-                cached = _METADATA_FILE_CACHE.get(key)
-                if cached is None:
-                    with open(self.metadata_cache_path, "r") as f:
-                        cached = json.load(f)
-                    _METADATA_FILE_CACHE.clear()
-                    _METADATA_FILE_CACHE[key] = cached
-                    logger.info(f"Metadata cache loaded: {len(cached)} tables")
-                self.metadata_cache = dict(cached)
+                with open(self.metadata_cache_path, "r") as f:
+                    self.metadata_cache = json.load(f)
+                logger.info(f"Metadata cache loaded: {len(self.metadata_cache)} tables")
             except Exception as e:
                 logger.warning(f"Error loading metadata cache: {e}")
                 self.metadata_cache = {}

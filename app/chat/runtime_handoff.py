@@ -110,11 +110,6 @@ def engine_seed_pending(chat_id: str) -> bool:
     return not is_engine_born(chat_id) and not marked(chat_id, MARK_ENGINE_SEEDED)
 
 
-def start_fresh_engine_period(chat_id: str) -> None:
-    with _locked_runtime_state(chat_id) as state:
-        state.update(runtime="kai-agent", engine_generation=str(uuid.uuid4()), seed_pending=False)
-
-
 def note_engine_answer(chat_id: str) -> None:
     with _locked_runtime_state(chat_id) as state:
         if state.get("engine_generation"):
@@ -144,9 +139,7 @@ def history_messages(repo: Any, session: Any) -> list[Any]:
         if cursor == after_id:
             raise ValueError("Transcript pagination did not advance")
         after_id = cursor
-    from app.chat.context_clear import since_last_clear
-
-    return since_last_clear(result)
+    return result
 
 
 def history_archive(repo: Any, session: Any) -> str:

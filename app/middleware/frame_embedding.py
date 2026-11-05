@@ -25,16 +25,10 @@ class EmbeddablePage:
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
-    EmbeddablePage("/chat", section="agents", review="agent-conversation"),
+    EmbeddablePage("/chat", section="agents", review="agent-conversation", inbox=False),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}
-
-QUIET_REQUESTS: tuple[str, ...] = (
-    r"^/api/chat/sessions/[^/]+/(ticket|prepare)$",
-    r"^/api/chat/status/ticket$",
-    r"^/api/telemetry/",
-)
 
 
 def embed_requested(query_string: str | bytes) -> bool:

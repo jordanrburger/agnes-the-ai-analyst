@@ -100,7 +100,7 @@ def test_embed_requested(query, expected):
         ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
         ("/admin/store/submissions/s1", None),
-        ("/chat?agent=a1", "/chat?agent=a1&embedded=1"),
+        ("/chat?agent=a1", None),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),

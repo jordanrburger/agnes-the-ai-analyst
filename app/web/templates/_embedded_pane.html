@@ -28,7 +28,6 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     config = JSON.parse(document.getElementById("agnes-embed-config").textContent) || config;
   } catch (_) {}
   var pane = (config.pane || []).map(function (p) { return new RegExp(p); });
-  var quiet = (config.quiet || []).map(function (p) { return new RegExp(p); });
   var origin = window.location.origin;
 
   function resolve(href) {
@@ -81,10 +80,9 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
 
   var CHANGED_FLAG = "agnes:embedded-changed";
 
-  function changesInbox(raw) {
+  function sameOrigin(raw) {
     var url = resolve(raw || window.location.href);
-    if (!url || url.origin !== origin) return false;
-    return !quiet.some(function (re) { return re.test(url.pathname); });
+    return !!url && url.origin === origin;
   }
 
   try {
@@ -101,7 +99,7 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
       var target = typeof input === "string" ? input : input && (input.href || input.url);
       if (typeof target !== "string" || !target) target = null;
       var result = nativeFetch.apply(this, arguments);
-      if (target !== null && method !== "GET" && method !== "HEAD" && changesInbox(target)) {
+      if (target !== null && method !== "GET" && method !== "HEAD" && sameOrigin(target)) {
         result.then(function (res) {
           if (res && res.ok) tellParent({ type: CHANGED_FLAG });
         }, function () {});

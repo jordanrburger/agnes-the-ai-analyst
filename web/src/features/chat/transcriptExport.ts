@@ -41,18 +41,16 @@ const messageLines = (m: HistoryMessage, speaker: string): string[] => {
     ...parts.flatMap((part) =>
       part.type === 'text'
         ? [stripTrailerFences(part.text).trim(), '']
-        : part.type === 'context_cleared'
-          ? ['Context cleared', '']
-          : [
-              `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
-              '',
-              '```json',
-              JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
-              '```',
-              '',
-              '</details>',
-              '',
-            ],
+        : [
+            `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
+            '',
+            '```json',
+            JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
+            '```',
+            '',
+            '</details>',
+            '',
+          ],
     ),
   ]
 }

@@ -5003,16 +5003,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
         "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
     },
-    "features.chat_merge_follow_ups_enabled": {
-        "label": "Answer follow-up messages together",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
-        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
-        "message gets its own answer.",
-        "control": "toggle",
-    },
     "chat.durable_turn_lease_seconds": {
         "label": "Hand a chat to another server after",
         "area": "server",
@@ -5037,23 +5027,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "Older records are deleted every hour.",
-    },
-    "features.chat_tool_search": {
-        "label": "Load chat tools on demand",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Chat sends the AI only the names of most tools and loads a tool's full description when "
-        "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
-        "pick it up.",
-        "control": "toggle",
-    },
-    "chat.tool_search_always_load": {
-        "label": "Tools that stay loaded",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
     },
     "features.chat_pdf_conversion": {
         "label": "Convert unreadable uploads to PDF",
@@ -5538,13 +5511,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
-    "features.chat_clear_command_enabled": {
-        "label": "Let people clear an agent's context with /clear",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "A chat message that is exactly /clear starts the conversation's sandbox afresh and leaves a divider; the agent then sees only the messages after it, and web chat hides the earlier messages behind Show earlier messages without deleting them. Off by default.",
-    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",
@@ -5891,7 +5857,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
-    (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
