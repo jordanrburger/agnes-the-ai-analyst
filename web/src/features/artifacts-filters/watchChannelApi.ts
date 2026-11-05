@@ -138,7 +138,7 @@ export function channelItems(
 export function initialChannel(
   channels: WatchChannel[],
   defaultId: string | null | undefined,
-  taken: ReadonlySet<string> = new Set(),
+  taken: ReadonlySet<string>,
 ): string {
   const free = channels.filter((c) => !taken.has(c.id))
   if (defaultId && free.some((c) => c.id === defaultId)) return defaultId

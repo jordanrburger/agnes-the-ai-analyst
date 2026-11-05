@@ -108,7 +108,10 @@ export function WatchChannelDialog({
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
               onDone={(channelId, madeDefault, events, kind) => {
-                void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.watches(artifact.id) })
+                void queryClient.invalidateQueries({
+                  queryKey: DETAIL_KEYS.watches(artifact.id),
+                  refetchType: 'none',
+                })
                 onOpenChange(false)
                 onWatched(channelId, madeDefault, events, kind)
               }}
@@ -143,9 +146,6 @@ interface WatchFormProps {
 
 const TAKEN_HINT = 'Already on this artifact'
 
-const kindOf = (c: WatchChannel | null | undefined): ChannelKind =>
-  c?.target_kind === 'url' ? 'url' : 'agent'
-
 function WatchForm({
   api,
   artifactId,
@@ -164,7 +164,6 @@ function WatchForm({
   const ids = { channel: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
-  const [created, setCreated] = useState<WatchChannel | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
     version: true,
     comment: true,
@@ -202,7 +201,6 @@ function WatchForm({
   const createChannel = async (): Promise<string> => {
     const made = await draft.create()
     if (made.secret) onSecret(made.secret)
-    setCreated(made)
     setChannel(made.id)
     void refreshChannels()
     return made.id
@@ -214,14 +212,13 @@ function WatchForm({
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
-      const kind = isNew ? draft.kind : kindOf([...known, created].find((c) => c?.id === picked))
       const channelId = picked && !isNew ? picked : await createChannel()
-      await api.watch(artifactId, channelId, chosen)
+      const watch = await api.watch(artifactId, channelId, chosen)
       const madeDefault = await api.makeDefault(channelId).then(
         () => true,
         () => false,
       )
-      onDone(channelId, madeDefault, chosen, kind)
+      onDone(channelId, madeDefault, chosen, watch.target_kind === 'url' ? 'url' : 'agent')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {

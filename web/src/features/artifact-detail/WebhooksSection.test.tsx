@@ -1,21 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { toast } from '../../patterns/toast'
+import { toastShown } from '../../test-toasts'
 import { artifactDetailApi } from './api'
 import { WebhooksSection } from './WebhooksSection'
-
-vi.mock('../../patterns/toast', async (original) => ({
-  ...(await original<typeof import('../../patterns/toast')>()),
-  toast: Object.assign(vi.fn(), {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-  }),
-}))
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -46,7 +36,6 @@ const URL_WATCH = {
 
 beforeEach(() => {
   handlers.clear()
-  vi.mocked(toast.success).mockClear()
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const handler = handlers.get(`${req.method} ${new URL(req.url).pathname}`)
@@ -55,7 +44,6 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -106,14 +94,14 @@ describe('WebhooksSection', () => {
   it('confirms a watch through a URL channel in URL words', async () => {
     const user = userEvent.setup()
     mount([], [URL_CHANNEL])
-    handlers.set('POST /api/artifacts/a1/watches', () => json({ id: 'w-new' }, 201))
+    handlers.set('POST /api/artifacts/a1/watches', () =>
+      json({ id: 'w-new', target_kind: 'url' }, 201),
+    )
     handlers.set('PATCH /api/me/artifact-watch-channels/ch-url', () => json({ id: 'ch-url' }))
     await user.click(await screen.findByRole('button', { name: 'Use a saved channel' }))
     const submit = await screen.findByRole('button', { name: 'Watch this artifact' })
     await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled', 'true'))
     await user.click(submit)
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('Changes to this artifact now go to your URL'),
-    )
+    await toastShown('Changes to this artifact now go to your URL', 'success')
   })
 })

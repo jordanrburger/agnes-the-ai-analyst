@@ -51,7 +51,13 @@ function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/artifacts/a1/watches', () => json({ data: [] }))
   handlers.set('POST /api/artifacts/a1/watches', () =>
     json(
-      { id: 'w1', artifact_id: 'a1', channel_id: 'ch-new', events: ['version', 'comment'] },
+      {
+        id: 'w1',
+        artifact_id: 'a1',
+        channel_id: 'ch-new',
+        target_kind: 'url',
+        events: ['version', 'comment'],
+      },
       201,
     ),
   )
@@ -165,6 +171,8 @@ describe('WatchChannelDialog', () => {
     const { onWatched } = mount({
       'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING, AGENT], 'ch-1'),
       'GET /api/artifacts/a1/watches': () => json({ data: [{ id: 'w0', channel_id: 'ch-1' }] }),
+      'POST /api/artifacts/a1/watches': () =>
+        json({ id: 'w1', channel_id: 'ch-2', target_kind: 'agent', events: ['version'] }, 201),
       'PATCH /api/me/artifact-watch-channels/ch-2': () => json({ id: 'ch-2' }),
     })
     await waitFor(() =>
