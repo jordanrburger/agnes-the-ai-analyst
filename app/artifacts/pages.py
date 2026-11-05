@@ -1738,6 +1738,7 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    comment_flow: bool = False,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1758,6 +1759,14 @@ def review_page(
     safe_id = html.escape(share_id, quote=True)
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    copy_button = (
+        '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
+        'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
+        'height="14" aria-hidden="true" focusable="false"><path d="M5 2h8v9H5zM3 5v9h8"/></svg></button>'
+        if comment_flow
+        else ""
+    )
+    flow_attr = ' data-comment-flow="1"' if comment_flow else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
@@ -1786,7 +1795,12 @@ def review_page(
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>
-<div class="rv-quote" id="rv-quote"></div>
+<div class="rv-quoterow">
+<div class="rv-quote" id="rv-quote"></div>{copy_button}
+</div>
+<div class="rv-retarget" id="rv-retarget" hidden>
+<button type="button" class="btn btn-sm" id="rv-retarget-go">Comment on this passage instead</button>
+</div>
 <label for="rv-comment">Your comment</label>
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
@@ -1871,7 +1885,7 @@ it</button>
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"
+<script src="/_static/review.js" data-share="{safe_id}"{flow_attr}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)

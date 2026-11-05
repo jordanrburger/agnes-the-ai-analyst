@@ -3376,6 +3376,8 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             apply_chrome_headers(redirect)
             return redirect
         _record_read(ctx, int(number), source="review")
+    from app.switches import switch_value
+
     token = mint_csrf(request)
     response = HTMLResponse(
         pages.review_page(
@@ -3385,6 +3387,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             comments_open=_may_comment_now(ctx),
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
+            comment_flow=bool(switch_value("artifact_comment_flow")),
             closed_note=(
                 "You are viewing as another person, read-only: comments are closed."
                 if ctx.read_only

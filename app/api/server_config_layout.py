@@ -4293,6 +4293,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_comment_flow": {
+        "label": "Comment flow on the review page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "On the review page, Cmd/Ctrl+C copies the selected passage while you keep writing a comment, "
+        "and selecting other text no longer replaces the passage of a comment you have started.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",

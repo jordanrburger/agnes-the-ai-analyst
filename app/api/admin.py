@@ -9100,6 +9100,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_comment_flow": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_flow", False),
+            "hint": (
+                "Review page: copy the selected passage with Cmd/Ctrl+C while writing a comment, and keep a "
+                "half-written comment on its passage when other text is selected. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "artifact_watch_manager_events": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_watch_manager_events", False),

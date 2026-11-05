@@ -58,6 +58,16 @@ const windowListeners = {};
 window.addEventListener = (n, f) => { (windowListeners[n] ||= []).push(f); };
 function frameSays(data) { (windowListeners.message || []).forEach((f) => f({ source: frame.contentWindow, data })); }
 function press(key) { (windowListeners.keydown || []).forEach((f) => f({ key })); }
+let topSelection = { isCollapsed: true, rangeCount: 0, toString: () => '' };
+window.getSelection = () => topSelection;
+const copied = [];
+Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } }, configurable: true });
+function chord(init) {
+  const evt = { key: 'c', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, prevented: false,
+    preventDefault() { this.prevented = true; }, ...init };
+  (windowListeners.keydown || []).forEach((f) => f(evt));
+  return evt;
+}
 window.setTimeout = () => 0;
 window.setInterval = () => 0;
 let stored = [];
@@ -113,8 +123,9 @@ def _node() -> str:
     return node
 
 
-def _review(body: str) -> dict:
-    script = _REVIEW_HARNESS + REVIEW_JS.read_text() + "\n(async () => {\n" + body + "\n})();\n"
+def _review(body: str, flow: bool = False) -> dict:
+    flag = "script.setAttribute('data-comment-flow', '1');\n" if flow else ""
+    script = _REVIEW_HARNESS + flag + REVIEW_JS.read_text() + "\n(async () => {\n" + body + "\n})();\n"
     out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
@@ -366,3 +377,177 @@ def test_reloading_the_frame_drops_a_pending_selection():
         """
     )
     assert result == {"label": "Comment"}
+
+
+def test_helper_reports_the_selected_text_up_to_the_copy_limit():
+    result = _helper(
+        """
+        sent.length = 0;
+        select(6, 11);
+        fireDocument('mouseup');
+        runTimers();
+        const short = sent[0];
+        sent.length = 0;
+        current = { isCollapsed: false, rangeCount: 1, toString: () => 'x'.repeat(150000),
+          getRangeAt: () => ({ startContainer: textNode, startOffset: 6, endContainer: textNode, endOffset: 11 }) };
+        fireDocument('mouseup');
+        runTimers();
+        console.log(JSON.stringify({ short: short.text, exact: short.exact, longLength: sent[0].text.length,
+          longExact: sent[0].exact }));
+        """
+    )
+    assert result == {"short": "brave", "exact": "brave", "longLength": 100000, "longExact": "brave"}
+
+
+def _flow_desktop(body: str, flow: bool = True) -> dict:
+    return _review("mobile = false;\nawait settle();\n" + body, flow=flow)
+
+
+def test_copy_shortcut_copies_the_selected_passage():
+    long_text = "word " * 1000
+    result = _flow_desktop(
+        f"""
+        frameSays({{ type: 'pub-select', exact: 'word word', text: {json.dumps(long_text)} }});
+        const evt = chord({{}});
+        const ctrl = chord({{ metaKey: false, ctrlKey: true }});
+        const shifted = chord({{ shiftKey: true }});
+        const other = chord({{ key: 'v' }});
+        await settle();
+        console.log(JSON.stringify({{ copied: copied.length, same: copied[0] === {json.dumps(long_text)},
+          prevented: evt.prevented, ctrl: ctrl.prevented, shifted: shifted.prevented, other: other.prevented }}));
+        """
+    )
+    assert result == {"copied": 2, "same": True, "prevented": True, "ctrl": True, "shifted": False, "other": False}
+
+
+def test_copy_shortcut_falls_back_to_the_quote_when_the_frame_sent_no_text():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage' });
+        chord({});
+        await settle();
+        console.log(JSON.stringify({ copied }));
+        """
+    )
+    assert result == {"copied": ["whole passage"]}
+
+
+def test_copy_shortcut_keeps_a_selection_in_the_field():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage' });
+        const field = nodes['rv-comment'];
+        field.value = 'my own words';
+        field.selectionStart = 3;
+        field.selectionEnd = 6;
+        document.activeElement = field;
+        const inField = chord({});
+        field.selectionStart = field.selectionEnd = 6;
+        topSelection = { isCollapsed: false, rangeCount: 1, toString: () => 'a posted comment' };
+        document.activeElement = null;
+        const onPage = chord({});
+        topSelection = { isCollapsed: true, rangeCount: 0, toString: () => '' };
+        const collapsed = chord({});
+        await settle();
+        console.log(JSON.stringify({ inField: inField.prevented, onPage: onPage.prevented,
+          collapsed: collapsed.prevented, copied }));
+        """
+    )
+    assert result == {"inField": False, "onPage": False, "collapsed": True, "copied": ["whole passage"]}
+
+
+def test_copy_shortcut_does_nothing_once_the_selection_is_cleared():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage' });
+        frameSays({ type: 'pub-select-clear' });
+        const evt = chord({});
+        console.log(JSON.stringify({ prevented: evt.prevented, copied }));
+        """
+    )
+    assert result == {"prevented": False, "copied": []}
+
+
+def test_copy_button_copies_the_passage_and_reports_a_failure():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage and more' });
+        nodes['rv-copy-quote'].fire('click');
+        await settle();
+        const ok = { copied: copied.slice(), error: nodes['rv-composer-error'].hidden };
+        Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText: () => Promise.reject(new Error('no')) } }, configurable: true });
+        nodes['rv-copy-quote'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ ok, failedHidden: nodes['rv-composer-error'].hidden }));
+        """
+    )
+    assert result == {"ok": {"copied": ["whole passage and more"], "error": True}, "failedHidden": False}
+
+
+def test_new_selection_keeps_the_passage_of_a_written_comment():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        const kept = { quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden,
+          text: nodes['rv-comment'].value };
+        const focusedBefore = nodes['rv-comment'].focused;
+        nodes['rv-retarget-go'].fire('click');
+        console.log(JSON.stringify({ kept, quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden,
+          text: nodes['rv-comment'].value, refocused: nodes['rv-comment'].focused > focusedBefore }));
+        """
+    )
+    assert result == {
+        "kept": {"quote": "first passage", "offer": False, "text": "my note"},
+        "quote": "second passage",
+        "offer": True,
+        "text": "my note",
+        "refocused": True,
+    }
+
+
+def test_new_selection_moves_an_empty_comment():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden }));
+        """
+    )
+    assert result == {"quote": "second passage", "offer": True}
+
+
+def test_clearing_the_selection_withdraws_the_offer_to_move_the_comment():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        frameSays({ type: 'pub-select-clear' });
+        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent, offer: nodes['rv-retarget'].hidden }));
+        """
+    )
+    assert result == {"quote": "first passage", "offer": True}
+
+
+def test_flow_off_leaves_selection_unchanged():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'first passage', text: 'first passage' });
+        nodes['rv-comment'].value = 'my note';
+        frameSays({ type: 'pub-select', exact: 'second passage' });
+        const evt = chord({});
+        console.log(JSON.stringify({ quote: nodes['rv-quote'].textContent, prevented: evt.prevented, copied }));
+        """,
+        flow=False,
+    )
+    assert result == {"quote": "second passage", "prevented": False, "copied": []}
+
+
+def test_review_page_ships_the_copy_button_only_with_the_flow_on():
+    on = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True, comment_flow=True)
+    off = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True)
+    assert 'id="rv-copy-quote"' in on and 'data-comment-flow="1"' in on
+    assert 'id="rv-copy-quote"' not in off and "data-comment-flow" not in off
+    assert 'id="rv-retarget"' in on and 'id="rv-retarget"' in off
