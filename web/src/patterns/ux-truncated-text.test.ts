@@ -39,7 +39,7 @@ export function unreadableTruncations(source: string): Finding[] {
       : ts.isJsxElement(node)
         ? node.openingElement
         : undefined
-    if (head && /^[a-z]/.test(head.tagName.getText(sf))) {
+    if (head && /^([a-z]|AppLink$)/.test(head.tagName.getText(sf))) {
       const attrs = new Map(
         head.attributes.properties.flatMap((a) =>
           ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
@@ -87,8 +87,9 @@ describe('truncated-text-can-be-read: detector', () => {
     const source = `const A = () => <>
   <span className="tw:truncate">{name}</span>
   <p className="tw:line-clamp-2 tw:text-sm">{text}</p>
+  <AppLink href={h} className="tw:truncate">{name}</AppLink>
 </>`
-    expect(unreadableTruncations(source).map((f) => f.line)).toEqual([2, 3])
+    expect(unreadableTruncations(source).map((f) => f.line)).toEqual([2, 3, 4])
   })
 
   it('accepts a title, an aria-label or a component', () => {
