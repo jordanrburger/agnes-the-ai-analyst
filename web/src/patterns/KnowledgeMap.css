@@ -598,24 +598,6 @@
   align-items: center;
 }
 
-.knowledge-map__only {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease-out;
-}
-
-.knowledge-map__legend li:is(:hover, :focus-within) .knowledge-map__only {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .knowledge-map__only {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
 .knowledge-map__hidden {
   gap: 4px;
   padding-inline-start: 8px;

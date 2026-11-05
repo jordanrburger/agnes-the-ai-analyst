@@ -28,7 +28,6 @@ import { foldText, matchesAllTerms } from './quickFilter'
 import { Segmented } from './Segmented'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
-import { pluralize } from './pluralize'
 
 export interface KnowledgeMapNode {
   id: string
@@ -911,6 +910,8 @@ function MapCanvas({
   )
 }
 
+const DOUBLE_CLICK_MS = 220
+
 function Legend({
   groups,
   palette = groups,
@@ -929,7 +930,28 @@ function Legend({
   floating?: boolean
 }) {
   const env = useMotionEnv()
+  const pending = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (pending.current !== null) window.clearTimeout(pending.current)
+    },
+    [],
+  )
   if (groups.length === 0) return null
+  const isolating = Boolean(onOnly) && groups.length > 1
+  const press = (key: string) => {
+    if (!isolating) return onToggle(key)
+    if (pending.current !== null) window.clearTimeout(pending.current)
+    pending.current = window.setTimeout(() => {
+      pending.current = null
+      onToggle(key)
+    }, DOUBLE_CLICK_MS)
+  }
+  const isolate = (key: string) => {
+    if (pending.current !== null) window.clearTimeout(pending.current)
+    pending.current = null
+    onOnly?.(key)
+  }
   return (
     <ul
       className="knowledge-map__legend"
@@ -945,7 +967,13 @@ function Legend({
               variant="invisible"
               size="small"
               aria-pressed={!off}
-              onClick={() => onToggle(group.key)}
+              title={
+                isolating
+                  ? `${off ? 'Show' : 'Hide'} ${group.label.toLowerCase()}. Double-click to show only them.`
+                  : undefined
+              }
+              onClick={() => press(group.key)}
+              onDoubleClick={isolating ? () => isolate(group.key) : undefined}
             >
               <span className="knowledge-map__key" data-off={off ? '' : undefined}>
                 <span
@@ -963,24 +991,11 @@ function Legend({
                 {group.label}
               </span>
             </Button>
-            {onOnly && groups.length > 1 && (
-              <Button
-                type="button"
-                variant="inline"
-                size="small"
-                className="knowledge-map__only"
-                aria-label={`Show only ${group.label.toLowerCase()}`}
-                onClick={() => onOnly(group.key)}
-              >
-                Only
-              </Button>
-            )}
           </li>
         )
       })}
       {hidden.size > 0 && (
         <li className="knowledge-map__hidden">
-          <span>{pluralize(hidden.size, 'type')} hidden</span>
           <Button type="button" variant="inline" size="small" onClick={onReset}>
             Show all
           </Button>
