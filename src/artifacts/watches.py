@@ -505,7 +505,9 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
     row = _find(user_id, ref)
     if fields.get("url") is not None:
         fields["url"] = _new_url(row, fields["url"])
-    if fields.get("url") in (None, row["url"]) and "auth_header" not in fields:
+        if fields["url"] == row["url"]:
+            del fields["url"]
+    if fields.get("url") is None and "auth_header" not in fields:
         return _apply_update(user_id, row, fields)
     with _repo().delivery_lock(row["id"]):
         return _apply_update(user_id, _find(user_id, row["id"]), fields)
