@@ -471,11 +471,11 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                 AttentionItem(
                     id=f"ai_provider_key_missing:{name}",
                     severity="bad",
-                    text=f"Named provider {name} has no key, so calls routed to it fail. "
-                    f"Set it with agnes admin ai-key set --provider {name}.",
-                    action="See named providers",
+                    text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
+                    f"Connections, or with agnes admin ai-key set --provider {name}.",
+                    action="Set its key",
                     area="ai",
-                    target="ai.providers",
+                    target=f"card:ai-provider-{name}",
                 )
             )
         if status["host_allowed"] is False:

@@ -159,10 +159,12 @@ function providerSettings(routing = true): SettingsResponse {
   }
 }
 
-const SAVED_PROVIDER_KEYS = ['openai-eu']
+const keysSaved =
+  (...names: string[]) =>
+  (name: string) =>
+    Promise.resolve({ set: names.includes(name), configured: true })
 
-const providerKeyStatus = (name: string) =>
-  Promise.resolve({ set: SAVED_PROVIDER_KEYS.includes(name), configured: true })
+const providerKeyStatus = keysSaved('openai-eu')
 
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
@@ -274,18 +276,44 @@ describe('AreaConnections', () => {
     expect(removeAiKey).not.toHaveBeenCalled()
   })
 
-  it('offers no key field to a provider that signs in to Google Cloud', async () => {
+  it('gives a provider that signs in to Google Cloud no card while it holds no key', async () => {
+    const providerKey = vi.fn(providerKeyStatus)
     renderIn(
       <AreaConnections
         api={{} as never}
         data={providerSettings()}
         area="ai"
-        client={client({ providerKey: vi.fn(providerKeyStatus) })}
+        client={client({ providerKey })}
       />,
     )
     expect(await screen.findByLabelText('eu-gateway key')).toBeInTheDocument()
+    await waitFor(() => expect(providerKey).toHaveBeenCalledWith('eu-vertex'))
+    expect(document.getElementById('card-ai-provider-eu-vertex')).toBeNull()
+  })
+
+  it('keeps the card of a Google Cloud provider that holds a key through removing the key', async () => {
+    let stored = true
+    const removeProviderKey = vi.fn(async (name: string) => {
+      if (name === 'eu-vertex') stored = false
+    })
+    const providerKey = vi.fn(async (name: string) => ({
+      set: name === 'eu-vertex' && stored,
+      configured: true,
+    }))
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({ providerKey, removeProviderKey })}
+      />,
+    )
     await open('card-ai-provider-eu-vertex')
-    expect(screen.queryByLabelText('eu-vertex key')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(removeProviderKey).toHaveBeenCalledWith('eu-vertex'))
+    await waitFor(() => expect(screen.queryByLabelText('eu-vertex key')).toBeNull())
+    expect(document.getElementById('card-ai-provider-eu-vertex')).not.toBeNull()
   })
 
   it('shows no named provider, and reads none, while routing is off', async () => {

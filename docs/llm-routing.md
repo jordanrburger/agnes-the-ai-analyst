@@ -722,11 +722,16 @@ ai:
   `ai/providers/<name>/api_key`, set with `agnes admin ai-key set --provider
   <name>`, `PUT /api/admin/ai/providers/{name}/key` or the provider's card under
   Connections on the AI page of `/admin/server-config`, which reads the same
-  routes and the provider's status from the routes view. It is never part of the
-  configuration, and a provider never falls back to the instance's AI key
-  (`ai/api_key`, `ai.api_key`) or the environment: with no key of its own,
-  calls routed to it fail with a message naming the command. Vertex uses
-  Google ADC, as the `ai:` provider does.
+  routes and the provider's status from the routes view; without Postgres that
+  view answers `501`, and each card then says so in place of the destination
+  and the address check. A provider with no key is also listed on the overview,
+  linking to its card. The key is never part of the configuration, and a
+  provider never falls back to the instance's AI key (`ai/api_key`,
+  `ai.api_key`) or the environment: with no key of its own, calls routed to it
+  fail with a message naming the command. Vertex uses Google ADC, as the `ai:`
+  provider does, so a Vertex provider needs no key and gets no card; a key
+  still saved in its vault row gets one, only so that it can be removed, and
+  removing it changes nothing for the calls.
 - **A new subprocessor is acknowledged.** A provider is identified by its
   company or endpoint: Anthropic, Google Cloud (Vertex AI), Google (Gemini
   API), OpenAI, or the host of an `openai_compat` `base_url`. A save whose

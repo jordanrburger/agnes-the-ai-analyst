@@ -4047,8 +4047,8 @@ FIELDS: dict[str, _Field] = {
         "help": "Other AI companies or OpenAI-compatible gateways next to the one above, each named and listing the "
         "model ids it serves; a model route or tier that names one of those models runs there. A named provider "
         "this instance does not use yet is saved only once you confirm it, since customer data goes there. Once "
-        "saved, each one has a card for its key under Connections; agnes admin ai-key set --provider NAME sets "
-        "the same key. Used while Route AI calls by task is on.",
+        "saved, each one that needs a key has a card for it under Connections; agnes admin ai-key set --provider "
+        "NAME sets the same key. Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",

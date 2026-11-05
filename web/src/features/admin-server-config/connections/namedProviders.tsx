@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ApiError } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import {
   PROVIDER_STATUSES_QUERY_KEY,
@@ -10,6 +12,12 @@ import {
 import { Loading, text, TrackedConnectionCard, valueOf } from './shared'
 
 const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
+
+const POSTGRES_ONLY =
+  'The address check and where customer data goes are available on servers that use the Postgres database.'
+const UNCHECKED = "Couldn't check this provider's address."
+
+const needsPostgres = (err: unknown) => err instanceof ApiError && err.status === 501
 
 interface NamedProvider {
   name: string
@@ -43,10 +51,12 @@ export function namedProviders(data: SettingsResponse): NamedProvider[] {
 function NamedProviderConnection({
   provider,
   status,
+  unchecked,
   client,
 }: {
   provider: NamedProvider
   status: ProviderStatus | undefined
+  unchecked: string | undefined
   client: ServerConfigApi
 }) {
   const { name, kind, models } = provider
@@ -55,27 +65,43 @@ function NamedProviderConnection({
     queryKey: providerKeyQueryKey(name),
     queryFn: () => client.providerKey(name),
   })
+  const stored = saved.data?.set ?? false
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (stored) setHeld(true)
+  }, [stored])
   if (saved.data === undefined)
     return <Loading failed={saved.isError} what={`the key of ${name}`} />
-  const stored = saved.data.set
   const keyless = kind === 'vertex'
-  const blocked = status?.host_allowed === false
+  if (keyless && !stored && !held) return null
+  const refused = status?.host_allowed === false
   let state: { tone: ConnectionTone; text: string }
   if (keyless) state = { tone: 'off', text: 'No key needed' }
-  else if (!stored) state = { tone: 'bad', text: 'Key missing' }
-  else if (blocked) state = { tone: 'bad', text: 'Address not allowed' }
-  else state = { tone: 'off', text: 'Key saved' }
+  else if (!stored) state = { tone: 'bad', text: 'Not set up' }
+  else if (refused) state = { tone: 'bad', text: 'Address refused' }
+  else state = { tone: 'off', text: 'Key saved, not tested' }
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const notes = [
+    keyless &&
+      'Agnes signs in to Google Cloud for this provider, so a key saved here is never used.',
     !keyless && !stored && 'Calls routed to this provider fail until a key is saved.',
-    blocked &&
-      `The server doesn't allow ${status?.subprocessor || 'its address'}. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
+    refused &&
+      `The server refuses ${status?.subprocessor || 'its address'}, so calls routed to this provider fail. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
   ].filter(Boolean) as string[]
+  const lines: ReactNode[] = notes.map((n) => <p key={n}>{n}</p>)
+  if (!keyless && unchecked)
+    lines.push(
+      <p key="unchecked" className="settings__hint">
+        {unchecked}
+      </p>,
+    )
   const facts = [
     models.length > 0 && { label: 'Models', value: models.join(', ') },
     status?.subprocessor && { label: 'Customer data goes to', value: status.subprocessor },
   ].filter(Boolean) as { label: string; value: string }[]
-  const gone = 'Calls routed to this provider fail until a new key is added.'
+  const loss = keyless
+    ? 'Calls routed to this provider are not affected: it signs in to Google Cloud.'
+    : 'Calls routed to this provider fail until a new key is added.'
   return (
     <TrackedConnectionCard
       id={`card-ai-provider-${name}`}
@@ -87,7 +113,8 @@ function NamedProviderConnection({
           : 'Named provider. Calls routed to its models use its own key, never the AI key.'
       }
       status={state}
-      note={notes.length ? notes.map((n) => <p key={n}>{n}</p>) : undefined}
+      statusNote={state.text === 'Key saved, not tested' ? "can't be tested from here" : undefined}
+      note={lines.length ? lines : undefined}
       facts={facts}
       keyField={
         keyless && !stored
@@ -95,7 +122,9 @@ function NamedProviderConnection({
           : {
               label: `${name} key`,
               stored,
-              hint: 'A new key applies from the next call routed to this provider.',
+              hint: keyless
+                ? 'Agnes never uses it for this provider.'
+                : 'A new key applies from the next call routed to this provider.',
               onSave: async (value) => {
                 await client.setProviderKey(name, value)
                 await refresh()
@@ -105,10 +134,10 @@ function NamedProviderConnection({
                 ? async () => {
                     await client.removeProviderKey(name)
                     await refresh()
-                    return `Removed. ${gone}`
+                    return `Removed. ${loss}`
                   }
                 : undefined,
-              removeNote: gone,
+              removeNote: loss,
             }
       }
     />
@@ -129,6 +158,12 @@ function NamedProviderCards({
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
+  const unchecked = (name: string) =>
+    statuses.isPending || statuses.data?.[name]
+      ? undefined
+      : statuses.isError && needsPostgres(statuses.error)
+        ? POSTGRES_ONLY
+        : UNCHECKED
   return (
     <>
       {providers.map((p) => (
@@ -136,6 +171,7 @@ function NamedProviderCards({
           key={p.name}
           provider={p}
           status={statuses.data?.[p.name]}
+          unchecked={unchecked(p.name)}
           client={client}
         />
       ))}

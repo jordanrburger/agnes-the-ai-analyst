@@ -749,14 +749,15 @@ ignored:
   of [Instance settings](/admin/server-config), next to the AI key. The card
   shows whether the key is saved, the models the provider serves and where
   customer data goes, and marks a missing key or a gateway address the server
-  does not allow. A super admin sets, replaces or removes the key there. From
+  refuses. A provider with no key also shows on the Overview, which links to
+  its card. A super admin sets, replaces or removes the key on the card. From
   the command line, `agnes admin ai-key set --provider NAME` and
   `agnes admin ai-key clear --provider NAME` do the same. The key is never
-  shown again. A provider on Google Cloud (Vertex) needs no key. A named
-  provider your instance does not use yet receives customer data, so
-  {{ brand }} asks you to confirm it as a new subprocessor before it saves. A
-  gateway's address must also be allowed by whoever runs the server; until it
-  is, the save is refused.
+  shown again. A provider on Google Cloud (Vertex) needs no key and gets no
+  card. A named provider your instance does not use yet receives customer
+  data, so {{ brand }} asks you to confirm it as a new subprocessor before it
+  saves. A gateway's address must also be allowed by whoever runs the server;
+  until it is, the save is refused.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
