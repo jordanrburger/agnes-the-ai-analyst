@@ -9089,8 +9089,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Record each web chat turn and which server runs each conversation, so a restart "
                 "or a lost server ends a running answer as interrupted instead of leaving it "
-                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
-                "running answers instead of pausing them."
+                "spinning. ON by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them. Turn it off to keep pausing them."
             ),
         },
         "chat_user_memory": {
