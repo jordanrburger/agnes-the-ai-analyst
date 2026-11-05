@@ -1082,6 +1082,10 @@
     $("rv-comment").focus();
   }
 
+  $("rv-comment").addEventListener("focus", function () {
+    setNote("");
+  });
+
   function startMobileComment() {
     if (!canComment) { return; }
     setNote("");
