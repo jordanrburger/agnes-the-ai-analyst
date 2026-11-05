@@ -16,7 +16,7 @@ from sqlalchemy.engine import Engine
 
 from app.instance_config import get_value
 from src.graph_read_bounds import read_timeout_hint
-from src.sharepoint_access.scope import ReadScope, Sql, edges_of_type, gated_edges_select, merge_params
+from src.sharepoint_access.scope import ReadScope, Sql, gated_edges_select, merge_params
 from src.source_anchors import without_source_node_keys
 
 METRICS = ("count", "sum", "avg", "median", "min", "max")
@@ -290,7 +290,7 @@ class _Builder:
             self.scope,
             all_collections=True,
             materialized=True,
-            pin=edges_of_type(spec.edge_type or "", spec.src_id, spec.dst_id),
+            pin=self.scope.edges_of_type_candidates(spec.edge_type or "", spec.src_id, spec.dst_id),
         )
         selected = gated_edges_select(spec.src_type, spec.dst_type)
         endpoint = self.scope.node_visible("x.id")

@@ -43,12 +43,15 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16. | Medium. |
+| 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16, and 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
-**It's done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for all 32
-question-subject pairs, for a wide and a narrow reader, over REST and MCP, each inside 20 s, with anchored claims in the data
-and the anchored arm on. Ticket 16 had neither. Document mode is added to that run in slice 3.
+**Slice 1 is done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for
+questions 1, 3, 4, 5, 6, 7 and 9, on common and rare subjects, for a wide and a narrow reader, over REST and MCP, each inside
+20 s, with anchored claims in the data and the anchored arm on. Ticket 16 had neither. This table first put 11 questions in
+slice 1. Checking the harness's truth SQL showed that 10, 11, 12 and 15 can't be answered through one hop on that graph, so the
+brain coordinator set the bar at these 7 on 5 Nov. Jordan decides slices 2 and 3 from slice 1's report. Document mode is added
+to that run in slice 3.
 
 ### The biggest risk: nothing has timed the full gate
 

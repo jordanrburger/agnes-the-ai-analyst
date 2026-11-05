@@ -94,18 +94,20 @@ def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None 
 
 
 def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
+    joins: list[str] = []
     clauses: list[str] = []
     params: dict[str, Any] = {}
     if src_type:
+        joins.append("JOIN nodes fs ON fs.id = e.src")
         clauses.append("fs.type = :src_type")
         params["src_type"] = src_type
     if dst_type:
+        joins.append("JOIN nodes fd ON fd.id = e.dst")
         clauses.append("fd.type = :dst_type")
         params["dst_type"] = dst_type
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return Sql(
-        "SELECT e.id, e.src, e.dst FROM edge_visible v JOIN edges e ON e.id = v.subject_id"
-        f" JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst {where}",
+        f"SELECT e.id, e.src, e.dst FROM edge_visible v JOIN edges e ON e.id = v.subject_id {' '.join(joins)} {where}",
         params,
     )
 
@@ -780,6 +782,33 @@ class ReadScope:
                 " WHERE nc.corpus_file_id = ANY(:rs_anchor_files)"
             )
         return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) nc_ids WHERE id IS NOT NULL", params)
+
+    def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
+        pin = edges_of_type(edge_type, src_id, dst_id)
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return pin
+        reads = self._anchor_reads
+        rule = self.claim_visible("nc")
+        params: dict[str, Any] = {
+            **merge_params(pin, rule),
+            "rs_readable": sorted(readable),
+            "rs_anchor_all": sorted(reads.all_collections),
+        }
+        parts = [
+            "SELECT edge_id FROM edge_collection_membership"
+            " WHERE (corpus_id = ANY(:rs_readable) OR corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            f"SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND {rule}"
+            " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'",
+        ]
+        if reads.file_ids:
+            params["rs_anchor_files"] = sorted(reads.file_ids)
+            parts.append(
+                "SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND nc.corpus_file_id = ANY(:rs_anchor_files)"
+            )
+        return Sql(f"{pin} AND e.id IN ({' UNION '.join(parts)})", params)
 
     def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
         candidates = self.node_candidates()
