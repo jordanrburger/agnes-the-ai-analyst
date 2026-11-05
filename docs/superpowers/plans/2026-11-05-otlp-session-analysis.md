@@ -177,10 +177,10 @@ Anything that reads a merged file must check the private mark first, because `ma
 
 **Slice 8: a switch for OTLP analysis alone (decision 5).** Add `session_analysis_telemetry_sessions` with `purpose="kill"`, on by default, read on each tick, with its Instance settings field. An upload is still analysed while it is off, and nothing is analysed twice.
 
-This is the design the off-switch session reports, approved by the Session analysis coordinator. Its code was not read for this plan, and the ledger marker is intended, not yet built or proven.
+This is the design the off-switch session reports, approved by the Session analysis coordinator. Its code was not read for this plan, and the ledger marker is intended, not yet built or proven. The off-switch PR is the source of truth for this slice from here.
 
 - **While off, the store pass keeps running.** A telemetry-only session is skipped with no ledger row and no call, so it waits. A session with `has_file` is analysed from the file on disk under the file driver's cache rule, not `force=True`, and the store pass writes its `facets-store` ledger row. A merged session therefore does not wait.
-- **Back on.** A session is re-offered only if the store renders text the file lacks, for example telemetry that arrived after the upload. That row carries a marker in its ledger value. If the text matches, there is no second call.
+- **Back on.** A session is re-offered only if the store renders text the file lacks, for example telemetry that arrived after the upload. That row carries a marker in its ledger value. If the text matches, there is no second call. **Open for that PR:** a merged file can add earlier turns without moving `conversation_end`. The file driver's cache rule (`services/session_processors/facets.py:429`) can then skip them while off, and this back-on rule would not re-offer them, because the file holds the text. The design has to catch that case.
 - **Other skips.** A session its owner marked private is skipped without reading the file, because `mark_private` leaves the file on disk. A missing or retracted file is skipped with no ledger row.
 - **Re-extraction.** `POST /facets/analyst/{id}/reextract` answers 409 for any session with telemetry.
 
