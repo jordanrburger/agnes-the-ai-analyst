@@ -62,15 +62,10 @@ each artifact publishes its entities and connections as part of publishing.
   9. Questions 10, 11, 12 and 15 need a second hop, so they join 2, 8, 13, 14 and 16 in the next decision. 10, 11 and 12 are ones
   customers asked for directly, so two-hop filters deserve a place when that's sized. The frontier query lists ticket 14, but
   nobody should pick it up unasked.
-- **Rulings on order (Jordan, 5 Nov).**
-  - The record route goes on for the internal instance after the next weekly cut, probably 2026.46.0 on Mon 9 Nov, unconfirmed. It
-    can't turn on anywhere until a cut carries it.
-  - `<instance>`'s fixes wait for that cut too.
-  - Cost comes first: `<instance>`'s re-extraction waits for the cheaper-model work, with no Haiku 5.5 fallback and no date.
-  - #6288 keeps its place in the build order, but running merges on `<instance>` waits until after its last planned
-    re-extraction. Ticket 17 asks how reviewed decisions could survive one.
-  - Ticket 15 is partly ruled: yes to capturing yearly cost and year in `<instance>`'s 50-document trial, after the upgrade.
-    It waits on that, not on a ticket, so the frontier query lists it, but nobody should pick it up unasked.
+- **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
+  re-extraction waits for the cheaper-model work.
+- **Ticket 15 is partly ruled** and waits on `<instance>`'s trial, not on a ticket, so the frontier query lists it, but nobody
+  should pick it up unasked.
 - **For the next record-route PR.** A title starting with `[`, like `[DRAFT] ...`, fails `_is_meaningful_quote`, so `src/record_route.py`
   makes no node for it. That's 1 of the 798 artifact titles one internal credential can read. The rule makes sense for a quote,
   and less so for a record's title.
@@ -109,7 +104,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.
 - [09 — What updates or removes evidence when a source changes?](issues/09-maintenance-per-route.md) — One reconcile sweep per source kind, comparing a hash of the source's fields with its anchor, plus direct hooks for purge, retirement and deletion. Unshare and trash write nothing.
-- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, with no wait. Before any customer gets the record route, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
+- [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, once the next weekly cut carries the record route. Before any customer gets it, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 - [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.
