@@ -60,7 +60,7 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, and that a metric is computed from a table.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
 _Avoid_: Record sync, graph import
 
 **Quote**:

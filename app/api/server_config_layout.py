@@ -1467,6 +1467,16 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
+    "session_analysis.telemetry_sessions_enabled": {
+        "label": "Analyse telemetry sessions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turn off to stop analysing sessions received as telemetry: no AI calls, facets or memory signals "
+        "from them. Uploaded sessions and chat conversations are still analysed, and a session with an uploaded "
+        "file is analysed from the file alone. Existing facets and signals stay.",
+        "control": "toggle",
+    },
     "session_analysis.quiet_window_enabled": {
         "label": "Use a longer wait after the last message",
         "area": "knowledge",
@@ -2015,7 +2025,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Node graph",
         "tier": "advanced",
-        "help": "Lets a graph claim cite an artifact, a table or a metric instead of a document. Each read checks whether the "
+        "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
         "person may open that source. Stays off while SharePoint permissions are read per document, because those "
         "reads take too long there. Off, claims already written this way are hidden from everyone.",
         "control": "toggle",
@@ -2028,6 +2038,19 @@ FIELDS: dict[str, _Field] = {
         "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
         "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
         "sweep does nothing and what it already wrote stays.",
+        "control": "toggle",
+    },
+    "graph.record_skills_memory": {
+        "label": "Add skills and organisational memory to the graph",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records skills and organisational memory items, and which tables and metrics each "
+        "one mentions, with no LLM call. Personal memory and chats never enter. Needs the sweep above turned on too. "
+        "Off, the sweep skips them and what it already wrote is hidden from everyone. Once any such record exists, "
+        "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
+        "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
+        "for skill and for memory.",
         "control": "toggle",
     },
     "graph.library_read_timeout_s": {
@@ -3083,6 +3106,16 @@ FIELDS: dict[str, _Field] = {
         "agnes update.",
         "control": "toggle",
     },
+    "features.telemetry_honours_content_export": {
+        "label": "Apply the workspace export policy to telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "A session started in a workspace whose session_content_export is false is marked private as it "
+        "starts: its content is erased and its usage still counts. Sessions in other folders are unaffected. Applied "
+        "on each person's next agnes update.",
+        "control": "toggle",
+    },
     "features.otlp_store_first": {
         "label": "Store telemetry before processing it",
         "area": "privacy",
@@ -3090,6 +3123,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
         "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.otlp_grouped_drain": {
+        "label": "Process stored telemetry in groups",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
+        "keeps up with many more clients. The stored sessions are the same. Off by default.",
         "control": "toggle",
     },
     "features.table_retirement": {

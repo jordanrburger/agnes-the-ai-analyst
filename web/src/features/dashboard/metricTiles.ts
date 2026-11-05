@@ -1,4 +1,12 @@
-import type { MetricCandidate } from './api'
+import type { MetricCandidate, TileData } from './api'
+import { tileView } from './tileView'
+
+export const unpinnableReason = (value: TileData | undefined): string | null => {
+  if (!value) return null
+  const state = tileView(value).state
+  if (state.kind !== 'unavailable') return null
+  return value.error ?? (typeof state.message === 'string' ? state.message : state.title)
+}
 
 export const METRICS_GROUP = 'Metrics'
 

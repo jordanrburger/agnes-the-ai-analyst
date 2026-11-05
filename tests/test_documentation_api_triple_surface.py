@@ -4426,6 +4426,11 @@ _EXEMPT: dict[str, str] = {
         "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
         "agent must not be able to reach"
     ),
+    "/api/admin/graph/records/remove": (
+        "admin/ops cleanup after a rollout switch is turned off, CLI-reachable (agnes admin graph records remove) and "
+        "refused to an MCP connector token on purpose: it deletes graph evidence, which an agent must not be able "
+        "to reach"
+    ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "
         "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "

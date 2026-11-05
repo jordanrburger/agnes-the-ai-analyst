@@ -1946,7 +1946,8 @@ carries the Category as `category` (its name) and `category_id`.
 
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
-the cadence, and the current row count. `run` processes one batch now
+whether telemetry sessions are analysed (`telemetry_sessions`, the
+`session_analysis_telemetry_sessions` switch), the cadence, and the current row count. `run` processes one batch now
 instead of waiting for the schedule — it takes the same per-processor lock
 as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
@@ -1967,7 +1968,9 @@ since this row was extracted — no prompt is rendered, since this row never
 saw today's version), or `gone` (transcript no longer locatable, facets only).
 `facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
 and upserts its `session_facets` row — the per-row counterpart to `run`
-above, for a single `stale` row rather than a batch. It costs one LLM call.
+above, for a single `stale` row rather than a batch. It costs one LLM call. With
+`session_analysis_telemetry_sessions` off it answers `409` for an analyst session
+that has telemetry.
 
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
@@ -7983,12 +7986,23 @@ returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "
 "unchanged", "deleted", "errors", "below_floor"}], "orphans_deleted": n}`. A kind's `status`
 is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
 `stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
-`{"kind": "table"|"metric"|"artifact", "allow_large_delete": false}`; `allow_large_delete`
+`{"kind": "table"|"metric"|"artifact"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
 needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
 graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
 
 - /api/admin/graph/records/reconcile
+
+`POST /api/admin/graph/records/remove` (admin) removes every Source Record of one kind and its
+hidden collection, so an admin's graph reads return to the fast path after
+`graph.record_skills_memory` is turned off. Body: `{"kind": "skill"|"memory"}`. Returns `{"kind",
+"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
+nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
+kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; deliberately not
+MCP-exposed.
+
+- /api/admin/graph/records/remove
 
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for

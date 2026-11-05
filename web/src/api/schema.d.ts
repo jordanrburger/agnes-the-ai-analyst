@@ -3131,6 +3131,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/records/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Records Remove
+         * @description Remove every Source Record of one kind and its hidden collection, so an admin's reads return to the fast
+         *     path after `graph.record_skills_memory` is turned off. Refuses while that switch is on, because a sweep would
+         *     write them back. Running it again changes nothing. Refuses a chat or MCP connector token.
+         */
+        post: operations["graph_records_remove_api_admin_graph_records_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -69531,6 +69553,25 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** RecordRemoveRequest */
+        RecordRemoveRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "skill" | "memory";
+        };
+        /** RecordRemoveResult */
+        RecordRemoveResult: {
+            /** Anchors Removed */
+            anchors_removed: number;
+            /** Collection Removed */
+            collection_removed: boolean;
+            /** Kind */
+            kind: string;
+            /** Orphans Deleted */
+            orphans_deleted: number;
+        };
         /** ReextractResult */
         ReextractResult: {
             row: components["schemas"]["FacetRow"] | null;
@@ -73706,6 +73747,8 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /** Telemetry Sessions */
+            telemetry_sessions: boolean;
         };
         /** SessionAnalysisSummary */
         SessionAnalysisSummary: {
@@ -90005,6 +90048,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecordReconcileResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_records_remove_api_admin_graph_records_remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordRemoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordRemoveResult"];
                 };
             };
             /** @description Not authenticated */

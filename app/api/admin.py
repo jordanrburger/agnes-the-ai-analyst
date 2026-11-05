@@ -7084,6 +7084,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "telemetry_sessions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "telemetry_sessions_enabled", True),
+            "hint": (
+                "Analyse telemetry sessions. Off: they cost no AI call and give no facets or memory signals, while "
+                "uploaded sessions and chat conversations are still analysed. Existing facets and signals stay."
+            ),
+        },
         "quiet_window_enabled": {
             "kind": "bool",
             "default": _flag_default("session_analysis", "quiet_window_enabled", False),
@@ -7957,7 +7965,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
+                "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
                 "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
                 "and any already written are hidden from everyone, admins included."
             ),
@@ -7968,6 +7976,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "record_skills_memory": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_skills_memory", False),
+            "hint": (
+                "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
+                "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
+                "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
+                "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
+                "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
         "library_read_timeout_s": {
@@ -8449,6 +8468,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
                 "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
                 "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
+            ),
+        },
+        "otlp_grouped_drain": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_grouped_drain", False),
+            "hint": (
+                "Grouped telemetry inbox processing: each ingest worker slot stores up to 32 waiting batches in one "
+                "transaction with a fixed number of statements, with the same sessions, events and owners as one "
+                "by one. A group that fails is tried again or processed one by one. OFF processes one batch per "
+                "transaction, as before. Needs otlp_store_first and Postgres."
             ),
         },
         "quiet_telemetry": {
@@ -9021,6 +9050,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "can be marked private in any folder. OFF by default: the command stays in "
                 "the workspace folder only. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
+        "telemetry_honours_content_export": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_honours_content_export", False),
+            "hint": (
+                "Apply session_content_export: false to live session telemetry: a session started in such a "
+                "workspace is marked private as it starts, so its content is erased and its usage kept. OFF by "
+                "default: the policy governs agnes push only. The CLI learns the value from the X-Agnes-Accepts "
+                "header on its next agnes update."
             ),
         },
         "mcp_fast_start_windows": {
@@ -12035,6 +12074,8 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
     return warnings
 
 

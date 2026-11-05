@@ -12,7 +12,7 @@ summary" section for the maintenance contract.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,7 +21,14 @@ from app.auth.access import require_admin
 from app.auth.dependencies import is_agent_surface_credential, refuse_agent_surface_credential
 from src.audit_helpers import identity_for_audit, log_safe
 from src.db_pg import get_engine
-from src.record_route import RECORD_KINDS, RecordReconcileBusy, RecordRouteOff, run_reconcile
+from src.record_route import (
+    RECORD_KINDS,
+    RecordReconcileBusy,
+    RecordRouteOff,
+    RecordSwitchOn,
+    remove_records,
+    run_reconcile,
+)
 from src.repositories import graph_alias_provenance_repo, graph_merge_repo, graph_repo, source_anchors_repo
 from src.repositories.graph_merge_pg import MergeLogEntryNotFound, MergeRefused
 from src.repositories.graph_pg import SubjectNotFound
@@ -202,6 +209,59 @@ def graph_records_reconcile(
         params={**audit, "kinds": result["kinds"], "orphans_deleted": result["orphans_deleted"]},
     )
     return RecordReconcileResult(**result)
+
+
+class RecordRemoveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["skill", "memory"]
+
+
+class RecordRemoveResult(BaseModel):
+    kind: str
+    anchors_removed: int
+    collection_removed: bool
+    orphans_deleted: int
+
+
+def _source_anchors_on_this_backend() -> None:
+    source_anchors_repo()
+
+
+@router.post("/records/remove", response_model=RecordRemoveResult)
+def graph_records_remove(
+    request: Request,
+    body: RecordRemoveRequest,
+    user: dict = Depends(require_admin),
+    _backend: None = Depends(_source_anchors_on_this_backend),
+) -> RecordRemoveResult:
+    """Remove every Source Record of one kind and its hidden collection, so an admin's reads return to the fast
+    path after `graph.record_skills_memory` is turned off. Refuses while that switch is on, because a sweep would
+    write them back. Running it again changes nothing. Refuses a chat or MCP connector token."""
+    user_id, _email = identity_for_audit(user)
+    audit = {"kind": body.kind}
+    if is_agent_surface_credential(request):
+        log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.agent_credential")
+    refuse_agent_surface_credential(request)
+    try:
+        result = remove_records(body.kind)
+    except RecordSwitchOn:
+        log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.switch_on")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "record_switch_on",
+                "hint": "Turn off graph.record_skills_memory first, or the next sweep writes these back.",
+            },
+        )
+    except RecordReconcileBusy:
+        log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.in_progress")
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
+        )
+    log_safe(user_id=user_id, action="graph.records.remove", params=result)
+    return RecordRemoveResult(**result)
 
 
 MAX_MERGES_PER_REQUEST = 100
