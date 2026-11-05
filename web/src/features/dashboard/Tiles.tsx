@@ -780,7 +780,7 @@ export function AddTileDialog({
           <span className="metric-gallery__count" aria-live="polite">
             {count} of {limit} on Home
           </span>
-          <Button variant="primary" onClick={onClose}>
+          <Button variant={guided && asking ? 'secondary' : 'primary'} onClick={onClose}>
             Done
           </Button>
         </>

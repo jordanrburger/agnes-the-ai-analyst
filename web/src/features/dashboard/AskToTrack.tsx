@@ -26,7 +26,7 @@ export function AskToTrack({
     event.preventDefault()
     if (!what || starting) return
     setStarting(true)
-    void askInChat(trackPrompt(what)).then((sent) => {
+    void askInChat(trackPrompt(what), [], undefined, true).then((sent) => {
       if (!sent) setStarting(false)
     })
   }
