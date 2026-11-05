@@ -140,6 +140,10 @@ class SweptFlag:
 
 SWEEP: dict[str, SweptFlag] = {
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
+    "knowledge": SweptFlag(
+        ("features", "knowledge_enabled"),
+        (StatusProbe("analyst_a", "/knowledge/definitions", (404,), (200,)),),
+    ),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -427,6 +431,7 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
+    "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
@@ -445,6 +450,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_off_notice": SweptFlag(("features", "telemetry_off_notice")),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "otlp_grouped_drain": SweptFlag(("features", "otlp_grouped_drain")),
     "knowledge_repository_sharing": SweptFlag(
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
     ),
@@ -503,6 +509,7 @@ SWEEP: dict[str, SweptFlag] = {
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
     "graph_record_route": SweptFlag(("graph", "record_route")),
+    "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
 }
 

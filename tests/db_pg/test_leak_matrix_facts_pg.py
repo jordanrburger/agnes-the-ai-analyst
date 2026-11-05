@@ -535,3 +535,180 @@ def test_the_reconcile_route_is_admin_only_and_needs_a_kind_for_a_large_delete(a
             sa.text("SELECT params FROM audit_log WHERE action = 'graph.records.reconcile' ORDER BY timestamp DESC")
         ).first()
     assert row is not None and "allow_large_delete" in str(row[0]) and "kinds" in str(row[0])
+
+
+@pytest.fixture
+def skills_memory_matrix(anchored_matrix):
+    import os
+
+    from app.instance_config import reset_cache
+    from src.record_route import run_reconcile
+    from src.repositories import (
+        marketplace_plugins_repo,
+        marketplace_registry_repo,
+        memory_items_repo,
+        store_entities_repo,
+        table_registry_repo,
+    )
+
+    data_dir = Path(os.environ["DATA_DIR"])
+    overlay = data_dir / "state" / "instance.yaml"
+    overlay.write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n  record_route: true\n  record_skills_memory: true\n"
+        "corporate_memory_v2:\n  enabled: true\nartifacts:\n  enabled: true\n"
+    )
+    reset_cache()
+    table_registry_repo().register(id="parity_secret", name="parity_secret")
+
+    marketplace_registry_repo().register(id="pmk", name="Market", url="https://example.invalid/pmk.git")
+    marketplace_plugins_repo().replace_for_marketplace("pmk", [{"name": "tools", "version": "1"}])
+    skill_dir = data_dir / "marketplaces" / "pmk" / "plugins" / "tools" / "skills" / "guide"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\nname: guide\n---\nReads parity_secret.\n")
+
+    store_entities_repo().create(
+        id="parityhidden",
+        owner_user_id="admin1",
+        owner_username="admin1",
+        type="skill",
+        name="parity-hidden",
+        description="d",
+        category=None,
+        version="1",
+        visibility_status="hidden",
+    )
+    tree = data_dir / "store" / "parityhidden" / "plugin" / "skills" / "s"
+    tree.mkdir(parents=True)
+    (tree / "SKILL.md").write_text("---\nname: s\n---\nReads parity_secret.\n")
+
+    def item(item_id: str, scope: str) -> None:
+        memory_items_repo().create_item(
+            item_id=item_id,
+            title=f"Title {item_id}",
+            statement=f"{item_id} reads parity_secret.",
+            entities=None,
+            scope=scope,
+            domain_ids=[],
+            provenance="proposal",
+            proposal_id=None,
+            created_by=None,
+        )
+
+    item("mem_open", "all")
+    item("mem_personal", "user:admin1")
+    run_reconcile()
+    yield anchored_matrix
+
+
+def _source_node(kind: str, source_id: str) -> str:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return conn.execute(
+            sa.text("SELECT fact_id FROM node_aliases WHERE natural_key = :key"), {"key": f"{kind}:id:{source_id}"}
+        ).scalar()
+
+
+def _analyst_parity(am, kind: str, source_id: str, *, visible: bool) -> list:
+    from leak_matrix import sweep_persona
+
+    findings: list = []
+    entry = {
+        "id": _source_node(kind, source_id),
+        "visible_to": ["analyst"] if visible else [],
+        "source": {"kind": kind, "id": source_id},
+    }
+    sweep_persona(am["client"], _persona("analyst", am["analyst_token"]), [], findings, fact_subjects=[entry])
+    return [f for f in findings if "source parity" in f.surface]
+
+
+def _grant_analyst(resource_type: str, resource_id: str) -> None:
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"parity-{resource_id}", description=None, created_by="test")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+    resource_grants_repo().create(group["id"], resource_type, resource_id, assigned_by="test")
+
+
+def test_a_real_non_admin_is_refused_a_skill_and_its_subject_alike(skills_memory_matrix):
+    am = skills_memory_matrix
+    assert _analyst_parity(am, "skill", "curated/pmk/tools/skill/guide", visible=False) == []
+    assert _analyst_parity(am, "skill", "flea/parityhidden", visible=False) == []
+
+    _grant_analyst("marketplace_plugin", "pmk/tools")
+    _grant_analyst("store_entity", "parityhidden")
+    assert _analyst_parity(am, "skill", "curated/pmk/tools/skill/guide", visible=True) == []
+    assert _analyst_parity(am, "skill", "flea/parityhidden", visible=True) == []
+
+
+def test_a_memory_reader_and_a_personal_item_over_the_real_routes(skills_memory_matrix):
+    from src.corporate_memory.review import retire_item
+    from src.repositories import source_anchors_repo
+
+    am = skills_memory_matrix
+    assert _analyst_parity(am, "memory", "mem_open", visible=True) == []
+    assert _source_node("memory", "mem_personal") is None
+    body = am["http"].get("/api/graph/search?type=memory", headers=_bearer(am["analyst_token"]))
+    assert "mem_personal" not in body.text
+
+    subject = _source_node("memory", "mem_open")
+    retire_item("mem_open", actor_id="admin1")
+    assert "mem_open" not in source_anchors_repo().anchor_hashes("memory")
+    assert am["http"].get(f"/api/graph/{subject}/claims", headers=_bearer(am["analyst_token"])).status_code == 404
+
+
+def test_a_skill_reader_sees_a_mention_but_not_the_table_name_over_http(skills_memory_matrix):
+    am = skills_memory_matrix
+    headers = _bearer(am["analyst_token"])
+    _grant_analyst("marketplace_plugin", "pmk/tools")
+    edges = am["http"].post("/api/graph/edges", json={"edge_type": "mentions", "include_claims": 3}, headers=headers)
+    assert edges.status_code == 200
+    skill = _source_node("skill", "curated/pmk/tools/skill/guide")
+    assert skill in {edge["src"] for edge in edges.json()["edges"]}
+    assert "parity_secret" not in edges.text
+
+
+def _switch_off_skills_memory() -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    (Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml").write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n  record_route: true\n"
+        "corporate_memory_v2:\n  enabled: true\nartifacts:\n  enabled: true\n"
+    )
+    reset_cache()
+
+
+def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_memory_matrix):
+    import sqlalchemy as sa
+
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+
+    am = skills_memory_matrix
+    url = "/api/admin/graph/records/remove"
+    admin = _bearer(am["admin_token"])
+    assert am["http"].post(url, json={"kind": "skill"}, headers=_bearer(am["analyst_token"])).status_code == 403
+    assert am["http"].post(url, json={"kind": "table"}, headers=admin).status_code == 422
+    on = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert on.status_code == 409 and on.json()["detail"]["code"] == "record_switch_on"
+
+    _switch_off_skills_memory()
+    chat = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "c1"})
+    refused = am["http"].post(url, json={"kind": "skill"}, headers=_bearer(chat))
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+    first = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert first.status_code == 200, first.text
+    assert first.json()["anchors_removed"] >= 1 and first.json()["collection_removed"] is True
+    second = am["http"].post(url, json={"kind": "skill"}, headers=admin)
+    assert second.json()["anchors_removed"] == 0 and second.json()["collection_removed"] is False
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")
+        ).scalars().all()
+    assert "error.switch_on" in rows and "error.agent_credential" in rows
+    assert None in rows

@@ -805,6 +805,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge",
+        purpose="rollout",
+        introduced="2026-10-29",
+        issue=5316,
+        config_keys=("features", "knowledge_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
+            "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
+            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+        ),
+    ),
+    Switch(
         name="agents_inbox_next",
         purpose="rollout",
         introduced="2026-10-22",
@@ -1275,6 +1294,24 @@ SWITCHES: tuple[Switch, ...] = (
             "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
             "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
             "applies."
+        ),
+    ),
+    Switch(
+        name="session_analysis_telemetry_sessions",
+        purpose="kill",
+        config_keys=("session_analysis", "telemetry_sessions_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis of telemetry sessions. Off: no telemetry session is analysed, so it costs no AI call "
+            "and gives no facets or memory signals. Uploaded sessions and chat conversations are still analysed; a "
+            "session with both telemetry and an uploaded file is analysed from the file alone. On by default because "
+            "this analysis was already running when the switch was added. Off stops new analysis only and deletes "
+            "nothing. Turned back on, waiting sessions are analysed. Needs `session_analysis` on."
         ),
     ),
     Switch(
@@ -4047,6 +4084,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="otlp_grouped_drain",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-11-05",
+        config_keys=("features", "otlp_grouped_drain"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Grouped telemetry inbox processing: each `ingest` worker slot claims up to 32 waiting batches, "
+            "decodes them outside the database transaction and stores them in one transaction with a fixed "
+            "number of set-based statements, instead of one transaction and about thirty statements per batch. "
+            "Sessions, events, owners, private marks and raw batch copies come out as when the batches are "
+            "processed one by one in received order; a session's revision moves once per group. A batch tried "
+            "before, or one that cannot be decoded, is processed on its own in its place among the others, and "
+            "a group that fails is tried once more or its batches are processed one by one. Off: one batch per "
+            "transaction, as before. Needs `otlp_store_first` to have filled the inbox. Postgres only. Read on "
+            "every claim."
+        ),
+    ),
+    Switch(
         name="knowledge_repository_capture",
         purpose="rollout",
         issue=5117,
@@ -4196,6 +4257,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_merge_tools",
+        purpose="rollout",
+        issue=6288,
+        introduced="2026-11-02",
+        config_keys=("features", "graph_merge_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin tools for repairing the Knowledge Graph by hand: apply a reviewed list of duplicate Node merges, "
+            "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
+            "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
+            "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
         name="scout_runtime",
         purpose="rollout",
         issue=5117,
@@ -4273,7 +4353,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Graph claims evidenced by a Source Record (an artifact, a table or a metric) instead of a Document: on every "
+            "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
             "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
             "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
@@ -4296,6 +4376,28 @@ SWITCHES: tuple[Switch, ...] = (
             "artifacts as claims, including which artifact uses which table or metric and which metric is computed "
             "from which table. Needs `graph_source_anchors` on too. Off: the sweep does nothing and what it wrote "
             "stays, read under `graph_source_anchors`."
+        ),
+    ),
+    Switch(
+        name="graph_record_skills_memory",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "record_skills_memory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add skills and organisational memory to the Record Route: the sweep writes them as claims, with which "
+            "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
+            "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
+            "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
+            "every graph read an admin makes loses its fast path, and corrections and ingest reports narrow to what "
+            "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
+            "until `agnes admin graph records remove` has run for both kinds."
         ),
     ),
 )

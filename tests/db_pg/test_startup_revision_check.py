@@ -479,6 +479,73 @@ def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_und
     assert stamped == head
 
 
+def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema_it_left_short(
+    pg_under_app, monkeypatch
+):
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src import db_pg
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0462_agent_settings_versions")
+    command.upgrade(cfg, "0464_ops_turn_outcomes")
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE chat_channel_messages ADD COLUMN agent_id VARCHAR"))
+        conn.execute(sa.text("DROP INDEX idx_ontology_drafts_created_by"))
+        conn.execute(sa.text("DELETE FROM alembic_version"))
+        conn.execute(sa.text("INSERT INTO alembic_version VALUES ('0463_ops_turn_outcomes')"))
+
+    db_pg.ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    inspector = sa.inspect(pg_under_app)
+    assert _current_revision(pg_under_app) == head
+    assert "arrived_note" in {c["name"] for c in inspector.get_columns("agent_tasks")}
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
+    assert "ix_agent_handoffs_working" in {i["name"] for i in inspector.get_indexes("agent_handoffs")}
+
+    stranded = "0468_guard_stops_at_the_table"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0468_data_app_user_tags",), stamp=head),
+    )
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("DROP INDEX ix_data_app_user_tags_user_tag"))
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    for _boot in range(2):
+        with pytest.raises(RuntimeError, match="ix_data_app_user_tags_user_tag"):
+            db_pg.ensure_pg_at_head()
+        assert _current_revision(pg_under_app) == head
+
+    monkeypatch.setenv("AGNES_PG_AUTO_MIGRATE", "0")
+    with pytest.raises(RuntimeError, match="ix_data_app_user_tags_user_tag"):
+        db_pg.ensure_pg_at_head()
+    monkeypatch.delenv("AGNES_PG_AUTO_MIGRATE")
+
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("CREATE INDEX ix_data_app_user_tags_user_tag ON data_app_user_tags (user_id, tag)"))
+
+    db_pg.ensure_pg_at_head()
+    with pg_under_app.connect() as conn:
+        assert db_pg._repairs_awaiting_schema_check(conn) == []
+
+    stranded = "0077_docstring_names_a_table"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0077_ontology_drafts",), stamp=head),
+    )
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE semantic_models ALTER COLUMN name DROP NOT NULL"))
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    db_pg.ensure_pg_at_head()
+    assert _current_revision(pg_under_app) == head
+
+
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(
     pg_under_app, tmp_path, monkeypatch
 ):

@@ -16,6 +16,7 @@ import {
   type RequestStatusFilter,
 } from '../../../features/decisions/requests'
 import { DECISIONS_PATH } from '../../../features/decisions/types'
+import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 
 type RequestView = 'routed' | 'mine' | 'drafts' | 'all'
 
@@ -54,6 +55,7 @@ function emptyMessage(view: RequestView, q: string | undefined): string {
 }
 
 function DecisionRequestsRoute() {
+  const decisionsBack = useKnowledgeBack('decisions', DECISIONS_PATH)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const decisions = useMemo(() => decisionsApi(api), [api])
@@ -115,8 +117,8 @@ function DecisionRequestsRoute() {
         eyebrow: 'Decisions',
         title: 'Decision requests',
         subtitle:
-          'Questions the organization has not decided yet. Each one goes to the people who decide for its domain.',
-        back: { href: DECISIONS_PATH, label: 'Decisions' },
+          'Questions the organization has not decided yet. Each one goes to the people who decide for its area.',
+        back: decisionsBack,
       }}
       primaryAction={{ label: 'Ask for a decision', href: newRequestPath() }}
       search={{

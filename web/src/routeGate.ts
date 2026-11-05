@@ -6,6 +6,7 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
 export type Gate =
@@ -31,7 +32,25 @@ interface EntityCheck {
 
 const path = <T extends Params>(values: T) => ({ params: { path: values } })
 
+type TopicList = { topics?: { id: string; area: string | null }[] } | undefined
+
+const slugOf = (name: string) =>
+  foldText(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+
 export const ENTITY_CHECKS: Record<string, EntityCheck> = {
+  topic: {
+    get: (api) => api.GET('/api/knowledge/topics'),
+    exists: (data, p) => ((data as TopicList)?.topics ?? []).some((t) => t.id === p.topic),
+  },
+  subject: {
+    get: (api) => api.GET('/api/knowledge/topics'),
+    exists: (data, p) =>
+      ((data as TopicList)?.topics ?? []).some(
+        (t) => t.area !== null && slugOf(t.area) === p.subject,
+      ),
+  },
   server_config_area: {
     get: (api) => api.GET('/api/admin/server-config/settings'),
     exists: (data, p) =>
@@ -185,6 +204,26 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   certified_query: {
     get: (api, p) =>
       api.GET('/api/certified-queries/{query_id}', path({ query_id: p._splat ?? '' })),
+    forbiddenIsNotFound: true,
+  },
+  definition: {
+    get: (api, p) => {
+      const [kind = '', ...rest] = (p._splat ?? '').split('/')
+      const id = rest.join('/')
+      if (kind === 'metric') return api.GET('/api/metrics/{metric_id}', path({ metric_id: id }))
+      if (kind === 'query')
+        return api.GET('/api/certified-queries/{query_id}', path({ query_id: id }))
+      return api.GET('/api/glossary')
+    },
+    exists: (data, p) => {
+      const [kind = '', ...rest] = (p._splat ?? '').split('/')
+      if (kind === 'metric' || kind === 'query') return true
+      if (kind !== 'term') return false
+      const id = rest.join('/')
+      return ((data as { terms?: { id: string }[] } | undefined)?.terms ?? []).some(
+        (term) => term.id === id,
+      )
+    },
     forbiddenIsNotFound: true,
   },
   company_decision: {
