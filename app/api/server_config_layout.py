@@ -2043,7 +2043,7 @@ FIELDS: dict[str, _Field] = {
     "graph.source_anchors_document_mode": {
         "label": "Use artifacts and tables as graph evidence with per-document permissions",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets artifacts and tables be graph evidence while SharePoint permissions are read per document. Each "
         "read still checks whether the person may open the source. Needs artifacts and tables as graph evidence "
