@@ -272,6 +272,10 @@ class ReadScope:
         return not self.sp_active and self.accessible_collection_ids is None
 
     @property
+    def document_evidence_open(self) -> bool:
+        return self.reads_all_collections and (self._anchor_reads.every_kind_all or not self.all_evidence)
+
+    @property
     def unrestricted(self) -> bool:
         return self.reads_all_collections and self._anchor_reads.every_kind_all
 
