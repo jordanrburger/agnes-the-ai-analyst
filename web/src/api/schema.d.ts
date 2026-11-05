@@ -45042,6 +45042,8 @@ export interface components {
         ChatPageData: {
             /** Agent Conversations */
             agent_conversations: boolean;
+            /** Agent Profiles */
+            agent_profiles: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             /** Pin To Home */
