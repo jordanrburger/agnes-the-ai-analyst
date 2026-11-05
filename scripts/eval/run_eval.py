@@ -167,6 +167,7 @@ def _cmd_build_company(args: argparse.Namespace) -> int:
         vertex_project=args.vertex_project,
         vertex_region=args.vertex_region,
         command=_resume_hint(args),
+        plan_only=args.plan_only,
     )
     try:
         result = build_company(request)
@@ -280,6 +281,9 @@ def _build_parser() -> argparse.ArgumentParser:
     build_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     build_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Per-document checkpoints")
     build_p.add_argument("--out", type=Path, default=None, help="Where to save the build (default: saved_build/ by the lock)")
+    build_p.add_argument(
+        "--plan-only", action="store_true", help="Print the command, estimate and prompt size, then stop before any call"
+    )
     build_p.set_defaults(func=_cmd_build_company)
 
     load_p = sub.add_parser("load-build", help="Load the lock's saved build onto a stack, with no model call.")
