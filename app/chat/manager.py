@@ -124,7 +124,6 @@ from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
-from app.switches import switch_value
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -9195,8 +9194,6 @@ class ChatManager:
         so a second tab sees the question beside the answer it is about to get.
         The tab that sent it already echoes it and matches this frame by
         ``client_msg_id`` / ``message_id``."""
-        if not switch_value("chat_user_message_echo"):
-            return
         live = self._live.get(chat_id)
         if live is None or getattr(live, "channel_seat", False):
             return

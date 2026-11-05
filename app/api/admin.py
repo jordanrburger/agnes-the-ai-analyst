@@ -8246,14 +8246,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
-        "chat_user_message_echo": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_message_echo", False),
-            "hint": (
-                "Show a question typed in one browser tab of a web chat to every other tab attached to the "
-                "same conversation. OFF shows it only in the tab that sent it until the conversation is reloaded."
-            ),
-        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -9084,6 +9076,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "knowledge_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_enabled", False),
+            "hint": (
+                "Knowledge in the menu: definitions, decisions and company memory in one place, with "
+                "the Library slimmed to data and files. OFF by default: nothing changes."
+            ),
+        },
         "agents_inbox_next_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
@@ -9272,6 +9272,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "graph_merge_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_merge_tools", False),
+            "hint": (
+                "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
+                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "personal_memory_capture": {

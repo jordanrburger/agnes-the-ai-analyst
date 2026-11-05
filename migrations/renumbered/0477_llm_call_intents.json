@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0474_shared_knowledge_reads"
+    "0474_shared_knowledge_reads",
+    "0475_graph_merge_log"
   ],
-  "stamp": "0478_llm_call_intents"
+  "stamp": "0479_llm_call_intents"
 }

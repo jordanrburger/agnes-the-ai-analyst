@@ -432,6 +432,13 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.merge.apply": AuditEvent(
+        "graph.merge.apply", "mutation", "A reviewed list of node merges was applied or dry-run."
+    ),
+    "graph.merge.list": AuditEvent("graph.merge.list", "read", "An admin listed past node merges and separations."),
+    "graph.node.separate": AuditEvent(
+        "graph.node.separate", "mutation", "Claims and aliases were moved off a graph node onto a new one."
+    ),
     "graph.records.reconcile": AuditEvent(
         "graph.records.reconcile",
         "mutation",
@@ -3006,6 +3013,16 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.item_reported",
         "mutation",
         "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
+    "knowledge_report.sent": AuditEvent(
+        "knowledge_report.sent",
+        "mutation",
+        "A person reported a problem with a Knowledge item, asked for a decision about it, or asked for it to be defined.",
+    ),
+    "knowledge_report.resolved": AuditEvent(
+        "knowledge_report.resolved",
+        "mutation",
+        "A person marked a Knowledge report sent to them as resolved.",
     ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",

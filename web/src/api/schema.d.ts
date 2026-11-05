@@ -3005,6 +3005,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/merges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Graph Merges List
+         * @description List past merges and separations, newest first, with what each moved.
+         */
+        get: operations["graph_merges_list_api_admin_graph_merges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/merges/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Merges Apply
+         * @description Apply a reviewed list of Node merges, each in its own transaction.
+         *
+         *     Safe to stop and re-run: a merge already applied is skipped. A merge is
+         *     refused when the Nodes differ in type, their evidence sits in disjoint
+         *     collections without `allow_disjoint`, they carry different corrections, or
+         *     a relationship links them without `drop_internal_edges`, or the same quote
+         *     gives them different values for an attribute without
+         *     `keep_canonical_attr_values`. `dry_run` runs the
+         *     same checks and returns the same per-merge counts, then writes nothing.
+         *     A real run answers `409` while a facts-extraction pass or submitted batch
+         *     is in flight, and checks again before each merge: extraction starting
+         *     mid-run stops it at the next merge, with `stopped_by` and `not_attempted`
+         *     saying what is left. A dry run reports it as `extraction_in_flight`.
+         */
+        post: operations["graph_merges_apply_api_admin_graph_merges_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/merges/{merge_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Merges Undo
+         * @description Undo one merge or separation.
+         *
+         *     A merged Node comes back under a new id, because Node ids are never reused.
+         *     Undo the newest change to a Node first; an older one answers `409` and
+         *     names it. Evidence whose document has since been removed, replaced or
+         *     re-extracted cannot come back and is counted as gone, and new claims from a
+         *     re-extraction stay on the canonical Node. Undo is reliable only before the
+         *     next re-extraction of those documents.
+         */
+        post: operations["graph_merges_undo_api_admin_graph_merges__merge_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/nodes/{node_id}/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Node Separate
+         * @description Move chosen claims and aliases off a Node onto a new one.
+         *
+         *     Choose claims by `claim_ids` or by `file_glob`, matched against each
+         *     document's path and file name. Claims on the Node's edges cannot be divided
+         *     automatically: they stay on the original and are reported as
+         *     `edge_claims_left`. Undo it through the same merge log.
+         */
+        post: operations["graph_node_separate_api_admin_graph_nodes__node_id__separate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/records/reconcile": {
         parameters: {
             query?: never;
@@ -19899,6 +20003,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/decisions/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Decision People
+         * @description Type-ahead behind the "Decided by" picker: active people by name or email. Only people who hold decision rights, or admins, may ask. With `domain_id`, only people who hold decision rights for that area are offered.
+         */
+        get: operations["search_decision_people_api_decisions_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions/{decision_id}": {
         parameters: {
             query?: never;
@@ -21773,6 +21897,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/definition-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Knowledge Definition Usage
+         * @description Which readable data packages use each definition, keyed ``def:<kind>:<id>``. Emits no view events.
+         */
+        get: operations["knowledge_definition_usage_api_knowledge_definition_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/digests": {
         parameters: {
             query?: never;
@@ -21849,6 +21993,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/memory-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Knowledge Memory Items
+         * @description The memory items the viewer sees in Knowledge: what reaches them, plus everything in the areas they curate. A member sees the items that reach them, with the ones they dismissed marked `dismissed`. A curator also sees every item, whatever its status, in the areas they curate. An admin sees every item. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Each row carries the area names, the conversations that taught it, the other side of a conflict (only what the viewer may see), the company decision that retires it when the viewer can see that decision, and for reviewers the open proposal to decide. Newest first, at most 1000.
+         */
+        get: operations["list_knowledge_memory_items_api_knowledge_memory_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Report
+         * @description Report a problem with a Knowledge item, ask for a decision about it, or ask for it to be defined. `wrong` reaches the owner: a memory item's curators (the item report path, five a day), a metric's owner (a semantic feedback row), a certified query's owner or the person who decided a decision (an issue report plus a Knowledge notification). `undecided` files a decision request routed to the area's deciders; the item's own area is used, otherwise send `area_id` (`422 needs_area`). `define` files a certification request when metric governance is on, otherwise an issue request. Items nobody owns go to admins through the issue queue (`GET /api/knowledge/reports/route` says so first). `note` is optional, up to 2000 characters (a default text is stored when empty). At most 20 reports an hour per person (`429 report_rate_limited`). Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 target_not_found` when the caller cannot read the target. Person credentials only; agents use the existing report tools.
+         */
+        post: operations["send_report_api_knowledge_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/reports/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open Reports
+         * @description The reports about one Knowledge item that were sent to the caller and are still open, newest first, with the reporter's name (never an email), the intent and the note. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.
+         */
+        get: operations["open_reports_api_knowledge_reports_open_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/reports/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report Route
+         * @description Who a report about a Knowledge item would reach, before it is sent. `intent` defaults to `wrong`; an `undecided` report with `needs_area` true waits for `area_id`. Names only, never emails (admins see emails, as elsewhere). Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 target_not_found` when the caller cannot read the target. Person credentials only.
+         */
+        get: operations["report_route_api_knowledge_reports_route_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/reports/{report_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Report
+         * @description Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.
+         */
+        post: operations["resolve_report_api_knowledge_reports__report_id__resolution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/search": {
         parameters: {
             query?: never;
@@ -21890,6 +22134,26 @@ export interface paths {
          *     knowledge/table/metric/glossary hits still answer normally.
          */
         get: operations["knowledge_search_api_knowledge_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Knowledge Topics
+         * @description The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are grouped once from everything in Knowledge, so they stay the same across viewers, but each viewer gets only what they may see: a topic lists only visible items, is named, addressed and given a subject from those items alone (a topic named after something hidden is renamed from what is visible), links only to topics the viewer has, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.
+         */
+        get: operations["list_knowledge_topics_api_knowledge_topics_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -47509,6 +47773,8 @@ export interface components {
             decided_by_user_id: string | null;
             /** Domain Id */
             domain_id: string | null;
+            /** Domain Name */
+            domain_name: string | null;
             /** Id */
             id: string;
             /** Question Key */
@@ -47544,6 +47810,10 @@ export interface components {
             review_by: string | null;
             /** Review Overdue */
             review_overdue: boolean;
+            /** Settles */
+            settles: components["schemas"]["CompanyDecisionSettled"][];
+            /** Settles Count */
+            settles_count: number;
             /** Source Refs */
             source_refs: components["schemas"]["CompanyDecisionSourceRef"][];
             /** Statement */
@@ -47588,6 +47858,13 @@ export interface components {
         CompanyDecisionRetireIn: {
             /** Reason */
             reason: string;
+        };
+        /** CompanyDecisionSettled */
+        CompanyDecisionSettled: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** CompanyDecisionSourceRef */
         CompanyDecisionSourceRef: {
@@ -50455,12 +50732,30 @@ export interface components {
              */
             state: "missing" | "no_access";
         };
+        /** DataPackageDefinition */
+        DataPackageDefinition: {
+            /** Certified */
+            certified: boolean;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+        };
         /** DataPackageDetail */
         DataPackageDetail: {
             /** Badges */
             badges: string[];
             /** Category */
             category?: string | null;
+            /**
+             * Definitions
+             * @default []
+             */
+            definitions: components["schemas"]["DataPackageDefinition"][];
             /**
              * Deliverable
              * @default true
@@ -51129,6 +51424,20 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** DecisionPeopleOut */
+        DecisionPeopleOut: {
+            /** People */
+            people: components["schemas"]["DecisionPerson"][];
+        };
+        /** DecisionPerson */
+        DecisionPerson: {
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+        };
         /** DecisionReading */
         DecisionReading: {
             /** Implies */
@@ -51225,11 +51534,17 @@ export interface components {
             context: string | null;
             /** Decided At */
             decided_at: string | null;
+            /** Decider Ids */
+            decider_ids: string[];
+            /** Decider Names */
+            decider_names: string[];
             decision: components["schemas"]["CompanyDecisionRef"] | null;
             /** Decision Id */
             decision_id: string | null;
             /** Domain Id */
             domain_id: string | null;
+            /** Domain Name */
+            domain_name: string | null;
             /** Id */
             id: string;
             /** Linked By */
@@ -51253,6 +51568,8 @@ export interface components {
             requested_at: string;
             /** Requested By */
             requested_by: string | null;
+            /** Requested By Name */
+            requested_by_name: string | null;
             /** Requested Via */
             requested_via: string;
             /** Status */
@@ -51452,6 +51769,20 @@ export interface components {
              * @description The workflow as YAML text. Send this or definition.
              */
             yaml?: string | null;
+        };
+        /** DefinitionUsage */
+        DefinitionUsage: {
+            /** Usage */
+            usage: {
+                [key: string]: components["schemas"]["DefinitionUsagePackage"][];
+            };
+        };
+        /** DefinitionUsagePackage */
+        DefinitionUsagePackage: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
         };
         /** DelegateRequest */
         DelegateRequest: {
@@ -53382,6 +53713,13 @@ export interface components {
             window: {
                 [key: string]: string | null;
             };
+        };
+        /** ExtractionInFlight */
+        ExtractionInFlight: {
+            /** Message */
+            message: string;
+            /** Reason */
+            reason: string;
         };
         /** ExtractionRunDetailOut */
         ExtractionRunDetailOut: {
@@ -58393,6 +58731,130 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** KnowledgeMemoryConflictSide */
+        KnowledgeMemoryConflictSide: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description `item`: another memory item the viewer can see; `proposal`: a statement waiting for review, shown only to reviewers who can see that proposal.
+             * @enum {string}
+             */
+            kind: "item" | "proposal";
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
+        /** KnowledgeMemoryItemOut */
+        KnowledgeMemoryItemOut: {
+            /**
+             * Applies To
+             * @description Who the item reaches, in words: Company, a group's name, Just you, or Only <person>.
+             */
+            applies_to: string;
+            /** Can Retire */
+            can_retire: boolean;
+            /**
+             * Checked At
+             * @description When the item last passed or failed its check, or null.
+             */
+            checked_at: string | null;
+            /** Conflicts With */
+            conflicts_with: components["schemas"]["KnowledgeMemoryConflictSide"][];
+            /**
+             * Dismissed
+             * @description The viewer dismissed it; it no longer reaches them.
+             */
+            dismissed: boolean;
+            /** Disputed */
+            disputed: boolean;
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Domain Names */
+            domain_names: string[];
+            /**
+             * Domain Slugs
+             * @description The area slugs, in the order of `domain_names`.
+             */
+            domain_slugs: string[];
+            /** Evidence Count */
+            evidence_count: number;
+            /** Id */
+            id: string;
+            /**
+             * In My Areas
+             * @description The viewer is an admin or curates one of the item's areas, so they may open its review page.
+             */
+            in_my_areas: boolean;
+            /**
+             * Needs Action
+             * @description A conflict or a proposal on this item waits for the viewer to decide.
+             */
+            needs_action: boolean;
+            /**
+             * Reaches Me
+             * @description The item reaches the viewer, so they can dismiss and restore it.
+             */
+            reaches_me: boolean;
+            /** Retired At */
+            retired_at: string | null;
+            /**
+             * Review Proposal Id
+             * @description An open proposal about this item that the viewer may decide; null for everyone else.
+             */
+            review_proposal_id: string | null;
+            /** Scope */
+            scope: string;
+            /** @description The company decision that retires this item, when the viewer can see that decision. */
+            settled_by: components["schemas"]["KnowledgeMemorySettledBy"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "retired";
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Verification */
+            verification: string;
+        };
+        /** KnowledgeMemoryItemsOut */
+        KnowledgeMemoryItemsOut: {
+            /**
+             * Curated Domain Ids
+             * @description Null for an admin, who curates every area.
+             */
+            curated_domain_ids: string[] | null;
+            /** Items */
+            items: components["schemas"]["KnowledgeMemoryItemOut"][];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "curator" | "member";
+            /**
+             * Truncated
+             * @description More than 1000 items matched; the newest are listed.
+             */
+            truncated: boolean;
+        };
+        /** KnowledgeMemorySettledBy */
+        KnowledgeMemorySettledBy: {
+            /** Decision Id */
+            decision_id: string;
+            /**
+             * Status
+             * @description `applied`: the decision's retirement of this item went through; `pending`: it waits for a reviewer.
+             * @enum {string}
+             */
+            status: "applied" | "pending";
+            /** Title */
+            title: string;
+        };
         /** KnowledgeSource */
         KnowledgeSource: {
             /** Access Policy */
@@ -58418,6 +58880,32 @@ export interface components {
             name: string;
             /** Policied Tables */
             policied_tables?: components["schemas"]["PoliciedTable"][] | null;
+        };
+        /** KnowledgeTopicOut */
+        KnowledgeTopicOut: {
+            /** Answers */
+            answers: string[];
+            /** Area */
+            area: string | null;
+            /** Decisions */
+            decisions: string[];
+            /** Definitions */
+            definitions: string[];
+            /** Family */
+            family: boolean;
+            /** Id */
+            id: string;
+            /** Memory */
+            memory: string[];
+            /** Name */
+            name: string;
+            /** Related */
+            related: string[];
+        };
+        /** KnowledgeTopicsOut */
+        KnowledgeTopicsOut: {
+            /** Topics */
+            topics: components["schemas"]["KnowledgeTopicOut"][];
         };
         /** LabellingReport */
         LabellingReport: {
@@ -58962,6 +59450,11 @@ export interface components {
             grantable_exists: boolean;
             /** Is Admin */
             is_admin: boolean;
+            /**
+             * Knowledge
+             * @default false
+             */
+            knowledge: boolean;
             /** Knowledge Map */
             knowledge_map: boolean;
             /** Lede */
@@ -62870,10 +63363,193 @@ export interface components {
              */
             updated_at: string;
         };
+        /** MergeApplyRequest */
+        MergeApplyRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Merges */
+            merges: components["schemas"]["MergeEntry"][];
+        };
+        /** MergeApplyResult */
+        MergeApplyResult: {
+            /** Dry Run */
+            dry_run: boolean;
+            extraction_in_flight?: components["schemas"]["ExtractionInFlight"] | null;
+            /**
+             * Not Attempted
+             * @default 0
+             */
+            not_attempted: number;
+            /** Results */
+            results: components["schemas"]["MergeResultRow"][];
+            stopped_by?: components["schemas"]["ExtractionInFlight"] | null;
+            totals: components["schemas"]["MergeTotals"];
+        };
+        /** MergeCounts */
+        MergeCounts: {
+            /**
+             * Aliases Moved
+             * @default 0
+             */
+            aliases_moved: number;
+            /** Claim Attr Values Dropped */
+            claim_attr_values_dropped?: number | null;
+            /** Claim Attrs Added */
+            claim_attrs_added?: number | null;
+            /** Claims Already On Canonical */
+            claims_already_on_canonical?: number | null;
+            /**
+             * Claims Moved
+             * @default 0
+             */
+            claims_moved: number;
+            /** Disjoint Evidence */
+            disjoint_evidence?: boolean | null;
+            /** Edge Claims Already On Canonical */
+            edge_claims_already_on_canonical?: number | null;
+            /** Edge Claims Left */
+            edge_claims_left?: number | null;
+            /** Edge Claims Moved */
+            edge_claims_moved?: number | null;
+            /** Edges Collapsed */
+            edges_collapsed?: number | null;
+            /** Edges Moved */
+            edges_moved?: number | null;
+            /** Evidence Unknown */
+            evidence_unknown?: boolean | null;
+            /** Internal Edge Claims Dropped */
+            internal_edge_claims_dropped?: number | null;
+            /** Internal Edges Dropped */
+            internal_edges_dropped?: number | null;
+            /** Proposals Dropped */
+            proposals_dropped?: number | null;
+        };
+        /** MergeEntry */
+        MergeEntry: {
+            /**
+             * Allow Disjoint
+             * @default false
+             */
+            allow_disjoint: boolean;
+            /** Canonical Id */
+            canonical_id: string;
+            /**
+             * Drop Internal Edges
+             * @default false
+             */
+            drop_internal_edges: boolean;
+            /**
+             * Keep Canonical Attr Values
+             * @default false
+             */
+            keep_canonical_attr_values: boolean;
+            /** Merged Id */
+            merged_id: string;
+        };
+        /** MergeLogEntry */
+        MergeLogEntry: {
+            /** Aliases */
+            aliases: string[];
+            /** Applied At */
+            applied_at?: string | null;
+            /** Applied By */
+            applied_by: string;
+            /** Canonical Id */
+            canonical_id: string;
+            counts: components["schemas"]["MergeCounts"];
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Merged Id */
+            merged_id: string;
+            /** Restored Node Id */
+            restored_node_id?: string | null;
+            /** Type */
+            type: string;
+            /** Undone At */
+            undone_at?: string | null;
+            /** Undone By */
+            undone_by?: string | null;
+        };
+        /** MergeLogPage */
+        MergeLogPage: {
+            /** Data */
+            data: components["schemas"]["MergeLogEntry"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** MergeRequest */
         MergeRequest: {
             /** Into Id */
             into_id: string;
+        };
+        /** MergeResultRow */
+        MergeResultRow: {
+            /** Attr Keys */
+            attr_keys?: string[] | null;
+            /** Canonical Id */
+            canonical_id: string;
+            /** Canonical Verdict */
+            canonical_verdict?: string | null;
+            counts?: components["schemas"]["MergeCounts"] | null;
+            /** Edge Id */
+            edge_id?: string | null;
+            /** Edge Types */
+            edge_types?: string[] | null;
+            /** Merge Id */
+            merge_id?: string | null;
+            /** Merged Id */
+            merged_id: string;
+            /** Merged Verdict */
+            merged_verdict?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status: string;
+            /** Survivor Id */
+            survivor_id?: string | null;
+        };
+        /** MergeTotals */
+        MergeTotals: {
+            /** Merged */
+            merged: number;
+            /** Refused */
+            refused: number;
+            /** Skipped */
+            skipped: number;
+        };
+        /** MergeUndoResult */
+        MergeUndoResult: {
+            /** Aliases Restored */
+            aliases_restored: number;
+            /** Claims Gone */
+            claims_gone: number;
+            /** Claims Restored */
+            claims_restored: number;
+            /** Edge Claims Gone */
+            edge_claims_gone?: number | null;
+            /** Edge Claims Restored */
+            edge_claims_restored?: number | null;
+            /** Edges Gone */
+            edges_gone?: number | null;
+            /** Edges Restored */
+            edges_restored?: number | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** New Node Removed */
+            new_node_removed?: boolean | null;
+            /** Restored Node Id */
+            restored_node_id?: string | null;
         };
         /** MessageEdit */
         MessageEdit: {
@@ -64603,6 +65279,30 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** OpenReport */
+        OpenReport: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Intent
+             * @enum {string}
+             */
+            intent: "wrong" | "undecided" | "define";
+            /** Note */
+            note: string;
+            /** Report Id */
+            report_id: string;
+            /** Reporter Name */
+            reporter_name: string;
+        };
+        /** OpenReportsOut */
+        OpenReportsOut: {
+            /** Reports */
+            reports: components["schemas"]["OpenReport"][];
+        };
         /** OpsExportRunAccepted */
         OpsExportRunAccepted: {
             /** Job Id */
@@ -65096,6 +65796,8 @@ export interface components {
         OwnerRef: {
             /** Email */
             email?: string | null;
+            /** Name */
+            name?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -68328,6 +69030,73 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** ReportIn */
+        ReportIn: {
+            /** Area Id */
+            area_id?: string | null;
+            /**
+             * Intent
+             * @enum {string}
+             */
+            intent: "wrong" | "undecided" | "define";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Target Id */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "metric" | "certified_query" | "glossary_term" | "semantic_model" | "decision" | "decision_request" | "memory_item";
+        };
+        /** ReportOut */
+        ReportOut: {
+            /** Sent To */
+            sent_to: string[];
+            stored_as: components["schemas"]["ReportStoredAs"];
+        };
+        /** ReportRecipient */
+        ReportRecipient: {
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @description Why this person gets it, for example `owner` or `Finance deciders`.
+             */
+            role: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** ReportRouteOut */
+        ReportRouteOut: {
+            /**
+             * Intents
+             * @description What the caller can report about this target.
+             */
+            intents: ("wrong" | "undecided" | "define")[];
+            /**
+             * Needs Area
+             * @description An `undecided` report needs an area; send `area_id`, the target has none.
+             */
+            needs_area: boolean;
+            /**
+             * No Owner
+             * @description Nobody owns the target, so the report goes to admins.
+             */
+            no_owner: boolean;
+            /** Recipients */
+            recipients: components["schemas"]["ReportRecipient"][];
+        };
+        /** ReportStoredAs */
+        ReportStoredAs: {
+            /** Id */
+            id: string;
+            /** Type */
+            type: string;
+        };
         /** RepositoryBacklinkOut */
         RepositoryBacklinkOut: {
             /** Link Text */
@@ -68675,6 +69444,11 @@ export interface components {
             id: string;
             /** Status */
             status: string;
+        };
+        /** ResolvedOut */
+        ResolvedOut: {
+            /** Resolved */
+            resolved: boolean;
         };
         /**
          * ResponderBody
@@ -71700,6 +72474,40 @@ export interface components {
             total: number;
             /** User Sentiment */
             user_sentiment: string | null;
+        };
+        /** SeparateRequest */
+        SeparateRequest: {
+            /** Aliases */
+            aliases: string[];
+            /** Claim Ids */
+            claim_ids?: string[] | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** File Glob */
+            file_glob?: string | null;
+        };
+        /** SeparateResult */
+        SeparateResult: {
+            /** Aliases Moved */
+            aliases_moved: number;
+            /** Claims Moved */
+            claims_moved: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Edge Claim Ids Left */
+            edge_claim_ids_left: string[];
+            /** Edge Claims Left */
+            edge_claims_left: number;
+            extraction_in_flight?: components["schemas"]["ExtractionInFlight"] | null;
+            /** Id */
+            id?: string | null;
+            /** New Node Id */
+            new_node_id?: string | null;
+            /** Node Id */
+            node_id: string;
         };
         /** ServerConfigHistoryResponse */
         ServerConfigHistoryResponse: {
@@ -87762,6 +88570,201 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_list_api_admin_graph_merges_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeLogPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_apply_api_admin_graph_merges_apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeApplyResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_undo_api_admin_graph_merges__merge_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeUndoResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_node_separate_api_admin_graph_nodes__node_id__separate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeparateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeparateResult"];
                 };
             };
             /** @description Not authenticated */
@@ -123067,6 +124070,54 @@ export interface operations {
             };
         };
     };
+    search_decision_people_api_decisions_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                domain_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionPeopleOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_decision_api_decisions__decision_id__get: {
         parameters: {
             query?: never;
@@ -126408,6 +127459,51 @@ export interface operations {
             };
         };
     };
+    knowledge_definition_usage_api_knowledge_definition_usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionUsage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_knowledge_digests_for_caller_api_knowledge_digests_get: {
         parameters: {
             query?: never;
@@ -126502,6 +127598,245 @@ export interface operations {
             };
         };
     };
+    list_knowledge_memory_items_api_knowledge_memory_items_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeMemoryItemsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_report_api_knowledge_reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_reports_api_knowledge_reports_open_get: {
+        parameters: {
+            query: {
+                target_type: "metric" | "certified_query" | "glossary_term" | "semantic_model" | "decision" | "decision_request" | "memory_item";
+                target_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenReportsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_route_api_knowledge_reports_route_get: {
+        parameters: {
+            query: {
+                target_type: "metric" | "certified_query" | "glossary_term" | "semantic_model" | "decision" | "decision_request" | "memory_item";
+                target_id: string;
+                intent?: "wrong" | "undecided" | "define";
+                area_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportRouteOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_report_api_knowledge_reports__report_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     knowledge_search_api_knowledge_search_get: {
         parameters: {
             query: {
@@ -126526,6 +127861,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_knowledge_topics_api_knowledge_topics_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeTopicsOut"];
                 };
             };
             /** @description Not authenticated */

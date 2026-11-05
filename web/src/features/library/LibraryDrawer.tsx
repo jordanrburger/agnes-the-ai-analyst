@@ -22,6 +22,7 @@ import { AgentsUseIt, agentsState, alwaysUsedText } from './AgentsUseIt'
 import { CatalogAction, Provenance } from './catalog'
 import type { ColumnContext } from './columns'
 import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
 import {
   ConnectionSignInSection,
   needsPersonalSignIn,
@@ -53,6 +54,7 @@ export interface DrawerHandlers {
   onMakePrivate: (entry: Entry) => void
   onToggleAgents: (entry: Entry, next: boolean) => void
   catalog?: boolean
+  packageTables?: boolean
 }
 
 export interface LibraryAsideArgs extends DrawerHandlers {
@@ -270,6 +272,59 @@ function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient
   )
 }
 
+const packageSlug = (entry: Entry) => {
+  const found = /^\/catalog\/p\/([^/?#]+)/.exec(entry.detailPath)
+  return found ? decodeURIComponent(found[1]!) : ''
+}
+
+function PackageTables({ entry, api }: { entry: Entry; api: ApiClient }) {
+  const slug = packageSlug(entry)
+  const detail = useQuery({
+    queryKey: ['library', 'package-tables', slug] as const,
+    queryFn: () =>
+      unwrap(api.GET('/api/data-packages/{slug}/detail', { params: { path: { slug } } })),
+    enabled: slug !== '',
+    staleTime: 5 * 60_000,
+  })
+  const tables = detail.data?.tables ?? []
+  return (
+    <SidePanelSection title={detail.isSuccess ? `Tables · ${tables.length}` : 'Tables'}>
+      {detail.isPending && <StateView state="loading" message="Loading tables" />}
+      {detail.isError && (
+        <StateView
+          state="failed"
+          message="The tables could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void detail.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
+      )}
+      {detail.isSuccess && tables.length === 0 && (
+        <StateView state="empty" message="No tables in this package yet." />
+      )}
+      {tables.length > 0 && (
+        <RelatedList
+          label="Tables in this package"
+          limit={8}
+          items={tables.map((t) => ({
+            href: `/catalog/t/${encodeURIComponent(t.id)}`,
+            label: t.display_name || t.name || t.id,
+            kind: 'table' as const,
+            meta: typeof t.rows === 'number' ? pluralize(t.rows, 'row') : undefined,
+          }))}
+        />
+      )}
+    </SidePanelSection>
+  )
+}
+
 function FolderFiles({ entry, client }: { entry: Entry; client: LibraryClient }) {
   const [term, setTerm] = useState('')
   const needle = useDebounced(term.trim())
@@ -451,6 +506,9 @@ export function libraryAside({
           />
         )}
         {isFolder(entry) && <FolderFiles key={entry.key} entry={entry} client={client} />}
+        {handlers.packageTables && entry.section.key === 'data_package' && packageSlug(entry) && (
+          <PackageTables key={entry.key} entry={entry} api={handlers.api} />
+        )}
       </div>
     ),
   }

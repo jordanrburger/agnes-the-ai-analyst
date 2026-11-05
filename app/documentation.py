@@ -215,6 +215,12 @@ def _gate_agent_instruction_history() -> bool:
     return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
 
 
+def _gate_knowledge() -> bool:
+    from app.instance_config import get_knowledge_enabled
+
+    return bool(get_knowledge_enabled())
+
+
 def _gate_knowledge_repository_sharing() -> bool:
     from src.knowledge_repository.shared import enabled
 
@@ -397,6 +403,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
+    "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
@@ -515,6 +522,7 @@ GATED_PATHS: dict[str, str] = {
     "/certified-queries": "metric_governance",
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
+    "/knowledge": "knowledge",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/me/issues?scope=shared": "issue_participants",

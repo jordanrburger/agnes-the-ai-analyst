@@ -39,6 +39,7 @@ export type RailRow =
   | 'artifacts'
   | 'apps'
   | 'decisions'
+  | 'knowledge'
   | 'workflows'
   | 'plugins'
   | 'marketplace'
@@ -54,22 +55,31 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
   const { path, query } = place
   const named = nav.can.named_browse_destinations === true
   const bands = nav.can.rail_library_bands === true
+  const knowledge = nav.can.knowledge_enabled === true
   const onLibraryPath = path === '/library'
-  const bandPackages = onLibraryPath && query.get('section') === 'data_package'
+  const bandPackages =
+    onLibraryPath &&
+    (query.get('section') === 'data_package' || (knowledge && query.get('view') === 'data'))
   const bandMemory = onLibraryPath && query.get('section') === 'memory_domain' && !bandPackages
   const bandMarketplace =
     onLibraryPath && query.get('scope') === 'available' && !(bandPackages || bandMemory)
-  const definitions =
+  const definitionPaths =
     path.startsWith('/semantic-layer') ||
     under(path, '/metric-catalog') ||
     under(path, '/certified-queries')
+  const definitions = !knowledge && definitionPaths
+  const knowledgePaths =
+    path.startsWith('/knowledge') ||
+    path.startsWith('/decisions') ||
+    path.startsWith('/memory') ||
+    definitionPaths
   const marketplace = named
     ? path.startsWith('/marketplace') || path === '/skills'
     : bands && bandMarketplace
   const dataPackages = named
     ? path.startsWith('/data-packages') || path.startsWith('/catalog') || definitions
     : bands && bandPackages
-  const memory = named ? path.startsWith('/memory') : bands && bandMemory
+  const memory = (named ? path.startsWith('/memory') : bands && bandMemory) && !knowledge
   const showPlugins = nav.can.plugins_destination === true && !named
   const plugins =
     showPlugins &&
@@ -83,7 +93,14 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     nav.can.can_artifacts === true &&
     nav.can.data_apps === true &&
     nav.can.apps_in_artifacts === true
+  const libraryPaths =
+    path.startsWith('/library') ||
+    path === '/artefacts' ||
+    (!named && (path.startsWith('/catalog') || (!showPlugins && path.startsWith('/marketplace'))))
+  const knowledgeOn =
+    knowledge && (knowledgePaths || libraryPaths) && !(marketplace || dataPackages || plugins)
   const library =
+    !knowledge &&
     (path.startsWith('/library') ||
       path === '/artefacts' ||
       (!named && definitions) ||
@@ -91,7 +108,7 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
         (path.startsWith('/catalog') ||
           path.startsWith('/memory/d') ||
           (!showPlugins && path.startsWith('/marketplace'))))) &&
-    !(marketplace || dataPackages || memory || plugins)
+    !(marketplace || dataPackages || memory || plugins || knowledgeOn)
   const on: Array<[RailRow, boolean]> = [
     ['new-chat', path === '/chat' && !query.get('session')],
     ['home', path === '/dashboard'],
@@ -100,7 +117,8 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     ['agents', under(path, '/agents')],
     ['artifacts', path.startsWith('/artifacts') || (apps && appsInArtifacts)],
     ['apps', apps],
-    ['decisions', under(path, '/decisions')],
+    ['decisions', under(path, '/decisions') && !knowledge],
+    ['knowledge', knowledgeOn],
     ['workflows', under(path, '/workflows')],
     ['plugins', plugins],
     ['marketplace', marketplace],

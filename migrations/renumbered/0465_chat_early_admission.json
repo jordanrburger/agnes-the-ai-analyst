@@ -9,7 +9,8 @@
     "0471_ops_turn_outcomes_daily",
     "0472_channel_shared_context",
     "0473_home_pin_metric_kind",
-    "0474_shared_knowledge_reads"
+    "0474_shared_knowledge_reads",
+    "0475_graph_merge_log"
   ],
-  "stamp": "0475_chat_early_admission"
+  "stamp": "0476_chat_early_admission"
 }

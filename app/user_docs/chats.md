@@ -39,9 +39,8 @@ Open it to continue there; the agent also appears in your agent list.
 
 An answer you stop keeps what {{ brand }} had written so far and ends with the
 note **This answer was stopped.** The note stays in place when you reload the
-page. When the same conversation is open in two browser tabs, an admin can
-turn on showing a question you type in one tab in the other tab as well; until
-then the other tab shows only the answer.
+page. When the same conversation is open in two browser tabs, a question you
+type in one tab appears in the other tab beside its answer.
 
 A few things on the new-chat page are worth knowing:
 

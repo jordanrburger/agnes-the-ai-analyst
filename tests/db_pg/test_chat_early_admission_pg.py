@@ -146,14 +146,12 @@ def test_saved_question_is_atomic_and_duplicate_does_not_spend_another_message(
     assert [tuple(row) for row in rows] == [("first composed fence", "pending", None, result.message_id)]
 
 
-@pytest.mark.parametrize("echo_enabled", [False, True])
-def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_service, tmp_path, echo_enabled):
+def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_service, tmp_path):
     from app.api.chat import _admit_on_socket, _RefusalBudget
     from tests.chat_fakes import FakeWS
     from tests.test_chat_durable_turns import VerifyingProvider, _manager
 
-    repo, _config, settings = admission_service
-    settings["features"]["chat_user_message_echo"] = echo_enabled
+    repo, _config, _settings = admission_service
     manager = _manager(tmp_path, VerifyingProvider(), repo)
     chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
 
@@ -177,20 +175,22 @@ def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_se
             saved = repo.get_message_by_client_msg_id(chat.id, "echo-submit")
             assert saved is not None and ack["message_id"] == saved.id
             echoed = [item for item in peer.sent if item["type"] == "user_msg"]
-            assert len(echoed) == int(echo_enabled)
-            if echo_enabled:
-                assert {key: echoed[0][key] for key in ("content", "sender_email", "message_id", "client_msg_id")} == {
-                    "content": frame["text"],
-                    "sender_email": chat.user_email,
-                    "message_id": saved.id,
-                    "client_msg_id": "echo-submit",
-                }
-                ordered = [item["type"] for item in sender.sent if item["type"] in {"user_message_ack", "user_msg"}]
-                assert ordered == ["user_message_ack", "user_msg"]
+            assert len(echoed) == 1
+            assert {key: echoed[0][key] for key in ("content", "sender_email", "message_id", "client_msg_id")} == {
+                "content": frame["text"],
+                "sender_email": chat.user_email,
+                "message_id": saved.id,
+                "client_msg_id": "echo-submit",
+            }
+            ordered = [item["type"] for item in sender.sent if item["type"] in {"user_message_ack", "user_msg"}]
+            assert ordered == ["user_message_ack", "user_msg"]
+            assert [item for item in sender.sent if item["type"] == "user_msg"] == echoed
             await _admit_on_socket(
                 sender, manager, repo, chat.id, chat.user_email, frame, advertised=True, budget=_RefusalBudget()
             )
             assert [item for item in sender.sent if item["type"] == "user_message_ack"][-1]["duplicate"] is True
+            assert [item for item in sender.sent if item["type"] == "user_msg"] == echoed
+            assert [item for item in peer.sent if item["type"] == "user_msg"] == echoed
             await _admit_on_socket(
                 sender,
                 manager,
@@ -206,6 +206,7 @@ def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_se
                 "reason": "invalid_submit",
                 "client_msg_id": "echo-submit",
             }
+            assert [item for item in sender.sent if item["type"] == "user_msg"] == echoed
             assert [item for item in peer.sent if item["type"] == "user_msg"] == echoed
         finally:
             await manager.shutdown(budget_s=2)
