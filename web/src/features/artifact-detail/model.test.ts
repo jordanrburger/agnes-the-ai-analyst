@@ -203,6 +203,7 @@ const baseContext: PageContext = {
   space_reader_enabled: false,
   is_space: false,
   has_pages: false,
+  imported_first: false,
   shared_people_count: 0,
   level: 'read',
   is_owner: false,
