@@ -218,11 +218,14 @@ def _extraction_in_flight() -> Optional[Dict[str, str]]:
     from connectors.sharepoint.facts_exclusions import PruneRefused, _refuse_while_extracting
     from src.repositories import source_connections_repo
 
-    for connection in source_connections_repo().list(source_type="sharepoint"):
-        try:
-            _refuse_while_extracting(str(connection.get("id")))
-        except PruneRefused as exc:
-            return {"reason": exc.error, "message": exc.message}
+    connections = source_connections_repo().list(source_type="sharepoint")
+    try:
+        _refuse_while_extracting([str(connection.get("id")) for connection in connections])
+    except PruneRefused as exc:
+        return {
+            "reason": exc.error,
+            "message": "A facts-extraction pass or submitted batch is in flight; try again once it has finished.",
+        }
     return None
 
 

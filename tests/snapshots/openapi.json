@@ -48531,6 +48531,24 @@
         "title": "ExtractionBreakdownResponse",
         "type": "object"
       },
+      "ExtractionInFlight": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "message"
+        ],
+        "title": "ExtractionInFlight",
+        "type": "object"
+      },
       "ExtractionRunDetailOut": {
         "additionalProperties": true,
         "properties": {
@@ -74571,6 +74589,371 @@
         "title": "MerchantView",
         "type": "object"
       },
+      "MergeApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "merges": {
+            "items": {
+              "$ref": "#/components/schemas/MergeEntry"
+            },
+            "maxItems": 100,
+            "title": "Merges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "merges"
+        ],
+        "title": "MergeApplyRequest",
+        "type": "object"
+      },
+      "MergeApplyResult": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "extraction_in_flight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionInFlight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_attempted": {
+            "default": 0,
+            "title": "Not Attempted",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MergeResultRow"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "stopped_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionInFlight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totals": {
+            "$ref": "#/components/schemas/MergeTotals"
+          }
+        },
+        "required": [
+          "dry_run",
+          "results",
+          "totals"
+        ],
+        "title": "MergeApplyResult",
+        "type": "object"
+      },
+      "MergeCounts": {
+        "properties": {
+          "aliases_moved": {
+            "default": 0,
+            "title": "Aliases Moved",
+            "type": "integer"
+          },
+          "claims_already_on_canonical": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims Already On Canonical"
+          },
+          "claims_moved": {
+            "default": 0,
+            "title": "Claims Moved",
+            "type": "integer"
+          },
+          "disjoint_evidence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disjoint Evidence"
+          },
+          "edge_claims_already_on_canonical": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Claims Already On Canonical"
+          },
+          "edge_claims_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Claims Left"
+          },
+          "edge_claims_moved": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Claims Moved"
+          },
+          "edges_collapsed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges Collapsed"
+          },
+          "edges_moved": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges Moved"
+          },
+          "evidence_unknown": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Unknown"
+          },
+          "internal_edge_claims_dropped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Edge Claims Dropped"
+          },
+          "internal_edges_dropped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Edges Dropped"
+          },
+          "proposals_dropped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposals Dropped"
+          }
+        },
+        "title": "MergeCounts",
+        "type": "object"
+      },
+      "MergeEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_disjoint": {
+            "default": false,
+            "title": "Allow Disjoint",
+            "type": "boolean"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "drop_internal_edges": {
+            "default": false,
+            "title": "Drop Internal Edges",
+            "type": "boolean"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canonical_id",
+          "merged_id"
+        ],
+        "title": "MergeEntry",
+        "type": "object"
+      },
+      "MergeLogEntry": {
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "applied_by": {
+            "title": "Applied By",
+            "type": "string"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/MergeCounts"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          },
+          "restored_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored Node Id"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
+          },
+          "undone_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone By"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "canonical_id",
+          "merged_id",
+          "type",
+          "aliases",
+          "counts",
+          "applied_by"
+        ],
+        "title": "MergeLogEntry",
+        "type": "object"
+      },
+      "MergeLogPage": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MergeLogEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "MergeLogPage",
+        "type": "object"
+      },
       "MergeRequest": {
         "properties": {
           "into_id": {
@@ -74584,6 +74967,252 @@
           "into_id"
         ],
         "title": "MergeRequest",
+        "type": "object"
+      },
+      "MergeResultRow": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "canonical_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Verdict"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MergeCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Id"
+          },
+          "edge_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Types"
+          },
+          "merge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merge Id"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          },
+          "merged_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Verdict"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "survivor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survivor Id"
+          }
+        },
+        "required": [
+          "canonical_id",
+          "merged_id",
+          "status"
+        ],
+        "title": "MergeResultRow",
+        "type": "object"
+      },
+      "MergeTotals": {
+        "properties": {
+          "merged": {
+            "title": "Merged",
+            "type": "integer"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "merged",
+          "skipped",
+          "refused"
+        ],
+        "title": "MergeTotals",
+        "type": "object"
+      },
+      "MergeUndoResult": {
+        "properties": {
+          "aliases_restored": {
+            "title": "Aliases Restored",
+            "type": "integer"
+          },
+          "claims_gone": {
+            "title": "Claims Gone",
+            "type": "integer"
+          },
+          "claims_restored": {
+            "title": "Claims Restored",
+            "type": "integer"
+          },
+          "edge_claims_gone": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Claims Gone"
+          },
+          "edge_claims_restored": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Claims Restored"
+          },
+          "edges_gone": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges Gone"
+          },
+          "edges_restored": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges Restored"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "new_node_removed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Node Removed"
+          },
+          "restored_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored Node Id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "aliases_restored",
+          "claims_restored",
+          "claims_gone"
+        ],
+        "title": "MergeUndoResult",
         "type": "object"
       },
       "MessageEdit": {
@@ -100091,6 +100720,130 @@
           "total"
         ],
         "title": "SentimentRow",
+        "type": "object"
+      },
+      "SeparateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "claim_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Ids"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "file_glob": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Glob"
+          }
+        },
+        "required": [
+          "aliases"
+        ],
+        "title": "SeparateRequest",
+        "type": "object"
+      },
+      "SeparateResult": {
+        "properties": {
+          "aliases_moved": {
+            "title": "Aliases Moved",
+            "type": "integer"
+          },
+          "claims_moved": {
+            "title": "Claims Moved",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "edge_claim_ids_left": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Edge Claim Ids Left",
+            "type": "array"
+          },
+          "edge_claims_left": {
+            "title": "Edge Claims Left",
+            "type": "integer"
+          },
+          "extraction_in_flight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionInFlight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "new_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Node Id"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "aliases_moved",
+          "claims_moved",
+          "edge_claims_left",
+          "edge_claim_ids_left",
+          "dry_run"
+        ],
+        "title": "SeparateResult",
         "type": "object"
       },
       "ServerConfigHistoryResponse": {
@@ -138761,6 +139514,297 @@
           }
         },
         "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/merges": {
+      "get": {
+        "description": "List past merges and separations, newest first, with what each moved.",
+        "operationId": "graph_merges_list_api_admin_graph_merges_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeLogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Merges List",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/merges/apply": {
+      "post": {
+        "description": "Apply a reviewed list of Node merges, each in its own transaction.\n\nSafe to stop and re-run: a merge already applied is skipped. A merge is\nrefused when the Nodes differ in type, their evidence sits in disjoint\ncollections without `allow_disjoint`, they carry different corrections, or\na relationship links them without `drop_internal_edges`. `dry_run` runs the\nsame checks and returns the same per-merge counts, then writes nothing.\nA real run answers `409` while a facts-extraction pass or submitted batch\nis in flight, and checks again before each merge: extraction starting\nmid-run stops it at the next merge, with `stopped_by` and `not_attempted`\nsaying what is left. A dry run reports it as `extraction_in_flight`.",
+        "operationId": "graph_merges_apply_api_admin_graph_merges_apply_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeApplyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Merges Apply",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/merges/{merge_id}/undo": {
+      "post": {
+        "description": "Undo one merge or separation.\n\nA merged Node comes back under a new id, because Node ids are never reused.\nUndo the newest change to a Node first; an older one answers `409` and\nnames it. Evidence whose document has since been removed, replaced or\nre-extracted cannot come back and is counted as gone, and new claims from a\nre-extraction stay on the canonical Node. Undo is reliable only before the\nnext re-extraction of those documents.",
+        "operationId": "graph_merges_undo_api_admin_graph_merges__merge_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "merge_id",
+            "required": true,
+            "schema": {
+              "title": "Merge Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeUndoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Merges Undo",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/nodes/{node_id}/separate": {
+      "post": {
+        "description": "Move chosen claims and aliases off a Node onto a new one.\n\nChoose claims by `claim_ids` or by `file_glob`, matched against each\ndocument's path and file name. Claims on the Node's edges cannot be divided\nautomatically: they stay on the original and are reported as\n`edge_claims_left`. Undo it through the same merge log.",
+        "operationId": "graph_node_separate_api_admin_graph_nodes__node_id__separate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeparateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeparateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Node Separate",
         "tags": [
           "admin"
         ]

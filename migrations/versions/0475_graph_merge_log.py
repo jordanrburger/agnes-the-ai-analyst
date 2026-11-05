@@ -1,7 +1,7 @@
 """graph_merge_log: durable undo for Knowledge Graph merges and separations
 
-Revision ID: 0463_graph_merge_log
-Revises: 0462_agent_settings_versions
+Revision ID: 0475_graph_merge_log
+Revises: 0474_shared_knowledge_reads
 Create Date: 2026-11-02
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0463_graph_merge_log"
-down_revision: str | Sequence[str] | None = "0462_agent_settings_versions"
+revision: str = "0475_graph_merge_log"
+down_revision: str | Sequence[str] | None = "0474_shared_knowledge_reads"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
