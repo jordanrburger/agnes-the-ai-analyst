@@ -27,6 +27,7 @@ from src.artifacts.errors import (
     NotMarkdownSource,
     PublishInProgress,
     StaleRevision,
+    StoreUnavailable,
     TooLarge,
     WorkingCopyLimit,
     WorkingCopyNotFound,
@@ -1037,6 +1038,8 @@ class WorkingCopies:
                     child["markdown"],
                 )
                 asset_refs.prepare(str(artifact_id or ""), built[0].html)
+            except StoreUnavailable:
+                raise
             except ArtifactError as exc:
                 problems.append(
                     {"working_copy_id": child["id"], "title": child["title"], "code": exc.code, "message": exc.message}

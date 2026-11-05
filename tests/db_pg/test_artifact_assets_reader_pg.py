@@ -874,6 +874,22 @@ def test_one_batch_resolves_every_link_of_a_page(world, monkeypatch):
     assert html.count("<video") == 10
 
 
+def test_a_store_outage_in_the_pending_page_check_is_not_reported_as_an_invalid_page(monkeypatch):
+    from src.artifacts import working_copies as wc
+    from src.artifacts.errors import StoreUnavailable
+    from src.artifacts.pages import ArtifactPagesService
+
+    def outage(*_args, **_kwargs):
+        raise StoreUnavailable("the store is unavailable")
+
+    monkeypatch.setattr(wc, "pages_switch_on", lambda: True)
+    monkeypatch.setattr(ArtifactPagesService, "validate_page", outage)
+    service = wc.WorkingCopies(None, lambda: None, None, {}, object())
+    monkeypatch.setattr(service, "_check_size", lambda _markdown: None)
+    with pytest.raises(StoreUnavailable):
+        service._preflight([{"id": "wc", "title": "Page", "markdown": "# Page"}], "artifact")
+
+
 def test_a_failed_media_lookup_stops_the_publish_instead_of_publishing_plain_links(world, monkeypatch):
     from src.artifacts.errors import StoreUnavailable
 
