@@ -2823,11 +2823,20 @@ def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch)
     assert _claim_files(pg_env) == []
 
 
-def test_prune_takes_claims_whose_only_copy_is_not_indexed(pg_env, monkeypatch):
+def test_prune_takes_claims_whose_only_copy_was_never_extracted(pg_env, monkeypatch):
     connection = _room_file_and_identical_copy(pg_env, monkeypatch, copy_status="queued")
 
     from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+    from connectors.sharepoint.facts_extraction import load_state, save_state
 
+    state = load_state(CONNECTION_ID)
+    state["docs"]["cf_z_kept"] = {"status": "done"}
+    save_state(CONNECTION_ID, state)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (1, 1)
+
+    del state["docs"]["cf_z_kept"]
+    save_state(CONNECTION_ID, state)
     dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
     assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (1, 1, 1)
     assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (0, 0)

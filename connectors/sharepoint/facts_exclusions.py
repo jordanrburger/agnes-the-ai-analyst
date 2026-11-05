@@ -175,8 +175,10 @@ def _has_kept_copy(selection: ExcludedSelection) -> str:
         "EXISTS (SELECT 1 FROM corpus_file_sources own "
         "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
         "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
-        "JOIN corpus_files k ON k.id = copy.corpus_file_id AND k.processing_status = 'indexed' "
-        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE)"
+        "JOIN corpus_files k ON k.id = copy.corpus_file_id "
+        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE "
+        "AND (k.processing_status = 'indexed' OR EXISTS (SELECT 1 FROM sharepoint_connection_state s "
+        "WHERE s.kind = 'facts' AND s.payload -> 'docs' -> k.id ->> 'status' = 'done')))"
     )
 
 

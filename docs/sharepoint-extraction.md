@@ -1360,16 +1360,16 @@ feeding a collection it would prune.
 A prune does not always clear every claim from excluded files. Byte-identical
 copies in one collection share a document id, and their claims all sit on one
 copy: indexed first, then the lowest file id. When that copy is excluded and
-another indexed copy is not, its claims are the kept copy's only evidence. Deleting them
+another copy is not, and that copy is indexed or already extracted, its claims are the kept copy's only evidence. Deleting them
 would lose that evidence for good: the kept copy's ledger entry stays `done`,
 later passes skip it, and `reset-no-claims` does not pick it up. So the prune
 leaves such a file in place on purpose and reports it as `files_kept_for_copy`
 and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
 keep citing the excluded path, and a re-extraction of the kept copy after a model
 or prompt change lands on the excluded file again. Once every copy is excluded,
-or the kept copy is gone or not indexed, the next prune removes the claims,
-because a copy that is not indexed has not been extracted and will be extracted
-on its own once it is.
+or the kept copy is gone or was never extracted and is not indexed, the next
+prune removes the claims, because such a copy will be extracted on its own once
+it is indexed.
 
 **Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
 selection, delete and sweep code against a scratch database restored from a
@@ -1387,6 +1387,9 @@ patterns; with differing lists, it counts more than the real prune would.
 
 Its counts include `files_kept_for_copy` and `claims_kept_for_copy`. It refuses
 when `corpus_file_sources` has no rows, because the selection depends on it.
+Restore `sharepoint_connection_state` too: without the facts ledger in it, a copy
+that is being re-indexed does not count as kept, and the rehearsal counts more
+claims to delete than the real prune.
 
 Restore the whole schema first, then the data of the tables below. A plain
 `pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
@@ -1395,7 +1398,7 @@ not restore and the delete would look faster than it is:
 ```bash
 pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
 pg_dump --data-only --disable-triggers \
-  -t corpus_files -t corpus_file_sources -t sp_file_bindings -t claims -t nodes -t edges \
+  -t corpus_files -t corpus_file_sources -t sharepoint_connection_state -t sp_file_bindings -t claims -t nodes -t edges \
   -t node_aliases -t node_alias_sources -t node_alias_file_sources \
   -t node_collection_membership -t edge_collection_membership \
   -t node_collection_type_counts -t graph_collection_stats \

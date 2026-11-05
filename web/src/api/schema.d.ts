@@ -10156,9 +10156,10 @@ export interface paths {
          *     nothing. In a collection other SharePoint connections also route into, a
          *     file is pruned only when every one of them excludes it, because any other
          *     connection would extract it again. An excluded file holding claims is
-         *     also left in place when an indexed byte-identical copy in its collection
-         *     is not excluded, because that copy's evidence sits on it and nothing would
-         *     re-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``
+         *     also left in place when a byte-identical copy in its collection that is
+         *     indexed or already extracted is not excluded, because that copy's
+         *     evidence sits on it and nothing would re-extract the copy;
+         *     ``files_kept_for_copy`` and ``claims_kept_for_copy``
          *     count these, in a dry run and on the ``done`` call.
          *
          *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
