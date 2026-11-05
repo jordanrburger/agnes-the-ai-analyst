@@ -27,7 +27,7 @@ export function SuggestedNumbers({
   more: ReactNode
   fallback: ReactNode
 }) {
-  const checked = candidates.slice(0, CHECKED)
+  const checked = spreadByArtifact(candidates, CHECKED, CHECKED)
   const checks = useQueries({ queries: checked.map((c) => candidateTileQuery(client, c)) })
   const settled = checks.every((check) => !check.isPending)
   const offers = spreadByArtifact(

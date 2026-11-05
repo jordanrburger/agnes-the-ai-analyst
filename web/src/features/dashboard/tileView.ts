@@ -257,7 +257,9 @@ export function tileLabel(queryName: string, description: string | null | undefi
 export function givesOneNumber(result: QueryResult): boolean {
   if (result.error) return false
   const rows = rowsOf(result)
-  const series = rows.length > 1 && rows.every((row) => 'period' in row)
+  const periods = new Set(rows.map((row) => String(row.period)))
+  const series =
+    rows.length > 1 && rows.every((row) => 'period' in row) && periods.size === rows.length
   return (rows.length === 1 || series) && tileView(result).state.kind === 'ready'
 }
 

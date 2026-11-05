@@ -268,6 +268,17 @@ describe('givesOneNumber', () => {
         }),
       ),
     ).toBe(false)
+    expect(
+      givesOneNumber(
+        result({
+          columns: ['period', 'region', 'value'],
+          rows: [
+            ['Oct', 'East', 12],
+            ['Oct', 'West', 7],
+          ],
+        }),
+      ),
+    ).toBe(false)
     expect(tileLabel('kpi_summary', null)).toBe('KPI summary')
   })
 })
