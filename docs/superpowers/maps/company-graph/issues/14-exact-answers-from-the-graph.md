@@ -31,9 +31,13 @@ Read on main at 5806ffb0e0. Nothing was run for this section.
 
 **Ticket 16 confirms the missing piece is the read tool.** None of the 16 questions came back exact on a common subject,
 while hand-written SQL over the same data matched the truth in all 64 runs. This is about four PRs and no LLM spend. It
-should need no migration, but ticket 16 doesn't say whether its SQL relied on extra indexes, so that needs confirming. It
 works on claims that already exist, so it doesn't depend on the record route, and the record route doesn't depend on it.
 An instance with an empty graph has nothing to aggregate.
+
+**No migration for shapes that start from a relationship or a named node.** Ticket 16's SQL ran on main's schema and added no
+indexes, though not every query plan was read. **A range filter on an attribute alone is unmeasured and may need one,** such as
+every client with revenue above $100M. A search of the migrations finds no index on `attrs`, and `graph_search` with attribute
+filters timed out at 20 s (question 9).
 
 | Slice | What it does | Size |
 |---|---|---|
@@ -42,22 +46,25 @@ An instance with an empty graph has nothing to aggregate.
 | 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16. | Medium. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
-**It's done when** the Knowledge Graph Coordinator's script, rerun against the tool, gives the true answer for all 32
-question-subject pairs, for a wide and a narrow reader, over REST and MCP, each inside 20 s.
+**It's done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for all 32
+question-subject pairs, for a wide and a narrow reader, over REST and MCP, each inside 20 s, with anchored claims in the data
+and the anchored arm on. Ticket 16 had neither. Document mode is added to that run in slice 3.
 
 ### The biggest risk: nothing has timed the full gate
 
-Ticket 16's 3.1 s and 5.1 s apply `claim_visible` only. Corrections, withheld subjects and endpoint gates would come on top.
-So **slice 1 starts by timing the slowest shapes with the real gate**, and stops and reports if they go over 20 s.
+Ticket 16's 3.1 s and 5.1 s apply `claim_visible` only, with no anchored claims in the data. Three costs would come on top:
+corrections, withheld subjects and endpoint gates; the anchored arm of `claim_visible`, as ticket 12 timed it; and the slow
+step below. So **slice 1 starts by timing the slowest shapes with all of them on**, and stops and reports if they go over 20 s.
 
-- **Reuse the gate.** `_visible_nodes_for_corpus_cte` and `_visible_edges_for_corpus_cte` already take `all_collections=True`
-  and back `count_visible_nodes_by_type` and `count_visible_edges_by_type`. A second copy of this gate is how the two drift,
-  as those docstrings say.
+- **Reuse the gate, but not as it stands.** `_visible_nodes_for_corpus_cte` and `_visible_edges_for_corpus_cte` already take
+  `all_collections=True` and back `count_visible_nodes_by_type` and `count_visible_edges_by_type`. A second copy of this gate
+  is how the two drift, as those docstrings say. But the edge helper holds the slow step in ticket 16's finding 3: with
+  `all_collections=True`, `edge_candidate_ids` starts from every edge, and `edges()` only filters by type or node afterwards
+  (`_edge_rows`). So the helper probably has to accept a narrower starting set, and the tool shouldn't assume the direct SQL's
+  timings until it does.
 - **The node rule isn't one rule.** `search` accepts a subject's own claims or those of a non-withheld incident edge, while
   `_visible_nodes_for_corpus_cte` requires evidence of its own, per the comment in `count_visible_edges_by_type`. Part 1 of the
   proof compares the aggregate with the row reads, so the tool has to use the rule of the read it's compared with.
-- **Avoid the slow edge plan.** Ticket 16's finding 3 is a read that gathers every visible edge before joining to the anchor.
-  That's a separate card, but a tool built on the same plan inherits it.
 
 ### Answers to the questions this ticket asked
 
@@ -139,4 +146,4 @@ tool obeys it, so the tool still has to pass all three. Part 3 and small groups 
 
 Attributes on relationships and number typing are a separate question, held by
 [ticket 15](15-relationship-attributes-and-number-typing.md). This ticket doesn't assume they exist. It should still work
-on the attributes the graph already has. Slow anchored edge reads (ticket 16's finding 3) are their own card.
+on the attributes the graph already has. Slow edge reads for one node (ticket 16's finding 3) are their own card, and that fix may also be this tool's.

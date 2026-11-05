@@ -59,14 +59,16 @@ calls took 7.5 s, because they don't go through the slow edge read in finding 3.
 ### Findings
 
 1. **There's no route past the cap.** There's no paging, and walking clients one at a time is about 150,000 calls: over 10
-   days at the 6 s anchored read below, about 42 hours on the admin path.
+   days at the 6 s read for one node below, about 42 hours on the admin path.
 2. **The MCP limit is tighter than the 100-row cap.** The 20k character output limit keeps 13 of 100 rows with 11 attributes,
    30 with 2, and 47 with none, so an agent over MCP rarely sees even a rare subject whole. REST and CLI don't have this
    limit. The row width is assumed, but even bare rows don't fit.
-3. **Anchored edge reads slow down as a reader's grants grow.** One read of a few rows took about 1 s on the admin path, 1.5 s
-   with 1 of 20 collections, 3 s with 10, and 6 to 10 s with all 20 listed. The plan gathers every visible edge and checks
-   each against claims, then joins down to the anchor (2.4M candidates, 12M buffer hits, for 18 rows). This alone is why the
-   loop plans took minutes. It's separate from ticket 14, and the Knowledge Graph Coordinator is raising it as its own card.
+3. **Edge reads for one node slow down as a reader's grants grow.** This means a read pinned to one node with `src_id` or
+   `dst_id`, not ticket 01's anchored claims. One read of a few rows took about 1 s on the admin path, 1.5 s with 1 of 20
+   collections, 3 s with 10, and 6 to 10 s with all 20 listed. The plan gathers every visible edge and checks each against
+   claims (`edge_candidate_ids`), then joins down to that node (2.4M candidates, 12M buffer hits, for 18 rows). This alone is
+   why the loop plans took minutes. The Knowledge Graph Coordinator is raising it as its own card. The direct SQL below
+   doesn't go through this step, so its timings don't carry this cost.
 4. **One wrong answer carries no flag.** Projected attributes silently return the latest period. Question 7 gave 4.61% (fiscal
    2024) when asked about fiscal 2023, 4.81%. Every other wrong partial answer at the tool level was flagged as cut.
 
@@ -112,6 +114,10 @@ claims have no document date, or collapse to the latest when they do.
 - Collection mode only. Document mode wasn't measured, and ticket 12 says it's where reads break.
 - The direct SQL applies `claim_visible` only, not corrections, withheld subjects or endpoint gates, so it isn't the whole
   visibility gate.
+- No anchored claims. The data has no anchor collections and the scopes had `anchors=None`, so the anchored arm of
+  `claim_visible` wasn't live, and no timing here carries its cost.
+- The direct SQL added no indexes to main's schema, though not every query plan was read. Every direct query starts from an
+  edge type or a named node, so a range filter on an attribute alone is unmeasured.
 - Repository level, not HTTP, and without the content markers, which would make MCP rows slightly wider.
 - A shared laptop, fsync off, load between 3 and 7 during the plan runs, so treat timings as comparisons.
 
