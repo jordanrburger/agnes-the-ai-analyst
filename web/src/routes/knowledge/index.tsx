@@ -1,24 +1,26 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { KnowledgeHelp } from '../../features/knowledge/KnowledgeHelp'
-import { KnowledgeHomeBody } from '../../features/knowledge/KnowledgeHome'
+import { useEffect } from 'react'
 import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
-import { IndexPage } from '../../patterns'
+import { useReviewItems } from '../../features/knowledge/reviewItems'
+import { IndexPage, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/knowledge/')({
-  component: KnowledgeIndexRoute,
+  component: BrainEntryRoute,
 })
 
-function KnowledgeIndexRoute() {
+function BrainEntryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
+  const navigate = Route.useNavigate()
+  const review = useReviewItems()
+  const target = review.items.length > 0 ? '/knowledge/review' : '/knowledge/topics'
+  useEffect(() => {
+    if (!review.pending) void navigate({ to: target, replace: true })
+  }, [review.pending, target, navigate])
   return (
     <IndexPage
-      header={{
-        title: 'Knowledge',
-        subtitle: 'What your company agreed, what Agnes learned, and the data it reads.',
-        help: <KnowledgeHelp />,
-      }}
+      header={{ title: 'Brain' }}
       nav={knowledgeNav(api, bootstrap)}
-      sections={<KnowledgeHomeBody api={api} bootstrap={bootstrap} />}
+      sections={<StateView state="loading" message="Opening Brain" />}
     />
   )
 }

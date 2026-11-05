@@ -7,7 +7,7 @@ import { useKnowledgeMatches } from './needsYou'
 import { knowledgeTabHref, knowledgeTabs, type KnowledgeTabId } from './tabs'
 
 const NAMES: Record<KnowledgeTabId, string> = {
-  all: 'Knowledge',
+  all: 'Brain',
   topics: 'Topics',
   definitions: 'Definitions',
   decisions: 'Decisions',
@@ -37,7 +37,9 @@ export function NothingFoundIn({ tab, term }: { tab: KnowledgeTabId; term: strin
           variant="secondary"
           size="small"
           onClick={() =>
-            void askInChat(`Find “${q}” in our Knowledge: definitions, decisions and memory.`)
+            void askInChat(
+              `Find “${q}” in our Brain: definitions, decisions and what Agnes learned.`,
+            )
           }
         >
           Ask Agnes

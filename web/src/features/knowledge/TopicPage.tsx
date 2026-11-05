@@ -103,7 +103,7 @@ export function topicHeader(
     title: t.name,
     subtitle: meta,
     status: mark ? knowledgeStatus(mark) : undefined,
-    back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
+    back: { href: KNOWLEDGE_PATH, label: 'Brain' },
     crumbs: t.area ? [{ href: subjectHref(t.area), label: t.area }] : undefined,
     ...pageActions({
       onAsk: () => askAgnes(`Tell me what we know about ${t.name}.`),

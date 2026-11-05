@@ -91,13 +91,6 @@ export function KnowledgeNav({
 
   const places: Place[] = [
     {
-      id: 'home',
-      label: 'Home',
-      icon: { agnes: 'home' },
-      href: '/knowledge',
-      match: (p) => p === '/knowledge',
-    },
-    {
       id: 'review',
       label: 'Needs review',
       icon: { ui: 'checklist' },
@@ -127,7 +120,8 @@ export function KnowledgeNav({
       icon: { agnes: 'metrics' },
       href: '/knowledge/definitions',
       match: (p) =>
-        p.startsWith('/knowledge/definitions') && !kindIs('Ready answer') && !kindIs('Model'),
+        (p.startsWith('/knowledge/definitions') && !kindIs('Ready answer')) ||
+        p.startsWith('/semantic-layer'),
     },
     ...(decisionsAvailable(bootstrap)
       ? [
@@ -156,15 +150,6 @@ export function KnowledgeNav({
       match: (p) => p.startsWith('/knowledge/definitions') && kindIs('Ready answer'),
     },
     {
-      id: 'models',
-      label: 'Semantic models',
-      icon: { agnes: 'table' },
-      href: '/knowledge/definitions?kind=Model',
-      match: (p) =>
-        (p.startsWith('/knowledge/definitions') && kindIs('Model')) ||
-        p.startsWith('/semantic-layer'),
-    },
-    {
       id: 'data',
       label: 'Data packages',
       icon: { agnes: 'data' },
@@ -186,7 +171,7 @@ export function KnowledgeNav({
   const here =
     [...places, ...browse].find((p) => p.match(pathname, search))?.label ??
     currentSubject ??
-    'Knowledge'
+    'Brain'
 
   useEffect(() => {
     setNarrowOpen(false)
@@ -221,7 +206,7 @@ export function KnowledgeNav({
   )
 
   return (
-    <nav className="knav" aria-label="Knowledge" ref={navRef}>
+    <nav className="knav" aria-label="Brain" ref={navRef}>
       <ButtonInline
         variant="custom"
         color="custom"
@@ -230,8 +215,8 @@ export function KnowledgeNav({
         onClick={() => setNarrowOpen((v) => !v)}
       >
         <span className="knav-toggle__here">
-          <span className="knav-toggle__label">Knowledge</span>
-          {here !== 'Knowledge' ? <span>{here}</span> : null}
+          <span className="knav-toggle__label">Brain</span>
+          {here !== 'Brain' ? <span>{here}</span> : null}
         </span>
         <span
           aria-hidden="true"

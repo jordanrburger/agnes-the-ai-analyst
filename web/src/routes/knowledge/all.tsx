@@ -281,7 +281,7 @@ function AllRoute() {
             message:
               'Definitions, decisions, memory, data and documents show up here as your company adds them.',
           },
-          failed: 'Knowledge could not load. Reload the page to try again.',
+          failed: 'Brain could not load. Reload the page to try again.',
         },
       }}
     >

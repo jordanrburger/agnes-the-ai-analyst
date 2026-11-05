@@ -134,7 +134,7 @@ def _role_payload(domain_id: str, name: str, group_id: str, in_knowledge: bool =
         "event_key": role_event_key(domain_id, group_id),
         "title": f"You now curate {name}"[:200],
         "body": f"Proposals for {name} will wait for you in "
-        + ("Knowledge → Memory." if in_knowledge else "Improvement → Review."),
+        + ("Brain → Learned." if in_knowledge else "Improvement → Review."),
         "url": KNOWLEDGE_REVIEW_URL if in_knowledge else review_url(name),
         "target_type": TARGET_TYPE,
         "target_id": domain_id,

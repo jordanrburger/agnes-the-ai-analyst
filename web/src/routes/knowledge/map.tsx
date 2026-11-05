@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { KnowledgeMapBody } from '../../features/knowledge/KnowledgeHome'
+import { KnowledgeMapBody } from '../../features/knowledge/KnowledgeMapBody'
 import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { IndexPage } from '../../patterns'

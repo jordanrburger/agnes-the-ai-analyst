@@ -231,7 +231,7 @@ describe('Knowledge memory list', () => {
     world.items = []
     mount('/knowledge/memory')
     expect(await screen.findByText('Nothing in Memory reaches you yet')).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    const nav = screen.getByRole('navigation', { name: 'Brain' })
     expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open Improvement' })).not.toBeInTheDocument()
@@ -252,7 +252,7 @@ describe('Knowledge memory list', () => {
     world.failed = true
     mount('/knowledge/memory')
     expect(await screen.findByText(/Memory could not load/)).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: 'Knowledge' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Brain' })).toBeInTheDocument()
   })
 
   it('filters by mark and groups by area', async () => {

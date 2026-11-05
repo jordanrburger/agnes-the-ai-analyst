@@ -32,11 +32,11 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
       {labelled ? (
         <Button type="button" variant="invisible" size="small" onClick={() => setOpen(true)}>
           <InfoIcon aria-hidden size={16} />
-          How Knowledge works
+          How Brain works
         </Button>
       ) : (
         <IconButton
-          label="How Knowledge works"
+          label="How Brain works"
           variant="invisible"
           size="small"
           onClick={() => setOpen(true)}
@@ -46,7 +46,7 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
       )}
       <DialogShell
         open={open}
-        title="How Knowledge works"
+        title="How Brain works"
         onDismiss={() => setOpen(false)}
         actions={
           <Button type="button" variant="invisible" onClick={() => setOpen(false)}>
@@ -70,7 +70,7 @@ export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
         </ul>
         <p>
           Anything waiting on you, like confirming a decision or settling a conflict, is listed at
-          the top of Knowledge and in <AppLink href="/inbox">Inbox</AppLink>.
+          the top of Brain and in <AppLink href="/inbox">Inbox</AppLink>.
         </p>
       </DialogShell>
     </>

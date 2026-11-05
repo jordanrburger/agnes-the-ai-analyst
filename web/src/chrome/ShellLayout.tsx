@@ -18,7 +18,7 @@ export function ShellLayout({
     if (!entry) return
     const title =
       bootstrap.switches?.knowledge === true && entry.path === '/library'
-        ? 'Knowledge'
+        ? 'Brain'
         : entry.title || entry.path
     document.title = `${title} — ${bootstrap.instance.name}`
     document.body.classList.toggle('page-sheet', entry.sheet === true)

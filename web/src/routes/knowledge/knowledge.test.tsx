@@ -121,9 +121,9 @@ describe('Knowledge', () => {
     expect(screen.queryByText('Sales reporting')).not.toBeInTheDocument()
   })
 
-  it('shows the Knowledge sidebar with places, types and sources', async () => {
+  it('shows the Brain sidebar without Home or Semantic models', async () => {
     mount('/knowledge/definitions')
-    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    const nav = await screen.findByRole('navigation', { name: 'Brain' })
     expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -132,10 +132,8 @@ describe('Knowledge', () => {
       'href',
       '/knowledge/definitions?kind=Ready%20answer',
     )
-    expect(within(nav).getByRole('link', { name: 'Semantic models' })).toHaveAttribute(
-      'href',
-      '/knowledge/definitions?kind=Model',
-    )
+    expect(within(nav).queryByRole('link', { name: 'Semantic models' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Data packages' })).toHaveAttribute(
       'href',
       '/library?view=data',
@@ -151,7 +149,7 @@ describe('Knowledge', () => {
 
   it('lists data and documents with the other types and subjects as plain links', async () => {
     mount('/knowledge/definitions')
-    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    const nav = await screen.findByRole('navigation', { name: 'Brain' })
     expect(within(nav).getByRole('link', { name: 'Documents' })).toHaveAttribute(
       'href',
       '/library?view=files',
@@ -163,7 +161,7 @@ describe('Knowledge', () => {
 
   it('hides Decisions in the sidebar where company decisions are unavailable', async () => {
     mount('/knowledge/definitions', { company_decisions: false })
-    const nav = await screen.findByRole('navigation', { name: 'Knowledge' })
+    const nav = await screen.findByRole('navigation', { name: 'Brain' })
     expect(within(nav).queryByRole('link', { name: 'Decisions' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Learned' })).toBeInTheDocument()
   })
@@ -177,7 +175,7 @@ describe('Knowledge', () => {
     noDecisions = true
     mount('/knowledge/decisions')
     expect(await screen.findByText('No decisions yet')).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    const nav = screen.getByRole('navigation', { name: 'Brain' })
     expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
   })
 })

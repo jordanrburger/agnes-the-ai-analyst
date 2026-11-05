@@ -205,7 +205,7 @@ describe('Knowledge definitions', () => {
     mount('/knowledge/definitions/metric/revenue/arr')
     expect(await screen.findByText('Approved by')).toBeInTheDocument()
     expect(screen.getByText(/^Petra Novak,/)).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    const nav = screen.getByRole('navigation', { name: 'Brain' })
     expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
       'aria-current',
       'page',

@@ -117,7 +117,7 @@ RAIL_DETAIL_BACK_LIBRARY: dict[str, tuple[str, str]] = {
 KNOWLEDGE_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "semantics": ("/knowledge/definitions", "Definitions"),
     "decision": ("/knowledge/decisions", "All decisions"),
-    "memory_domain": ("/knowledge/memory", "All memory"),
+    "memory_domain": ("/knowledge/memory", "Learned"),
 }
 
 

@@ -91,7 +91,7 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
-  knowledge_report: { label: 'Reported in Knowledge', glyph: 'flag', tone: 'neutral' },
+  knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
   knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
 }
 

@@ -138,7 +138,7 @@ describe('Library polish behind the knowledge switch', () => {
     const router = mount('/library', true)
     await screen.findByRole('heading', { name: 'Data packages' })
     expect(screen.queryByText('Report 0')).not.toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    const nav = screen.getByRole('navigation', { name: 'Brain' })
     await userEvent.click(within(nav).getByRole('link', { name: 'Documents' }))
     expect(await screen.findByText('Report 6')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ view: 'files' })
@@ -150,10 +150,10 @@ describe('Library polish behind the knowledge switch', () => {
     expect(screen.queryByRole('button', { name: /See all/ })).not.toBeInTheDocument()
   })
 
-  it('leaves the map to the Knowledge home and links back to it', async () => {
+  it('leaves the map to the Brain Map page and links to it', async () => {
     mount('/library', true)
     expect(await screen.findByRole('heading', { name: 'Data packages' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/knowledge')
+    expect(screen.getByRole('link', { name: 'Map' })).toHaveAttribute('href', '/knowledge/map')
     expect(screen.queryByText('What Agnes knows')).not.toBeInTheDocument()
   })
 

@@ -288,7 +288,7 @@ describe('Knowledge decisions list', () => {
     expect(await screen.findByRole('button', { name: /Needs you/ })).toBeInTheDocument()
     expect(screen.getByText(DISCOUNT)).toBeInTheDocument()
     expect(screen.getAllByText('Waiting on you to confirm').length).toBeGreaterThan(0)
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
+    const nav = screen.getByRole('navigation', { name: 'Brain' })
     await waitFor(() =>
       expect(within(nav).getByRole('link', { name: /Needs review/ })).toHaveTextContent(/\d/),
     )

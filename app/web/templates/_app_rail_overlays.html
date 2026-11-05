@@ -4,7 +4,7 @@
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
 {% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/knowledge/decisions' if knowledge_enabled|default(false) else '/decisions', 'Page', 'decision log policy') }}{% endif %}
-{% if knowledge_enabled|default(false) %}{{ _sp('Knowledge', '/knowledge', 'Page', 'definitions decisions memory glossary metrics company knowledge') }}{% endif %}
+{% if knowledge_enabled|default(false) %}{{ _sp('Brain', '/knowledge', 'Page', 'definitions decisions memory glossary metrics company knowledge brain') }}{% endif %}
 {% if knowledge_enabled|default(false) and can_company_decisions %}{{ _sp('Record a decision', '/decisions/new', 'Page', 'new decision decide record agree rule policy', offnav=True) }}{% endif %}
 {% if can_workflows %}{{ _sp('Workflows', '/workflows', 'Page', 'processes automation steps approvals readiness deputies') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}

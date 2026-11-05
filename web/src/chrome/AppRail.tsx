@@ -687,7 +687,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   href="/knowledge"
                   on={is('knowledge')}
                   icon={icon('library', is('knowledge'))}
-                  label="Knowledge"
+                  label="Brain"
                 />
               ) : null}
               {can.rail_library_bands && !named ? (

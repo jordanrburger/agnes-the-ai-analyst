@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -181,42 +181,16 @@ function mount(path: string) {
   return router
 }
 
-describe('Knowledge home', () => {
-  it('leads with search and what changed, without a picked list of topics', async () => {
-    mount('/knowledge')
-    expect(await screen.findByRole('heading', { name: 'Knowledge' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Search Knowledge')).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: 'Recently changed' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Start here' })).not.toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Knowledge' })
-    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
-  })
-
-  it('points a curator to what needs review', async () => {
+describe('Brain entry', () => {
+  it('opens Needs review for someone with something to review', async () => {
     canRetire = true
-    mount('/knowledge')
-    expect(await screen.findByRole('link', { name: /1 item needs you/ })).toHaveAttribute(
-      'href',
-      '/knowledge/review',
-    )
+    const router = mount('/knowledge')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/knowledge/review'))
   })
 
-  it('searches inside topics and points to All knowledge', async () => {
-    mount('/knowledge')
-    await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
-    await userEvent.type(screen.getByLabelText('Search Knowledge'), 'plan FX')
-    expect(await screen.findByRole('heading', { name: 'Topics' })).toBeInTheDocument()
-    const browse = screen.getAllByRole('link', { name: 'All knowledge' })
-    expect(browse.some((a) => a.getAttribute('href') === '/knowledge/all?q=plan%20FX')).toBe(true)
-  })
-
-  it('pins the topic and what agents use above other results on a strong match', async () => {
-    mount('/knowledge')
-    await screen.findAllByRole('link', { name: /Annual Recurring Revenue/ })
-    await userEvent.type(screen.getByLabelText('Search Knowledge'), 'fiscal')
-    const pinned = await screen.findByRole('link', { name: /Open the topic/ })
-    expect(pinned).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
-    expect(pinned).toHaveTextContent('What agents use')
+  it('opens Topics for someone with nothing to review', async () => {
+    const router = mount('/knowledge')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/knowledge/topics'))
   })
 })
 
@@ -280,6 +254,6 @@ describe('All topics', () => {
     mount('/knowledge/topics')
     expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
     expect(screen.getByText('Fiscal year')).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: 'Knowledge' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Brain' })).toBeInTheDocument()
   })
 })

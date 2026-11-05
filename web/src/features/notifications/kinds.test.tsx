@@ -44,7 +44,7 @@ describe('kindStyle labels', () => {
     ['certification_request_resolved', 'Your certification request'],
     ['memory_sensitive_archive', 'What Agnes remembers'],
     ['semantic_sync_prune_skipped', 'Semantic layer sync'],
-    ['knowledge_report', 'Reported in Knowledge'],
+    ['knowledge_report', 'Reported in Brain'],
     ['knowledge_report_resolved', 'Your report was resolved'],
   ])('names %s in plain words', (kind, label) => {
     expect(kindStyle(kind).label).toBe(label)

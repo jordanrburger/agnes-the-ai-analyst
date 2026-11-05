@@ -64,7 +64,7 @@ export const KNOWLEDGE_HEADER = {
   title: 'Everything',
   subtitle:
     'Every topic, definition, decision and memory item, and the data and documents Agnes reads.',
-  back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
+  back: { href: KNOWLEDGE_PATH, label: 'Brain' },
   help: <KnowledgeHelp />,
 }
 
