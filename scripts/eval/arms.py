@@ -256,6 +256,10 @@ def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+class AskTimeLimit(ArmExecutionError):
+    pass
+
+
 class ChatSurface(AgentSurface):
     """One-shot request/response over `POST /api/v1/agents/{slug}/
     responses`, polling `GET /api/v1/jobs/{id}` on a `202` -- the same two
@@ -278,6 +282,7 @@ class ChatSurface(AgentSurface):
 
     def ask(self, prompt_text: str, *, token: str, timeout_s: float) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {token}"}
+        deadline = time.monotonic() + timeout_s
         with httpx.Client(
             base_url=self.base_url, headers=headers, timeout=timeout_s + 10.0, transport=self._transport
         ) as client:
@@ -290,7 +295,7 @@ class ChatSurface(AgentSurface):
                 return {"answer": body.get("answer"), "raw": body}
             if resp.status_code == 202:
                 job_id = resp.json()["job_id"]
-                return self._poll_job(client, job_id, timeout_s)
+                return self._poll_job(client, job_id, deadline, timeout_s)
             raise ArmExecutionError(f"POST /responses -> {resp.status_code}: {resp.text[:500]}")
 
     @staticmethod
@@ -418,21 +423,20 @@ class ChatSurface(AgentSurface):
         body = resp.json()
         return body.get("messages") if isinstance(body, dict) else None
 
-    def _poll_job(self, client: httpx.Client, job_id: str, timeout_s: float) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout_s
-        job: dict[str, Any] = {}
-        while time.monotonic() < deadline:
+    def _poll_job(self, client: httpx.Client, job_id: str, deadline: float, timeout_s: float) -> dict[str, Any]:
+        while True:
             resp = client.get(f"/api/v1/jobs/{job_id}")
             if resp.status_code != 200:
                 raise ArmExecutionError(f"GET /jobs/{job_id} -> {resp.status_code}: {resp.text[:500]}")
             job = resp.json()
             if job.get("status") in self._TERMINAL_STATUSES:
                 break
+            if time.monotonic() >= deadline:
+                raise AskTimeLimit(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
             raise ArmExecutionError(
-                f"job {job_id} did not complete in {timeout_s:.0f}s "
-                f"(status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+                f"job {job_id} did not complete (status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
             )
         result = job.get("result") or {}
         return {"answer": result.get("answer"), "raw": job}

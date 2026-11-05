@@ -13,10 +13,11 @@ Every command runs from a checkout of this repository with its virtualenv active
 - **No secret goes into a file.** A key lives in the shell as an environment variable, and commands name only the
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
-  `--max-usd` refuses a run whose estimate is over it, but it is not a hard cap (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator first. `--provider scripted` replaces
-  the judge only: the answers still come from the stack, so a run is free only on a stack whose chat engine is the
-  model-free stub (`services/kai_engine_stub`). On a stack with a real model, spend the stack reports is read when an arm
-  ends, so a `--max-usd 0` run can spend through a whole arm before it stops.
+  `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
+  what the last answers cost (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator
+  first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
+  stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
+  run stops once the stack reports its first spend, about 35 s after the first answer.
 
 ## The fixture
 
@@ -199,10 +200,28 @@ A paid run names its judge credential and a cap:
   runs only on approval.
 - `--kind` names the change; `run_eval check --help` lists the kinds.
 - The run writes `result.json`, `summary.md` and `answers.jsonl` to `--out`, and exits 0 only on `verified`.
-- **`--max-usd` is not a hard cap.** Before a run, it refuses an estimate over the cap. During an arm, it counts the lock's
-  estimate per answer, and real cost is read only when the arm ends, so an arm whose answers cost more than the estimate
-  can pass the cap before anything stops it.
-- **A stopped run has no resume.** Answers and grades are written only when the run finishes, so a run stopped by its cap
-  or killed leaves no `result.json` or `answers.jsonl`. The command it prints after `resume with:` starts again from zero,
-  and the money already spent stays spent. A proposal check does cache a finished baseline arm; a comparison check caches
-  nothing.
+- **`--max-usd` stops on real spend, but can't stop an answer already running.** Before each answer the check reads the
+  stack's total from `/api/admin/telemetry/llm-cost`, settles each answer's real cost about 35 s after it finishes, and
+  sizes the next answer from the real costs so far. The stack's figures lag by those 35 s, so a run can pass the cap by what
+  its last answers cost above that size.
+  - Measured on a faked stack with the 35 s lag, a 273-answer arm at $0.50 per answer and a $60 cap stopped at $60.00. The
+    old code reached $136.50.
+  - With costs that vary up to $5 per answer and a $20 cap, 200 runs stopped a median of $0.21 under the cap, and the worst
+    was $6.16 over. So set the cap below what you'd accept by about the two largest answers you expect.
+  - The total counts everything the stack spent since the run began, including other workloads, so a stack shared with
+    another run stops early. Judges run outside the stack and count at their estimate.
+- **A stopped run resumes.** `--out` holds `checkpoint.jsonl`, written as each answer returns, settles and is graded, and a
+  paid check refuses to start without `--out`. Rerun the same command with the same `--out`: finished answers and grades
+  aren't paid for again.
+  - Spend so far counts toward `--max-usd`, so raise it to resume after a cap stop.
+  - The check refuses a checkpoint from a different lock, kind, tier, judge, candidate, case set or stack URL. If the
+    stack's agents, memory or access changed since the run began, it resumes and says so in the result's notes.
+  - An answer that failed to ask is asked again. One stopped by the time limit isn't.
+  - An answer running when the run is killed is asked again, and the first turn keeps running, so that one can be paid for
+    twice. The stack's total counts both.
+  - `result.json`, `summary.md` and `answers.jsonl` are still written only when the run finishes. A proposal check also
+    caches a finished baseline arm.
+- **The answer time limit is `answer_time_limit_s` in the lock,** 300 s when the lock doesn't set it. It covers the whole
+  answer, including the wait on the first request, which the server caps at 600 s. An answer it stops has `error_kind:
+  time_limit` in `answers.jsonl`, and other failures to ask have `ask_failed`. The server has no way to cancel the turn, so
+  it keeps running and its spend reaches the total above.
