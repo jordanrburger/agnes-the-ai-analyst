@@ -512,7 +512,7 @@ html.agnes-presenting .pubchip { display: none; }
   if (openComments > 0 && !isHidden("comment")) {
     var countBadge = el("span", "pubmenu-count", openComments > 99 ? "99+" : String(openComments));
     countBadge.style.cssText = "position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;" +
-      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:#c62828;color:#fff;" +
+      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger,#c62828);color:var(--pubmenu-on-accent,#fff);" +
       "font:700 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none";
     btn.appendChild(countBadge);
     btn.setAttribute("aria-label", btn.getAttribute("aria-label") + ", " + openComments +

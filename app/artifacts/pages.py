@@ -1126,11 +1126,6 @@ def reader_menu_script_tag(
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
     Omitted when empty; the script then falls back to "Agnes".
-
-    ``open_comments`` is the number of Open Artifact comments this reader may
-    see; the script shows it as a badge on the menu button and in the Comment
-    row. Omitted entirely when ``None`` (switch off, a page, or the Comment
-    row hidden).
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'

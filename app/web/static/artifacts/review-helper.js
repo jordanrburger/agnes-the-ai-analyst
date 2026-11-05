@@ -16,7 +16,7 @@
  * SERVER re-verifies that `selector.exact` occurs in the referenced version's
  * text before a thread is created (`ArtifactsService.create_comment`). A
  * malicious author script can at worst propose a wrong quote from its own
- * document, which the parent checks against the copied text; it cannot post a comment, read the reader session, or reach the
+ * document; it cannot post a comment, read the reader session, or reach the
  * parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is
@@ -24,8 +24,7 @@
  * embedding cannot receive selections meant for the review page. When the
  * attribute is absent the script stays silent rather than broadcasting.
  *
- * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix, text}; `text` is the
- * whole selection, up to MAX_COPY, for the parent's copy shortcut),
+ * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
  * actually matched this rendering), `pub-scroll` (offset, so the parent can
  * tell whether swapping in a new version would yank the reader).

@@ -317,7 +317,9 @@
     if (!copyable || String(event.key).toLowerCase() !== "c") { return false; }
     if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) { return false; }
     var field = document.activeElement;
-    if (field && field.selectionStart !== undefined && field.selectionStart !== field.selectionEnd) { return false; }
+    if (field && field.selectionStart !== undefined) {
+      if (field !== $("rv-comment") || field.selectionStart !== field.selectionEnd) { return false; }
+    }
     var page = window.getSelection ? window.getSelection() : null;
     return !(page && !page.isCollapsed);
   }

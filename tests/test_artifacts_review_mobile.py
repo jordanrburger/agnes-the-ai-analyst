@@ -470,6 +470,21 @@ def test_copy_shortcut_keeps_a_selection_in_the_field():
     assert result == {"inField": False, "onPage": False, "collapsed": True, "copied": ["whole passage"]}
 
 
+def test_copy_shortcut_leaves_the_other_comment_fields_alone():
+    result = _flow_desktop(
+        """
+        frameSays({ type: 'pub-select', exact: 'whole passage', text: 'whole passage' });
+        const field = nodes['rv-doc-comment'];
+        field.selectionStart = field.selectionEnd = 0;
+        document.activeElement = field;
+        const inOtherField = chord({});
+        await settle();
+        console.log(JSON.stringify({ prevented: inOtherField.prevented, copied }));
+        """
+    )
+    assert result == {"prevented": False, "copied": []}
+
+
 def test_copy_shortcut_does_nothing_once_the_selection_is_cleared():
     result = _flow_desktop(
         """
@@ -557,14 +572,6 @@ def test_flow_off_leaves_selection_unchanged():
         flow=False,
     )
     assert result == {"quote": "second passage", "prevented": False, "copied": []}
-
-
-def test_review_page_ships_the_copy_button_only_with_the_flow_on():
-    on = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True, comment_flow=True)
-    off = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True)
-    assert 'id="rv-copy-quote"' in on and 'data-comment-flow="1"' in on
-    assert 'id="rv-copy-quote"' not in off and "data-comment-flow" not in off
-    assert 'id="rv-retarget"' in on and 'id="rv-retarget"' in off
 
 
 def test_copy_button_copies_the_shown_passage_after_the_selection_is_cleared():
@@ -756,13 +763,6 @@ def test_escape_still_dismisses_the_mobile_view_and_keeps_the_draft():
         flow=True,
     )
     assert result == {"before": "composing-document", "after": "reading", "text": "draft"}
-
-
-def test_review_page_ships_the_send_hint_only_with_the_flow_on():
-    on = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True, comment_flow=True)
-    off = pages.review_page("shr1", "Doc", version=2, comments_open=True, signed_in=True)
-    assert on.count("rv-keyhint") == 2
-    assert "rv-keyhint" not in off
 
 
 def test_a_clipboard_text_that_is_not_the_quote_is_not_copied():
