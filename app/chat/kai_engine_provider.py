@@ -131,7 +131,7 @@ from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
-from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
+from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
 
 logger = logging.getLogger(__name__)
 
@@ -2062,6 +2062,12 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
+        facts = state.end_facts(stop_requested=self._stop_requested)
+        stopped = (
+            self._turn_stop is not None
+            and facts["local_cause"] == "cancel_requested"
+            and completion_verified(completion)
+        )
         paused = (
             state.paused_for_spend and not state.run_budget_spent and state.local_cause not in _BUDGET_REFUSAL_MESSAGES
         )
@@ -2073,6 +2079,10 @@ class KaiEngineHandle:
                     "interrupted_reason": TURN_PAUSED_KIND,
                     "interrupted_message": TURN_PAUSED_MESSAGE,
                 }
+            )
+        elif stopped:
+            self.stdout.feed_frame(
+                {"type": "assistant_message", "content": content, "interrupted_reason": "stopped_by_user"}
             )
         elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -2106,7 +2116,7 @@ class KaiEngineHandle:
                     "final": True,
                     "compactions": state.compactions,
                     "compaction_prompt_tokens": state.compaction_prompt_tokens,
-                    "facts": state.end_facts(stop_requested=self._stop_requested),
+                    "facts": facts,
                 }
             )
         self.stdout.feed_frame({"type": "done", "completion": completion})

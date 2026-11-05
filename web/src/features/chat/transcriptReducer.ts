@@ -83,6 +83,15 @@ const requestedStop = (row: HistoryMessage) =>
   row.tool_calls?.some((call) => call.interrupted === true && call.reason === 'stopped_by_user') ===
     true
 
+const stoppedParts = (parts: readonly (HistoryPart | MessagePart)[]) =>
+  !parts.some((part) => part.type === 'tool' && part.state === 'output-error') ||
+  parts.some(
+    (part) =>
+      part.type === 'tool' &&
+      part.state === 'output-error' &&
+      part.result === INTERRUPTED_TOOL_RESULT,
+  )
+
 export const stopProofCandidates = (messages: readonly HistoryMessage[]) => {
   const answered = new Set(
     messages.filter((row) => row.role === 'assistant').map((row) => row.turn_id),
@@ -96,13 +105,7 @@ export const stopProofCandidates = (messages: readonly HistoryMessage[]) => {
           ((row.role === 'user' &&
             !answered.has(row.turn_id) &&
             !row.parts?.some((part) => part.type === 'text' && part.steering)) ||
-            (requestedStop(row) &&
-              row.parts?.some(
-                (part) =>
-                  part.type === 'tool' &&
-                  part.state === 'output-error' &&
-                  part.result === INTERRUPTED_TOOL_RESULT,
-              )))
+            (requestedStop(row) && stoppedParts(historyToMessage(row)?.parts ?? [])))
             ? [row.turn_id]
             : [],
         ),
@@ -279,7 +282,7 @@ const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
       ? { ...message, parts: message.parts.filter((p) => p.type === 'tool') }
       : message
   return [
-    ...(shown && shown.parts.length > 0
+    ...(shown && (shown.parts.length > 0 || shown.stopRequested)
       ? [messageItem(note?.retry ? { ...shown, status: 'failed' } : shown)]
       : []),
     ...(note ? [noticeItem(note)] : []),
@@ -1395,12 +1398,7 @@ const projectConfirmedStops = (state: TranscriptState): TranscriptState => {
     item.message.stopRequested &&
     item.message.turnId &&
     confirmed.has(item.message.turnId) &&
-    item.message.parts.some(
-      (part) =>
-        part.type === 'tool' &&
-        part.state === 'output-error' &&
-        part.result === INTERRUPTED_TOOL_RESULT,
-    )
+    stoppedParts(item.message.parts)
       ? [item.message]
       : [],
   )

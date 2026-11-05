@@ -6,7 +6,7 @@ import {
   type HistoryMessage,
   type TranscriptState,
 } from './model'
-import { transcriptReducer, type TranscriptAction } from './transcriptReducer'
+import { stopProofCandidates, transcriptReducer, type TranscriptAction } from './transcriptReducer'
 
 const run = (actions: TranscriptAction[], from: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, from)
@@ -463,13 +463,114 @@ describe('transcript reducer', () => {
     expect(messages(state)[0]?.status).toBe('failed')
   })
 
-  it('says a stopped answer was stopped', () => {
-    const state = run([frame({ type: 'token', text: 'half' }), frame({ type: 'cancelled' })])
-    expect(notices(state)).toEqual([
-      expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
-    ])
-    expect(state.turnInFlight).toBe(false)
-  })
+  it.each([
+    ['half', false],
+    ['', false],
+    ['half', true],
+  ] as const)(
+    'says a stopped answer was stopped with text "%s" and completed tool %s',
+    (text, withTool) => {
+      const state = run([frame({ type: 'token', text: 'half' }), frame({ type: 'cancelled' })])
+      expect(notices(state)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(state.turnInFlight).toBe(false)
+      const completed: HistoryMessage = {
+        id: 'completed-answer',
+        role: 'assistant',
+        turn_id: 'completed-turn',
+        content: 'Completed answer',
+      }
+      const parts = [
+        ...(text ? [{ type: 'text' as const, text }] : []),
+        ...(withTool
+          ? [
+              {
+                type: 'tool' as const,
+                tool_use_id: 'completed-tool',
+                tool: 'Query',
+                args: {},
+                state: 'output-available' as const,
+                result: 'Done',
+              },
+            ]
+          : []),
+      ]
+      const partial: HistoryMessage = {
+        id: 'stopped-answer',
+        role: 'assistant',
+        turn_id: 'stopped-turn',
+        content: text,
+        parts,
+        tool_calls: [{ interrupted: true, reason: 'stopped_by_user' }],
+      }
+      const pending = run([
+        { type: 'history', brand: 'Agnes', messages: [completed] },
+        frame({ type: 'token', turn_id: 'stopped-turn', text }),
+        frame({
+          type: 'assistant_message',
+          turn_id: 'stopped-turn',
+          content: text,
+          parts,
+          interrupted_reason: 'stopped_by_user',
+        }),
+        frame({
+          type: 'turn_state',
+          turn_id: 'stopped-turn',
+          outcome: 'stopped',
+          exec_state: 'ended',
+          evidence: 'unverified',
+          stop: 'requested',
+        }),
+        frame({
+          type: 'turn_state',
+          turn_id: 'completed-turn',
+          outcome: 'stopped',
+          exec_state: 'ended',
+          evidence: 'verified',
+          stop: 'confirmed',
+        }),
+      ])
+      expect(
+        notices(pending).filter((notice) => notice.text === 'This answer was stopped.'),
+      ).toEqual([])
+      const stopped = run(
+        [
+          frame({
+            type: 'turn_state',
+            turn_id: 'stopped-turn',
+            evidence: 'verified',
+            stop: 'confirmed',
+          }),
+        ],
+        pending,
+      )
+      expect(notices(stopped)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(stopProofCandidates([partial, completed])).toEqual(['stopped-turn'])
+      const reopened = run(
+        [{ type: 'history', brand: 'Agnes', messages: [partial, completed] }],
+        stopped,
+      )
+      expect(notices(reopened)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(messages(reopened)).toHaveLength(2)
+      const answer = messages(reopened).find((message) => message.turnId === 'stopped-turn')
+      expect(answer?.parts.filter((part) => part.type === 'text')).toEqual(
+        text ? [{ type: 'text', text }] : [],
+      )
+      expect(answer?.parts.filter((part) => part.type === 'tool')).toMatchObject(
+        withTool
+          ? [{ tool_use_id: 'completed-tool', state: 'output-available', result: 'Done' }]
+          : [],
+      )
+      expect(
+        messages(reopened).find((message) => message.turnId === 'completed-turn')?.parts,
+      ).toEqual([{ type: 'text', text: 'Completed answer' }])
+    },
+  )
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {
     const pending = run([

@@ -443,7 +443,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/semantic_models.py": 3,
     "app/api/sharing.py": 5,
     "app/api/stack.py": 1,
-    "app/api/store.py": 15,
+    "app/api/store.py": 14,
     "app/api/users.py": 3,
     "app/api/v2_marketplace.py": 1,
     "app/artifacts/watch_delivery.py": 1,

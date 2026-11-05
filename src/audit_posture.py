@@ -208,6 +208,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/graph/merges/{merge_id}/undo": "graph.split",
     "POST /api/admin/graph/nodes/{node_id}/separate": "graph.node.separate",
     "POST /api/admin/graph/records/reconcile": "graph.records.reconcile",
+    "POST /api/admin/graph/records/remove": "graph.records.remove",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
