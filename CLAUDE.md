@@ -166,8 +166,9 @@ Read the linked file before changing the area.
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
 `.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
-ruff and mypy on every edited Python file, and ESLint, oxlint, oxfmt and the
-UX guards' detectors on every edited file under `web/`.
+ruff and mypy on every edited Python file, ESLint, oxlint and oxfmt on every
+edited TypeScript file in `web/`, and the UX guards' detectors on edited
+`web/src` files other than tests and stories.
 
 ## Codex and other agents
 
