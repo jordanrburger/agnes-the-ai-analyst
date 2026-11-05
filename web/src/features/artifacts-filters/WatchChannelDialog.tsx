@@ -11,9 +11,10 @@ import {
   TabsContent,
   TooltipProvider,
 } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
@@ -54,6 +55,7 @@ export function WatchChannelDialog({
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
+  const queryClient = useQueryClient()
   const [secret, setSecret] = useState<string | null>(null)
 
   const channels = useQuery({
@@ -67,13 +69,15 @@ export function WatchChannelDialog({
     enabled: open,
     retry: false,
   })
-  const watched = useQuery({
-    queryKey: WATCH_CHANNEL_KEYS.watched(artifact.id),
-    queryFn: () => api.watchedChannels(artifact.id),
+  const watches = useQuery({
+    queryKey: DETAIL_KEYS.watches(artifact.id),
+    queryFn: () => artifactDetailApi(client).watches(artifact.id),
     enabled: open,
     retry: false,
   })
-  const taken = watched.isPending ? undefined : new Set(watched.data ?? [])
+  const taken = watches.isPending
+    ? undefined
+    : new Set((watches.data ?? []).flatMap((w) => (w.channel_id ? [w.channel_id] : [])))
 
   return (
     <>
@@ -96,6 +100,7 @@ export function WatchChannelDialog({
               channels={channels.data}
               channelsError={channels.error}
               taken={taken}
+              takenError={watches.error}
               agents={agents.data}
               agentsFailed={agents.isError || channels.data?.agent_runs_available === false}
               refreshAgents={async () => (await agents.refetch()).data ?? []}
@@ -103,6 +108,7 @@ export function WatchChannelDialog({
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
               onDone={(channelId, madeDefault, events, kind) => {
+                void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.watches(artifact.id) })
                 onOpenChange(false)
                 onWatched(channelId, madeDefault, events, kind)
               }}
@@ -125,6 +131,7 @@ interface WatchFormProps {
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
+  takenError: unknown
   agents: { id: string; name: string }[] | undefined
   agentsFailed: boolean
   refreshAgents: () => Promise<{ id: string; name: string }[]>
@@ -136,7 +143,7 @@ interface WatchFormProps {
 
 const TAKEN_HINT = 'Already on this artifact'
 
-const kindOf = (c: WatchChannel | undefined): ChannelKind =>
+const kindOf = (c: WatchChannel | null | undefined): ChannelKind =>
   c?.target_kind === 'url' ? 'url' : 'agent'
 
 function WatchForm({
@@ -145,6 +152,7 @@ function WatchForm({
   channels,
   channelsError,
   taken,
+  takenError,
   agents,
   agentsFailed,
   refreshAgents,
@@ -156,6 +164,7 @@ function WatchForm({
   const ids = { channel: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
+  const [created, setCreated] = useState<WatchChannel | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
     version: true,
     comment: true,
@@ -180,9 +189,20 @@ function WatchForm({
     if (channelsError) setError(watchErrorText(channelsError, 'Could not load your channels'))
   }, [channelsError])
 
+  useEffect(() => {
+    if (takenError)
+      setError(
+        watchErrorText(
+          takenError,
+          'Could not check which of your channels already watch this artifact',
+        ),
+      )
+  }, [takenError])
+
   const createChannel = async (): Promise<string> => {
     const made = await draft.create()
     if (made.secret) onSecret(made.secret)
+    setCreated(made)
     setChannel(made.id)
     void refreshChannels()
     return made.id
@@ -194,7 +214,7 @@ function WatchForm({
     if (!chosen.length) return setError('Pick at least one kind of change.')
     setBusy(true)
     try {
-      const kind = isNew ? draft.kind : kindOf(known.find((c) => c.id === picked))
+      const kind = isNew ? draft.kind : kindOf([...known, created].find((c) => c?.id === picked))
       const channelId = picked && !isNew ? picked : await createChannel()
       await api.watch(artifactId, channelId, chosen)
       const madeDefault = await api.makeDefault(channelId).then(

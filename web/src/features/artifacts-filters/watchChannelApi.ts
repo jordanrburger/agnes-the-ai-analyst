@@ -25,7 +25,6 @@ interface AgentRow {
 export const WATCH_CHANNEL_KEYS = {
   channels: ['artifacts-filters', 'watch-channels'] as const,
   agents: ['artifacts-filters', 'watch-agents'] as const,
-  watched: (artifactId: string) => ['artifacts-filters', 'watched-channels', artifactId] as const,
 }
 
 export const NEW_CHANNEL = '__new'
@@ -236,12 +235,6 @@ export function watchChannelApi(api: ApiClient) {
           cause: error,
         })
       }
-    },
-    watchedChannels: async (artifactId: string): Promise<string[]> => {
-      const body = await unwrap(
-        api.GET('/api/artifacts/{artifact_id}/watches', artifactPath(artifactId)),
-      )
-      return body.data.flatMap((w) => (w.channel_id ? [w.channel_id] : []))
     },
     makeDefault: async (channelId: string): Promise<void> => {
       await unwrap(

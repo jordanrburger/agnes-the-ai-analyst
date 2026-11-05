@@ -129,7 +129,7 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
               Use a saved channel
             </Button>
             <span className="tw:text-muted-foreground">
-              Send changes to your agent or a URL you already set up in My watches.
+              Send changes to your agent or a URL you already saved, or set up a new one.
             </span>
           </div>
           <WebhookForm
