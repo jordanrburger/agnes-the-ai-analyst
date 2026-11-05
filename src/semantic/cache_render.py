@@ -19,11 +19,6 @@ out of scope here (see that module's own docstring). Only its rendering
 helpers (``_dump_yaml``, ``humanize``) are reused, for byte-identical YAML
 styling between the two packs.
 
-Glossary extraction reuses ``src.semantic.projection._glossary_entries`` —
-the same document-based accessor the flat-table projection uses to derive
-``glossary_terms`` — rather than re-deriving the ``custom_extensions``
-Agnes-vendor convention a second time.
-
 Layout, one directory per model row (keyed by the row's own ``slug`` — not
 necessarily every ``semantic_model`` entry's ``name``, though today a row
 holds exactly one)::
@@ -53,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from src.data_semantics_scaffold import _dump_yaml, humanize
-from src.semantic.projection import _glossary_entries
+from src.semantic.addresses import glossary_entries
 
 # Fáze 1 open question #1 (semanticlayer/plan.md §5.1) — "default TTL cache
 # (24h? per-source per sync schedule?)" is explicitly unresolved by product.
@@ -187,7 +182,7 @@ def render_semantic_cache(
         for model in models:
             datasets.extend(d for d in (model.get("datasets") or []) if isinstance(d, dict) and d.get("name"))
             metrics.extend(m for m in (model.get("metrics") or []) if isinstance(m, dict) and m.get("name"))
-            glossary.extend(_glossary_entries(model))
+            glossary.extend(glossary_entries(model))
 
         header_kw = dict(
             generated_at=generated_at,
