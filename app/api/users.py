@@ -218,7 +218,9 @@ def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
     if not rows:
         return False
-    admin_mapped = bool(os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip())
+    from app.auth.group_sources import google_config
+
+    admin_mapped = bool(google_config.load().admin_group)
     for _row in rows:
         name = _row["name"]
         is_system = _row["is_system"]

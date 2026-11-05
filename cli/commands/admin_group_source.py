@@ -413,3 +413,173 @@ def entra_unlink(user_id: str, yes: bool = typer.Option(False, "--yes", help="Sk
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Unlinked.")
+
+
+GOOGLE_BASE = "/api/admin/group-sources/google"
+google_app = typer.Typer(help="Google Workspace group source: reads each user's groups from the Admin SDK.")
+admin_group_source_app.add_typer(google_app, name="google")
+
+
+def _google_status() -> dict:
+    resp = api_get(GOOGLE_BASE)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _print_google_test(body: dict) -> None:
+    if not body["ok"]:
+        typer.echo(f"FAILED ({body['error_code']}): {body['hint']}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"OK: {body['login']} is in {len(body['groups'])} groups")
+    for group in body["groups"]:
+        typer.echo(f"  {group['email']}  [{'mirrored' if group['matches_prefix'] else 'skipped'}]")
+    if body["would_deny_sign_in"]:
+        typer.echo("WARNING: none of these groups matches the prefix, so this person could not sign in with Google.")
+    report = body.get("admin_group")
+    if report:
+        member = "is" if report["in_groups"] else "is not"
+        typer.echo(f"Admin group: {report['email']}; {body['login']} {member} a member")
+        if report["error_code"]:
+            typer.echo(f"WARNING: {report['hint'] or report['error_code']}")
+
+
+@google_app.command("show")
+def google_show(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
+    """Show settings, key presence and health of the Google group source."""
+    body = _google_status()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    env = body["environment"]
+    typer.echo(f"Settings from:  {'instance.yaml' if body['managed'] else 'environment variables'}")
+    typer.echo(f"Enabled:        {'yes' if body['enabled'] else 'no'}")
+    typer.echo(f"Admin address:  {body['subject'] or '(not set)'}")
+    typer.echo(f"Service acct:   {body['sa_email'] or '(VM service account)'}")
+    typer.echo(f"Group prefix:   {body['group_prefix'] or '(all groups)'}")
+    typer.echo(f"Admin group:    {body['admin_group'] or '(none)'}")
+    if body["key_client_email"]:
+        key = f"stored ({body['key_client_email']})"
+    elif body["key_present"]:
+        key = "stored but not usable"
+    else:
+        key = "none (keyless on GCP)"
+    typer.echo(f"Key:            {key}")
+    typer.echo(f"Synced users:   {body['synced_users']}")
+    typer.echo(f"Memberships:    {body['google_memberships']}")
+    typer.echo(f"Last success:   {body['last_success_at'] or 'never'}")
+    if body["last_failure_outcome"]:
+        typer.echo(f"Last failure:   {body['last_failure_outcome']} at {body['last_failure_at']}")
+    if env["active"]:
+        typer.echo(
+            f"Running from the environment (admin address {env['subject'] or 'not set'}, prefix "
+            f"{env['group_prefix'] or 'none'}, admin group {env['admin_group'] or 'none'}); "
+            "`enable` takes the settings over."
+        )
+
+
+@google_app.command("configure")
+def google_configure(
+    subject: str | None = typer.Option(None, "--subject", help="Workspace admin address to impersonate"),
+    sa_email: str | None = typer.Option(None, "--sa-email", help="Service account for the keyless path on GCP"),
+    prefix: str | None = typer.Option(None, "--prefix", help="Mirror only groups whose email starts with this"),
+    admin_group: str | None = typer.Option(
+        None, "--admin-group", help="Workspace group email whose members get the Admin role; '' clears"
+    ),
+) -> None:
+    """Save the Workspace admin address, service account, group prefix and admin group.
+
+    Values not passed stay as they are. Does not turn the source on."""
+    current = _google_status()
+    body = {
+        "subject": current["subject"] if subject is None else subject,
+        "sa_email": current["sa_email"] if sa_email is None else sa_email,
+        "group_prefix": current["group_prefix"] if prefix is None else prefix,
+    }
+    if admin_group is not None:
+        body["admin_group"] = admin_group
+    resp = api_put(f"{GOOGLE_BASE}/config", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo("Saved." + ("" if resp.json()["enabled"] else " The source is off; run `enable` after testing."))
+
+
+@google_app.command("set-key")
+def google_set_key(
+    file: str = typer.Option("-", "--file", help="Service-account JSON key file; '-' reads standard input"),
+) -> None:
+    """Store or rotate the service-account key (read from a file or stdin, never the command line)."""
+    if file == "-":
+        import sys
+
+        value = sys.stdin.read()
+    else:
+        with open(file, encoding="utf-8") as handle:
+            value = handle.read()
+    resp = api_put(f"{GOOGLE_BASE}/service-account-key", json={"value": value})
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Service-account key stored (encrypted in the server vault).")
+
+
+@google_app.command("clear-key")
+def google_clear_key(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
+    """Remove the stored key; the source falls back to the keyless path on GCP and stays as it is."""
+    if not yes:
+        typer.confirm("Remove the service-account key? Without one the source needs a GCP service account.", abort=True)
+    resp = api_delete(f"{GOOGLE_BASE}/service-account-key")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Service-account key removed.")
+
+
+@google_app.command("request")
+def google_request() -> None:
+    """Print the request to send to the Workspace admin.
+
+    Covers the service account, domain-wide delegation and the admin address."""
+    typer.echo(_google_status()["it_request"])
+
+
+@google_app.command("test")
+def google_test(
+    login: str | None = typer.Option(None, "--login", help="Address to look up; defaults to your own email"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List an address's Google groups with the saved settings. Writes nothing."""
+    resp = api_post(f"{GOOGLE_BASE}/test", json={"login": login})
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_google_test(resp.json())
+
+
+@google_app.command("enable")
+def google_enable() -> None:
+    """Test with your own address and turn the source on if it passes.
+
+    From then on the instance.yaml settings replace the environment variables."""
+    resp = api_put(f"{GOOGLE_BASE}/state", json={"enabled": True})
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_google_test(resp.json()["test"])
+    typer.echo("The Google group source is on.")
+
+
+@google_app.command("disable")
+def google_disable(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
+    """Turn the source off and remove every Google membership.
+
+    The group-prefix sign-in gate no longer applies while it is off."""
+    if not yes:
+        typer.confirm(
+            "Turn the source off and remove all memberships that came from Google? "
+            "The group prefix no longer limits who can sign in.",
+            abort=True,
+        )
+    resp = api_put(f"{GOOGLE_BASE}/state", json={"enabled": False})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")

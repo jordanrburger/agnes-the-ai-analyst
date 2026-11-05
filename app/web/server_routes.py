@@ -698,7 +698,9 @@ def me_profile_refetch_groups(
     soft_failed = fetched is None
     fetched_list = list(fetched) if fetched else []
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.load().group_prefix
     if prefix:
         relevant = [g.lower() for g in fetched_list if g.lower().startswith(prefix)]
     else:

@@ -4674,6 +4674,28 @@ within 15 minutes whichever door the person used. Admin only (with super admin m
 - /api/admin/group-sources/entra/bindings
 - /api/admin/group-sources/entra/bindings/{user_id}
 
+### `/api/admin/group-sources/google` — Google Workspace group source (runtime-configured)
+
+Lets an admin set up the Google Workspace group sync that otherwise runs only from environment variables:
+`GET` returns `managed` (settings from `instance.yaml` instead of the environment), `enabled`, the saved
+`subject`, `sa_email`, `group_prefix` and `admin_group` (a Workspace group email), an `environment` object
+with the environment values, `key_present`, `key_client_email` (the stored service account's address, never key
+material), `vault_ready`, sync counts and an `it_request` text for the Workspace admin. `PUT /config` saves the
+settings without turning the source on; `PUT /service-account-key` stores the service account's JSON key in the
+vault (write-only, validated, `409 vault_key_not_configured` without a vault key) and `DELETE` removes it, which
+falls back to the keyless path on GCP; `POST /test` lists one address's groups with a prefix match per group;
+`PUT /state` turns the source on after a passing test or off, removing every `google_sync` membership. The
+source keeps writing `google_sync` rows and a person Workspace no longer knows is cleared. Admin only (`PUT`
+and `DELETE` routes need a super admin when super admin mode is on); Postgres app-state only
+(`501 requires_postgres_backend` otherwise). Behind the rollout switch `google_group_source`: off, every route
+answers `404` and group sync keeps running from the environment variables. Reference: `docs/auth-group-sources.md`.
+
+- /api/admin/group-sources/google
+- /api/admin/group-sources/google/config
+- /api/admin/group-sources/google/service-account-key
+- /api/admin/group-sources/google/test
+- /api/admin/group-sources/google/state
+
 ### `/api/admin/directory` — Directory import
 
 An admin imports where people sit in the company: per person an email plus optional `unit`,

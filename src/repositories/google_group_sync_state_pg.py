@@ -147,3 +147,53 @@ class GoogleGroupSyncStatePgRepository:
                 ),
                 {"u": user_id, "o": outcome, "applied": bool(applied), "g": bool(google_sign_in)},
             )
+
+    def stats(self) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            totals = (
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) FILTER (WHERE synced_at IS NOT NULL) AS synced_users, "
+                        "max(synced_at) AS last_success_at FROM google_group_sync_state"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            failure = (
+                conn.execute(
+                    sa.text(
+                        "SELECT attempted_at, last_outcome FROM google_group_sync_state "
+                        "WHERE last_outcome = 'soft_failed' AND attempted_at IS NOT NULL "
+                        "ORDER BY attempted_at DESC LIMIT 1"
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return {
+            "synced_users": int(totals["synced_users"] or 0),
+            "last_success_at": totals["last_success_at"],
+            "last_failure_at": failure["attempted_at"] if failure else None,
+            "last_failure_outcome": failure["last_outcome"] if failure else None,
+        }
+
+    def membership_count(self) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM user_group_members WHERE source = 'google_sync'")
+                ).scalar_one()
+            )
+
+    def purge_memberships(self) -> int:
+        """Delete every ``google_sync`` membership and move ``applied_fetch_at``
+        to now, so a fetch that started before this call cannot write its
+        snapshot back; ``attempted_at`` is cleared so a later turn-on resyncs
+        users on their next request."""
+        with self._engine.begin() as conn:
+            removed = conn.execute(sa.text("DELETE FROM user_group_members WHERE source = 'google_sync'")).rowcount
+            conn.execute(
+                sa.text("UPDATE google_group_sync_state SET applied_fetch_at = clock_timestamp(), attempted_at = NULL")
+            )
+        return int(removed or 0)

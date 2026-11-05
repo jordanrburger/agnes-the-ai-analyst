@@ -1,9 +1,11 @@
-# Group sources: Okta and Microsoft Entra ID
+# Group sources: Okta, Microsoft Entra ID and Google Workspace
 
 Agnes can read each user's groups from a directory's API with an app
 credential and mirror them as groups in Agnes, independently of how the user
-signs in. [`auth-groups.md`](auth-groups.md) covers the Google Workspace group
-sync; this page covers Okta and, further down, [Microsoft Entra ID](#microsoft-entra-id).
+signs in. This page covers Okta and, further down,
+[Microsoft Entra ID](#microsoft-entra-id) and
+[Google Workspace](#google-workspace). [`auth-groups.md`](auth-groups.md)
+covers how Google groups are stored and refreshed.
 
 ## What it does
 
@@ -369,6 +371,160 @@ user's next request.
   supported.
 - **Test** and **Switch on** each allow 20 requests per hour per client IP.
 
+## Google Workspace
+
+The Google group source reads each user's Workspace groups through the Admin
+SDK Directory API with domain-wide delegation. Without it, Google groups are
+read at sign-in and refreshed in the background at most every 15 minutes per
+active user; how that works, how groups are stored and how the prefix sign-in
+gate behaves is in [`auth-groups.md`](auth-groups.md). This section covers
+what the admin-managed source adds.
+
+The managed source is behind the rollout switch `google_group_source`, which
+is off by default. With the switch off nothing changes: Google group sync is
+configured by environment variables only, the admin routes below answer as
+other switched-off routes do, the card is hidden and `group_sources.google`
+in `instance.yaml` is ignored. Turn the switch on at `/admin/server-config`
+(Feature switches).
+
+### Two modes
+
+| | Environment mode | Managed mode |
+|---|---|---|
+| Used when | The switch is off, or it is on and the admin has not turned the source on | The switch is on and an admin turned the source on |
+| Settings come from | `GOOGLE_ADMIN_SDK_SUBJECT`, `GOOGLE_ADMIN_SDK_SA_EMAIL`, `AGNES_GOOGLE_GROUP_PREFIX`, `AGNES_GROUP_ADMIN_EMAIL` | `group_sources.google` in `instance.yaml` (`enabled`, `subject`, `sa_email`, `group_prefix`, `admin_group`) |
+| Credential | Keyless, only on Google Cloud | A service-account key in the vault, or keyless |
+| Environment variables | Read | Ignored |
+
+An instance configured by environment variables keeps working as it does
+today until an admin turns the managed source on. Saving the settings does not
+change the mode; only **Turn on** does. When it turns on, Agnes copies any
+setting you left blank from the environment first, so the behaviour does not
+change silently. `GOOGLE_ADMIN_SDK_MOCK_GROUPS` still short-circuits the fetch
+in either mode, for development and CI.
+
+The source needs the Postgres app-state backend; on the DuckDB backend its
+endpoints answer `501 requires_postgres_backend`. DuckDB instances keep the
+environment path.
+
+### Key or keyless
+
+- **Keyless** (the default): the VM's service account signs the delegation
+  token through the IAM `signJwt` API. It works only on Google Cloud. The
+  service account is read from `sa_email`, or from the metadata server when
+  that is empty.
+- **Key**: an admin stores a service-account JSON key in the vault. Agnes
+  signs the delegation token with it, so the instance does not need to run on
+  Google Cloud. A stored key wins over keyless; `sa_email` is then ignored.
+  Removing the key returns the source to keyless and does not turn it off.
+
+The key is stored encrypted in the vault (row
+`group_sources/google_service_account_key`), so the server needs
+`AGNES_VAULT_KEY` before it can be saved. It is write-only: no endpoint
+returns it. The panel shows only the key's `client_email`. Agnes checks on
+save that the file is a service-account key (`type`, `client_email`,
+`private_key`, `token_uri`).
+
+### Set it up
+
+| Step | Panel (`/admin/server-config`, Access, Google card) | CLI |
+|---|---|---|
+| 1. Send the request text to the Workspace admin (below) | **Copy request for IT** | `agnes admin group-source google show` prints it |
+| 2. Enter the admin email to impersonate; optionally the service-account email, the group prefix and the admin group, then save | Fields, then **Save** | `agnes admin group-source google configure --subject <email> --sa-email <email> --prefix <prefix> --admin-group <group email>` |
+| 3. Optionally upload the service-account key | **Upload key** | `agnes admin group-source google set-key --file key.json` (or stdin; never on the command line) |
+| 4. Test: Agnes lists the groups of your own address and shows which match the prefix | **Test** | `agnes admin group-source google test` (`--login` for another address) |
+| 5. Turn the source on | **Turn on** | `agnes admin group-source google enable` |
+
+Other commands: `show`, `clear-key` and `disable`. **Turn on** runs the test
+for your own address with the saved settings and enables the source only if it
+passes. Saving changes the settings and nothing else. Changing the admin email
+(`subject`) while the source is on turns it off, without removing
+memberships, so the new subject is tested before it is used. **Test** and
+**Turn on** each allow 20 requests per hour per client IP. The settings other
+than the key are changed by a super admin when super admin mode is on; an
+admin can read the status and run **Test**.
+
+### What the Workspace admin does
+
+The request from step 1 contains these steps:
+
+1. Create a service account in a Google Cloud project, and either create a
+   JSON key for it (for an instance off Google Cloud) or, on Google Cloud,
+   let the VM service account sign for itself.
+2. Enable the Admin SDK API in that project.
+3. In `admin.google.com`, under Security, API controls, Domain-wide
+   delegation, add the service account's numeric client ID with the scope
+   `https://www.googleapis.com/auth/admin.directory.group.readonly`. Only a
+   Workspace super admin can do this.
+4. Name the Workspace admin whose address Agnes impersonates. That account
+   needs directory read privileges; a regular user gets `403` even with the
+   delegation in place.
+
+### Group names and the prefix
+
+Nothing about storage changes. Each Workspace group becomes a group named
+with the lowercased group email, `created_by='system:google-sync'`, with
+memberships `source='google_sync'`. A group of that name that already exists
+is adopted and its description is never rewritten.
+
+- The group prefix is matched against the local part of the group email,
+  lowercased. Empty, every group is mirrored.
+- With a prefix set, a person who is in Workspace groups but in none that
+  match it cannot sign in (`not_in_allowed_group`). An empty answer from
+  Google never blocks a sign-in and never clears memberships.
+- The admin group is a Workspace group **email**, lowercased. Its members
+  also hold the Admin role. Unlike Okta and Entra, which take the group's
+  directory ID, Google matches by email. Empty, the default, means no group
+  confers Admin.
+
+### Deleted Workspace user
+
+With the switch off, any failed fetch is a soft fail: nothing is written. A
+person deleted from Workspace therefore keeps their Google groups until an
+admin removes them.
+
+With the switch on, Google answering `404` for a person's groups means the
+user no longer exists. Agnes removes that person's `google_sync` memberships
+at the next refresh and records the outcome `user_gone`, audited as
+`auth.refresh_groups`. A person who is only suspended still exists and keeps
+their groups. A refused request, a timeout or a server error is still a soft
+fail. Sign-in is unchanged: only a prefix mismatch refuses it.
+
+### Test errors
+
+**Test** and **Turn on** report one of these codes with a hint.
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `not_configured` | No admin email is saved, or there is neither a key nor a keyless identity. | Save the admin email; upload a key off Google Cloud. |
+| `bad_key` | The stored key is not usable. | Upload the key file again. |
+| `delegation_denied` | Google answered `unauthorized_client`: the delegation entry is missing, or has the wrong client ID or scope. | Add the entry with the service account's client ID and the scope above. |
+| `token_rejected` | Google did not accept the token. | Check the admin email and the server clock. |
+| `permission_missing` | The Admin SDK answered `403`. | The impersonated user needs directory read privileges; enable the Admin SDK API. |
+| `user_not_found` | No Workspace user has the tested address. | Test an address that exists. |
+| `rate_limited` / `server_error` / `network` / `bad_response` | Google could not be used right now. | Retry later; check egress to `oauth2.googleapis.com` and `admin.googleapis.com`. |
+
+### Turning it off
+
+**Turn off** (`agnes admin group-source google disable`) writes
+`enabled: false` and removes every `google_sync` membership, the Admin role
+mapped by the admin group included; the count is shown. Groups and the grants
+given to them stay. **With the source off the prefix sign-in gate no longer
+applies**: nobody is refused for lacking a group that matches the prefix. No
+Google groups are read at all. Once the source has been turned on, the
+environment variables stay ignored while the `google_group_source` switch is
+on, so turning the source off does not bring the environment path back; to
+return to it, turn the switch off.
+Turning the source back on restores memberships at each person's next sign-in
+or within 15 minutes of their next request.
+
+### Limits
+
+- One Admin SDK `groups.list` call per active user every 15 minutes, as before.
+- The generic server configuration editor cannot change `group_sources.google`
+  other than leaving its stored values as they are. Use the card or
+  `agnes admin group-source google`.
+
 ## Admin from a directory group
 
 By default no directory group confers Admin. Each group source, Okta and
@@ -377,9 +533,11 @@ and everyone in that group also holds the Admin role. It is the group's own ID
 and never its name, so renaming the group in the directory cannot silently
 change who is an admin. Empty, the default, turns the mapping off; an instance
 that never sets it behaves exactly as described elsewhere on this page. Google
-group sync keeps its older, separate mapping of one Workspace group to Admin
-(`AGNES_GROUP_ADMIN_EMAIL`, see [`auth-groups.md`](auth-groups.md)); nothing
-here changes it.
+group sync has its own mapping of one Workspace group to Admin, set by the
+group's email (`AGNES_GROUP_ADMIN_EMAIL`, or `admin_group` once the managed
+Google source is on, see [Google Workspace](#google-workspace)); it is not
+described by the table below and the rest of this section does not apply to
+it.
 
 | | Okta | Microsoft Entra ID |
 |---|---|---|

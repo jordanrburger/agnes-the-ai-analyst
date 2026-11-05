@@ -189,7 +189,9 @@ def _sync_managed_reason(g: dict) -> tuple | None:
     if g.get("is_system"):
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip().lower()
+        from app.auth.group_sources import google_config
+
+        admin_email = google_config.load().admin_group
         if admin_email and g.get("name") == SYSTEM_ADMIN_GROUP:
             return _SYNC_MANAGED_SENTINELS["system:google-sync"]
     return None
@@ -880,7 +882,9 @@ def _derive_origin(g: dict) -> str:
     if is_system:
         from src.db import SYSTEM_ADMIN_GROUP
 
-        admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
+        from app.auth.group_sources import google_config
+
+        admin_email = google_config.load().admin_group
         if admin_email and name == SYSTEM_ADMIN_GROUP:
             return "google_sync"
         return "system"
@@ -894,7 +898,9 @@ def _derive_origin(g: dict) -> str:
 def google_group_display_name(name: str, origin: str) -> str:
     if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
         return name
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.load().group_prefix
     full_local = name.split("@", 1)[0]
     local = full_local
     if prefix and local.lower().startswith(prefix):
@@ -920,8 +926,9 @@ def _mapped_email(g: dict) -> str | None:
     from src.db import SYSTEM_ADMIN_GROUP
 
     if g.get("name") == SYSTEM_ADMIN_GROUP:
-        v = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
-        return v or None
+        from app.auth.group_sources import google_config
+
+        return google_config.load().admin_group or None
     return None
 
 

@@ -3231,10 +3231,16 @@ _GROUP_SOURCES_OKTA_KEYS = frozenset(
     {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
 )
 _GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix", "admin_group"})
-_GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
+_GROUP_SOURCES_GOOGLE_KEYS = frozenset({"enabled", "subject", "sa_email", "group_prefix", "admin_group"})
+_GROUP_SOURCES_KEYS = {
+    "okta": _GROUP_SOURCES_OKTA_KEYS,
+    "entra": _GROUP_SOURCES_ENTRA_KEYS,
+    "google": _GROUP_SOURCES_GOOGLE_KEYS,
+}
 _GROUP_SOURCES_SECRET_HINT = {
     "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
     "entra": "the client secret is managed with `agnes admin group-source entra set-secret`",
+    "google": "the service-account key is managed with `agnes admin group-source google set-key`",
 }
 
 
@@ -3251,6 +3257,17 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
             "admin_group": stored.admin_group,
+        }
+    if source == "google":
+        from app.auth.group_sources import google_config
+
+        saved = google_config.saved()
+        return {
+            "enabled": saved.enabled,
+            "subject": saved.subject,
+            "sa_email": saved.sa_email,
+            "group_prefix": saved.group_prefix,
+            "admin_group": saved.admin_group,
         }
     from app.auth.group_sources import entra_config
 
@@ -3273,7 +3290,11 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
         return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
     if value is None or isinstance(value, str):
         text_value = (value or "").strip()
-        lowered = key in ("domain", "tenant_id") or (source == "entra" and key in ("client_id", "admin_group"))
+        lowered = (
+            key in ("domain", "tenant_id")
+            or (source == "entra" and key in ("client_id", "admin_group"))
+            or (source == "google" and key in ("group_prefix", "admin_group"))
+        )
         return (text_value.lower() if lowered else text_value) == expected
     return False
 
@@ -5271,6 +5292,37 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
+        "google": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's Google Workspace groups through the Admin SDK. Set it up in the Group "
+                "sources panel or with `agnes admin group-source google`; the service-account key lives in the "
+                "vault and is never a field here. Ignored while the google_group_source switch is off."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "subject": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Workspace admin address the service account impersonates.",
+                },
+                "sa_email": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Service account for the keyless path on GCP. Empty uses the VM's own account.",
+                },
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Workspace groups whose email starts with this are mirrored. Empty mirrors all.",
+                },
+                "admin_group": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Email of the Workspace group whose members get the Admin role.",
                 },
             },
         },
@@ -8779,6 +8831,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "google_group_source": {
+            "kind": "bool",
+            "default": _flag_default("features", "google_group_source", False),
+            "hint": (
+                "Google Workspace as a group source an admin sets up in Admin, Server config, Access or with "
+                "`agnes admin group-source google`: the Workspace admin address, group prefix and admin group, "
+                "a service-account key in the vault for instances off GCP, and a sync that clears the groups of a "
+                "person deleted from Workspace. OFF by default: group sync keeps running from the environment "
+                "variables as before. Takes effect immediately."
             ),
         },
         "native_table_definition_push": {

@@ -52,9 +52,6 @@ logger = logging.getLogger(__name__)
 # removal keeps granting access in Agnes.
 RESYNC_INTERVAL_SECONDS = 15 * 60
 
-_SUBJECT_ENV = "GOOGLE_ADMIN_SDK_SUBJECT"
-_MOCK_ENV = "GOOGLE_ADMIN_SDK_MOCK_GROUPS"
-
 _lock = threading.Lock()
 # user_id -> monotonic time before which this process will not schedule again.
 _next_due: dict[str, float] = {}
@@ -110,7 +107,9 @@ def _process_state(source: str) -> tuple[dict[str, float], set[str]]:
 
 def google_sync_configured() -> bool:
     """Same gate the on-denial self-heal has always used."""
-    return _SUBJECT_ENV in os.environ or _MOCK_ENV in os.environ
+    from app.auth.group_sources import google_config
+
+    return google_config.load().enabled
 
 
 def _get_executor(source: str = GOOGLE_SOURCE) -> ThreadPoolExecutor:
@@ -399,6 +398,8 @@ def _google_apply(user_id: str, email: str) -> str:
     from app.auth.group_sync import apply_user_groups
 
     result = apply_user_groups(user_id, email, None, clear_on_denied=True)
+    if result.user_gone:
+        return "user_gone"
     if result.applied:
         return "applied"
     if result.superseded:
@@ -424,7 +425,7 @@ def _google_spec() -> SourceSpec:
         ineligible_outcome="not_google",
         apply=_google_apply,
         synced_names=_google_sync_names,
-        audited_outcomes=frozenset({"applied", "denied"}),
+        audited_outcomes=frozenset({"applied", "denied", "user_gone"}),
         audit_params=lambda trigger, added, removed, outcome: {
             "trigger": trigger,
             "added": added,
